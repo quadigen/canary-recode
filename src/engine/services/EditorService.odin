@@ -352,12 +352,13 @@ EditorService_Download_Blob :: proc(
 	return true
 }
 
-// EditorService_Get_Editor resolves the editor archive to run. `check_remote`
-// gates the blocking GitHub version query: an editor process checks it to pick
-// up updates, but a playtest process skips it because the editor that launched
-// the session already validated the cache, and the query only adds startup
-// latency to every playtest window. With it off, a valid cache is used as-is and
-// a missing one still falls back to downloading `main`.
+EditorService_Updates_Disabled :: proc() -> bool {
+	for argument in os.args[1:] {
+		if argument == "--no-update" {return true}
+	}
+	return false
+}
+
 EditorService_Get_Editor :: proc(
 	service: ^EditorService,
 	check_remote := true,
@@ -365,6 +366,9 @@ EditorService_Get_Editor :: proc(
 	http_override: ^HttpService = nil,
 ) -> Editor_Fetch_Result {
 	result := Editor_Fetch_Result{}
+	remote_updates_enabled := !EditorService_Updates_Disabled()
+	check_remote_enabled := check_remote && remote_updates_enabled
+	prefer_cache_enabled := prefer_cache || !remote_updates_enabled
 
 	archive_path, version_path, paths_ok := EditorService_Cache_Paths()
 	if !paths_ok {
@@ -391,19 +395,19 @@ EditorService_Get_Editor :: proc(
 
 	// A warm launch must never wait for GitHub. Refresh after the archive
 	// has been read into memory; the new editor is used on the next launch.
-	if prefer_cache && valid_cache {
+	if prefer_cache_enabled && valid_cache {
 		result.path = archive_path
-		result.refresh_pending = check_remote
+		result.refresh_pending = check_remote_enabled
 		return result
 	}
 
 	http_service := http_override
-	if http_service == nil && service != nil && (check_remote || !valid_cache) {
+	if http_service == nil && service != nil && (check_remote_enabled || !valid_cache) {
 		http_service = cast(^HttpService)Service_Get_Service(&service.service, "HttpService")
 	}
 	remote_version := ""
 	update_checked := false
-	if check_remote {
+	if check_remote_enabled {
 		remote_version, update_checked = EditorService_Remote_Version(http_service)
 	}
 	defer if len(remote_version) > 0 {delete(remote_version)}
@@ -424,7 +428,7 @@ EditorService_Get_Editor :: proc(
 
 	if !needs_download {
 		result.path = archive_path
-		if check_remote && !update_checked {
+		if check_remote_enabled && !update_checked {
 			result.using_stale_cache = true
 			result.warning = "Editor update check failed; using the cached editor"
 		}
@@ -461,14 +465,17 @@ EditorService_Get_Editor :: proc(
 // Independent worker: no VM, service registry, or renderer pointers cross
 // threads. The local HTTP service is used only for its synchronous HTTP helper.
 EditorService_Refresh_Cache_Background :: proc() {
+	if EditorService_Updates_Disabled() {return}
 	thread.run(proc() {
-		http_service := HttpService{http_enabled = true}
-		result := EditorService_Get_Editor(nil, http_override = &http_service)
-		defer if result.path != "" {delete(result.path)}
-		if result.downloaded {
-			fmt.eprintln("[EditorService] refreshed editor cache; available on next launch")
-		}
-	}, name = "Editor cache refresh")
+			http_service := HttpService {
+				http_enabled = true,
+			}
+			result := EditorService_Get_Editor(nil, http_override = &http_service)
+			defer if result.path != "" {delete(result.path)}
+			if result.downloaded {
+				fmt.eprintln("[EditorService] refreshed editor cache; available on next launch")
+			}
+		}, name = "Editor cache refresh")
 }
 
 editor_service_construct :: proc(
