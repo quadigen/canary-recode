@@ -20,6 +20,16 @@ PlayerGui_Class := classes.Class_Info {
 	parent = &classes.BasePlayerGui_Class,
 }
 
+Backpack_Class := classes.Class_Info {
+	name   = "Backpack",
+	parent = &classes.Instance_Class,
+}
+
+StarterGear_Class := classes.Class_Info {
+	name   = "StarterGear",
+	parent = &classes.Instance_Class,
+}
+
 StarterCharacterScripts_Class := classes.Class_Info {
 	name   = "StarterCharacterScripts",
 	parent = &classes.Instance_Class,
@@ -35,6 +45,16 @@ PlayerGui :: struct {
 	spawn:        u64,
 }
 
+Backpack :: struct {
+	using object: classes.Object,
+	populated:    bool,
+	spawn:        u64,
+}
+
+StarterGear :: struct {
+	using object: classes.Object,
+}
+
 StarterCharacterScripts :: struct {
 	using object: classes.Object,
 }
@@ -46,6 +66,42 @@ player_scripts_construct :: proc(
 	container := new(PlayerScripts)
 	container.object = classes.Object_Init(&PlayerScripts_Class, "PlayerScripts")
 	return &container.object
+}
+
+backpack_construct :: proc(renderer: ^classes.Renderer_Object, data_model: rawptr) -> ^classes.Object {
+	container := new(Backpack)
+	container.object = classes.Object_Init(&Backpack_Class, "Backpack")
+	return &container.object
+}
+
+starter_gear_construct :: proc(renderer: ^classes.Renderer_Object, data_model: rawptr) -> ^classes.Object {
+	container := new(StarterGear)
+	container.object = classes.Object_Init(&StarterGear_Class, "StarterGear")
+	return &container.object
+}
+
+backpack_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	classes.Object_Destroy(object)
+	free(cast(^Backpack)object)
+}
+
+starter_gear_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	classes.Object_Destroy(object)
+	free(cast(^StarterGear)object)
+}
+
+Register_Backpack_Class :: proc(registry: ^classes.Registry) {
+	classes.Register_Class(
+		registry, &Backpack_Class, backpack_construct, backpack_destroy,
+		creatable = false,
+	)
+}
+
+Register_StarterGear_Class :: proc(registry: ^classes.Registry) {
+	classes.Register_Class(
+		registry, &StarterGear_Class, starter_gear_construct, starter_gear_destroy,
+		creatable = false,
+	)
 }
 
 player_gui_construct :: proc(
@@ -265,6 +321,69 @@ ClientScripts_Ensure_Player_Containers :: proc(
 	)
 	player_gui = client_scripts_ensure_child(registry, L, &player.object, "PlayerGui", "PlayerGui")
 	return
+}
+
+Backpack_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
+	if player == nil || player.destroyed || player.signal_registry == nil || L == nil {return nil}
+	return client_scripts_ensure_child(
+		player.signal_registry, L, &player.object, "Backpack", "Backpack",
+	)
+}
+
+StarterGear_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
+	if player == nil || player.destroyed || player.signal_registry == nil || L == nil {return nil}
+	return client_scripts_ensure_child(
+		player.signal_registry, L, &player.object, "StarterGear", "StarterGear",
+	)
+}
+
+backpack_copy_tools :: proc(
+	L: ^vm.State, registry: ^classes.Registry,
+	source, destination: ^classes.Object,
+) {
+	if source == nil || destination == nil || source.destroyed || destination.destroyed {return}
+	for child in source.children {
+		if child == nil || child.destroyed || !child.archivable ||
+		   !classes.Is_A_Class(child, &classes.Tool_Class) {continue}
+		clone, ok := classes.Clone_Object(L, registry, child)
+		if !ok || clone == nil {continue}
+		classes.Set_Parent(clone, destination)
+		vm.Pop(L)
+	}
+}
+
+Backpack_Fill_On_Spawn :: proc(player: ^Player, L: ^vm.State) {
+	if player == nil || player.destroyed || L == nil ||
+	   player.character_generation == 0 {return}
+	object := Backpack_Prepare(player, L)
+	gear := StarterGear_Prepare(player, L)
+	if object == nil || gear == nil {return}
+	backpack := cast(^Backpack)object
+	if backpack.populated && backpack.spawn == player.character_generation {return}
+	model := cast(^DataModel)player.signal_registry.data_model
+	if model == nil {return}
+	replicator := cast(^ReplicatorService)DataModel_Get_Service(model, "ReplicatorService")
+	if replicator != nil && replicator.mode == .Client && replicator.remote != nil {
+		return
+	}
+	if backpack.populated {
+		classes.Destroy_Hierarchy(object)
+		object = Backpack_Prepare(player, L)
+		if object == nil {return}
+		backpack = cast(^Backpack)object
+	}
+	backpack.populated = true
+	backpack.spawn = player.character_generation
+	children := slice.clone(object.children[:])
+	defer delete(children)
+	for child in children {
+		if child != nil && !child.destroyed && classes.Is_A_Class(child, &classes.Tool_Class) {
+			classes.Destroy_Hierarchy(child)
+		}
+	}
+	starter_pack := DataModel_Get_Service(model, "StarterPack")
+	backpack_copy_tools(L, player.signal_registry, starter_pack, object)
+	backpack_copy_tools(L, player.signal_registry, gear, object)
 }
 
 PlayerGui_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {

@@ -2430,8 +2430,9 @@ Plugin_namecall :: proc(
 			descriptor := Find_Service(service.data_model.registry, "UserInputService")
 			if descriptor != nil && descriptor.object != nil {
 				user_input := cast(^UserInputService)descriptor.object
-				if user_input.mouse != nil {
-					classes.Push_Object(L, &user_input.mouse.object)
+				mouse := User_Input_Service_Mouse(user_input)
+				if mouse != nil {
+					classes.Push_Object(L, &mouse.object)
 					return 1, true
 				}
 			}

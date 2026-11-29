@@ -31,7 +31,7 @@ Parenting the highlight under the object it decorates keeps it around when that 
 | `OutlineColor` | `Color3` | Read/write | Color of the outline. |
 | `OutlineTransparency` | `number` | Read/write | Transparency of the outline. |
 
-Set `FillTransparency` to `1` for an outline-only highlight, or `OutlineTransparency` to `1` for a fill-only highlight. Values outside the usual `0` to `1` range aren't clamped for you, so keep them in range.
+Set `FillTransparency` to `1` for an outline-only highlight, or `OutlineTransparency` to `1` for a fill-only highlight. Whenever `OutlineTransparency` is below `1`, the outline uses its native material, `OutlineColor`, and the selected `DepthMode`; outline width is scaled with viewing distance. The fill is rendered separately. Values outside the usual `0` to `1` range aren't clamped for you, so keep them in range.
 
 ```lua
 highlight.FillTransparency = 1

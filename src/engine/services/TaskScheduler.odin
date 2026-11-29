@@ -408,6 +408,17 @@ Install_Task_Library :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 	}
 	vm.SetReadOnly(vm_state.L, -1)
 	vm.SetGlobalFromStack(vm_state, "task")
+
+	legacy := [?]Task_Library_Entry {
+		{name = "wait", callback = task_wait},
+		{name = "spawn", callback = task_spawn},
+		{name = "delay", callback = task_delay},
+	}
+	for entry in legacy {
+		vm.PushLightUserdata(vm_state.L, scheduler)
+		vm.PushFunction(vm_state.L, entry.name, entry.callback, 1)
+		vm.SetGlobal(vm_state.L, entry.name)
+	}
 }
 
 Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {

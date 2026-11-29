@@ -302,7 +302,7 @@ event_text: [4096]u8
 clipboard_text: [4096]u8
 
 Init :: proc(flags: u32) -> bool {return true}
-Quit :: proc() {Set_GUI_Cursor(.DEFAULT)}
+Quit :: proc() {Set_GUI_Cursor_Override(false)}
 CreateWindow :: proc(title: cstring, width, height: i32, flags: u64) -> ^Window {return &window}
 DestroyWindow :: proc(value: ^Window) {}
 GetWindowSizeInPixels :: proc(value: ^Window, width, height: ^i32) -> bool {
@@ -407,11 +407,20 @@ CreateSystemCursor :: proc(kind: SystemCursor) -> ^Cursor {cursor.kind = kind; r
 SetCursor :: proc(value: ^Cursor) -> bool {if value != nil {host_set_cursor(i32(value.kind))}
 	return true}
 gui_cursor_kind: SystemCursor
+gui_cursor_override_active: bool
+gui_cursor_override_kind: SystemCursor
+
+Set_GUI_Cursor_Override :: proc(enabled: bool, kind: SystemCursor = .DEFAULT) {
+    gui_cursor_override_active = enabled
+    gui_cursor_override_kind = kind
+    Set_GUI_Cursor(enabled ? kind : .DEFAULT)
+}
 
 Set_GUI_Cursor :: proc(kind: SystemCursor) {
-	if gui_cursor_kind == kind {return}
-	host_set_cursor(i32(kind))
-	gui_cursor_kind = kind
+    kind_to_use := gui_cursor_override_active ? gui_cursor_override_kind : kind
+	if gui_cursor_kind == kind_to_use {return}
+	host_set_cursor(i32(kind_to_use))
+	gui_cursor_kind = kind_to_use
 }
 
 StartTextInput :: proc(value: ^Window) -> bool {host_text_input(true); return true}

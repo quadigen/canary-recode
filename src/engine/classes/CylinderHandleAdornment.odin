@@ -18,7 +18,12 @@ CylinderHandleAdornment :: struct {
 	height:       f32,
 	radius:       f32,
 	inner_radius: f32,
+	angle:        f32,
 	cframe:       datatypes.CFrame,
+	shading:      enums.AdornShading,
+	z_index:      i32,
+	always_on_top: bool,
+	adorn_culling_mode: enums.AdornCullingMode,
 }
 
 CylinderHandleAdornment_Init :: proc() -> CylinderHandleAdornment {
@@ -29,6 +34,8 @@ CylinderHandleAdornment_Init :: proc() -> CylinderHandleAdornment {
 		radius = 1,
 		inner_radius = 0,
 		cframe = datatypes.CFrame_Identity,
+		shading = .Default,
+		adorn_culling_mode = .Automatic,
 	}
 }
 
@@ -68,8 +75,18 @@ CylinderHandleAdornment_get :: proc(
 		vm.PushNumber(L, f64(adornment.radius))
 	case "InnerRadius":
 		vm.PushNumber(L, f64(adornment.inner_radius))
+	case "Angle":
+		vm.PushNumber(L, f64(adornment.angle))
 	case "CFrame":
 		datatypes.Push_CFrame(L, datatype_registry, adornment.cframe)
+	case "Shading":
+		return enums.Push_Item_By_Value(L, enum_registry, "AdornShading", i64(adornment.shading))
+	case "ZIndex":
+		vm.PushNumber(L, f64(adornment.z_index))
+	case "AlwaysOnTop":
+		vm.PushBoolean(L, adornment.always_on_top)
+	case "AdornCullingMode":
+		return enums.Push_Item_By_Value(L, enum_registry, "AdornCullingMode", i64(adornment.adorn_culling_mode))
 	case:
 		return false
 	}
@@ -98,8 +115,20 @@ CylinderHandleAdornment_set :: proc(
 		adornment.radius = f32(vm.ArgNumber(L, value_index))
 	case "InnerRadius":
 		adornment.inner_radius = f32(vm.ArgNumber(L, value_index))
+	case "Angle":
+		adornment.angle = clamp(f32(vm.ArgNumber(L, value_index)), 0, 360)
 	case "CFrame":
 		adornment.cframe = datatypes.Arg_CFrame(L, value_index, datatype_registry)
+	case "Shading":
+		adornment.shading = enums.AdornShading(enums.Arg_Item(L, value_index, enum_registry, "AdornShading").value)
+	case "ZIndex":
+		adornment.z_index = i32(clamp(vm.ArgNumber(L, value_index), -100000, 100000))
+	case "AlwaysOnTop":
+		adornment.always_on_top = vm.ArgBoolean(L, value_index)
+	case "AdornCullingMode":
+		adornment.adorn_culling_mode = enums.AdornCullingMode(
+			enums.Arg_Item(L, value_index, enum_registry, "AdornCullingMode").value,
+		)
 	case:
 		return false
 	}
@@ -115,7 +144,12 @@ CylinderHandleAdornment_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.height = src.height
 	dst.radius = src.radius
 	dst.inner_radius = src.inner_radius
+	dst.angle = src.angle
 	dst.cframe = src.cframe
+	dst.shading = src.shading
+	dst.z_index = src.z_index
+	dst.always_on_top = src.always_on_top
+	dst.adorn_culling_mode = src.adorn_culling_mode
 }
 
 
@@ -125,7 +159,8 @@ cylinder_adornment_matrix :: proc(
 	height, radius: f32,
 ) -> [16]f64 {
 
-	world := datatypes.CFrame_Mul_CFrame(part.cframe, local_cf)
+	world := local_cf
+	if part != nil {world = datatypes.CFrame_Mul_CFrame(part.cframe, local_cf)}
 
 
 	d := radius * 2
@@ -156,8 +191,13 @@ CylinderHandleAdornment_step :: proc(object: ^Object, ctx: ^Class_Step_Context) 
 
 	target := adornment.adornee
 	if target == nil {target = adornment.parent}
-	if target == nil || !Is_A(target, "Part") {return}
-	part := cast(^Part)target
+	if target == nil {return}
+	part: ^Part
+	if Is_A(target, "Part") {
+		part = cast(^Part)target
+	} else if !Is_A(target, "Terrain") {
+		return
+	}
 
 	xf := cylinder_adornment_matrix(part, adornment.cframe, adornment.height, adornment.radius)
 	kineffi.Kine_Filament_DrawGizmoCylinder(
@@ -203,6 +243,6 @@ Register_CylinderHandleAdornment :: proc(registry: ^Registry) {
 		clone = CylinderHandleAdornment_clone,
 		_step = CylinderHandleAdornment_step,
 		_step_phase = .Render_3D,
-		properties = []string{"Adornee", "Color3", "Transparency", "Height", "Radius", "InnerRadius", "CFrame"},
+		properties = []string{"Adornee", "Color3", "Transparency", "Height", "Radius", "InnerRadius", "Angle", "CFrame", "Shading", "ZIndex", "AlwaysOnTop", "AdornCullingMode"},
 	)
 }

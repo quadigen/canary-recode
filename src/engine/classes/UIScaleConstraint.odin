@@ -125,18 +125,17 @@ GuiObject_Constrain_Size :: proc(gui: ^GuiObject, width, height: f32) -> (f32, f
 		return width, height
 	}
 
+	w, h := width, height
+	aspect: ^UIAspectRatioConstraint
 	for child in gui.object.children {
-		if child == nil || child.destroyed || !Is_A_Class(child, &UISizeConstraint_Class) {
-			continue
+		if child == nil || child.destroyed {continue}
+		if Is_A_Class(child, &UISizeConstraint_Class) {
+			constraint := cast(^UISizeConstraint)child
+			w = clamp(w, constraint.min_size.X, constraint.max_size.X)
+			h = clamp(h, constraint.min_size.Y, constraint.max_size.Y)
+		} else if Is_A_Class(child, &UIAspectRatioConstraint_Class) {
+			aspect = cast(^UIAspectRatioConstraint)child
 		}
-
-		constraint := cast(^UISizeConstraint)child
-		return clamp(
-			width,
-			constraint.min_size.X,
-			constraint.max_size.X,
-		), clamp(height, constraint.min_size.Y, constraint.max_size.Y)
 	}
-
-	return width, height
+	return GuiObject_Apply_Aspect(aspect, w, h)
 }

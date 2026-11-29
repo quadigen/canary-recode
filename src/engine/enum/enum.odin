@@ -4533,6 +4533,7 @@ UserInputType :: enum {
 	Gamepad       = 18,
 	TextInput     = 19,
 	Voice         = 20,
+	Focus         = 21,
 }
 
 VelocityConstraintMode :: enum {

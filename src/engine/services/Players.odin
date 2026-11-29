@@ -56,6 +56,9 @@ player_construct :: proc(
 
 player_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	player := cast(^Player)object
+	if player.character != nil && !player.character.destroyed {
+		player.character.backpack = nil
+	}
 	if player.character_added != nil {signals.Destroy(player.character_added)}
 	if player.character_removing != nil {signals.Destroy(player.character_removing)}
 	classes.Object_Destroy(object)
@@ -65,6 +68,7 @@ player_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 Player_Set_Character :: proc(player: ^Player, L: ^vm.State, model: ^classes.CharacterModel) {
 	if player == nil || player.character == model {return}
 	previous := player.character
+	if previous != nil && !previous.destroyed {previous.backpack = nil}
 	if previous != nil && !previous.destroyed && player.character_removing != nil && L != nil {
 		classes.Push_Object(L, &previous.object)
 		signals.Fire(L, player.character_removing, 1)
@@ -73,6 +77,8 @@ Player_Set_Character :: proc(player: ^Player, L: ^vm.State, model: ^classes.Char
 	player.character = model
 	if model != nil && !model.destroyed {
 		player.character_generation += 1
+		Backpack_Fill_On_Spawn(player, L)
+		model.backpack = Backpack_Prepare(player, L)
 		PlayerGui_Prepare(player, L)
 	}
 	if model != nil && !model.destroyed && player.character_added != nil && L != nil {
@@ -113,6 +119,10 @@ player_get :: proc(
 		classes.Push_Object(L, scripts)
 	case "PlayerGui":
 		classes.Push_Object(L, PlayerGui_Prepare(player, L))
+	case "Backpack":
+		classes.Push_Object(L, Backpack_Prepare(player, L))
+	case "StarterGear":
+		classes.Push_Object(L, StarterGear_Prepare(player, L))
 	case "CharacterAdded":
 		if player.character_added ==
 		   nil {player.character_added = signals.Create(player.signal_registry.signal_registry)}
@@ -402,6 +412,8 @@ Players_Add :: proc(service: ^Players, L: ^vm.State, id: u32, name: string) -> ^
 	player := cast(^Player)object
 	player.user_id = id
 	classes.Set_Name(object, name)
+	_ = Backpack_Prepare(player, L)
+	_ = StarterGear_Prepare(player, L)
 	PlayerGui_Prepare(player, L)
 	classes.Set_Parent(object, &service.object)
 	vm.Pop(L)
@@ -527,6 +539,8 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 			"Character",
 			"PlayerScripts",
 			"PlayerGui",
+			"Backpack",
+			"StarterGear",
 			"WalkSpeed",
 			"JumpPower",
 		},

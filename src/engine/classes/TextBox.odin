@@ -89,6 +89,7 @@ TextBox :: struct {
 	text_color3:                   datatypes.Color3,
 	placeholder_color3:            datatypes.Color3,
 	text_transparency:             f32,
+	text_stroke_transparency:      f32,
 	font_face:                     datatypes.Font,
 	font_enum:                     enums.Font,
 	stored_typeface:               ^kineffi.KineSkiaTypeface,
@@ -4112,6 +4113,9 @@ TextBox_get :: proc(
 	case "TextTransparency":
 		vm.PushNumber(L, f64(box.text_transparency))
 		return true
+	case "TextStrokeTransparency":
+		vm.PushNumber(L, f64(box.text_stroke_transparency))
+		return true
 
 	case "ClearTextOnFocus":
 		vm.PushBoolean(L, box.clear_text_on_focus)
@@ -4574,6 +4578,10 @@ TextBox_set :: proc(
 		box.text_transparency = clamp(f32(vm.ArgNumber(L, value_index)), f32(0), f32(1))
 		Gui_Render_Mark_Dirty()
 
+		return true
+	case "TextStrokeTransparency":
+		box.text_stroke_transparency = clamp(f32(vm.ArgNumber(L, value_index)), f32(0), f32(1))
+		Gui_Render_Mark_Dirty()
 		return true
 
 	case "ClearTextOnFocus":
@@ -5254,6 +5262,7 @@ TextBox_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.placeholder_color3 = src.placeholder_color3
 
 	dst.text_transparency = src.text_transparency
+	dst.text_stroke_transparency = src.text_stroke_transparency
 
 	dst.clear_text_on_focus = src.clear_text_on_focus
 
@@ -5977,6 +5986,7 @@ Register_TextBox :: proc(registry: ^Registry) {
 			"TextColor3",
 			"PlaceholderColor3",
 			"TextTransparency",
+			"TextStrokeTransparency",
 			"ClearTextOnFocus",
 			"TextEditable",
 			"TextXAlignment",

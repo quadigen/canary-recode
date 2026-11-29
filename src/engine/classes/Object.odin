@@ -666,7 +666,9 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 	}
 
 	Object_Fire_Ancestry_Changed(self, new_parent)
-
+	if Is_A_Class(self, &Tool_Class) {
+		Tool_Notify_Parent_Changed(self, previous, new_parent)
+	}
 
 	if world_changed {Render_3D_Mark_Dirty(.Hierarchy)}
 	Hierarchy_Touched()

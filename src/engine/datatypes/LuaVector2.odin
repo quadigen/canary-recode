@@ -42,9 +42,9 @@ vector2_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 		vm.PushNumber(L, f64(vector.X))
 	case "y", "Y":
 		vm.PushNumber(L, f64(vector.Y))
-	case "Magnitude":
+	case "Magnitude", "magnitude":
 		vm.PushNumber(L, f64(Vec2_Magnitude(vector^)))
-	case "Unit":
+	case "Unit", "unit":
 		push_vector2(L, cast(^vm.Userdata_Binding)ctx, Vec2_Unit(vector^))
 	case "Cross", "Dot", "FuzzyEq", "Lerp", "Abs", "Ceil", "Floor", "Sign", "Angle", "Max", "Min":
 		vm.PushUserdataMethod(L, key)

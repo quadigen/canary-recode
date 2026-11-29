@@ -1144,6 +1144,8 @@ workspace_get :: proc(
 		if signal == nil {return false}
 		signals.Push(L, signal)
 	case "Raycast",
+	     "FindPartOnRayWithIgnoreList",
+	     "FindPartOnRay",
 	     "GetPartBoundsInBox",
 	     "GetPartBoundsInRadius",
 	     "GetPartsInPart",
@@ -1322,6 +1324,55 @@ workspace_namecall :: proc(
 		return workspace_stream_load(L, workspace), true
 	case "GetUnloadedRegions":
 		return workspace_stream_list(L, workspace), true
+	case "FindPartOnRayWithIgnoreList", "FindPartOnRay":
+		if datatype_registry == nil {return vm.RaiseError(L, "datatype registry is unavailable"), true}
+		ray := datatypes.Arg_Ray(L, 2, datatype_registry)
+		params := datatypes.RaycastParams_New()
+		params.LegacyFilterSet = true
+		params.FilterType = .Exclude
+		if method == "FindPartOnRayWithIgnoreList" && vm.IsTable(L, 3) {
+			if !datatypes.read_instance_references(L, 3, &params.FilterDescendantsInstances) {
+				return vm.RaiseError(L, "invalid ignore list for FindPartOnRayWithIgnoreList"), true
+			}
+		} else if method == "FindPartOnRay" && !vm.IsNoneOrNil(L, 3) {
+			binding := vm.UserdataBindingOf(L, 3)
+			if binding != nil && binding.name == "Instance" {
+				append(&params.FilterDescendantsInstances, datatypes.Raycast_Instance_Reference {
+					object = vm.UserdataValue(L, 3),
+					lua_ref = vm.RetainValue(L, 3),
+				})
+			}
+		}
+		defer datatypes.release_instance_references(L, &params.FilterDescendantsInstances)
+		params.IgnoreWater = vm.ArgOptionalBoolean(L, 5, false)
+		end_position := datatypes.Vec3_Add(ray.Origin, ray.Direction)
+		if physics == nil {
+			vm.PushNil(L)
+			datatypes.Push_Vector3(L, end_position)
+			datatypes.Push_Vector3(L, datatypes.Vector3{})
+			vm.PushNil(L)
+			return 4, true
+		}
+		result, hit := Physics_Raycast(
+			physics, object, ray.Origin, ray.Direction, &params,
+			synchronize = !vm.ThreadIsParallel(L),
+		)
+		if !hit {
+			vm.PushNil(L)
+			datatypes.Push_Vector3(L, end_position)
+			datatypes.Push_Vector3(L, datatypes.Vector3{})
+			vm.PushNil(L)
+			return 4, true
+		}
+		if result.ObjectRef == nil {
+			vm.PushNil(L)
+		} else {
+			classes.Push_Object(L, cast(^classes.Object)result.ObjectRef)
+		}
+		datatypes.Push_Vector3(L, result.Position)
+		datatypes.Push_Vector3(L, result.Normal)
+		_ = enums.Push_Item_By_Value(L, enum_registry, "Material", i64(result.Material))
+		return 4, true
 	case "Raycast":
 		if datatype_registry ==
 		   nil {return vm.RaiseError(L, "datatype registry is unavailable"), true}
@@ -1575,6 +1626,8 @@ Register_Workspace_Class :: proc(registry: ^classes.Registry) {
 		},
 		methods = []string {
 			"Raycast",
+			"FindPartOnRayWithIgnoreList",
+			"FindPartOnRay",
 			"GetPartBoundsInBox",
 			"GetPartBoundsInRadius",
 			"GetPartsInPart",

@@ -25,6 +25,7 @@ GuiObject :: struct {
 	auto_localize:               bool,
 	localize:                    bool,
 	interactable:                bool,
+	mouse_cursor:                sdl3.SystemCursor,
 	border_mode:                 enums.BorderMode,
 	clips_descendants:           bool,
 	gui_state:                   enums.GuiState,
@@ -309,6 +310,8 @@ GuiObject_get :: proc(
 		vm.PushBoolean(L, gui.localize)
 	case "Interactable":
 		vm.PushBoolean(L, gui.interactable)
+	case "MouseCursor":
+		vm.PushString(L, GuiObject_cursor_name(gui.mouse_cursor))
 
 	case "LayoutOrder":
 		vm.PushNumber(L, f64(gui.layout_order))
@@ -1150,6 +1153,34 @@ gui_object_hit_chain_from_hit :: proc(hit: GuiObject_Hit) -> GuiObject_Hit_Chain
 	return result
 }
 
+GuiObject_cursor_name :: proc(kind: sdl3.SystemCursor) -> string {
+	#partial switch kind {
+	case .EW_RESIZE: return "ResizeEW"
+	case .NS_RESIZE: return "ResizeNS"
+	case .NWSE_RESIZE: return "ResizeNWSE"
+	case .NESW_RESIZE: return "ResizeNESW"
+	case .POINTER: return "Pointer"
+	case .TEXT: return "Text"
+	case .MOVE: return "Move"
+	case .CROSSHAIR: return "Crosshair"
+	}
+	return "Default"
+}
+
+GuiObject_cursor_from_name :: proc(name: string) -> sdl3.SystemCursor {
+	switch name {
+	case "ResizeEW":   return .EW_RESIZE
+	case "ResizeNS":   return .NS_RESIZE
+	case "ResizeNWSE": return .NWSE_RESIZE
+	case "ResizeNESW": return .NESW_RESIZE
+	case "Pointer":    return .POINTER
+	case "Text":       return .TEXT
+	case "Move":       return .MOVE
+	case "Crosshair":  return .CROSSHAIR
+	}
+	return .DEFAULT
+}
+
 GuiObject_cursor_for_hit :: proc(target: ^GuiObject) -> sdl3.SystemCursor {
 	kind: sdl3.SystemCursor = .DEFAULT
 	if target == nil {return kind}
@@ -1158,6 +1189,10 @@ GuiObject_cursor_for_hit :: proc(target: ^GuiObject) -> sdl3.SystemCursor {
 		gui := cast(^GuiObject)node
 		if gui.destroyed || !gui.visible || !gui.interactable {return .DEFAULT}
 		if kind != .DEFAULT {continue}
+		if gui.mouse_cursor != .DEFAULT {
+			kind = gui.mouse_cursor
+			continue
+		}
 		if Is_A_Class(node, &TextBox_Class) {
 			if gui.bg_transparency >= 1 {return .DEFAULT}
 			kind = .TEXT
@@ -2820,6 +2855,14 @@ GuiObject_set :: proc(
 		if gui.interactable == value {return true}
 		gui.interactable = value
 		Gui_Render_Mark_Dirty()
+	case "MouseCursor":
+		value := vm.ArgString(L, value_index)
+		if value != "" && value != "Default" && value != "ResizeEW" && value != "ResizeNS" &&
+		   value != "ResizeNWSE" && value != "ResizeNESW" && value != "Pointer" &&
+		   value != "Text" && value != "Move" && value != "Crosshair" {
+			return false
+		}
+		gui.mouse_cursor = GuiObject_cursor_from_name(value)
 	case "LayoutOrder":
 		value := i32(vm.ArgNumber(L, value_index))
 		if gui.layout_order == value {return true}
@@ -2959,6 +3002,7 @@ GuiObject_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.auto_localize = src.auto_localize
 	dst.localize = src.localize
 	dst.interactable = src.interactable
+	dst.mouse_cursor = src.mouse_cursor
 	dst.border_mode = src.border_mode
 	dst.clips_descendants = src.clips_descendants
 	dst.input_sink = src.input_sink
@@ -3020,6 +3064,7 @@ Register_GuiObject :: proc(registry: ^Registry) {
 			"AutoLocalize",
 			"Localize",
 			"Interactable",
+			"MouseCursor",
 			"GuiState",
 			"ClipsDescendants",
 			"Position",

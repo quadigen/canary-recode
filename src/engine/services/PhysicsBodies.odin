@@ -2005,6 +2005,9 @@ physics_fire_touched :: proc(
 		}
 		return
 	}
+	if classes.Is_A_Class(&part.object, &classes.Seat_Class) && part.can_touch {
+		classes.Seat_Touch_Character(&part.object, &owner.object, L)
+	}
 	part_touched(part, owner, L)
 	part_touched(owner, part, L)
 }

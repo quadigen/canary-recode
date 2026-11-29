@@ -15,6 +15,7 @@ from pathlib import Path
 import struct
 import sys
 import time
+import zlib
 # ---------------------------------------------------------------------------
 # KINE constants (mirror the Odin serializer)
 # ---------------------------------------------------------------------------
@@ -211,6 +212,7 @@ DEFAULT_ENUMS = {
     "HorizontalAlignment": "HorizontalAlignment",
     "VerticalAlignment": "VerticalAlignment", "ScaleType": "ScaleType",
     "ResamplerMode": "ResamplerMode", "CollisionFidelity": "CollisionFidelity",
+    "AspectType": "AspectType", "DominantAxis": "DominantAxis",
     "RenderFidelity": "RenderFidelity", "ZIndexBehavior": "ZIndexBehavior",
     "AutomaticSize": "AutomaticSize", "BorderMode": "BorderMode",
     "ApplyStrokeMode": "ApplyStrokeMode", "LineJoinMode": "LineJoinMode",
@@ -417,9 +419,9 @@ NumberValue ObjectValue Part PointLight PostProcessShader RayValue RemoteEvent
 RemoteFunction RotationController SSAOEffect ScreenGui Script ScrollingFrame Sound
 SpotLight StarterCharacterScripts StateMachine StringValue SunRaysEffect
 SurfaceGui SurfaceLight SyntaxHighlighter TextBox TextButton TextLabel Tween UIBackdrop UICorner
-UIGradient UIGridLayout UIListLayout UIShadow UIStroke ValueBase Vector2Value
+UIGradient UIGridLayout UIListLayout UIShadow UIStroke Tool ValueBase Vector2Value
 ParticleEmitter Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
-Vector3Value PlayerScripts Attachment Terrain UISizeConstraint UIPadding
+Vector3Value PlayerScripts Attachment Terrain UISizeConstraint UIPadding LocalizationTable UIAspectRatioConstraint
 """.split()
 MAP_CONTENT_SERVICES = set("""
 Workspace ReplicatedFirst ReplicatedStorage Lighting SoundService StarterGui
@@ -474,6 +476,10 @@ class Options:
         self.download_assets = True
         self.downloader = None
         self.root_class = "Model"
+        self.plugin_entry_script = ""
+        self.plugin_entry_source = ""
+        self.source_overrides = {}
+        self.embed_script_images = False
         self.debug = False
         self.summary = False
         self.stats = {
@@ -1084,6 +1090,12 @@ def resolve_asset(downloader, asset_id, kind):
         data = downloader.fetch(current_id)
         if len(data) > MAX_ASSET_BYTES:
             raise ValueError("asset exceeds the KINE per-asset size limit")
+        if data.startswith(b"\x1f\x8b"):
+            decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            expanded = decompressor.decompress(data, MAX_ASSET_BYTES + 1)
+            if len(expanded) > MAX_ASSET_BYTES or not decompressor.eof:
+                raise ValueError("compressed asset exceeds the KINE per-asset size limit")
+            data = expanded
         ext = asset_extension(data, kind)
         accepted = {
             ASSET_TEXTURE: (".png", ".jpg", ".webp", ".gif"),
@@ -1116,7 +1128,7 @@ def resolve_asset(downloader, asset_id, kind):
 # lexical scanner skips comments and quoted text correctly; no code is eval'd.
 # Dynamic table keys/function results require runtime analysis and are left alone.
 LUA_IMAGE_PROPERTIES = {
-    "Image", "HoverImage", "PressedImage", "ImageContent",
+    "Image", "HoverImage", "PressedImage", "ImageContent", "IconAssetId",
     "Texture", "TextureId", "TextureContent", "ColorMap", "AlbedoMap",
     "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMap",
     "SkyboxRt", "SkyboxLf", "SkyboxUp", "SkyboxDn", "SkyboxBk", "SkyboxFt",
@@ -1329,6 +1341,16 @@ def scan_luau_image_literals(source):
                 match = RBX_ASSET_ID.fullmatch(rhs[1])
                 if match:
                     selected[(rhs[2], rhs[3])] = match.group(1)
+    for i, token in enumerate(tokens):
+        if token[0] != "ident" or token[1] not in LUA_IMAGE_PROPERTIES:
+            continue
+        if i + 2 >= len(tokens) or tokens[i + 1][1] != "=":
+            continue
+        literal = luau_rhs(tokens, i + 2, source)
+        if literal and literal[0] == "literal":
+            match = RBX_ASSET_ID.fullmatch(literal[1])
+            if match:
+                selected[(literal[2], literal[3])] = match.group(1)
     return [(start, end, asset_id) for (start, end), asset_id in sorted(selected.items())]
 
 
@@ -1355,6 +1377,18 @@ def iter_script_image_references(inst, opts):
     except UnicodeDecodeError:
         return
     spans = scan_luau_image_literals(source)
+    if opts.embed_script_images:
+        name = inst.name.decode("utf-8", "replace") if isinstance(inst.name, bytes) else inst.name
+        if name in ("Assets", "ImageAssets", "Icons"):
+            by_span = {(start, end): asset_id for start, end, asset_id in spans}
+            for token in luau_tokens(source):
+                if token[0] != "string":
+                    continue
+                value = luau_literal_value(token)
+                match = RBX_ASSET_ID.fullmatch(value) if value else None
+                if match:
+                    by_span[(token[2], token[3])] = match.group(1)
+            spans = [(start, end, asset_id) for (start, end), asset_id in sorted(by_span.items())]
     if spans:
         opts.script_image_occurrences[inst] = spans
         for start, end, asset_id in spans:
@@ -1376,9 +1410,26 @@ def export_script_images(opts, out_path):
         payload, ext = result
         if not ext or ext not in (".png", ".jpg", ".webp", ".gif"):
             continue
+        asset_hash = content_id(payload)
+        if opts.embed_script_images:
+            previous = opts.embedded_assets.get(asset_hash)
+            if previous is not None:
+                if previous[1] != ASSET_TEXTURE or previous[2] != payload:
+                    raise ValueError("script image hash collision / incompatible asset kind")
+            else:
+                if len(opts.embedded_assets) + len(opts.mesh_assets) >= MAX_ASSET_COUNT:
+                    raise ValueError("too many embedded assets")
+                if opts.embedded_asset_bytes + len(payload) > MAX_ASSET_TOTAL_BYTES:
+                    raise ValueError("embedded images exceed the KINE asset budget")
+                opts.embedded_assets[asset_hash] = (
+                    f"rbxassetid://{asset_id}{ext}", ASSET_TEXTURE, payload
+                )
+                opts.embedded_asset_bytes += len(payload)
+            opts.script_image_uris[asset_id] = f"kineasset://{asset_hash}"
+            continue
         # Include content hash to avoid overwriting user-authored files with
         # the same Roblox ID and to keep repeated imports deterministic.
-        filename = f"{asset_id}-{content_id(payload)}{ext}"
+        filename = f"{asset_id}-{asset_hash}{ext}"
         image_dir.mkdir(parents=True, exist_ok=True)
         dest = image_dir / filename
         if dest.exists():
@@ -1893,6 +1944,61 @@ def write_kine(root, opts):
     if opts.kine_version >= 4:
         out.append(0)  # no terrain
     return bytes(out), opts.stats["kept_instances"]
+def prioritize_plugin_script(root, script_path, source_file=""):
+    if not script_path:
+        if source_file:
+            raise ValueError("--plugin-entry-source requires --plugin-entry-script")
+        return
+    parts = [part for part in script_path.replace("\\", "/").split("/") if part]
+    root_name = root.name.decode("utf-8", "replace") if isinstance(root.name, bytes) else root.name
+    if parts and parts[0] == root_name:
+        parts = parts[1:]
+    current = root
+    for part in parts:
+        matches = [
+            child for child in current.children
+            if (child.name.decode("utf-8", "replace")
+                if isinstance(child.name, bytes) else child.name) == part
+        ]
+        if len(matches) != 1:
+            raise ValueError("plugin entrypoint not found or ambiguous: " + script_path)
+        match = matches[0]
+        current.children.remove(match)
+        current.children.insert(0, match)
+        current = match
+    if current.cls not in ("Script", "LocalScript"):
+        raise ValueError("plugin entrypoint must be a runnable Script or LocalScript: " + script_path)
+    if source_file:
+        source = Path(source_file).read_text(encoding="utf-8")
+        if not source.strip():
+            raise ValueError("plugin entry source must not be empty")
+        current.props["Source"] = enc_string(source)
+
+
+def override_script_sources(root, overrides):
+    for script_path, source_file in overrides.items():
+        parts = [part for part in script_path.replace("\\", "/").split("/") if part]
+        root_name = root.name.decode("utf-8", "replace") if isinstance(root.name, bytes) else root.name
+        if parts and parts[0] == root_name:
+            parts = parts[1:]
+        current = root
+        for part in parts:
+            matches = [
+                node for node in current.children
+                if (node.name.decode("utf-8", "replace")
+                    if isinstance(node.name, bytes) else node.name) == part
+            ]
+            if len(matches) != 1:
+                raise ValueError("script source override not found or ambiguous: " + script_path)
+            current = matches[0]
+        if current.cls not in ("Script", "LocalScript", "ModuleScript"):
+            raise ValueError("source override requires a Script or ModuleScript: " + script_path)
+        source = Path(source_file).read_text(encoding="utf-8")
+        if not source.strip():
+            raise ValueError("source override must not be empty: " + source_file)
+        current.props["Source"] = enc_string(source)
+
+
 def convert(path, out_path, opts):
     with open(path, "rb") as f:
         data = f.read()
@@ -1914,6 +2020,8 @@ def convert(path, out_path, opts):
     roots = parse_rbxm(data, opts)
     stem = os.path.splitext(os.path.basename(path))[0]
     root = build_root(roots, opts, stem)
+    prioritize_plugin_script(root, opts.plugin_entry_script, opts.plugin_entry_source)
+    override_script_sources(root, opts.source_overrides)
     prefetch_assets(root, opts)
     export_script_images(opts, out_path)
     blob, count = write_kine(root, opts)
@@ -1929,8 +2037,9 @@ def print_summary(opts):
     print("dropped instances: %d" % s["dropped_instances"])
     print("imported unions: %d (%d unique meshes)" % (s["imported_unions"], len(opts.mesh_assets)))
     print("embedded Roblox asset properties: %d (%d unique payloads), failed unique IDs: %d" % (s["downloaded_assets"], len(opts.embedded_assets), s["asset_failures"]))
-    print("Luau image references converted: %d (%d project image files)" %
-          (s["script_image_references"], s["script_image_files"]))
+    print("Luau image references converted: %d (%d %s)" %
+          (s["script_image_references"], s["script_image_files"],
+           "embedded script images" if opts.embed_script_images else "project image files"))
     print("services written: %s" % (", ".join(s["services"]) if s["services"] else "(none)"))
     print("dropped attributes: %d" % s["dropped_attributes"])
 def main():
@@ -1939,6 +2048,12 @@ def main():
     ap.add_argument("-o", "--output", help="output file (single input) or directory")
     ap.add_argument("--kine-version", type=int, choices=(2, 3, 4, 8), default=8)
     ap.add_argument("--root-class", default="Model", help="wrapper class when the file has several top-level instances")
+    ap.add_argument("--plugin-entry-script", default="", help="prioritize a Script path for the Kinemium package plugin runner")
+    ap.add_argument("--plugin-entry-source", default="", help="Luau compatibility entrypoint to replace the selected Script source")
+    ap.add_argument("--script-source-override", action="append", default=[], metavar="PATH=FILE",
+                    help="replace a specific Script/ModuleScript source during conversion; repeatable")
+    ap.add_argument("--embed-script-images", action="store_true",
+                    help="embed image literals in the .kine asset table, for portable plugin packages")
     ap.add_argument("--classes-file", help="replace the built-in class list with this file (one class name per line)")
     ap.add_argument("--allow-class", action="append", default=[], help="add a class to the allowed list; repeatable")
     ap.add_argument("--alias", action="append", default=[], help="Old=New class substitution, e.g. WedgePart=Part; repeatable")
@@ -1958,6 +2073,14 @@ def main():
     opts = Options()
     opts.kine_version = args.kine_version
     opts.root_class = args.root_class
+    opts.plugin_entry_script = args.plugin_entry_script
+    opts.plugin_entry_source = args.plugin_entry_source
+    opts.embed_script_images = args.embed_script_images
+    for mapping in args.script_source_override:
+        script_path, separator, filename = mapping.partition("=")
+        if not separator or not script_path or not filename:
+            ap.error("--script-source-override requires PATH=FILE")
+        opts.source_overrides[script_path] = filename
     opts.debug = args.debug
     opts.summary = args.summary
     opts.download_assets = not args.no_download_assets and opts.kine_version >= 3

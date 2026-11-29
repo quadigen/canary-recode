@@ -136,6 +136,8 @@ tests_services := '''
     task_scheduler_sleep_perf_smoke
     parallel_luau_smoke
     character_controller_smoke
+    seat_backpack_smoke
+    seat_contact_smoke
     character_tuning_smoke
     character_cancollide_smoke
     cloth_collision_smoke
@@ -149,6 +151,7 @@ tests_services := '''
     character_push_smoke
     mouse_smoke
     highlight_smoke
+    outline_adornment_smoke
     handles_smoke
     lighting_smoke
     particle_emitter_smoke

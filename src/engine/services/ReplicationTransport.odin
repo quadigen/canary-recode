@@ -2163,13 +2163,22 @@ replication_receive :: proc(
 		if !replication_builtin_class(class_name) &&
 		   replication_schema(service, class_name) == nil {break}
 		parent: ^classes.Object
-		if root_name == "PlayerGui" && parent_id == 0 {
+		if (root_name == "PlayerGui" ||
+		    root_name == "Backpack" ||
+		    root_name == "StarterGear") && parent_id == 0 {
 			if !replication_uses_server_player_gui(service) {break}
 			players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
 			if players == nil ||
 			   players.local_player == nil ||
 			   owner_user_id != players.local_player.user_id {break}
-			parent = PlayerGui_Prepare(players.local_player, L)
+			switch root_name {
+			case "PlayerGui":
+				parent = PlayerGui_Prepare(players.local_player, L)
+			case "Backpack":
+				parent = Backpack_Prepare(players.local_player, L)
+			case "StarterGear":
+				parent = StarterGear_Prepare(players.local_player, L)
+			}
 		} else if parent_id == 0 && replication_root_allowed(root_name) {
 			parent = DataModel_Get_Service(service.data_model, root_name)
 		} else if parent_id != 0 && root_name == "" {

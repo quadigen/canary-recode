@@ -18,6 +18,7 @@ UIGridLayout :: struct {
 	horizontal_alignment:     enums.HorizontalAlignment,
 	vertical_alignment:       enums.VerticalAlignment,
 	sort_order:               enums.SortOrder,
+	start_corner:             enums.StartCorner,
 	cell_padding:             datatypes.UDim2,
 	cell_size:                datatypes.UDim2,
 	fill_direction_max_cells: i32,
@@ -41,6 +42,7 @@ UIGridLayout_Init :: proc() -> UIGridLayout {
 		horizontal_alignment = .Left,
 		vertical_alignment = .Top,
 		sort_order = .LayoutOrder,
+		start_corner = .TopLeft,
 		cell_padding = datatypes.UDim2{X_Scale = 0, X_Offset = 5, Y_Scale = 0, Y_Offset = 5},
 		cell_size = datatypes.UDim2{X_Scale = 0, X_Offset = 100, Y_Scale = 0, Y_Offset = 100},
 		fill_direction_max_cells = 0,
@@ -352,6 +354,13 @@ UIGridLayout_Apply :: proc(layout: ^UIGridLayout, registry: ^Registry, ctx: ^Cla
 			column = index / rows
 		}
 
+		if layout.start_corner == .TopRight || layout.start_corner == .BottomRight {
+			column = columns - 1 - column
+		}
+		if layout.start_corner == .BottomLeft || layout.start_corner == .BottomRight {
+			row = rows - 1 - row
+		}
+
 		x := start_x + f32(column) * (cell_width + padding_x)
 
 		y := start_y + f32(row) * (cell_height + padding_y)
@@ -422,6 +431,9 @@ UIGridLayout_get :: proc(
 		}
 
 		_ = enums.Push_Item_By_Value(L, enum_registry, "SortOrder", i64(layout.sort_order))
+
+	case "StartCorner":
+		return enums.Push_Item_By_Value(L, enum_registry, "StartCorner", i64(layout.start_corner))
 
 	case "CellPadding":
 		if datatype_registry == nil {
@@ -521,6 +533,11 @@ UIGridLayout_set :: proc(
 			enums.Arg_Item(L, value_index, enum_registry, "SortOrder").value,
 		)
 
+	case "StartCorner":
+		layout.start_corner = enums.StartCorner(
+			enums.Arg_Item(L, value_index, enum_registry, "StartCorner").value,
+		)
+
 	case "CellPadding":
 		if datatype_registry == nil {
 			return false
@@ -566,6 +583,7 @@ UIGridLayout_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.vertical_alignment = src.vertical_alignment
 
 	dst.sort_order = src.sort_order
+	dst.start_corner = src.start_corner
 
 	dst.cell_padding = src.cell_padding
 
@@ -597,6 +615,7 @@ Register_UIGridLayout :: proc(registry: ^Registry) {
 			"HorizontalAlignment",
 			"VerticalAlignment",
 			"SortOrder",
+			"StartCorner",
 			"CellPadding",
 			"CellSize",
 			"FillDirectionMaxCells",

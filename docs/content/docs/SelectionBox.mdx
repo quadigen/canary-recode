@@ -3,7 +3,7 @@ title: SelectionBox
 description: Highlight an object using selection-style outline and surface properties.
 ---
 
-SelectionBox is a [Highlight](/docs/Highlight) with selection-style property aliases and a transparent fill by default. It uses the highlight appearance rather than a separate wireframe box renderer.
+SelectionBox is a [Highlight](/docs/Highlight) with selection-style property aliases and a transparent fill by default. When `Transparency` is below `1`, it uses the same native outline rendering path as Highlight, using `Color3` as the outline color. The fill and outline remain independent.
 
 ```lua
 local part = workspace:WaitForChild("Target")

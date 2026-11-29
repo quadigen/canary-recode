@@ -100,11 +100,11 @@ color3_to_hex :: proc "c" (L: ^vm.State) -> i32 {
 color3_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	color := cast(^Color3)value
 	switch key {
-	case "R":
+	case "R", "r":
 		vm.PushNumber(L, f64(color.R))
-	case "G":
+	case "G", "g":
 		vm.PushNumber(L, f64(color.G))
-	case "B":
+	case "B", "b":
 		vm.PushNumber(L, f64(color.B))
 	case "GetLuminance",
 	     "GetContrastRatio",

@@ -283,6 +283,13 @@ replication_schema :: proc(
 		}
 		if class_name == "SoftBody" && property == "LastError" {continue}
 		if class_name == "Sound" && property == "EditableSound" {continue}
+		if class_name == "Humanoid" && property == "SeatPart" {continue}
+		if (class_name == "Seat" || class_name == "VehicleSeat") &&
+		   property == "Occupant" {continue}
+		if class_name == "VehicleSeat" &&
+		   (property == "Throttle" || property == "ThrottleFloat" ||
+		    property == "Steer" || property == "SteerFloat" ||
+		    property == "AreHingesDetected") {continue}
 		switch property {
 		case "Parent",
 		     "Name",
@@ -348,6 +355,8 @@ replication_builtin_class :: proc(class_name: string) -> bool {
 		class_name == "Attachment" ||
 		class_name == "PlayerScripts" ||
 		class_name == "PlayerGui" ||
+		class_name == "Backpack" ||
+		class_name == "StarterGear" ||
 		class_name == "StarterCharacterScripts" ||
 		class_name == "BoolValue" ||
 		class_name == "IntValue" ||
@@ -446,7 +455,9 @@ replication_player_gui_owner :: proc(
 	   service.data_model == nil ||
 	   object == nil ||
 	   object.destroyed ||
-	   object.class != &PlayerGui_Class {return nil}
+	   (object.class != &PlayerGui_Class &&
+	    object.class != &Backpack_Class &&
+	    object.class != &StarterGear_Class) {return nil}
 	player := object.parent
 	if player == nil || player.destroyed || player.class != &Player_Class {return nil}
 	players := player.parent
@@ -662,7 +673,7 @@ replication_send_spawn :: proc(
 	owner_user_id: u32
 	if parent_id == 0 && object.parent != nil {
 		if gui_owner != nil {
-			root_name = "PlayerGui"
+			root_name = object.parent.name
 			owner_user_id = gui_owner.user_id
 		} else {
 			root_name = object.parent.name
@@ -1584,6 +1595,14 @@ replication_sync :: proc(service: ^ReplicatorService) {
 		if connection.player == nil || connection.player.destroyed {continue}
 		gui := classes.Find_First_Child_Of_Class(&connection.player.object, "PlayerGui")
 		replication_sync_tree(service, gui)
+		replication_sync_tree(
+			service,
+			classes.Find_First_Child_Of_Class(&connection.player.object, "Backpack"),
+		)
+		replication_sync_tree(
+			service,
+			classes.Find_First_Child_Of_Class(&connection.player.object, "StarterGear"),
+		)
 	}
 
 

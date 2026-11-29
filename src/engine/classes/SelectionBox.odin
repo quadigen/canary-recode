@@ -42,6 +42,16 @@ selection_box_get :: proc(
 	e: ^enums.Registry,
 	key: string,
 ) -> bool {
+	box := cast(^Highlight)object
+	switch key {
+	case "Color":
+		if d == nil {return false}
+		datatypes.Push_BrickColor(L, d, datatypes.BrickColor_From_Color(box.outline_color))
+		return true
+	case "LineThickness":
+		vm.PushNumber(L, f64(box.line_thickness))
+		return true
+	}
 	return highlight_get(L, object, d, e, selection_box_key(key))
 }
 
@@ -53,6 +63,16 @@ selection_box_set :: proc(
 	key: string,
 	value_index: int,
 ) -> bool {
+	box := cast(^Highlight)object
+	switch key {
+	case "Color":
+		if d == nil {return false}
+		box.outline_color = datatypes.Arg_BrickColor(L, value_index, d).color
+		return true
+	case "LineThickness":
+		box.line_thickness = clamp(f32(vm.ArgNumber(L, value_index)), f32(0.0001), f32(10))
+		return true
+	}
 	return highlight_set(L, object, d, e, selection_box_key(key), value_index)
 }
 
@@ -72,6 +92,8 @@ Register_SelectionBox :: proc(registry: ^Registry) {
 			"Transparency",
 			"SurfaceTransparency",
 			"Color3",
+			"Color",
+			"LineThickness",
 			"SurfaceColor3",
 			"Visible",
 			"Enabled",

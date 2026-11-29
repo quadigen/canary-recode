@@ -225,6 +225,8 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_Pathtracer_Class(registry.classes)
 	Register_Physics_Class(registry.classes)
 	Register_PhysicsService_Class(registry.classes)
+	Register_Backpack_Class(registry.classes)
+	Register_StarterGear_Class(registry.classes)
 	Register_PlayerGui_Class(registry.classes)
 	Register_Players_Class(registry.classes)
 	Register_PlayerScripts_Class(registry.classes)
@@ -690,6 +692,10 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 
 	classes.Push_Object(vm_state.L, &registry.data_model.object)
 	vm.SetGlobalFromStack(vm_state, "game")
+	classes.Push_Object(vm_state.L, &registry.data_model.object)
+	vm.SetGlobalFromStack(vm_state, "Game")
+	classes.Push_Object(vm_state.L, &workspace.object)
+	vm.SetGlobalFromStack(vm_state, "Workspace")
 
 	for service in registry.services {
 		if service.global_name != "" && vm.SecurityRequirementIsNone(service.security) {

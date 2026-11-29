@@ -51,7 +51,7 @@ ShowSimpleMessageBox :: sdl.ShowSimpleMessageBox
 Init :: sdl.Init
 SetAppMetadata :: sdl.SetAppMetadata
 Quit :: proc() {
-	Set_GUI_Cursor(.DEFAULT)
+	Set_GUI_Cursor_Override(false)
 	sdl.Quit()
 }
 CreateWindow :: sdl.CreateWindow
@@ -84,24 +84,35 @@ SetCursor :: sdl.SetCursor
 
 gui_cursor: ^Cursor
 gui_cursor_kind: SystemCursor
+gui_cursor_override_active: bool
+gui_cursor_override_kind: SystemCursor
+
+Set_GUI_Cursor_Override :: proc(enabled: bool, kind: SystemCursor = .DEFAULT) {
+	gui_cursor_override_active = enabled
+	gui_cursor_override_kind = kind
+	Set_GUI_Cursor(enabled ? kind : .DEFAULT)
+}
 
 Set_GUI_Cursor :: proc(kind: SystemCursor) {
-	if gui_cursor == nil && kind == .DEFAULT {return}
-	if gui_cursor != nil && kind == gui_cursor_kind && sdl.GetCursor() == gui_cursor {return}
+	kind_to_use := gui_cursor_override_active ? gui_cursor_override_kind : kind
+	if gui_cursor == nil && kind_to_use == .DEFAULT {return}
+	if gui_cursor != nil &&
+	   kind_to_use == gui_cursor_kind &&
+	   sdl.GetCursor() == gui_cursor {return}
 	next := sdl.GetDefaultCursor()
-	if kind != .DEFAULT {
+	if kind_to_use != .DEFAULT {
 		if next == nil {return}
-		next = sdl.CreateSystemCursor(kind)
+		next = sdl.CreateSystemCursor(kind_to_use)
 	}
 	if next == nil {return}
 	if !sdl.SetCursor(next) {
-		if kind != .DEFAULT {sdl.DestroyCursor(next)}
+		if kind_to_use != .DEFAULT {sdl.DestroyCursor(next)}
 		return
 	}
 	if gui_cursor != nil {sdl.DestroyCursor(gui_cursor)}
 	gui_cursor = nil
-	if kind != .DEFAULT {gui_cursor = next}
-	gui_cursor_kind = kind
+	if kind_to_use != .DEFAULT {gui_cursor = next}
+	gui_cursor_kind = kind_to_use
 }
 StartTextInput :: sdl.StartTextInput
 StopTextInput :: sdl.StopTextInput

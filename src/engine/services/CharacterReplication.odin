@@ -416,6 +416,32 @@ CharacterController_Tick :: proc(
 			break
 		}
 	}
+	if cc.object.parent != nil {
+		for child in cc.object.parent.children {
+			if child == nil || child.destroyed || !classes.Is_A_Class(child, &classes.Humanoid_Class) {continue}
+			h := cast(^classes.Humanoid)child
+			if h.sit && h.seat_part != nil && !h.seat_part.destroyed &&
+			   classes.Is_A_Class(h.seat_part, &classes.Seat_Class) {
+				seat := cast(^classes.Seat)h.seat_part
+				if seat.disabled || seat.occupant != child || h.health <= 0 {
+					classes.Humanoid_Leave_Seat(h, L)
+				} else if movement != nil && movement.jump_buffered {
+					classes.Humanoid_Leave_Seat(h, L)
+				} else {
+					if movement != nil {
+						movement.input_direction = {}
+						movement.desired_velocity = {}
+					}
+					cc.vertical_speed = 0
+					frame := seat.cframe
+					frame.y += seat.size.y * 0.5 + 1.0
+					character_set_root_frame(root, frame)
+					return
+				}
+			}
+			break
+		}
+	}
 	position := datatypes.Vector3{root.cframe.x, root.cframe.y, root.cframe.z}
 	if collision != nil {
 		Physics_Ensure_Character_Capsule(physics, collision, root, position)

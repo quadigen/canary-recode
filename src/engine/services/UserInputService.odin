@@ -140,6 +140,8 @@ user_input_service_get :: proc(
 	     "IsNavigationGamepad",
 	     "SetNavigationGamepad",
 	     "GetMouseLocation",
+	     "SetMouseLocation",
+	     "SetMouseCursor",
 	     "GetImageForKeyCode",
 	     "GetMouseDelta",
 	     "GetLastInputType",
@@ -452,6 +454,47 @@ user_input_service_namecall :: proc(
 	case "GetMouseLocation":
 		datatypes.Push_Vector2(L, datatype_registry, service.mouse_location)
 		return 1, true
+	case "SetMouseLocation":
+		// Cursor warping is restricted to trusted editor internals.
+		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+			return vm.RaiseError(L, "SetMouseLocation requires Internals capability"), true
+		}
+		if datatype_registry == nil {return 0, true}
+		position := datatypes.Arg_Vector2(L, 2, datatype_registry)
+		window := sdl3.GetMouseFocus()
+		if window == nil {window = sdl3.GetKeyboardFocus()}
+		if window == nil {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		width, height: i32
+		if !sdl3.GetWindowSize(window, &width, &height) || width < 1 || height < 1 {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		if position.X != position.X || position.Y != position.Y || abs(position.X) > 1000000 || abs(position.Y) > 1000000 {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		x := clamp(f32(position.X), f32(0), f32(width - 1))
+		y := clamp(f32(position.Y), f32(0), f32(height - 1))
+		sdl3.WarpMouseInWindow(window, x, y)
+		vm.PushBoolean(L, true)
+		return 1, true
+	case "SetMouseCursor":
+		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+			return vm.RaiseError(L, "SetMouseCursor requires Internals capability"), true
+		}
+		name := vm.ArgString(L, 2)
+		if name == "" || name == "Default" {
+			sdl3.Set_GUI_Cursor_Override(false)
+		} else if name == "ResizeEW" {
+			sdl3.Set_GUI_Cursor_Override(true, .EW_RESIZE)
+		} else {
+			return vm.RaiseError(L, "Unsupported mouse cursor"), true
+		}
+		vm.PushBoolean(L, true)
+		return 1, true
 	case "GetTouches":
 		vm.NewTable(L, len(service.touches), 0)
 		for entry, i in service.touches {
@@ -475,7 +518,16 @@ user_input_service_namecall :: proc(
 		)
 		return 1, true
 	case "IsKeyDown":
-		item := enums.Arg_Item(L, 2, enum_registry, "KeyCode")
+		item: ^enums.Enum_Item
+		if vm.IsString(L, 2) {
+			item = enums.Enum_Item_By_Name(enum_registry, "KeyCode", vm.ArgString(L, 2))
+		} else {
+			item = enums.Arg_Item(L, 2, enum_registry, "KeyCode")
+		}
+		if item == nil {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
 		down := false
 		for key_code in service.keys_down {if key_code == enums.KeyCode(item.value) {down = true; break}}
 		vm.PushBoolean(L, down)
@@ -589,6 +641,8 @@ Register_UserInputService_Class :: proc(registry: ^classes.Registry) {
 			"GetMouseButtonsPressed",
 			"GetMouseDelta",
 			"GetMouseLocation",
+			"SetMouseLocation",
+			"SetMouseCursor",
 			"IsKeyDown",
 			"IsMouseButtonPressed",
 			"GetTouches",
@@ -600,6 +654,18 @@ Register_UserInputService_Class :: proc(registry: ^classes.Registry) {
 			"GamepadSupports",
 		},
 		member_security = []classes.Member_Security {
+			classes.Method_Security(
+				"SetMouseLocation",
+				vm.SecurityRequirementFromValue(
+					datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+				),
+			),
+			classes.Method_Security(
+				"SetMouseCursor",
+				vm.SecurityRequirementFromValue(
+					datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+				),
+			),
 			classes.Method_Security(
 				"GetMouse",
 				vm.SecurityRequirementFromValue(

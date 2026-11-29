@@ -12,6 +12,7 @@ CharacterModel_Class := Class_Info {
 CharacterModel :: struct {
 	using model:   Model,
 	owner_user_id: u32,
+	backpack:      ^Object,
 }
 
 CharacterModel_Root :: proc(model: ^CharacterModel) -> ^Part {

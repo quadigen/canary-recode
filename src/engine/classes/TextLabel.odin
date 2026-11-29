@@ -87,8 +87,19 @@ TextLabel_Resolve_Font_Memory :: proc(family: string) -> (data: []u8, ok: bool) 
 		resolved_family = DEFAULT_FONT
 	}
 
-	if resolved_family == "rbxasset://fonts/families/RobotoMono.json" {
+	switch resolved_family {
+	case "rbxasset://fonts/families/RobotoMono.json":
 		return TextLabel_Find_Builtin_Font("RobotoMono-Regular.ttf")
+	case "rbxasset://fonts/families/Montserrat.json":
+		return TextLabel_Find_Builtin_Font("Montserrat-Regular.ttf")
+	case "rbxasset://fonts/families/Inconsolata.json":
+		return TextLabel_Find_Builtin_Font("Inconsolata-Regular.ttf")
+	case "rbxasset://fonts/families/Arial.json", "rbxasset://fonts/families/LegacyArial.json":
+		return TextLabel_Find_Builtin_Font("Arimo-Regular.ttf")
+	case "rbxasset://fonts/families/GothamSSm.json":
+		return TextLabel_Find_Builtin_Font("Montserrat-Regular.ttf")
+	case "rbxasset://fonts/families/SourceSansPro.json":
+		return TextLabel_Find_Builtin_Font("SourceSans3-Regular.ttf")
 	}
 	if !strings.has_prefix(resolved_family, BUILTIN_FONT_PREFIX) {
 		return nil, false
@@ -502,8 +513,21 @@ TextLabel_Font_Enum_To_Family :: proc(font: enums.Font) -> string {
 
 TextLabel_Normalize_Font_Family :: proc(family: string) -> string {
 	switch family {
-	case "Montserrat-Regular", "Montserrat-Regular.ttf":
+	case "Montserrat-Regular",
+	     "Montserrat-Regular.ttf",
+	     "rbxasset://fonts/families/Montserrat.json",
+	     "rbxasset://fonts/families/GothamSSm.json":
 		return "builtin://fonts/Montserrat-Regular.ttf"
+	case "rbxasset://fonts/families/Arial.json", "rbxasset://fonts/families/LegacyArial.json":
+		return "builtin://fonts/Arimo-Regular.ttf"
+	case "rbxasset://fonts/families/SourceSansPro.json":
+		return "builtin://fonts/SourceSans3-Regular.ttf"
+	case "Inconsolata-Regular",
+	     "Inconsolata-Regular.ttf",
+	     "rbxasset://fonts/families/Inconsolata.json":
+		return "builtin://fonts/Inconsolata-Regular.ttf"
+	case "rbxasset://fonts/families/RobotoMono.json":
+		return "builtin://fonts/RobotoMono-Regular.ttf"
 	case "Montserrat-Bold", "Montserrat-Bold.ttf":
 		return "builtin://fonts/Montserrat-Bold.ttf"
 	case "Montserrat-Medium", "Montserrat-Medium.ttf":

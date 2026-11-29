@@ -96,10 +96,17 @@ BindableFunction :: struct {
 	function:      ^signals.Signal,
 	event_name:    string,
 	returns_event: bool,
+	on_invoke:     i32,
 }
 
+BINDABLE_FUNCTION_NO_HANDLER :: -1
+
 BindableFunction_Init :: proc() -> BindableFunction {
-	return BindableFunction{object = Object_Init(&BindableFunction_Class), returns_event = true}
+	return BindableFunction{
+		object = Object_Init(&BindableFunction_Class),
+		returns_event = true,
+		on_invoke = BINDABLE_FUNCTION_NO_HANDLER,
+	}
 }
 
 bindable_function_get :: proc(
@@ -124,7 +131,11 @@ bindable_function_get :: proc(
 		vm.PushString(L, function.event_name)
 		return true
 	case "OnInvoke":
-		vm.PushNil(L)
+		if function.on_invoke == BINDABLE_FUNCTION_NO_HANDLER {
+			vm.PushNil(L)
+		} else {
+			vm.PushRegistryReference(L, function.on_invoke)
+		}
 		return true
 	}
 	return false
@@ -141,7 +152,20 @@ bindable_function_set :: proc(
 	function := cast(^BindableFunction)object
 	switch key {
 	case "Name":
-		function.event_name = strings.clone(vm.ArgString(L, value_index))
+		replacement := strings.clone(vm.ArgString(L, value_index))
+		delete(function.event_name)
+		function.event_name = replacement
+		return true
+	case "OnInvoke":
+		if function.on_invoke != BINDABLE_FUNCTION_NO_HANDLER {
+			vm.ReleaseValue(L, function.on_invoke)
+			function.on_invoke = BINDABLE_FUNCTION_NO_HANDLER
+		}
+		if vm.IsNoneOrNil(L, value_index) {return true}
+		if !vm.IsFunction(L, value_index) {return false}
+		vm.PushValue(L, value_index)
+		function.on_invoke = vm.RetainValue(L)
+		vm.Pop(L)
 		return true
 	}
 	return false
@@ -160,14 +184,20 @@ bindable_function_namecall :: proc(
 	function := cast(^BindableFunction)object
 	switch method {
 	case "Invoke":
-		count := vm.StackTop(L) - 1
-		if function.function != nil {
-			signals.Signal_Fire_Arguments(L, function.function, 2, count)
+		if function.on_invoke == BINDABLE_FUNCTION_NO_HANDLER {
+			return vm.RaiseError(L, "BindableFunction has no OnInvoke handler"), true
 		}
-		for index in 0 ..< count {
-			vm.Pop(L)
+		base := vm.StackTop(L)
+		vm.PushRegistryReference(L, function.on_invoke)
+		for index in 2 ..< base + 1 {
+			vm.PushValue(L, index)
 		}
-		return 0, true
+		ok, err := vm.ProtectedCall(L, base - 1, -1)
+		if !ok {
+			vm.SetStackTop(L, base)
+			return vm.RaiseError(L, err), true
+		}
+		return i32(vm.StackTop(L) - base), true
 	}
 	return 0, false
 }
@@ -181,6 +211,13 @@ bindable_function_construct :: proc(renderer: ^Renderer_Object, data_model: rawp
 
 bindable_function_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	function := cast(^BindableFunction)object
+	if function.on_invoke != BINDABLE_FUNCTION_NO_HANDLER &&
+	   function.signal_registry != nil &&
+	   function.signal_registry.vm_state != nil &&
+	   function.signal_registry.vm_state.L != nil {
+		vm.ReleaseValue(function.signal_registry.vm_state.L, function.on_invoke)
+	}
+	if function.function != nil {signals.Destroy(function.function)}
 	delete(function.event_name)
 	Object_Destroy(object)
 	free(function)
@@ -203,6 +240,7 @@ Register_BindableFunction :: proc(registry: ^Registry) {
 		set = bindable_function_set,
 		namecall = bindable_function_namecall,
 		methods = []string{"Invoke"},
+		events = []string{"OnInvoke"},
 		clone = bindable_function_clone,
 	)
 }

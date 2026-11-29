@@ -66,9 +66,14 @@ vector3_from_normal_id :: proc "c" (L: ^vm.State) -> i32 {
 		return vm.RaiseError(L, "Vector3.FromNormalId requires the enum registry")
 	}
 
-	item := engine_enums.Arg_Item(L, 1, registry.enums, "NormalId")
+	item: ^engine_enums.Enum_Item
+	if vm.IsString(L, 1) {
+		item = engine_enums.Enum_Item_By_Name(registry.enums, "NormalId", vm.ArgString(L, 1))
+	} else {
+		item = engine_enums.Arg_Item(L, 1, registry.enums, "NormalId")
+	}
 	if item == nil {
-		return 0
+		return vm.RaiseError(L, "invalid Enum.NormalId value")
 	}
 
 	value, ok := Vec3_From_Normal_Id_Name(item.name)
@@ -194,9 +199,9 @@ vector3_index :: proc "c" (L: ^vm.State) -> i32 {
 	case "z", "Z":
 		vm.PushNumber(L, f64(value.z))
 
-	case "Magnitude":
+	case "Magnitude", "magnitude":
 		vm.PushNumber(L, f64(Vec3_Magnitude(value)))
-	case "Unit":
+	case "Unit", "unit":
 		push_vector3_native(L, Vec3_Unit(value))
 
 	case "Abs":

@@ -374,6 +374,12 @@ EditorService_Get_Editor :: proc(
 	defer delete(version_path)
 
 	valid_cache := os.is_file(archive_path) && EditorService_Validate_Blob(archive_path)
+	local_override := strings.concatenate({archive_path, ".local"})
+	defer delete(local_override)
+	if valid_cache && os.is_file(local_override) {
+		result.path = archive_path
+		return result
+	}
 	cached_version := EditorService_Read_Cached_Version(version_path)
 	defer if len(cached_version) > 0 {delete(cached_version)}
 	fmt.eprintf(

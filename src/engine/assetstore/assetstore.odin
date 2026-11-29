@@ -364,18 +364,25 @@ Resolve_Ugc_Asset :: proc(value: string, kind: Asset_Kind) -> string {
 }
 
 Report_Missing_Asset :: proc(uri, subject: string) {
-	if !Is_Uri(uri) {return}
+	is_embedded := Is_Uri(uri)
+	is_legacy := strings.has_prefix(uri, "rbxassetid://") ||
+	             strings.has_prefix(uri, "rbxasset://")
+	if !is_embedded && !is_legacy {return}
 	if missing_reported == nil {
 		missing_reported = make(map[string]bool)
 	}
 	if uri in missing_reported {return}
 
 	missing_reported[strings.clone(uri)] = true
-	fmt.eprintf(
-		"[Assets] %s could not resolve %s. The map says it is embedded, so it is missing rather than absent. If this is a network client, the server may not have sent its asset table.\n",
-		subject,
-		uri,
-	)
+	if is_legacy {
+		fmt.eprintf("[Assets] %s uses unresolved Roblox URI %s; import it as a project:// asset.\n", subject, uri)
+	} else {
+		fmt.eprintf(
+			"[Assets] %s could not resolve %s. The map says it is embedded, so it is missing rather than absent. If this is a network client, the server may not have sent its asset table.\n",
+			subject,
+			uri,
+		)
+	}
 }
 
 

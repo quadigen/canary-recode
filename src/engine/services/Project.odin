@@ -17,6 +17,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import "core:thread"
+import "core:time"
 import "vendor:sdl3"
 
 Project_Class := classes.Class_Info {
@@ -927,6 +928,28 @@ Project_get :: proc(
 	return true
 }
 
+Project_New_Window_Log_File :: proc() -> ^os.File {
+	when ODIN_OS == .Linux {
+		if data_dir, dir_error := os.user_data_dir(context.temp_allocator); dir_error == nil {
+			directory := fmt.tprintf("%s/Kinemium/project-window-logs", data_dir)
+			if os.is_directory(directory) || fsutil.Make_Directory_All(directory) == nil {
+				path := fmt.tprintf(
+					"%s/editor-%d.log",
+					directory,
+					time.to_unix_nanoseconds(time.now()),
+				)
+				if file, open_error := os.open(path, {.Write, .Create, .Trunc}, {.Read_User, .Write_User});
+				   open_error == nil {
+					return file
+				}
+			}
+		}
+		file, _ := os.open("/dev/null", {.Write})
+		return file
+	}
+	return nil
+}
+
 Project_New_Window_With_Project :: proc(
 	service: ^ProjectService,
 	L: ^vm.State,
@@ -941,12 +964,34 @@ Project_New_Window_With_Project :: proc(
 		return 1, true
 	}
 	command := []string{executable, "--project", projectPath}
+	when ODIN_OS == .Linux {
+		if os.exists("/usr/bin/setsid") {
+			command = []string{"/usr/bin/setsid", executable, "--project", projectPath}
+		} else if os.exists("/bin/setsid") {
+			command = []string{"/bin/setsid", executable, "--project", projectPath}
+		}
+	}
+	child_stdin := os.stdin
+	child_stdout := os.stdout
+	child_stderr := os.stderr
+	when ODIN_OS == .Linux {
+		output := Project_New_Window_Log_File()
+		if output == nil {
+			fmt.eprintln("[Project] could not open project editor output log")
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		defer os.close(output)
+		child_stdin = nil
+		child_stdout = output
+		child_stderr = output
+	}
 	_, spawn_error := os.process_start(
 		os.Process_Desc {
 			command = command,
-			stdin = os.stdin,
-			stdout = os.stdout,
-			stderr = os.stderr,
+			stdin = child_stdin,
+			stdout = child_stdout,
+			stderr = child_stderr,
 		},
 	)
 	if spawn_error != nil {

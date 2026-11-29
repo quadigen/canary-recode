@@ -142,6 +142,11 @@ part_get :: proc(
 	case "Color":
 		if datatype_registry == nil {return false}
 		datatypes.Push_Color3(L, datatype_registry, part.color)
+	case "BrickColor":
+		if datatype_registry == nil {return false}
+		datatypes.Push_BrickColor(L, datatype_registry, datatypes.BrickColor_From_Color(part.color))
+	case "MakeJoints":
+		vm.PushUserdataMethod(L, key)
 	case "Mass":
 		reg := object.signal_registry
 		mass := f64(0)
@@ -243,6 +248,9 @@ part_set :: proc(
 	case "Color":
 		if datatype_registry == nil {return false}
 		part.color = datatypes.Arg_Color3(L, value_index, datatype_registry)
+	case "BrickColor":
+		if datatype_registry == nil {return false}
+		part.color = datatypes.Arg_BrickColor(L, value_index, datatype_registry).color
 	case "Gravity":
 		gravity := datatypes.Arg_Vector3(L, value_index)
 		if math.is_nan(gravity.x) ||
@@ -318,6 +326,8 @@ part_namecall :: proc(
 ) {
 	part := cast(^Part)object
 	switch method {
+	case "MakeJoints":
+		return 0, true
 	case "GetPivot":
 		datatypes.Push_CFrame(L, datatype_registry, Part_Get_Pivot(part))
 		return 1, true
@@ -477,6 +487,7 @@ Register_Part :: proc(registry: ^Registry) {
 			"Position",
 			"CastShadow",
 			"Color",
+			"BrickColor",
 			"Anchored",
 			"CFrame",
 			"Shape",
@@ -497,6 +508,7 @@ Register_Part :: proc(registry: ^Registry) {
 			"AssemblyAngularVelocity",
 		},
 		methods = []string {
+			"MakeJoints",
 			"ApplyImpulse",
 			"UnionAsync",
 			"SubtractAsync",

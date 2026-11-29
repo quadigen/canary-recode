@@ -19,6 +19,10 @@ Humanoid :: struct {
 	died:                  ^signals.Signal,
 	move_to_finished:      ^signals.Signal,
 	state_enabled_changed: ^signals.Signal,
+	seated:               ^signals.Signal,
+	seat_part:            ^Object,
+	sit:                  bool,
+	seat_cooldown:        f32,
 	walk_to_target:        datatypes.Vector3,
 	walk_to_active:        bool,
 	walk_elapsed:          f32,
@@ -41,7 +45,9 @@ humanoid_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	if h.health_changed != nil {signals.Destroy(h.health_changed)}
 	if h.died != nil {signals.Destroy(h.died)}
 	if h.move_to_finished != nil {signals.Destroy(h.move_to_finished)}
+	Humanoid_Leave_Seat(h, nil)
 	if h.state_enabled_changed != nil {signals.Destroy(h.state_enabled_changed)}
+	if h.seated != nil {signals.Destroy(h.seated)}
 	Object_Destroy(object)
 	free(h)
 }
@@ -60,6 +66,10 @@ humanoid_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.died = nil
 	dst.move_to_finished = nil
 	dst.state_enabled_changed = nil
+	dst.seated = nil
+	dst.seat_part = nil
+	dst.sit = false
+	dst.seat_cooldown = 0
 }
 
 
@@ -197,8 +207,10 @@ Humanoid_StateMachine :: proc(h: ^Humanoid, cc: ^CharacterController) -> ^StateM
 
 Humanoid_Sync :: proc(h: ^Humanoid, cc: ^CharacterController, L: ^vm.State, dt: f32) {
 	if h == nil || cc == nil {return}
+	if h.seat_cooldown > 0 {h.seat_cooldown = max(0, h.seat_cooldown - dt)}
 	sm := Humanoid_StateMachine(h, cc)
 	if h.health <= 0 {
+		if h.sit {Humanoid_Leave_Seat(h, L)}
 		humanoid_set_health(h, L, h.health)
 		if sm != nil {StateMachine_Set_State(sm, L, "Dead")}
 	}
@@ -238,6 +250,17 @@ humanoid_get :: proc(
 ) -> bool {
 	h := cast(^Humanoid)object
 	switch key {
+	case "Sit":
+		vm.PushBoolean(L, h.sit)
+	case "SeatPart":
+		if h.seat_part == nil || h.seat_part.destroyed {
+			vm.PushNil(L)
+		} else {
+			Push_Object(L, h.seat_part)
+		}
+	case "Seated":
+		if humanoid_signal(h, &h.seated) == nil {return false}
+		signals.Push(L, h.seated)
 	case "Health":
 		vm.PushNumber(L, f64(h.health))
 	case "MaxHealth":
@@ -310,6 +333,19 @@ humanoid_set :: proc(
 ) -> bool {
 	h := cast(^Humanoid)object
 	switch key {
+	case "Sit":
+		want_sit := vm.ArgBoolean(L, value_index)
+		if !want_sit {
+			Humanoid_Leave_Seat(h, L)
+		} else if !h.sit && h.health > 0 && Humanoid_State_Enabled_Name(h, "Seated") {
+			h.sit = true
+			if sm := Humanoid_StateMachine(h, humanoid_controller(h)); sm != nil {
+				StateMachine_Set_State(sm, L, "Seated")
+			}
+			Object_Fire_Property_Changed(object, "Sit")
+		}
+	case "SeatPart":
+		_ = vm.RaiseError(L, "SeatPart is read-only")
 	case "Health":
 		humanoid_set_health(h, L, f32(vm.ArgNumber(L, value_index)))
 	case "MaxHealth":
@@ -330,6 +366,22 @@ humanoid_set :: proc(
 	return true
 }
 
+Humanoid_Unequip_Tools :: proc(h: ^Humanoid) {
+	if h == nil || h.parent == nil || !Is_A_Class(h.parent, &CharacterModel_Class) {return}
+	model := cast(^CharacterModel)h.parent
+	if model.backpack == nil || model.backpack.destroyed {return}
+	for len(model.children) > 0 {
+		found := false
+		for child in model.children {
+			if child == nil || child.destroyed || !Is_A_Class(child, &Tool_Class) {continue}
+			Set_Parent(child, model.backpack)
+			found = true
+			break
+		}
+		if !found {break}
+	}
+}
+
 humanoid_namecall :: proc(
 	L: ^vm.State,
 	object: ^Object,
@@ -342,6 +394,21 @@ humanoid_namecall :: proc(
 ) {
 	h := cast(^Humanoid)object
 	switch method {
+	case "EquipTool":
+		tool := Object_From_Argument(L, 2)
+		if tool == nil || !Is_A_Class(tool, &Tool_Class) {
+			return vm.RaiseError(L, "Humanoid:EquipTool expects a Tool"), true
+		}
+		if h.parent == nil || !Is_A_Class(h.parent, &CharacterModel_Class) {
+			return 0, true
+		}
+		if tool.parent == h.parent {return 0, true}
+		Humanoid_Unequip_Tools(h)
+		Set_Parent(tool, h.parent)
+		return 0, true
+	case "UnequipTools":
+		Humanoid_Unequip_Tools(h)
+		return 0, true
 	case "TakeDamage":
 		Humanoid_Take_Damage(h, L, f32(vm.ArgNumber(L, 2)))
 		return 0, true
@@ -375,6 +442,8 @@ humanoid_namecall :: proc(
 			return vm.RaiseError(L, "unknown Humanoid state"), true
 		}
 		if !Humanoid_State_Enabled_Name(h, state) {return 0, true}
+		if state != "Seated" && h.sit {Humanoid_Leave_Seat(h, L)}
+		if state == "Seated" && !h.sit {h.sit = true; Object_Fire_Property_Changed(object, "Sit")}
 		sm := Humanoid_StateMachine(h, humanoid_controller(h))
 		if sm != nil {StateMachine_Set_State(sm, L, state)}
 		return 0, true
@@ -428,9 +497,11 @@ Register_Humanoid :: proc(registry: ^Registry) {
 		get = humanoid_get,
 		set = humanoid_set,
 		namecall = humanoid_namecall,
-		properties = []string{"Health", "MaxHealth"},
+		properties = []string{"Health", "MaxHealth", "Sit", "SeatPart"},
 		methods = []string {
 			"TakeDamage",
+			"EquipTool",
+			"UnequipTools",
 			"Move",
 			"Jump",
 			"WalkTo",
@@ -446,6 +517,7 @@ Register_Humanoid :: proc(registry: ^Registry) {
 			"Died",
 			"MoveToFinished",
 			"StateEnabledChanged",
+			"Seated",
 		},
 	)
 }

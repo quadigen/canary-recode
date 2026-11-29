@@ -14,7 +14,11 @@ Highlight_Class := Class_Info {
 }
 
 // Workspace owns the primitive meshes it shares with Highlights.
-Highlight_Part_Mesh_Provider: proc(data_model: rawptr, ctx: ^kineffi.KineFilamentContext, shape: enums.PartType) -> ^kineffi.KineFilamentMesh
+Highlight_Part_Mesh_Provider: proc(
+	data_model: rawptr,
+	ctx: ^kineffi.KineFilamentContext,
+	shape: enums.PartType,
+) -> ^kineffi.KineFilamentMesh
 
 Highlight :: struct {
 	using object:         Object,
@@ -25,6 +29,7 @@ Highlight :: struct {
 	fill_transparency:    f64,
 	outline_color:        datatypes.Color3,
 	outline_transparency: f64,
+	line_thickness:        f32,
 	meshes:               [11]^kineffi.KineFilamentMesh,
 	mesh_context:         ^kineffi.KineFilamentContext,
 }
@@ -120,6 +125,7 @@ Highlight_Init :: proc() -> Highlight {
 		fill_transparency = 0.5,
 		outline_color = datatypes.Color3{1, 1, 1},
 		outline_transparency = 0,
+		line_thickness = 0.05,
 	}
 }
 
@@ -149,6 +155,7 @@ highlight_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.fill_transparency = src.fill_transparency
 	dst.outline_color = src.outline_color
 	dst.outline_transparency = src.outline_transparency
+	dst.line_thickness = src.line_thickness
 }
 
 highlight_get :: proc(
@@ -354,6 +361,12 @@ highlight_append_part_items :: proc(
 
 
 	if highlight.outline_transparency < 1.0 {
+		outline_width := HIGHLIGHT_OUTLINE_PIXELS * world_per_pixel
+		if Is_A_Class(&highlight.object, &SelectionBox_Class) {outline_width = highlight.line_thickness}
+		outline_kind := i32(kineffi.KINE_MAT_HIGHLIGHT_OUTLINE)
+		if highlight.depth_mode == .AlwaysOnTop {
+			outline_kind = kineffi.KINE_MAT_HIGHLIGHT_OUTLINE_TOP
+		}
 		append(
 			items,
 			kineffi.KineFilamentDrawItem {
@@ -364,10 +377,9 @@ highlight_append_part_items :: proc(
 				r = highlight.outline_color.R,
 				g = highlight.outline_color.G,
 				b = highlight.outline_color.B,
-				param1 = 1.0,
-				param2 = HIGHLIGHT_OUTLINE_PIXELS,
+				param1 = max(outline_width, f32(1.0 / 4096.0)),
 				transmission = f32(1.0 - highlight.outline_transparency),
-				materialKind = i32(kineffi.KINE_MAT_OUTLINE_MASK),
+				materialKind = outline_kind,
 			},
 		)
 	}

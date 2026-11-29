@@ -221,6 +221,17 @@ remote_yield_for_invoke :: proc(
 	service.next_invoke_id += 1
 }
 
+remote_loopback_player :: proc(service: ^ReplicatorService) -> ^classes.Object {
+	if service == nil || service.data_model == nil ||
+	   service.data_model.registry == nil {return nil}
+	mode := service.data_model.registry.mode
+	if mode != .Singleplayer && mode != .Standalone {return nil}
+	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
+	if players == nil || players.local_player == nil ||
+	   players.local_player.destroyed {return nil}
+	return &players.local_player.object
+}
+
 remote_call_dispatch :: proc(
 	ctx: rawptr,
 	L: ^vm.State,
@@ -276,7 +287,11 @@ remote_call_dispatch :: proc(
 			case .Server:
 
 			case .Stopped:
-				vm.PushNil(L)
+				if player := remote_loopback_player(replicator); player != nil {
+					classes.Push_Object(L, player)
+				} else {
+					vm.PushNil(L)
+				}
 				for index := 2; index <= top; index += 1 {
 					vm.PushValue(L, index)
 				}
@@ -339,8 +354,14 @@ remote_call_dispatch :: proc(
 			case .Client:
 
 			case .Stopped:
-				signal := classes.RemoteEvent_Client_Signal(cast(^classes.RemoteEvent)instance)
-				signals.Fire(L, signal, max(top - first_arg + 1, 0))
+				local_player := remote_loopback_player(replicator)
+				if local_player != nil && target != nil && target != local_player {
+					return vm.RaiseError(L, "FireClient target is not the local player"), true
+				}
+				if local_player != nil || method == "FireAllClients" {
+					signal := classes.RemoteEvent_Client_Signal(cast(^classes.RemoteEvent)instance)
+					signals.Fire(L, signal, max(top - first_arg + 1, 0))
+				}
 			}
 			return 0, true
 		}
@@ -447,6 +468,10 @@ remote_call_dispatch :: proc(
 			case .Client:
 				return vm.RaiseError(L, "InvokeClient can only be called from the server"), true
 			case .Stopped:
+				local_player := remote_loopback_player(replicator)
+				if local_player != nil && target != nil && target != local_player {
+					return vm.RaiseError(L, "InvokeClient target is not the local player"), true
+				}
 				return remote_invoke_loopback(
 						replicator,
 						L,
@@ -489,8 +514,11 @@ remote_invoke_loopback :: proc(
 
 	vm.PushRegistryReference(L, handler)
 	if server_side {
-
-		vm.PushNil(L)
+		if player := remote_loopback_player(service); player != nil {
+			classes.Push_Object(L, player)
+		} else {
+			vm.PushNil(L)
+		}
 	}
 	for offset := 0; offset < arg_count; offset += 1 {
 		vm.PushValue(L, first_arg_index + offset)

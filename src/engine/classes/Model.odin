@@ -238,7 +238,8 @@ model_get :: proc(
 	case "PrimaryPart":
 		part := Model_Primary_Part(cast(^Model)object)
 		Push_Object(L, &part.object if part != nil else nil)
-	case "PivotTo",
+	case "MakeJoints",
+	     "PivotTo",
 	     "GetPivot",
 	     "GetBoundingBox",
 	     "GetExtentsSize",
@@ -309,6 +310,8 @@ model_namecall :: proc(
 ) {
 	model := cast(^Model)object
 	switch method {
+	case "MakeJoints":
+		return 0, true
 	case "MoveTo":
 		position := datatypes.Arg_Vector3(L, 2)
 		frame := Model_Get_Pivot(model)
@@ -409,6 +412,7 @@ Register_Model :: proc(registry: ^Registry) {
 		parallel_namecall = model_parallel_namecall,
 		properties = []string{"Pivot", "WorldPivot", "PrimaryPart"},
 		methods = []string {
+			"MakeJoints",
 			"PivotTo",
 			"GetPivot",
 			"GetBoundingBox",

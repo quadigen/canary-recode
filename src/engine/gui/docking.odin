@@ -651,7 +651,9 @@ dock_resize_panel :: proc(
 					&state.column_weight[col],
 					&state.column_weight[dock_anchor_column(state.slots[neighbor].anchor)]
 			}
-			changed = dock_resize_pair(a, b, pw, ow, left ? -delta : delta, 160) || changed
+			minimum := f32(160)
+			if panel == .Explorer || neighbor == .Explorer {minimum = 20}
+			changed = dock_resize_pair(a, b, pw, ow, left ? -delta : delta, minimum) || changed
 		}
 	}
 
@@ -679,7 +681,9 @@ dock_resize_panel :: proc(
 						}
 					}
 					available := max(0, height - reserved - config.P * 4)
-					limit := min(f32(94), available * 0.5)
+					minimum := f32(94)
+				if panel == .Output {minimum = 20}
+				limit := min(minimum, available * 0.5)
 					next := clamp(
 						ph + (top ? -delta : delta),
 						limit,
@@ -718,7 +722,7 @@ dock_resize_panel :: proc(
 						ph,
 						rects[neighbor].Size.Y_Offset,
 						top ? -delta : delta,
-						94,
+						panel == .Output || neighbor == .Output ? 20 : 94,
 					) ||
 					changed
 			}

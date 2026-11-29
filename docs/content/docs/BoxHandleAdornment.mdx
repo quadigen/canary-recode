@@ -3,13 +3,14 @@ title: BoxHandleAdornment
 description: Draw a wireframe box around a part.
 ---
 
-`BoxHandleAdornment` draws a green wireframe box that follows a target part. It's a lightweight way to highlight a part's bounds.
+`BoxHandleAdornment` draws a colored wireframe box that follows a target part, including its rotation. The default wire color is green and can be customized with `Color3` (or the `Color` alias).
 
 ## Getting started
 
 ```lua
 local box = Instance.new("BoxHandleAdornment")
 box.Adornee = targetPart
+box.Color3 = Color3.fromRGB(75, 170, 255)
 box.Parent = targetPart
 ```
 
@@ -18,15 +19,17 @@ box.Parent = targetPart
 | Property | Type | Access | Description |
 | --- | --- | --- | --- |
 | `Adornee` | `Instance?` | Read/write | Part to outline. Falls back to the adornment's parent. |
+| `Color3` | `Color3` | Read/write | Wireframe color (defaults to green). |
+| `Color` | `Color3` | Read/write | Alias of `Color3`. |
 
-The box is drawn slightly larger than the part (`0.05` studs of padding on each axis) and uses a fixed green wire color.
+The box is drawn slightly larger than the part (`0.05` studs of padding on each axis), including any part rotation. The color is applied to the wireframe draw path.
 
 ## Notes
 
 - Inherits from `ValueBase`, which adds no members.
 - If `Adornee` is `nil`, the parent is used, and the parent must be a `Part`.
 - The adornment has no effect when the target isn't a part or isn't in the rendered world.
-- Cloning copies the adornment target.
+- Cloning copies the adornment target and its chosen color.
 
 ## See also
 

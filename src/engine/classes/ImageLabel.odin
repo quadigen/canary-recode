@@ -7,6 +7,8 @@ import guilib "../gui"
 import vm "../vm"
 import "core:c"
 import "core:fmt"
+import "core:os"
+import "core:path/filepath"
 import strings "core:strings"
 
 IMAGE_LABEL_CLASS_ICONS := #load_directory("../assets/images/icons")
@@ -120,6 +122,33 @@ ImageLabel_Destroy_Stored_Image :: proc(image_label: ^ImageLabel) {
 		image_label.stored_image = nil
 	}
 }
+ImageLabel_Resolve_Cached_Roblox_Image :: proc(uri: string) -> ([]u8, bool) {
+	prefix := "rbxassetid://"
+	if !strings.has_prefix(uri, prefix) {return nil, false}
+	id := uri[len(prefix):]
+	if len(id) == 0 || len(id) > 20 {return nil, false}
+	for ch in id {
+		if ch < '0' || ch > '9' {return nil, false}
+	}
+	data_dir, err := os.user_data_dir(context.allocator)
+	if err != nil {return nil, false}
+	defer delete(data_dir)
+	name := fmt.tprintf("%s.bin", id)
+	path, join_error := filepath.join(
+		[]string{data_dir, "Kinemium", "roblox-image-cache", name},
+		context.allocator,
+	)
+	if join_error != nil {return nil, false}
+	defer delete(path)
+	data, read_error := os.read_entire_file(path, context.allocator)
+	if read_error != nil {return nil, false}
+	if len(data) == 0 || len(data) > 8 * 1024 * 1024 {
+		delete(data)
+		return nil, false
+	}
+	return data, true
+}
+
 ImageLabel_Load_Image :: proc(image_label: ^ImageLabel, path: string) {
 	if image_label == nil {
 		return
@@ -180,8 +209,22 @@ ImageLabel_Load_Image :: proc(image_label: ^ImageLabel, path: string) {
 		)
 		return
 	}
+	if cached, found := ImageLabel_Resolve_Cached_Roblox_Image(path); found {
+		defer delete(cached)
+		if ImageLabel_Load_Animated_Bytes(image_label, cached) {return}
+		image_label.stored_image = kineffi.Kine_Skia_Image_LoadFromMemory(
+			raw_data(cached),
+			uintptr(len(cached)),
+		)
+		if image_label.stored_image != nil {return}
+	}
 	if assetstore.Is_Uri(path) {
 		assetstore.Report_Missing_Asset(path, "ImageLabel image")
+		return
+	}
+	if strings.has_prefix(path, "rbxassetid://") || strings.has_prefix(path, "rbxasset://") {
+		assetstore.Report_Missing_Asset(path, "ImageLabel image")
+		return
 	}
 	format := animated_path_format(path)
 	if format != "" {
@@ -482,7 +525,7 @@ ImageLabel_Draw_Sliced :: proc(
 	top := clamp(f32(label.slice_center.Min.Y), f32(0), sh)
 	right := clamp(f32(label.slice_center.Max.X), left, sw)
 	bottom := clamp(f32(label.slice_center.Max.Y), top, sh)
-	if right <= left || bottom <= top {return false}
+	if left == 0 && top == 0 && right == 0 && bottom == 0 {return false}
 	scale := max(f32(0), label.slice_scale)
 	dst_left := left * scale
 	dst_top := top * scale
@@ -516,13 +559,25 @@ ImageLabel_Draw_Sliced :: proc(
 	}
 	for y in 0 ..< 3 {
 		for x in 0 ..< 3 {
+			patch_x := src_x[x]
+			patch_y := src_y[y]
+			patch_w := src_x[x + 1] - patch_x
+			patch_h := src_y[y + 1] - patch_y
+			if x == 1 && patch_w <= 0 {
+				patch_x = sx + clamp(left - 0.5, f32(0), sw - 1)
+				patch_w = min(f32(1), sw)
+			}
+			if y == 1 && patch_h <= 0 {
+				patch_y = sy + clamp(top - 0.5, f32(0), sh - 1)
+				patch_h = min(f32(1), sh)
+			}
 			ImageLabel_Draw_Image_Patch(
 				label,
 				ctx,
-				src_x[x],
-				src_y[y],
-				src_x[x + 1] - src_x[x],
-				src_y[y + 1] - src_y[y],
+				patch_x,
+				patch_y,
+				patch_w,
+				patch_h,
 				dst_x[x],
 				dst_y[y],
 				dst_x[x + 1] - dst_x[x],

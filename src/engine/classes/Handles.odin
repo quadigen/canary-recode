@@ -363,13 +363,21 @@ handles_accumulate_bounds :: proc(object: ^Object, min, max: ^datatypes.Vector3,
 			min,
 			max,
 			found,
-			datatypes.Vector3{part.cframe.x - f64(ex), part.cframe.y - f64(ey), part.cframe.z - f64(ez)},
+			datatypes.Vector3 {
+				part.cframe.x - f64(ex),
+				part.cframe.y - f64(ey),
+				part.cframe.z - f64(ez),
+			},
 		)
 		handles_expand_bounds(
 			min,
 			max,
 			found,
-			datatypes.Vector3{part.cframe.x + f64(ex), part.cframe.y + f64(ey), part.cframe.z + f64(ez)},
+			datatypes.Vector3 {
+				part.cframe.x + f64(ex),
+				part.cframe.y + f64(ey),
+				part.cframe.z + f64(ez),
+			},
 		)
 	}
 	for child in object.children {
@@ -985,7 +993,8 @@ handles_step_common :: proc(
 	previous_left^ = left
 
 	draw_pivot := selection.pivot
-	if current, valid := handles_resolve_selection(adornee); valid && selection.attachment == nil {draw_pivot = current.pivot}
+	if current, valid := handles_resolve_selection(adornee);
+	   valid && selection.attachment == nil {draw_pivot = current.pivot}
 	if selection.softbody != nil {draw_pivot = SoftBody_Current_CFrame(selection.softbody)}
 	if selection.attachment != nil {
 		offset := datatypes.Vec3_Subtract(
@@ -1003,6 +1012,101 @@ handles_step_common :: proc(
 		hovered_axis^,
 		selected_axis^,
 	)
+}
+
+
+handles_hit_test :: proc(
+	object: ^Object,
+	native_gizmo: ^^kineffi.KineFilamentGizmo,
+	native_context: ^^kineffi.KineFilamentContext,
+	native_type: ^i32,
+	gizmo_type: i32,
+	adornee: ^Object,
+	visible: bool,
+	x, y: f32,
+) -> bool {
+	if !visible || adornee == nil || object.signal_registry == nil {return false}
+	renderer := object.signal_registry.renderer
+	if renderer == nil || renderer.Filament == nil || !renderer.HasViewportRect {return false}
+	rect := renderer.ViewportRect
+	if rect[2] <= 0 || rect[3] <= 0 {return false}
+	if x < f32(rect[0]) ||
+	   y < f32(rect[1]) ||
+	   x >= f32(rect[0] + rect[2]) ||
+	   y >= f32(rect[1] + rect[3]) {
+		return false
+	}
+	selection, ok := handles_resolve_selection(adornee)
+	if !ok {return false}
+	handles_ensure_native(renderer.Filament, native_gizmo, native_context, native_type, gizmo_type)
+	if native_gizmo^ == nil {return false}
+	model := handles_cframe_matrix(selection.pivot)
+	return(
+		kineffi.Kine_Filament_PickGizmo(renderer.Filament, native_gizmo^, &model[0], x, y) !=
+		kineffi.KINE_GIZMO_AXIS_NONE \
+	)
+}
+
+handles_namecall :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	datatype_registry: ^datatypes.Registry,
+	enum_registry: ^enums.Registry,
+	method: string,
+) -> (
+	i32,
+	bool,
+) {
+	if method != "HitTest" {return 0, false}
+	handles := cast(^Handles)object
+	x := f32(vm.ArgNumber(L, 2))
+	y := f32(vm.ArgNumber(L, 3))
+	vm.PushBoolean(
+		L,
+		handles_hit_test(
+			object,
+			&handles.native_gizmo,
+			&handles.native_context,
+			&handles.native_type,
+			handles_gizmo_type_for_style(handles.Style),
+			handles.Adornee,
+			handles.Visible,
+			x,
+			y,
+		),
+	)
+	return 1, true
+}
+
+arc_handles_namecall :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	datatype_registry: ^datatypes.Registry,
+	enum_registry: ^enums.Registry,
+	method: string,
+) -> (
+	i32,
+	bool,
+) {
+	if method != "HitTest" {return 0, false}
+	handles := cast(^ArcHandles)object
+	x := f32(vm.ArgNumber(L, 2))
+	y := f32(vm.ArgNumber(L, 3))
+	vm.PushBoolean(
+		L,
+		handles_hit_test(
+			object,
+			&handles.native_gizmo,
+			&handles.native_context,
+			&handles.native_type,
+			kineffi.KINE_GIZMO_ROTATE,
+			handles.Adornee,
+			handles.Visible,
+			x,
+			y,
+		),
+	)
+	return 1, true
 }
 
 handles_get :: proc(
@@ -1036,6 +1140,8 @@ handles_get :: proc(
 		vm.PushBoolean(L, handles.hovered_axis != kineffi.KINE_GIZMO_AXIS_NONE)
 	case "Dragging":
 		vm.PushBoolean(L, handles.dragging)
+	case "HitTest":
+		vm.PushUserdataMethod(L, key)
 	case "MouseButton1Down", "MouseButton1Up", "MouseDrag":
 		handles_ensure_signals(
 			&handles.object,
@@ -1214,6 +1320,8 @@ arc_handles_get :: proc(
 		vm.PushBoolean(L, handles.hovered_axis != kineffi.KINE_GIZMO_AXIS_NONE)
 	case "Dragging":
 		vm.PushBoolean(L, handles.dragging)
+	case "HitTest":
+		vm.PushUserdataMethod(L, key)
 	case "MouseButton1Down", "MouseButton1Up", "MouseDrag":
 		handles_ensure_signals(
 			&handles.object,
@@ -1302,6 +1410,7 @@ Register_Handles :: proc(registry: ^Registry) {
 		handles_destroy,
 		get = handles_get,
 		set = handles_set,
+		namecall = handles_namecall,
 		clone = handles_clone,
 		_step = handles_step,
 		_step_phase = .Render_3D,
@@ -1318,6 +1427,7 @@ Register_Handles :: proc(registry: ^Registry) {
 			"MouseDrag",
 			"Snap",
 		},
+		methods = []string{"HitTest"},
 		events = []string{"MouseButton1Down", "MouseButton1Up", "MouseDrag"},
 	)
 }
@@ -1330,6 +1440,7 @@ Register_ArcHandles :: proc(registry: ^Registry) {
 		arc_handles_destroy,
 		get = arc_handles_get,
 		set = arc_handles_set,
+		namecall = arc_handles_namecall,
 		clone = arc_handles_clone,
 		_step = arc_handles_step,
 		_step_phase = .Render_3D,
@@ -1345,5 +1456,6 @@ Register_ArcHandles :: proc(registry: ^Registry) {
 			"MouseDrag",
 			"Snap",
 		},
+		methods = []string{"HitTest"},
 	)
 }
