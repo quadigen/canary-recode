@@ -216,6 +216,36 @@ print("RAYCAST_RESIZE_OK")
 		"camera_raycast_resize",
 	)
 
+	view.ViewportRect = {180, 110, 640, 480}
+	for _ in 0 ..< 3 {
+		engine_runtime.Environment_Render_3D(&environment, &script_vm, STEP_DT)
+	}
+	run_script(&script_vm, `
+local camera = workspace.CurrentCamera
+local centerLocal = camera:ViewportPointToRay(320, 240)
+local centerScreen = camera:ScreenPointToRay(500, 350)
+assert((centerLocal.Direction - centerScreen.Direction).Magnitude < 1e-4,
+    "ScreenPointToRay must subtract the editor viewport's screen position")
+assert((centerScreen.Direction - Vector3.new(0, 0, -1)).Magnitude < 1e-4,
+    "Offset viewport center must still point straight forward")
+local world = Vector3.new(0, 0, -100)
+local viewPoint, visible = camera:WorldToViewportPoint(world)
+local screenPoint, screenVisible = camera:WorldToScreenPoint(world)
+assert(visible and screenVisible)
+assert((viewPoint - Vector3.new(320, 240, 100)).Magnitude < 1e-3,
+    "Viewport projection must remain relative to the viewport")
+assert((screenPoint - Vector3.new(500, 350, 100)).Magnitude < 1e-3,
+    "Screen projection must include the editor viewport's offset")
+local hitTestPart = Instance.new("Part")
+hitTestPart.Size = Vector3.new(8, 8, 2)
+hitTestPart.CFrame = CFrame.new(0, 0, -30)
+hitTestPart.Anchored = true
+hitTestPart.Parent = workspace
+local centerRay = camera:ScreenPointToRay(500, 350)
+local hit = workspace:Raycast(centerRay.Origin, centerRay.Direction * 9999)
+assert(hit and hit.Instance == hitTestPart, "GapFill's center click must raycast to the part")
+print("CAMERA_EDITOR_OFFSET_RAYCAST_OK")
+`, "camera_editor_offset_raycast")
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)
 	fmt.println("CAMERA_RAYCAST_SMOKE_PASSED")

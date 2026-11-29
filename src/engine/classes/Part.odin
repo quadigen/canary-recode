@@ -29,6 +29,8 @@ Part :: struct {
 	collision_group:   string,
 	shape:             enums.PartType,
 	material:          enums.Material,
+	custom_physical_properties: datatypes.PhysicalProperties,
+	has_custom_physical_properties: bool,
 	surfaces:          [6]enums.SurfaceType,
 	material_variant:  string,
 	castshadow:        bool,
@@ -106,6 +108,12 @@ part_get :: proc(
 		vm.PushBoolean(L, part.can_touch)
 	case "CollisionGroup":
 		vm.PushString(L, part.collision_group)
+	case "CustomPhysicalProperties":
+		if part.has_custom_physical_properties {
+			datatypes.Push_PhysicalProperties(L, datatype_registry, part.custom_physical_properties)
+		} else {
+			vm.PushNil(L)
+		}
 	case "RightSurface", "TopSurface", "BackSurface", "LeftSurface", "BottomSurface", "FrontSurface":
 		if enum_registry == nil {return false}
 		face, _ := Part_Surface_Face(key)
@@ -209,6 +217,18 @@ part_set :: proc(
 		delete(part.collision_group)
 		part.collision_group = strings.clone(vm.ArgString(L, value_index))
 		Hierarchy_Touched()
+	case "CustomPhysicalProperties":
+		if vm.IsNoneOrNil(L, value_index) {
+			part.has_custom_physical_properties = false
+		} else {
+			value := datatypes.Arg_PhysicalProperties(L, value_index, datatype_registry)
+			if !datatypes.PhysicalProperties_IsValid(value) {
+				_ = vm.RaiseError(L, "invalid CustomPhysicalProperties values")
+				return true
+			}
+			part.custom_physical_properties = value
+			part.has_custom_physical_properties = true
+		}
 	case "RightSurface", "TopSurface", "BackSurface", "LeftSurface", "BottomSurface", "FrontSurface":
 		if enum_registry == nil {return false}
 		face, _ := Part_Surface_Face(key)
@@ -410,6 +430,8 @@ part_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.can_touch = src.can_touch
 	dst.shape = src.shape
 	dst.material = src.material
+	dst.custom_physical_properties = src.custom_physical_properties
+	dst.has_custom_physical_properties = src.has_custom_physical_properties
 	dst.surfaces = src.surfaces
 	delete(dst.material_variant)
 	dst.material_variant = strings.clone(src.material_variant)
@@ -433,6 +455,7 @@ part_parallel_get :: proc(
 	     "CanQuery",
 	     "CanTouch",
 	     "CollisionGroup",
+	     "CustomPhysicalProperties",
 	     "MaterialVariant",
 	     "Material",
 	     "Transparency",
@@ -492,6 +515,7 @@ Register_Part :: proc(registry: ^Registry) {
 			"CFrame",
 			"Shape",
 			"CollisionGroup",
+			"CustomPhysicalProperties",
 			"CanQuery",
 			"CanTouch",
 			"Transparency",

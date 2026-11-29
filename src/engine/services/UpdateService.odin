@@ -6,6 +6,8 @@ package services
 import tracy "../util/odin-tracy"
 
 import "core:crypto/sha2"
+import "core:bytes"
+import "core:io"
 import json "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -46,7 +48,6 @@ UpdateService :: struct {
 	cached:             UpdateReport,
 	cached_valid:       bool,
 	cached_time:        i64,
-	background_started: bool,
 	apply_mutex:        sync.Mutex,
 	apply:              UpdateApply,
 	stage_mutex:        sync.Mutex,
@@ -59,6 +60,7 @@ UpdateApply :: struct {
 	total:      i64,
 	percent:    f64,
 	message:    string,
+	staged_tag: string,
 }
 
 Update_Apply_Status :: enum u8 {
@@ -130,6 +132,7 @@ update_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rende
 	if len(service.apply.message) > 0 {
 		delete(service.apply.message)
 	}
+	delete(service.apply.staged_tag)
 	sync.mutex_unlock(&service.apply_mutex)
 	update_report_destroy(&service.cached)
 	classes.Object_Destroy(object)
@@ -621,7 +624,63 @@ update_asset_digest_valid :: proc(data, expected: string) -> bool {
 	return true
 }
 
-update_download_asset :: proc(url: string) -> (body: string, ok: bool) {
+update_apply_set_downloaded :: proc(service: ^UpdateService, downloaded: i64) {
+	if service == nil {return}
+	sync.mutex_lock(&service.apply_mutex)
+	defer sync.mutex_unlock(&service.apply_mutex)
+	service.apply.downloaded = downloaded
+	service.apply.percent = update_apply_percent_of(downloaded, service.apply.total)
+}
+
+update_read_asset_progress :: proc(
+	response: ^http_client.Response,
+	service: ^UpdateService,
+) -> (string, bool) {
+	length_string, has_length := http.headers_get_unsafe(response.headers, "content-length")
+	transfer, has_transfer := http.headers_get_unsafe(response.headers, "transfer-encoding")
+	if !has_length || has_transfer && strings.contains(transfer, "chunked") {
+		body, allocated, body_error := http_client.response_body(response, allocator = context.allocator)
+		if body_error != nil {return "", false}
+		defer http_client.body_destroy(body, allocated, context.allocator)
+		if plaintext, ok := body.(http_client.Body_Plain); ok {
+			data := strings.clone(string(plaintext))
+			update_apply_set_downloaded(service, i64(len(data)))
+			return data, true
+		}
+		return "", false
+	}
+	length, parsed := strconv.parse_int(length_string, 10)
+	if !parsed || length <= 0 || length > 4 * 1024 * 1024 * 1024 {return "", false}
+	buffer: bytes.Buffer
+	bytes.buffer_init_allocator(&buffer, 0, 0, context.allocator)
+	defer bytes.buffer_destroy(&buffer)
+	downloaded: i64
+	last_progress: i64
+	buffered := response._body.buf[response._body.start:response._body.end]
+	if len(buffered) > 0 {
+		if i64(len(buffered)) > i64(length) {return "", false}
+		bytes.buffer_write(&buffer, buffered)
+		downloaded = i64(len(buffered))
+		response._body.start = response._body.end
+	}
+	scratch: [64 * 1024]byte
+	for downloaded < i64(length) {
+		remaining := int(min(i64(len(scratch)), i64(length) - downloaded))
+		n, read_error := io.read(response._body.r, scratch[:remaining])
+		if n <= 0 {return "", false}
+		bytes.buffer_write(&buffer, scratch[:n])
+		downloaded += i64(n)
+		if downloaded - last_progress >= 256 * 1024 || downloaded == i64(length) {
+			update_apply_set_downloaded(service, downloaded)
+			last_progress = downloaded
+		}
+		if read_error != nil && downloaded < i64(length) {return "", false}
+	}
+	update_apply_set_downloaded(service, downloaded)
+	return strings.clone(bytes.buffer_to_string(&buffer)), true
+}
+
+update_download_asset :: proc(url: string, service: ^UpdateService = nil) -> (body: string, ok: bool) {
 	current_url := strings.clone(url, context.allocator)
 	defer delete(current_url)
 
@@ -651,26 +710,7 @@ update_download_asset :: proc(url: string) -> (body: string, ok: bool) {
 			return "", false
 		}
 
-		parsed, body_allocated, body_error := http_client.response_body(
-			&response,
-			allocator = context.allocator,
-		)
-		if body_error != nil {
-			fmt.eprintf(
-				"[UpdateService] asset body read failed at %s: %v\n",
-				current_url,
-				body_error,
-			)
-			return "", false
-		}
-		defer http_client.body_destroy(parsed, body_allocated, context.allocator)
-
-		#partial switch value in parsed {
-		case http_client.Body_Plain:
-			return strings.clone(string(value), context.allocator), true
-		case:
-			return "", false
-		}
+		return update_read_asset_progress(&response, service)
 	}
 	return "", false
 }
@@ -680,7 +720,7 @@ update_service_stage_to_dir :: proc(service: ^UpdateService, report: UpdateRepor
 		return false
 	}
 
-	data, ok := update_download_asset(report.asset_url)
+	data, ok := update_download_asset(report.asset_url, service)
 	if !ok {
 		return false
 	}
@@ -688,6 +728,7 @@ update_service_stage_to_dir :: proc(service: ^UpdateService, report: UpdateRepor
 	if report.asset_size <= 0 ||
 	   i64(len(data)) != report.asset_size ||
 	   !update_asset_digest_valid(data, report.asset_digest) {return false}
+	update_apply_set_status(service, .Extracting)
 
 	temp_dir, temp_err := os.make_directory_temp("", "kinemium-update-*", context.allocator)
 	if temp_err != nil {
@@ -767,7 +808,7 @@ update_service_stage_to_dir :: proc(service: ^UpdateService, report: UpdateRepor
 }
 
 
-Update_Pending_Read :: proc() -> (version, tag_dir: string, ok: bool) {
+Update_Pending_Read :: proc(expected_tag: string = "") -> (version, tag_dir: string, ok: bool) {
 	updates_dir, pending_root, roots_ok := update_update_roots()
 	if !roots_ok {
 		return "", "", false
@@ -804,6 +845,11 @@ Update_Pending_Read :: proc() -> (version, tag_dir: string, ok: bool) {
 
 		version = strings.clone(strings.trim_space(string(data)))
 		delete(data)
+		if expected_tag != "" && version != expected_tag {
+			delete(version)
+			version = ""
+			continue
+		}
 		return version, strings.clone(entry.fullpath, context.allocator), true
 	}
 	return "", "", false
@@ -868,22 +914,7 @@ Update_Service_Spawn_Helper :: proc(pending_dir: string) -> bool {
 
 
 Update_Service_Shutdown :: proc() {
-	if !update_service_enabled() {
-		return
-	}
-
-	version, pending_dir, ready := Update_Pending_Read()
-	defer if len(version) > 0 {delete(version)}
-	defer if len(pending_dir) > 0 {delete(pending_dir)}
-	if !ready {
-		return
-	}
-
-	if !Update_Service_Spawn_Helper(pending_dir) {
-		fmt.eprintln("[UpdateService] failed to launch the update installer for", version)
-	}
 }
-
 
 Update_Swap_Bundle :: proc(pending_dir, target_exe: string) -> bool {
 	if len(pending_dir) == 0 || len(target_exe) == 0 {
@@ -1052,41 +1083,9 @@ Update_Service_Run_Now :: proc(service: ^UpdateService) {
 
 
 Update_Service_Startup_Check :: proc(service: ^UpdateService, apply_now: bool) {
-	if service == nil || !update_service_enabled() {
-		return
-	}
-	if apply_now {
-		Update_Service_Run_Now(service)
-		return
-	}
-	if service.background_started {
-		return
-	}
-	service.background_started = true
-
-	background_thread := thread.create(update_service_background_main)
-	background_thread.data = service
-	thread.start(background_thread)
+	if service == nil || !update_service_enabled() {return}
+	if apply_now {Update_Service_Run_Now(service)}
 }
-
-update_service_background_main :: proc(t: ^thread.Thread) {
-	when tracy.TRACY_ENABLE {
-		context.allocator = tracy.DefaultContext().allocator
-	}
-	service := cast(^UpdateService)t.data
-	if service == nil {
-		return
-	}
-	report, ok := update_fetch_report()
-	defer update_report_destroy(&report)
-	if !ok || !report.available {
-		return
-	}
-	sync.mutex_lock(&service.stage_mutex)
-	defer sync.mutex_unlock(&service.stage_mutex)
-	update_service_stage_to_dir(service, report)
-}
-
 
 Update_Handle_Command_Line :: proc() -> bool {
 	apply_index := -1
@@ -1187,6 +1186,9 @@ update_fetch_report :: proc() -> (UpdateReport, bool) {
 	report.latest_url = strings.clone(release.html_url)
 	report.latest_published = strings.clone(release.published_at)
 	report.latest_notes = strings.clone(release.body)
+	if report.staged_ready && report.staged_version != report.latest_tag {
+		report.staged_ready = false
+	}
 
 	if name, url, digest, size, found := update_pick_asset(release); found {
 		report.asset_name = name
@@ -1302,7 +1304,7 @@ update_apply_fail :: proc(service: ^UpdateService, message: string) {
 	service.apply.message = strings.clone(message, context.allocator)
 }
 
-update_apply_finish :: proc(service: ^UpdateService, asset_size: i64) {
+update_apply_finish :: proc(service: ^UpdateService, asset_size: i64, tag: string) {
 	if service == nil {
 		return
 	}
@@ -1313,6 +1315,8 @@ update_apply_finish :: proc(service: ^UpdateService, asset_size: i64) {
 	service.apply.total = asset_size
 	service.apply.downloaded = asset_size
 	service.apply.percent = 100.0
+	delete(service.apply.staged_tag)
+	service.apply.staged_tag = strings.clone(tag)
 }
 
 
@@ -1338,11 +1342,11 @@ update_service_apply_thread_main :: proc(t: ^thread.Thread) {
 		return
 	}
 
-	version, pending_dir, staged := Update_Pending_Read()
+	version, pending_dir, staged := Update_Pending_Read(report.latest_tag)
 	defer if len(version) > 0 {delete(version)}
 	defer if len(pending_dir) > 0 {delete(pending_dir)}
-	if staged && version == report.latest_version {
-		update_apply_finish(service, report.asset_size)
+	if staged {
+		update_apply_finish(service, report.asset_size, report.latest_tag)
 		return
 	}
 
@@ -1352,6 +1356,8 @@ update_service_apply_thread_main :: proc(t: ^thread.Thread) {
 
 	staged_ok := false
 	for attempt in 0 ..< 2 {
+		update_apply_set_status(service, .Downloading)
+		update_apply_set_downloaded(service, 0)
 		sync.mutex_lock(&service.stage_mutex)
 		staged_ok = update_service_stage_to_dir(service, report)
 		sync.mutex_unlock(&service.stage_mutex)
@@ -1369,7 +1375,7 @@ update_service_apply_thread_main :: proc(t: ^thread.Thread) {
 		return
 	}
 
-	update_apply_finish(service, report.asset_size)
+	update_apply_finish(service, report.asset_size, report.latest_tag)
 }
 
 
@@ -1390,6 +1396,8 @@ update_service_apply_now :: proc(service: ^UpdateService) -> bool {
 	if service.apply.running {
 		return false
 	}
+	delete(service.apply.message)
+	delete(service.apply.staged_tag)
 	service.apply = UpdateApply {
 		running = true,
 		status  = .Fetching,
@@ -1447,19 +1455,23 @@ update_service_finish_restart :: proc(L: ^vm.State, service: ^UpdateService) -> 
 	}
 
 	claimed := false
+	staged_tag := ""
 	sync.mutex_lock(&service.apply_mutex)
 	if service.apply.status == .Ready && !service.apply.running {
 		claimed = true
+		staged_tag = strings.clone(service.apply.staged_tag)
 		service.apply.status = .Idle
 	}
 	sync.mutex_unlock(&service.apply_mutex)
 
-	if !claimed {
+	if !claimed || staged_tag == "" {
+		delete(staged_tag)
 		vm.PushBoolean(L, false)
 		return 1, true
 	}
 
-	version, pending_dir, ready := Update_Pending_Read()
+	version, pending_dir, ready := Update_Pending_Read(staged_tag)
+	delete(staged_tag)
 	if !ready {
 		update_apply_fail(service, "staged update is no longer present")
 		if len(version) > 0 {

@@ -294,6 +294,39 @@ HttpService_GetImageBytes :: proc(
 	return datatypes.Content_From_URI(registered), true
 }
 
+http_service_loopback_url :: proc(url: string) -> bool {
+	authority := url
+	if strings.has_prefix(authority, "http://") {
+		authority = authority[len("http://"):]
+	} else if strings.has_prefix(authority, "https://") {
+		authority = authority[len("https://"):]
+	} else {
+		return false
+	}
+	separators := [3]u8{'/', '?', '#'}
+	for separator in separators {
+		if position := strings.index_byte(authority, separator); position >= 0 {
+			authority = authority[:position]
+		}
+	}
+	hosts := [3]string{"localhost", "127.0.0.1", "[::1]"}
+	for host in hosts {
+		if strings.equal_fold(authority, host) {
+			return true
+		}
+		if len(authority) > len(host) && authority[len(host)] == ':' &&
+		   strings.equal_fold(authority[:len(host)], host) {
+			port := authority[len(host)+1:]
+			if port == "" {return false}
+			for digit in port {
+				if digit < '0' || digit > '9' {return false}
+			}
+			return true
+		}
+	}
+	return false
+}
+
 http_service_send :: proc(
 	L: ^vm.State,
 	method: http.Method,
@@ -309,7 +342,8 @@ http_service_send :: proc(
 	req: http_client.Request
 
 	http_client.request_init(&req, method)
-	req.public_only = !allow_private_network
+	local_plugin_loopback := http_service_trusted(L) && http_service_loopback_url(url)
+	req.public_only = !(allow_private_network || local_plugin_loopback)
 
 	allocated_header_keys := make([dynamic]string)
 

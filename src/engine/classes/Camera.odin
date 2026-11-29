@@ -32,6 +32,8 @@ Camera :: struct {
 	field_of_view:     f32,
 	viewport_width:    f32,
 	viewport_height:   f32,
+	viewport_x:        f32,
+	viewport_y:        f32,
 	velocity:          datatypes.Vector3,
 	move_smoothing:    f32,
 }
@@ -75,6 +77,8 @@ Camera_Sync_Viewport :: proc(camera: ^Camera, renderer: ^Renderer_Object) {
 
 	camera.viewport_width = f32(rect[2])
 	camera.viewport_height = f32(rect[3])
+	camera.viewport_x = f32(rect[0])
+	camera.viewport_y = f32(rect[1])
 }
 
 Camera_Effective_Viewport :: proc(camera: ^Camera) -> (f32, f32) {
@@ -813,8 +817,8 @@ Camera_Screen_Point_To_Ray :: proc(
 	y := f32(vm.ArgNumber(L, 3))
 	depth := f32(vm.ArgOptionalNumber(L, 4, 0))
 	if method_name == "ScreenPointToRay" {
-		x += sdl3.UI_Safe_Left / sdl3.UI_Scale
-		y += sdl3.UI_Safe_Top / sdl3.UI_Scale
+		x += sdl3.UI_Safe_Left / sdl3.UI_Scale - camera.viewport_x
+		y += sdl3.UI_Safe_Top / sdl3.UI_Scale - camera.viewport_y
 	}
 
 	frame := camera.CFrame
@@ -879,8 +883,8 @@ Camera_World_To_Viewport_Point :: proc(
 	y := (1 - normalized_y) * f64(height) * 0.5
 
 	if method_name == "WorldToScreenPoint" {
-		x -= f64(sdl3.UI_Safe_Left / sdl3.UI_Scale)
-		y -= f64(sdl3.UI_Safe_Top / sdl3.UI_Scale)
+		x += f64(camera.viewport_x - sdl3.UI_Safe_Left / sdl3.UI_Scale)
+		y += f64(camera.viewport_y - sdl3.UI_Safe_Top / sdl3.UI_Scale)
 	}
 	datatypes.Push_Vector3(L, datatypes.Vector3{x, y, forward})
 	vm.PushBoolean(L, on_screen)

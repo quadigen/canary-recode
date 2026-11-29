@@ -21,6 +21,10 @@ main :: proc() {
     assert(services.Update_Release_Is_Newer("1.19.4", "1.19.0-dev", release_sha, "different-commit"))
     assert(services.Update_Release_Is_Newer("1.19.4", "1.19.0-dev", "master", "master"))
     assert(!services.Update_Release_Is_Newer("1.19.4", "1.19.4", release_sha, "different-commit"))
+    assert(services.Update_Version_Compare("v1.19.5-dev.0000000123", "1.19.5-dev+oldcommit") > 0)
+    assert(services.Update_Version_Compare("v1.19.5-dev.0000000124", "v1.19.5-dev.0000000123") > 0)
+    assert(!services.Update_Release_Is_Newer("1.19.5-dev.0000000123", "1.19.5-dev+oldcommit", release_sha, release_sha))
+    assert(services.Update_Release_Is_Newer("1.19.5-dev.0000000123", "1.19.5-dev+oldcommit", release_sha, "other-commit"))
 
     fmt.println("UPDATE_VERSION_SMOKE_PASSED")
 }

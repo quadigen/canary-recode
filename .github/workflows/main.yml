@@ -1067,105 +1067,87 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
   release:
-    name: Release
-    if: |
-      always() && !cancelled() && startsWith(github.ref, 'refs/tags/') &&
-      needs.build.result == 'success' && needs.web.result == 'success' &&
-      needs.android.result == 'success'
+    name: Publish available builds
+    if: >-
+      always() && !cancelled() && github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     needs: [build, web, android]
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v6
-        with:
-          path: release
-          run-id: ${{ github.run_id }}
-      - name: Verify tagged release binaries
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected="${GITHUB_REF_NAME#v}"
-          if [[ "$GITHUB_REF_TYPE" != "tag" || ! "$expected" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.+-]+)?$ ]]; then
-            echo "Invalid release ref: $GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-          for spec in "windows_x86-64 kinemium.exe" "linux_x86-64 kinemium" "linux_arm64 kinemium" "macos_arm64 kinemium" "macos_x86-64 kinemium"; do
-            read -r folder exe <<< "$spec"
-            binary="release/$folder/$exe"
-            if [[ ! -s "$binary" ]] || ! strings -a "$binary" | grep -Fx "$expected" > /dev/null; then
-              echo "Release binary $binary is missing embedded version $expected" >&2
-              exit 1
-            fi
-          done
-          actual="$(LD_LIBRARY_PATH="$PWD/release/linux_x86-64:${LD_LIBRARY_PATH:-}" ./release/linux_x86-64/kinemium --version)"
-          if [[ "$actual" != "$expected" ]]; then
-            echo "Release version mismatch: expected $expected but Linux build reports $actual" >&2
-            exit 1
-          fi
-      - name: Create executable archives
-        shell: bash
-        run: |
-          mkdir -p release/archives
-          platforms=(
-            "windows_x86-64 windows x86_64 .exe"
-            "linux_x86-64 linux x86_64"
-            "linux_arm64 linux arm64"
-            "macos_arm64 macos arm64"
-            "macos_x86-64 macos x86_64"
-          )
-          for spec in "${platforms[@]}"; do
-            read -r folder os arch ext <<< "$spec"
-            src="release/$folder"
-            stage="$(mktemp -d "release/.package-$folder.XXXXXX")"
-            trap 'rm -rf "$stage"' EXIT
-            exe="kinemium"
-            if [[ "$os" == "windows" ]]; then exe="kinemium.exe"; fi
-            mkdir -p "$stage/kinemium"
-            cp "$src/$exe" "$stage/kinemium/"
-            case "$os" in
-              windows) cp "$src"/*.dll "$stage/kinemium/" ;;
-              linux) cp "$src"/lib*.so* "$stage/kinemium/" ;;
-              macos) cp "$src"/lib*.dylib "$stage/kinemium/" ;;
-            esac
-            if [[ "$os" != "windows" ]]; then chmod +x "$stage/kinemium/$exe"; fi
-            (cd "$stage/kinemium" && zip -r "../../archives/kinemium-${os}-${arch}.zip" .)
-            server="kinemium-server-${os}-${arch}${ext}"
-            mkdir -p "$stage/kinemium-server"
-            cp "$src/$server" "$stage/kinemium-server/"
-            case "$os" in
-              windows) cp "$src"/*.dll "$stage/kinemium-server/" ;;
-              linux) cp "$src"/lib*.so* "$stage/kinemium-server/" ;;
-              macos) cp "$src"/lib*.dylib "$stage/kinemium-server/" ;;
-            esac
-            if [[ "$os" != "windows" ]]; then chmod +x "$stage/kinemium-server/$server"; fi
-            (cd "$stage/kinemium-server" && zip -r "../../archives/kinemium-server-${os}-${arch}${ext}.zip" .)
-            client="kinemium-client-${os}-${arch}${ext}"
-            mkdir -p "$stage/kinemium-client"
-            cp "$src/$client" "$stage/kinemium-client/"
-            case "$os" in
-              windows) cp "$src"/*.dll "$stage/kinemium-client/" ;;
-              linux) cp "$src"/lib*.so* "$stage/kinemium-client/" ;;
-              macos) cp "$src"/lib*.dylib "$stage/kinemium-client/" ;;
-            esac
-            if [[ "$os" != "windows" ]]; then chmod +x "$stage/kinemium-client/$client"; fi
-            (cd "$stage/kinemium-client" && zip -r "../../archives/kinemium-client-${os}-${arch}${ext}.zip" .)
-            rm -rf "$stage"
-            trap - EXIT
-          done
-          test -f release/web/kinemium_engine.wasm
-          (cd release/web && zip -r ../archives/kinemium-web.zip .)
-          cp release/android/app-debug.apk release/archives/kinemium-android.apk
-      - name: Publish release
+      - name: Checkout packaging scripts
+        uses: actions/checkout@v6
+      - name: Download available build artifacts
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            release/archives/*.zip \
-            release/archives/*.apk \
-            --generate-notes
+          set -euo pipefail
+          mkdir -p release
+          for folder in windows_x86-64 linux_x86-64 linux_arm64 macos_arm64 macos_x86-64 web android; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+              --jq '.artifacts[].name' | grep -Fxq "$folder"; then
+              mkdir -p "release/$folder"
+              if ! gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                --name "$folder" --dir "release/$folder"; then
+                echo "Skipping $folder: artifact could not be downloaded" >&2
+                rm -rf "release/$folder"
+              fi
+            else
+              echo "Skipping $folder: platform did not upload an artifact"
+            fi
+          done
+          if test -f release/android/app-debug.apk; then
+            echo "Android package found"
+          else
+            find release/android -name '*.apk' -type f -exec cp {} release/android/app-debug.apk \; 2>/dev/null || true
+          fi
+      - name: Package successful platforms
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="$(printf 'v1.19.5-dev.%010d' "$GITHUB_RUN_NUMBER")"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if python3 tools/package_partial_release.py --source release \
+            --output release/archives --commit "$GITHUB_SHA" --ref "$GITHUB_REF"; then
+            echo "has_assets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_assets=false" >> "$GITHUB_OUTPUT"
+            echo "No valid platform was produced; skipping release"
+          fi
+      - name: Publish partial or complete release
+        if: steps.package.outputs.has_assets == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(release/archives/*.zip release/archives/*.apk)
+          latest_flag=--latest
+          if [[ "$GITHUB_REF" == refs/heads/master ]]; then
+            branch_head=$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)
+            if [[ "$branch_head" != "$GITHUB_SHA" ]]; then
+              latest_flag=--latest=false
+            fi
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file release/archives/notes.md \
+              "$latest_flag" --repo "$GITHUB_REPOSITORY"
+          else
+            args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Kinemium $TAG" --notes-file release/archives/notes.md "$latest_flag")
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              args+=(--verify-tag)
+            fi
+            gh release create "$TAG" "${assets[@]}" "${args[@]}"
+          fi

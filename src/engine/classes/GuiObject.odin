@@ -1750,20 +1750,34 @@ GuiObject_Measure_Content :: proc(gui: ^GuiObject, registry: ^Registry) -> datat
 	auto_y := gui.automatic_size == .Y || gui.automatic_size == .XY
 
 	text_content := datatypes.Vector2_Zero
+	text_basis_width := basis_width
+	if text_basis_width <= 0 && auto_x && gui.object.parent != nil &&
+	   Is_A_Class(gui.object.parent, &GuiObject_Class) {
+		parent_gui := cast(^GuiObject)gui.object.parent
+		parent_width := parent_gui.resolved_size.X if parent_gui.resolved_size_valid else parent_gui.base_size.X
+		if Is_A_Class(gui.object.parent, &ScrollingFrame_Class) {
+			_, parent_height := gui_effective_size(parent_gui, parent_width, parent_gui.base_size.Y)
+			parent_width, _ = scrolling_frame_content_size(gui.object.parent, parent_width, parent_height)
+		}
+		left_padding, right_padding, _, _, _ := gui_resolve_uipadding(
+			parent_gui, registry, parent_width, parent_gui.base_size.Y,
+		)
+		text_basis_width = max(f32(0), parent_width - left_padding - right_padding)
+	}
 
 	switch {
 	case Is_A(&gui.object, "TextLabel"):
-		text_content = TextLabel_Measure_Content(cast(^TextLabel)gui, basis_width)
+		text_content = TextLabel_Measure_Content(cast(^TextLabel)gui, text_basis_width)
 	case Is_A(&gui.object, "TextButton"):
 		button := cast(^TextButton)gui
 		label := TextButton_to_text_label(button)
 		text_content = TextLabel_Measure_Content(
 			&label,
-			basis_width,
+			text_basis_width,
 			&button.render_layout.measure,
 		)
 	case Is_A(&gui.object, "TextBox"):
-		text_content = TextBox_Measure_Content(cast(^TextBox)gui, basis_width)
+		text_content = TextBox_Measure_Content(cast(^TextBox)gui, text_basis_width)
 	}
 
 	width, height := text_content.X, text_content.Y

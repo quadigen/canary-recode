@@ -23,5 +23,32 @@ class ContentTests(unittest.TestCase):
         for property in porter.CONTENT_URI_ALIASES["Sky"].values():
             self.assertEqual(porter.ASSET_PROPERTY_KINDS[property],porter.ASSET_TEXTURE)
 
+    def test_script_asset_table_audio_and_images(self):
+        inst = porter.Inst("ModuleScript", 100)
+        inst.name = "Assets"
+        source = (
+            'return { Icons = { Check = "rbxassetid://1001" }, '
+            'Sounds = { Notification = "rbxassetid://2002" } }'
+        )
+        inst.props["Source"] = porter.enc_string(source.encode("utf-8"))
+        opts = porter.Options()
+        opts.embed_script_images = True
+        references = set(porter.iter_script_image_references(inst, opts))
+        self.assertEqual(references, {
+            ("1001", porter.ASSET_TEXTURE),
+            ("2002", porter.ASSET_AUDIO),
+        })
+
+    def test_indirect_logo_asset_source(self):
+        source = (
+            'UI.logo = "rbxassetid://3003"\n'
+            'UI.syncedLogo = "rbxassetid://3004"\n'
+            '-- UI.logo = "rbxassetid://9999"'
+        )
+        self.assertEqual(
+            {asset for _, _, asset in porter.scan_luau_image_literals(source)},
+            {"3003", "3004"},
+        )
+
 if __name__ == "__main__":
     unittest.main()

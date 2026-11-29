@@ -332,6 +332,13 @@ assert(not pcall(function() http:RequestAsync({ Url = base .. "/hello", Method =
 		`local h=game:GetService("HttpService"); assert(h.HttpEnabled); assert(not h.AllowPrivateNetwork); assert(not pcall(function() h:GetAsync("http://127.0.0.1") end))`,
 		"http_security_private_denied",
 	)
+	trusted_loopback := strings.concatenate({
+		base_lua,
+		`local h = game:GetService("HttpService"); assert(h:GetAsync(base .. "/hello") == "Hello, HTTP!")`,
+	})
+	config_ok, config_err = vm.RunInternal(&script_vm, trusted_loopback, "http_trusted_plugin_loopback")
+	delete(trusted_loopback)
+	expect(config_ok, config_err)
 	config_ok, config_err = vm.RunInternal(
 		&script_vm,
 		`game:GetService("HttpService").AllowPrivateNetwork=true`,
@@ -405,39 +412,40 @@ assert(not pcall(function() http:RequestAsync({ Url = base .. "/hello", Method =
 
 	sync.mutex_lock(&test_server.mutex)
 	expect(
-		len(test_server.requests) == 11,
+		len(test_server.requests) == 12,
 		fmt.tprintf("unexpected number of captured requests: %d", len(test_server.requests)),
 	)
 	captured := test_server.requests
 	defer sync.mutex_unlock(&test_server.mutex)
 
-	expect(captured[0].method == "GET", "request 0 method")
-	expect(strings.has_prefix(captured[0].path, "/hello?x=1"), "request 0 path")
+	expect(captured[0].path == "/hello", "trusted loopback request path")
+	expect(captured[1].method == "GET", "request 0 method")
+	expect(strings.has_prefix(captured[1].path, "/hello?x=1"), "request 0 path")
 
-	expect(captured[1].method == "GET", "request 1 method")
-	expect(strings.has_prefix(captured[1].path, "/hello"), "request 1 path")
-	expect(strings.contains(captured[1].headers, "x-test: yes"), "request 1 custom header missing")
+	expect(captured[2].method == "GET", "request 1 method")
+	expect(strings.has_prefix(captured[2].path, "/hello"), "request 1 path")
+	expect(strings.contains(captured[2].headers, "x-test: yes"), "request 1 custom header missing")
 
-	expect(captured[2].path == "/json", "request 2 path")
+	expect(captured[3].path == "/json", "request 2 path")
 
-	expect(captured[3].method == "GET", "request 3 method")
-	expect(captured[3].path == "/chunked", "request 3 path")
+	expect(captured[4].method == "GET", "request 3 method")
+	expect(captured[4].path == "/chunked", "request 3 path")
 
-	expect(captured[4].method == "POST", "request 4 method")
-	expect(captured[4].path == "/echo", "request 4 path")
-	expect(captured[4].body == "payload-data", "request 4 body")
+	expect(captured[5].method == "POST", "request 4 method")
+	expect(captured[5].path == "/echo", "request 4 path")
+	expect(captured[5].body == "payload-data", "request 4 body")
 	expect(
-		strings.contains(captured[4].headers, "content-type: application/json"),
+		strings.contains(captured[5].headers, "content-type: application/json"),
 		"request 4 content type",
 	)
 
-	expect(captured[5].path == "/fail", "request 5 path")
-	expect(captured[6].path == "/fail", "request 6 path")
+	expect(captured[6].path == "/fail", "request 5 path")
+	expect(captured[7].path == "/fail", "request 6 path")
 
-	expect(captured[7].path == "/hello?direct=1", "request 7 path")
-	expect(captured[8].path == "/json", "request 8 path")
-	expect(captured[9].path == "/fail", "request 9 path")
-	expect(captured[10].path == "/chunked", "request 10 path")
+	expect(captured[8].path == "/hello?direct=1", "request 7 path")
+	expect(captured[9].path == "/json", "request 8 path")
+	expect(captured[10].path == "/fail", "request 9 path")
+	expect(captured[11].path == "/chunked", "request 10 path")
 
 	for request in captured {
 		delete(request.method)
