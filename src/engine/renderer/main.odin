@@ -114,6 +114,8 @@ when !KINE_RENDERER_GL {
 		Cache2D:              bool,
 		Render3DCheck:        proc(user_data: rawptr) -> bool,
 		BackgroundPlaytest:   proc(user_data: rawptr) -> bool,
+		UnfocusedFPS:        proc(user_data: rawptr) -> int,
+		FocusRecoveryDelayMS: proc(user_data: rawptr) -> int,
 		OverlayNeedsBackdrop: proc(user_data: rawptr) -> bool,
 		FrameMaintenance:     proc(user_data: rawptr, budget_ns: u64),
 		MouseScale:           [2]f32,
@@ -335,14 +337,17 @@ when !KINE_RENDERER_GL {
 		frame_width, frame_height := width, height
 		requested_width, requested_height := width, height
 		previous_ticks := sdl3.GetTicksNS()
-		background_fps := 15
+		background_fps := 10
+		background_override := -1
 		if value := os.get_env("KINE_PLAYTEST_BACKGROUND_FPS", context.temp_allocator);
 		   value != "" {
 			if parsed, ok := strconv.parse_int(value); ok && parsed >= 0 && parsed <= 240 {
-				background_fps = parsed
+				background_override = parsed
 			}
 		}
 		last_background_frame: u64
+		was_unfocused := false
+		focus_restored_at: u64
 
 		tracy.SetThreadName("Main/Render")
 
@@ -432,26 +437,41 @@ when !KINE_RENDERER_GL {
 			}
 
 			when !#config(KINE_ANDROID, false) {
-				background :=
-					background_fps > 0 &&
-					target.is_editor() &&
-					renderer.BackgroundPlaytest != nil &&
-					sdl3.GetKeyboardFocus() != window &&
-					renderer.BackgroundPlaytest(renderer.UserData)
-				if background {
-					now := sdl3.GetTicksNS()
-					delay := native_compositor.background_frame_delay(
-						now,
-						last_background_frame,
-						background_fps,
-					)
-					if delay > 0 {
-						sdl3.Delay(delay)
-						continue
+				if target.is_editor() {
+					fps := background_fps
+					if renderer.UnfocusedFPS != nil {
+						fps = renderer.UnfocusedFPS(renderer.UserData)
 					}
-					last_background_frame = now
-				} else {
-					last_background_frame = 0
+					if background_override >= 0 {fps = background_override}
+					unfocused := sdl3.GetKeyboardFocus() != window
+					now := sdl3.GetTicksNS()
+					if unfocused {
+						focus_restored_at = 0
+					} else if was_unfocused {
+						// Reset the pacing history on the very first focused frame.
+						last_background_frame = 0
+						previous_ticks = now
+						focus_restored_at = now
+					}
+					was_unfocused = unfocused
+					recovery_ms := 0
+					if renderer.FocusRecoveryDelayMS != nil {
+						recovery_ms = renderer.FocusRecoveryDelayMS(renderer.UserData)
+					}
+					recovering := !unfocused && focus_restored_at != 0 &&
+						recovery_ms > 0 && now >= focus_restored_at &&
+						now - focus_restored_at < u64(recovery_ms) * 1_000_000
+					if fps > 0 && (unfocused || recovering) {
+						delay := native_compositor.background_frame_delay(now, last_background_frame, fps)
+						if delay > 0 {
+							sdl3.Delay(delay)
+							continue
+						}
+						last_background_frame = now
+					} else {
+						last_background_frame = 0
+						focus_restored_at = 0
+					}
 				}
 			}
 

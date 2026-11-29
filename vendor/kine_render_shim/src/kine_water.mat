@@ -21,6 +21,10 @@ material {
         { type : float,  name : octaves },
         { type : float,  name : height },
         { type : float,  name : foamAmount },
+        { type : int, name : compartmentCount },
+        { type : float4[96], name : compartmentRows },
+        { type : float[32], name : compartmentMeshes },
+        { type : sampler2d, name : compartmentAtlas },
         { type : float3, name : skyTint },
         { type : bool,   name : pinEdges },
         { type : bool,   name : hasContactDepth },
@@ -177,6 +181,24 @@ fragment {
         float scale = max(materialParams.waveScale, 0.25);
         vec3 view = getWorldViewVector();
         vec3 position = getWorldPosition();
+        vec4 world = getUserWorldFromWorldMatrix() * vec4(position, 1.0);
+        for (int i = 0; i < materialParams.compartmentCount; ++i) {
+            int row = i * 3;
+            vec3 local = vec3(dot(materialParams.compartmentRows[row], world),
+                              dot(materialParams.compartmentRows[row + 1], world),
+                              dot(materialParams.compartmentRows[row + 2], world));
+            if (!all(lessThan(abs(local), vec3(1.0)))) continue;
+            float mesh = materialParams.compartmentMeshes[i];
+            if (mesh == 0.0) discard;
+            if (mesh > 0.0) {
+                // Keep this layout in sync with KINE_WATER_MESH_RESOLUTION.
+                const int resolution = 40;
+                ivec3 voxel = clamp(ivec3((local * 0.5 + 0.5) * float(resolution)),
+                                    ivec3(0), ivec3(resolution - 1));
+                ivec2 at = ivec2(i * resolution + voxel.x, voxel.y + voxel.z * resolution);
+                if (texelFetch(materialParams_compartmentAtlas, at, 0).r > 0.5) discard;
+            }
+        }
         // Sample along the view ray on the original water plane. Coarse or
         // overlapping displaced triangles can otherwise shift a highlight
         // sideways at their edges, even when the wave function is continuous.

@@ -1,11 +1,11 @@
 ---
 title: Aerodynamics
-description: Configure atmosphere, wind, and aerodynamic body coefficients for the physics simulation.
+description: Configure atmosphere, wind, aerodynamic body coefficients, and water density.
 ---
 
 `Aerodynamics` owns the fluid solver settings used by `Workspace`. It replaces the old on/off `Workspace.FluidForces` switch with configurable atmosphere, wind, and body coefficients.
 
-Aerodynamics is disabled by default. Set `Enabled` to `true` to apply fluid forces to unanchored parts. `Workspace.FluidForces` remains as a compatibility alias for `Enabled`.
+Air forces are disabled by default. Set `Enabled` to `true` to apply them to unanchored parts. `Workspace.FluidForces` remains a compatibility alias for `Enabled`. Water buoyancy runs whenever a body is submerged and uses the separate `WaterDensity` setting.
 
 ## Getting started
 
@@ -24,6 +24,7 @@ Aerodynamics.Density = 1.225
 | `Enabled` | `boolean` | `false` | Whether aerodynamic forces are applied. Alias: `Workspace.FluidForces`. |
 | `Atmosphere` | `Enum.AerodynamicsAtmosphere` | `Standard` | Density model. `Standard` uses a sea-level atmosphere; `Legacy` uses a constant density with an optional scale height. |
 | `Density` | `number` | `1.225` | Sea-level air density in kg/m³. |
+| `WaterDensity` | `number` | `1` | Water density for rigid bodies, in engine mass units per cubic world unit. Range 0–100. At 0, rigid bodies receive zero buoyancy and water drag. |
 | `MetersPerUnit` | `number` | `1` | Meters per world unit. Must be greater than zero. |
 | `ReferenceHeight` | `number` | `0` | World-space height treated as sea level. |
 | `DensityScaleHeight` | `number` | `0` | Scale height used by `Legacy` density falloff. `0` keeps density constant. |
@@ -107,7 +108,7 @@ game:GetService("Aerodynamics"):ResetToDefaults()
 - All numeric properties are clamped to valid ranges. Setting a non-finite number raises an error and leaves the previous value in place.
 - `Workspace.FluidForces` reads and writes `Enabled`, so existing scripts that only toggle fluid forces keep working.
 - Body options apply to every part in the world. For per-part overrides, configure the part's shape, size, and density rather than changing the global coefficients.
-- Buoyancy and water forces are handled by the separate water simulation, not by `Aerodynamics`.
+- [Water](/docs/Water) describes floating bodies, ballast, and watertight interiors.
 
 ## See also
 

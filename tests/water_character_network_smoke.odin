@@ -1,8 +1,10 @@
 package main
 
+import assetstore "../src/engine/assetstore"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:os"
 
 run :: proc(v: ^vm.VM, source: string) {
 	ok, err := vm.Run(v, source, "water_character_network_smoke")
@@ -26,6 +28,13 @@ local pool = Instance.new("Part",workspace)
 pool.Name = "Pool"; pool.Anchored = true
 pool.Material = Enum.Material.Water
 pool.Size = Vector3.new(80,20,80); pool.CFrame = CFrame.new(0,-6,0)
+local hull = Instance.new("Part", workspace)
+hull.Name = "CabinHull"; hull.Anchored = true
+hull.CFrame = CFrame.new(20, -8, 0)
+local cabin = Instance.new("WaterCompartment", hull)
+cabin.Name = "Cabin"
+cabin.Size = Vector3.new(4, 5, 6)
+cabin.CFrame = CFrame.new(0, 2, 0)
 `,
 	)
 	run(&cv, `assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1",39494))`)
@@ -40,9 +49,28 @@ local char = game:GetService("Players").LocalPlayer.Character
 assert(char and char.RootPart)
 local y = char.RootPart.CFrame.Position.Y
 assert(y > 1 and y < 6,"networked player did not float: "..tostring(y))
+local cabin = workspace.CabinHull.Cabin
+assert(cabin.Sealed and cabin.Size == Vector3.new(4, 5, 6))
+assert(cabin.CFrame == CFrame.new(0, 2, 0))
 char:PivotTo(CFrame.new(0,-5,0))
 `,
 	)
+	mesh_path :: "tests/fixtures/water_compartment_l.ply"
+	mesh_bytes, read_error := os.read_entire_file(mesh_path, context.allocator)
+	assert(read_error == nil)
+	mesh_id := assetstore.Register(mesh_bytes, mesh_path, .Mesh)
+	defer delete(mesh_id)
+	assert(mesh_id != "")
+	mesh_uri := assetstore.Make_Uri(mesh_id)
+	defer delete(mesh_uri)
+	vm.PushString(sv.L, mesh_uri)
+	vm.SetGlobalFromStack(&sv, "cabinMesh")
+	vm.PushString(cv.L, mesh_uri)
+	vm.SetGlobalFromStack(&cv, "cabinMesh")
+	run(&sv, `
+workspace.CabinHull.Cabin.MeshId = cabinMesh
+workspace.CabinHull.Cabin.Sealed = false
+`)
 	for _ in 0 ..< 240 {
 		engine_runtime.Environment_Render_Step(&server, &sv, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &cv, 1.0 / 60.0)
@@ -52,6 +80,8 @@ char:PivotTo(CFrame.new(0,-5,0))
 		`
 local y = game:GetService("Players").LocalPlayer.Character.RootPart.CFrame.Position.Y
 assert(y > 1 and y < 6,"submerged player did not rise: "..tostring(y))
+assert(workspace.CabinHull.Cabin.Sealed == false, "opening the cabin did not replicate")
+assert(workspace.CabinHull.Cabin.MeshId == cabinMesh, "mesh assignment did not replicate")
 `,
 	)
 	run(

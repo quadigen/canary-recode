@@ -753,6 +753,12 @@ struct KineFilamentContext {
 	KineFilamentMesh *waterGrids[KINE_WATER_GRID_LEVELS][KINE_WATER_GRID_LEVELS]{};
 	Material *forceFieldMaterial = nullptr;
 	KineFilamentWaterParams water = kine_default_water_params();
+	std::array<math::float4, KINE_MAX_RENDER_WATER_COMPARTMENTS * 3> waterCompartmentRows{};
+	std::array<float, KINE_MAX_RENDER_WATER_COMPARTMENTS> waterCompartmentMeshes{};
+	std::array<uint64_t, KINE_MAX_RENDER_WATER_COMPARTMENTS> waterMeshRevisions{};
+	Texture *waterMeshAtlas = nullptr;
+	int waterCompartmentCount = 0;
+	bool underwater = false;
 	Material *cloudMaterial = nullptr;
 
 
@@ -3664,6 +3670,15 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setParameter("octaves", w.octaves);
 		mi->setParameter("height", w.height);
 		mi->setParameter("foamAmount", w.foamAmount);
+		const int compartmentCount = inheritGlobalShader ? ctx->waterCompartmentCount : 0;
+		mi->setParameter("compartmentCount", compartmentCount);
+		if (compartmentCount > 0) {
+			mi->setParameter("compartmentRows", ctx->waterCompartmentRows.data(), compartmentCount * 3);
+			mi->setParameter("compartmentMeshes", ctx->waterCompartmentMeshes.data(), compartmentCount);
+		}
+		TextureSampler meshSampler(TextureSampler::MinFilter::NEAREST,
+			TextureSampler::MagFilter::NEAREST, TextureSampler::WrapMode::CLAMP_TO_EDGE);
+		mi->setParameter("compartmentAtlas", ctx->waterMeshAtlas ? ctx->waterMeshAtlas : whiteTex, meshSampler);
 		Texture *depth = nullptr;
 		if (inheritGlobalShader && ctx->renderWorld && w.foamAmount > 0.0f) {
 			depth = kine_prepare_water_contact(ctx, ctx->waterContact);
@@ -5486,6 +5501,47 @@ KINE_API void Kine_Filament_SetWaterTime(KineFilamentContext *ctx, float time) {
 	if (ctx && std::isfinite(time)) {ctx->waterTime = time; ctx->explicitWaterTime = true;}
 }
 
+KINE_API void Kine_Filament_SetUnderwater(KineFilamentContext *ctx, bool underwater) {
+	if (ctx) ctx->underwater = underwater;
+}
+
+static bool kine_upload_water_mesh(KineFilamentContext *ctx, int slot,
+		const KineFilamentWaterCompartment &compartment) {
+	constexpr int R = KINE_WATER_MESH_RESOLUTION;
+	if (!ctx->waterMeshAtlas) {
+		ctx->waterMeshAtlas = Texture::Builder()
+			.width(R * KINE_MAX_RENDER_WATER_COMPARTMENTS).height(R * R).levels(1)
+			.format(Texture::InternalFormat::R8)
+			.usage(Texture::Usage::UPLOADABLE | Texture::Usage::SAMPLEABLE)
+			.build(*ctx->engine);
+	}
+	if (!ctx->waterMeshAtlas) return false;
+	if (ctx->waterMeshRevisions[slot] == compartment.meshRevision) return true;
+	auto *pixels = static_cast<uint8_t *>(std::malloc(R * R * R));
+	if (!pixels) return false;
+	std::memcpy(pixels, compartment.voxels, R * R * R);
+	Texture::PixelBufferDescriptor upload(pixels, R * R * R, Texture::Format::R, Texture::Type::UBYTE,
+		[](void *buffer, size_t, void *) { std::free(buffer); });
+	ctx->waterMeshAtlas->setImage(*ctx->engine, 0, slot * R, 0, R, R * R, std::move(upload));
+	ctx->waterMeshRevisions[slot] = compartment.meshRevision;
+	return true;
+}
+
+KINE_API void Kine_Filament_SetWaterCompartments(
+	KineFilamentContext *ctx, const KineFilamentWaterCompartment *compartments, int count) {
+	if (!ctx) return;
+	ctx->waterCompartmentCount = compartments ? std::clamp(count, 0, KINE_MAX_RENDER_WATER_COMPARTMENTS) : 0;
+	for (int i = 0; i < ctx->waterCompartmentCount; ++i) {
+		const auto &compartment = compartments[i];
+		ctx->waterCompartmentMeshes[i] = compartment.voxels ?
+			(kine_upload_water_mesh(ctx, i, compartment) ? 1.0f : -1.0f) : 0.0f;
+		for (int j = 0; j < 3; ++j) {
+			const auto &row = compartment.rows[j];
+			ctx->waterCompartmentRows[i * 3 + j] = {row[0], row[1], row[2], row[3]};
+		}
+	}
+}
+
 KINE_API void Kine_Filament_SetWaterParams(
 	KineFilamentContext *ctx, const KineFilamentWaterParams *params) {
 	if (!ctx || !params)
@@ -7223,6 +7279,8 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 			ctx->engine->destroy(ctx->glassMaterial);
 		if (ctx->waterMaterial)
 			ctx->engine->destroy(ctx->waterMaterial);
+		if (ctx->waterMeshAtlas)
+			ctx->engine->destroy(ctx->waterMeshAtlas);
 		if (ctx->forceFieldMaterial)
 			ctx->engine->destroy(ctx->forceFieldMaterial);
 		if (!ctx->cloudEntity.isNull()) {

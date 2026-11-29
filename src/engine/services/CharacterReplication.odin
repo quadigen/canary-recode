@@ -491,7 +491,7 @@ CharacterController_Tick :: proc(
 	water := Water_Context_Create(physics)
 	half_height := collision != nil ? collision.half_height + collision.radius : f32(2.5)
 	wet, wave_speed := Water_Submersion(&water, position, half_height)
-	delete(water.parts)
+	Water_Context_Destroy(&water)
 	if wet > 0 {
 		cc.vertical_speed = Water_Buoyant_Velocity(
 			cc.vertical_speed,

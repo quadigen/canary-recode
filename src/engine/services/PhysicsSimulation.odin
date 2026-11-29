@@ -234,11 +234,11 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 	Physics_StepConstraints(workspace, service, clamp(delta_time, 0, 0.1))
 	physics_sync_weld_groups(service, &workspace.object)
 	physics_sync_excluded_pairs(service, &workspace.object)
-	Physics_Apply_Water(service, step_time)
+	aerodynamics := cast(^Aerodynamics)Service_Get_Service(&service.service, "Aerodynamics")
+	Physics_Apply_Water(service, step_time, aerodynamics)
 	if step_time > 0 {physics_apply_part_gravity(service)}
 
-	if aerodynamics := cast(^Aerodynamics)Service_Get_Service(&service.service, "Aerodynamics");
-	   aerodynamics != nil && aerodynamics.enabled {
+	if aerodynamics != nil && aerodynamics.enabled {
 		tracy.ZoneNC("Aerodynamics", 0x61AFEF)
 		Physics_Apply_Aerodynamics(service, workspace, aerodynamics, step_time)
 	}

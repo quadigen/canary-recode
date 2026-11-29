@@ -356,8 +356,12 @@ physics_load_mesh_data :: proc(
 	[dynamic]u32,
 	bool,
 ) {
+	return physics_load_mesh_asset(classes.MeshPart_Source_Path(mesh_part), mesh_part.mesh_index, "Physics collision mesh")
+}
 
-	uri := classes.MeshPart_Source_Path(mesh_part)
+physics_load_mesh_asset :: proc(uri: string, mesh_index: u32, subject: string) -> (
+	[]kineffi.JPH_Vec3, [dynamic]u32, bool,
+) {
 	data: ^kineffi.KineFilamentMeshData
 	when ODIN_OS != .JS {
 		if bytes, found := assetstore.Resolve_Bytes(uri); found && len(bytes) > 0 {
@@ -369,18 +373,18 @@ physics_load_mesh_data :: proc(
 				raw_data(bytes),
 				uintptr(len(bytes)),
 				c_hint,
-				mesh_part.mesh_index,
+				mesh_index,
 			)
 		}
 	}
 	if data == nil {
 		resolved := assetstore.Resolve_C_Path(uri)
 		if resolved == nil {
-			assetstore.Report_Missing_Asset(uri, "Physics collision mesh")
+			assetstore.Report_Missing_Asset(uri, subject)
 			return nil, nil, false
 		}
 		defer delete(resolved)
-		data = kineffi.Kine_Filament_LoadMeshDataFromPathIndexed(resolved, mesh_part.mesh_index)
+		data = kineffi.Kine_Filament_LoadMeshDataFromPathIndexed(resolved, mesh_index)
 	}
 	if data == nil {
 		return nil, nil, false
@@ -814,6 +818,7 @@ physics_create_body :: proc(
 			gravity = gravity,
 			gravity_factor = gravity_factor,
 			motion_properties = motion_properties,
+			volume = kineffi.JPH_Shape_GetVolume(shape),
 			max_linear_velocity = speed_limit,
 			last_cframe = part.cframe,
 			mesh_id = mesh_id,

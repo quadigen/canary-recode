@@ -26,6 +26,7 @@ Physics_Body :: struct {
 	gravity:               datatypes.Vector3,
 	gravity_factor:        f32,
 	motion_properties:     kineffi.JPH_MotionPropertiesRef,
+	volume:                f32,
 	max_linear_velocity:   f32,
 	last_cframe:           datatypes.CFrame,
 	mesh_id:               string,

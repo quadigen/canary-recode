@@ -52,7 +52,7 @@ fixed = Instance.new("Part",workspace); fixed.Anchored = true; fixed.CFrame = CF
 	outside, _ := services.Water_Submersion(&water, {100, -1, 0}, 1)
 	below, _ := services.Water_Submersion(&water, {0, -30, 0}, 1)
 	assert(outside == 0 && below == 0, "water force escaped its volume")
-	delete(water.parts)
+	services.Water_Context_Destroy(&water)
 	step(&env, &v, 240)
 	run(
 		&v,
@@ -138,6 +138,10 @@ floating.Anchored = false
 floating.Size = Vector3.new(2,2,2); floating.CFrame = CFrame.new(2,-2,2)
 `,
 	)
+	water = services.Water_Context_Create(physics)
+	assert(services.Water_Point_Is_Wet(&water, {2, -2, 2}) &&
+		!services.Water_Point_Is_Wet(&water, {2, 20, 2}), "terrain water camera boundary was incorrect")
+	services.Water_Context_Destroy(&water)
 	step(&env, &v, 240)
 	run(
 		&v,
@@ -169,5 +173,98 @@ root.Size = Vector3.new(2,5,2); root.CFrame = CFrame.new(0,-2,0); root.Anchored 
 	root := classes.CharacterModel_Root(character)
 	fmt.println("Floating character height:", root.cframe.y)
 	assert(root.cframe.y > 1 && root.cframe.y < 6, "character did not rise and float")
+
+	run(&v, `
+local water = Instance.new("Water", workspace)
+water.Strength = 0
+local aero = game:GetService("Aerodynamics")
+assert(aero.WaterDensity == 1)
+assert(not pcall(function() aero.WaterDensity = 0 / 0 end))
+aero.WaterDensity = 1.25
+assert(aero.WaterDensity == 1.25)
+aero:ResetToDefaults()
+assert(aero.WaterDensity == 1 and not aero.Enabled)
+
+local hull = Instance.new("Part", workspace)
+hull.Name = "SealedHull"
+hull.Anchored = false
+hull.Material = Enum.Material.Metal
+hull.Size = Vector3.new(4, 0.5, 4)
+hull.CFrame = CFrame.new(14, -10, 0) * CFrame.Angles(0, math.pi / 4, 0)
+local cabin = Instance.new("WaterCompartment", hull)
+cabin.Name = "Cabin"
+cabin.Size = Vector3.new(4, 4, 4)
+cabin.CFrame = CFrame.new(0, 2.25, 0)
+assert(cabin.Sealed and not pcall(function() cabin.Size = Vector3.new(0, 1, 1) end))
+
+local flooded = hull:Clone()
+assert(flooded.Cabin.CFrame == cabin.CFrame and flooded.Cabin.Size == cabin.Size)
+flooded.Name = "FloodedHull"
+flooded.CFrame = CFrame.new(24, -10, 0)
+flooded.Cabin.Sealed = false
+flooded.Parent = workspace
+
+local neutral = hull:Clone()
+neutral.Name = "NeutralHull"
+neutral.CFrame = CFrame.new(-14, -10, 0)
+local height = neutral.Mass / 16 - 0.5
+neutral.Cabin.Size = Vector3.new(4, height, 4)
+neutral.Cabin.CFrame = CFrame.new(0, (height + 0.5) / 2, 0)
+neutral.Parent = workspace
+
+local meshHull = hull:Clone()
+meshHull.Name = "MeshHull"
+meshHull.CFrame = CFrame.new(-24, -10, 0)
+meshHull.Cabin.MeshId = "tests/fixtures/water_compartment_l.ply"
+assert(meshHull.Cabin.MeshIndex == 0)
+assert(not pcall(function() meshHull.Cabin.MeshIndex = -1 end))
+local copy = meshHull.Cabin:Clone()
+assert(copy.MeshId == meshHull.Cabin.MeshId)
+copy:Destroy()
+meshHull.Parent = workspace
+
+rotatedMeshHull = meshHull:Clone()
+rotatedMeshHull.Name = "RotatedMeshHull"
+rotatedMeshHull.Anchored = true
+rotatedMeshHull.CFrame = CFrame.new(33, -8, 0) * CFrame.Angles(0.6, 0.3, 0.4)
+rotatedMeshHull.Cabin.CFrame = CFrame.new()
+rotatedMeshHull.Parent = workspace
+`)
+	water = services.Water_Context_Create(physics)
+	dry_cabin, _ := services.Water_Submersion(&water, {14, -7.75, 0}, 1)
+	open_cabin, _ := services.Water_Submersion(&water, {24, -7.75, 0}, 1)
+	at_edge, _ := services.Water_Submersion(&water, {14, -5.75, 0}, 1)
+	next_to_hull, _ := services.Water_Submersion(&water, {17, -7.75, 0}, 1)
+	assert(dry_cabin == 0 && open_cabin > 0.99 && next_to_hull > 0.99)
+	assert(abs(at_edge - 0.5) < 0.001, "water outside the compartment was removed")
+	assert(!services.Water_Point_Is_Wet(&water, {-25, -7.75, 1}), "closed mesh interior got wet")
+	assert(services.Water_Point_Is_Wet(&water, {-23, -7.75, 1}), "concave notch was treated as sealed")
+	mesh_edge, _ := services.Water_Submersion(&water, {-25, -5.75, 1}, 1)
+	assert(abs(mesh_edge - 0.5) < 0.001, "mesh sealed water above its roof")
+	assert(!services.Water_Point_Is_Wet(&water, {-23, 4.01, 1}) &&
+		!services.Water_Point_Is_Wet(&water, {-23, -16.01, 1}), "water camera check escaped the pool")
+	vm.GetGlobal(v.L, "rotatedMeshHull")
+	rotated := cast(^classes.Part)classes.Object_From_Argument(v.L, -1)
+	vm.Pop(v.L)
+	assert(rotated != nil)
+	rotated_interior := datatypes.CFrame_Mul_Vector3(rotated.cframe, {-1, 0.5, 1})
+	rotated_notch := datatypes.CFrame_Mul_Vector3(rotated.cframe, {1, 0.5, 1})
+	assert(!services.Water_Point_Is_Wet(&water, rotated_interior) &&
+		services.Water_Point_Is_Wet(&water, rotated_notch), "mesh exclusion did not follow the rotated hull")
+	services.Water_Context_Destroy(&water)
+	step(&env, &v, 60)
+	run(&v, `
+assert(workspace.SealedHull.Position.Y > -8, "sealed hull did not rise")
+assert(workspace.FloodedHull.Position.Y < -15, "flooded hull did not sink")
+assert(math.abs(workspace.NeutralHull.Position.Y + 10) < 0.05, "neutral hull changed depth")
+assert(workspace.MeshHull.Position.Y < -11, "mesh hull displaced its bounding box instead of its interior")
+`)
+	run(&v, `workspace.NeutralHull.Cabin.Sealed = false`)
+	water = services.Water_Context_Create(physics)
+	reopened, _ := services.Water_Submersion(&water, {-14, -8, 0}, 1)
+	assert(reopened > 0.99, "opened cabin still excluded water")
+	services.Water_Context_Destroy(&water)
+	step(&env, &v, 45)
+	run(&v, `assert(workspace.NeutralHull.Position.Y < -15, "opened hull retained buoyancy")`)
 	fmt.println("WATER_BUOYANCY_CAMERA_SMOKE_PASSED")
 }

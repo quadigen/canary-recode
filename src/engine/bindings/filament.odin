@@ -209,6 +209,15 @@ KineFilamentWaterParams :: struct {
 	clearCoatRoughness: f32,
 }
 
+KINE_MAX_RENDER_WATER_COMPARTMENTS :: 32
+KINE_WATER_MESH_RESOLUTION :: 40
+
+KineFilamentWaterCompartment :: struct {
+	rows:          [3][4]f32,
+	voxels:        ^u8,
+	mesh_revision: u64,
+}
+
 
 KineFilamentParticleItem :: struct {
 	transform:     [16]f32,
@@ -420,8 +429,11 @@ foreign kine_filament {
 
 	Kine_Filament_SetWaterParams :: proc(ctx: ^KineFilamentContext, params: ^KineFilamentWaterParams) ---
 
+	Kine_Filament_SetWaterCompartments :: proc(ctx: ^KineFilamentContext, compartments: ^KineFilamentWaterCompartment, count: i32) ---
 
 	Kine_Filament_SetWaterTime :: proc(ctx: ^KineFilamentContext, time: f32) ---
+
+	Kine_Filament_SetUnderwater :: proc(ctx: ^KineFilamentContext, underwater: bool) ---
 
 
 	Kine_Filament_SetTerrainGrassOptions :: proc(ctx: ^KineFilamentContext, enabled: bool, density: f32, height: f32, visibleDistance: f32, windStrength: f32, materialLayerMask: u32) ---

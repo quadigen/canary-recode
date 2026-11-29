@@ -1780,6 +1780,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_Animator(registry)
 	Register_ArcHandles(registry)
 	Register_Attachment(registry)
+	Register_WaterCompartment(registry)
 	Register_Attachment2D(registry)
 	Register_BallSocketConstraint(registry)
 	Register_BasePart(registry)

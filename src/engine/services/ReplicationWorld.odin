@@ -1292,7 +1292,7 @@ replication_spawn_entity :: proc(
 		_ = replication_send(service, connection.peer, 8, bytes[:])
 		delete(bytes)
 	}
-	if !replication_send_operation_mesh(service, connection, object) ||
+	if !replication_send_instance_mesh(service, connection, object) ||
 	   !replication_send_spawn(service, connection.peer, object) {
 		return false
 	}
@@ -2041,6 +2041,8 @@ replication_send_extra_properties :: proc(
 	reliable: bool = false,
 ) -> bool {
 	if item == nil || item.object == nil || item.object.destroyed {return false}
+	if item.object.class == &classes.WaterCompartment_Class &&
+	   !replication_send_instance_mesh(service, connection, item.object) {return false}
 
 	sendable: [dynamic]string
 	script := replication_peer_script(service, connection, item.object)

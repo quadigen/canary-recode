@@ -1,6 +1,6 @@
 ---
 title: Water
-description: Configure the waves and surface appearance of water in the world.
+description: Configure waves and surface appearance, and build floating and watertight vehicles.
 ---
 
 Water is a settings object for the engine's water system. It does not create a water volume by itself. Use a Part with the Water material or water terrain to provide the liquid surface.
@@ -45,3 +45,37 @@ Numeric optical settings are clamped to the indicated ranges. Water has no addit
 Wave speed and strength affect the animated surface and water behavior. You can change the optical properties independently of the wave settings.
 
 The renderer uses animated wave shading and foam, but `Water` doesn't simulate a full ocean. Add actual water geometry to see the result, and test your settings in the full rendered viewport.
+
+The active camera gets a soft blur, blue-green tint, and darkened edges when it enters a water Part or terrain water. The effect clears when the camera leaves the water or enters a sealed compartment.
+
+## Buoyancy and ballast
+
+An unanchored rigid body displaces water with its submerged collision volume. The solver estimates the submerged fraction by sampling vertical columns through the body's bounds. The upward force equals water density × displaced volume × gravity. A body rises when the displaced water weighs more than the body. For a welded vehicle, compare the total part mass to the mass of the water displaced by its submerged parts and sealed compartments.
+
+`game:GetService("Aerodynamics").WaterDensity` defaults to 1 mass unit per cubic world unit. For example, 20 cubic units of fully submerged displacement supports a total mass of 20. Add or remove welded ballast to make a submarine sink or rise while keeping the cabin sealed.
+
+## Watertight compartments
+
+Add a `WaterCompartment` directly under a hull part and size it to fit the empty interior. Its `CFrame` is relative to that part. Supply a closed mesh to fit a curved or concave interior.
+
+```lua
+local cabin = Instance.new("WaterCompartment")
+cabin.Name = "Cabin"
+cabin.Size = Vector3.new(8, 4, 16)
+cabin.CFrame = CFrame.new(0, 2.5, 0)
+-- Optional. Remove this line for a box.
+cabin.MeshId = "project://assets/cabin-interior.glb"
+cabin.Parent = hullPart
+```
+
+| Property | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `CFrame` | `CFrame` | Identity | Position and rotation relative to the parent part. |
+| `Size` | `Vector3` | `Vector3.new(1, 1, 1)` | Positive width, height, and depth of the interior. |
+| `Sealed` | `boolean` | `true` | Excludes water from the interior and adds displacement when submerged. Set to `false` when opening a hatch or flooding a tank. |
+| `MeshId` | `string` | `""` | Asset URI of a closed mesh that defines the interior. An empty ID uses a box. |
+| `MeshIndex` | `number` | `0` | Zero-based mesh index within the asset. |
+
+Compartments are massless and have no collision geometry. Build the hull geometry separately and fit the compartment inside its walls. Use a sealed mesh of the air space and keep its bounds aligned with the local axes. The engine fits those bounds to `Size` and samples the interior on a 40 × 40 × 40 grid. Fine details smaller than a grid cell may be lost. A missing, open, or invalid mesh leaves the compartment flooded.
+
+Sealing is explicit and flooding is immediate, so a ballast tank can flood while the cabin stays dry. The main viewport clips the water surface against up to 32 sealed compartments nearest the camera. Water physics and the camera's underwater check use every sealed compartment.

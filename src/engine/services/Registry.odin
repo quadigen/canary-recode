@@ -583,12 +583,6 @@ Prepare_3D :: proc(registry: ^Registry, renderer: ^classes.Renderer_Object) {
 	if workspace_service == nil || workspace_service.object == nil {return}
 	if terrain_service == nil || terrain_service.object == nil {return}
 	workspace_prepare_3d(cast(^Workspace)workspace_service.object, renderer)
-	{
-		tracy.ZoneNC("Water Prepare 3D", 0xC678DD)
-		water_params := Water_Parameters(registry.data_model)
-		kineffi.Kine_Filament_SetWaterTime(renderer.Filament, Water_Time(registry.data_model))
-		kineffi.Kine_Filament_SetWaterParams(renderer.Filament, &water_params)
-	}
 	Terrain_Prepare_3D(cast(^Terrain)terrain_service.object, renderer)
 }
 
@@ -604,7 +598,14 @@ Render_3D :: proc(
 	if workspace_service == nil || workspace_service.object == nil {return}
 	ws := cast(^Workspace)workspace_service.object
 	renderer.RenderFilament = ws.dimension == .D3 && ws.enable_3d
-	if !renderer.RenderFilament {return}
+	if !renderer.RenderFilament {
+		kineffi.Kine_Filament_SetUnderwater(renderer.Filament, false)
+		return
+	}
+	{
+		tracy.ZoneNC("Water Prepare 3D", 0xC678DD)
+		Water_Prepare_Render(registry, ws, renderer)
+	}
 	ctx := classes.Class_Step_Context {
 		L          = L,
 		delta_time = delta_time,

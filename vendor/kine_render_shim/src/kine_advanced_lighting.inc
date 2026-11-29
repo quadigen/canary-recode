@@ -270,7 +270,7 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             ctx->sunDirection.y > 0.08f;
     if (!active(1) && !active(7) && !active(8) && !active(9) && !active(15) &&
             !active(16) && !active(17) && !active(18) && !active(19) &&
-            !cloudShadowActive) {
+            !cloudShadowActive && !ctx->underwater) {
         if (ctx->ssgi) kine_destroy_ssgi(ctx);
         return;
     }
@@ -404,6 +404,7 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     s->mi->setParameter("cloudShadowCover", ctx->cloudCover);
     s->mi->setParameter("cloudShadowDensity", ctx->cloudDensity);
     s->mi->setParameter("effectTime",ctx->time);
+    s->mi->setParameter("underwater", ctx->underwater);
     const bool custom=ctx->postProcessShader && ctx->postSceneTarget;
     s->view->setRenderTarget(custom?ctx->postSceneTarget:ctx->renderTarget);
     float l,right,b,t;

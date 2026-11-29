@@ -33,8 +33,19 @@ typedef struct KineFilamentWaterParams {
     float clearCoatRoughness;
 } KineFilamentWaterParams;
 
+#define KINE_MAX_RENDER_WATER_COMPARTMENTS 32
+#define KINE_WATER_MESH_RESOLUTION 40
+typedef struct KineFilamentWaterCompartment {
+    float rows[3][4];
+    const uint8_t *voxels;
+    uint64_t meshRevision;
+} KineFilamentWaterCompartment;
+
 KINE_API void Kine_Filament_SetWaterParams(KineFilamentContext *ctx, const KineFilamentWaterParams *params);
+KINE_API void Kine_Filament_SetWaterCompartments(
+    KineFilamentContext *ctx, const KineFilamentWaterCompartment *compartments, int count);
 KINE_API void Kine_Filament_SetWaterTime(KineFilamentContext *ctx, float time);
+KINE_API void Kine_Filament_SetUnderwater(KineFilamentContext *ctx, bool underwater);
 KINE_API bool Kine_Filament_GetWaterParams(KineFilamentContext *ctx, KineFilamentWaterParams *out);
 
 

@@ -1072,20 +1072,23 @@ replication_send_asset_table :: proc(service: ^ReplicatorService, connection: ^R
 }
 
 
-replication_send_operation_mesh :: proc(
+replication_send_instance_mesh :: proc(
 	service: ^ReplicatorService,
 	connection: ^Replication_Peer,
 	object: ^classes.Object,
 ) -> bool {
-	if !classes.Is_A_Class(object, &classes.PartOperation_Class) ||
-	   (connection.client_capabilities & Replication_Capability_Asset_Transfer) == 0 {
-		return true
+	if (connection.client_capabilities & Replication_Capability_Asset_Transfer) == 0 {return true}
+	uri: string
+	if object.class == &classes.WaterCompartment_Class {
+		uri = (cast(^classes.WaterCompartment)object).mesh_id
+	} else if classes.Is_A_Class(object, &classes.PartOperation_Class) {
+		uri = classes.MeshPart_Source_Path(cast(^classes.MeshPart)object)
 	}
-	uri := classes.MeshPart_Source_Path(cast(^classes.MeshPart)object)
 	id, embedded := assetstore.Parse_Uri(uri)
 	if !embedded || connection.mesh_assets[id] {return true}
 	entry, found := assetstore.Find(id)
-	if !found || !connection.asset_table_sent {return false}
+	if !found {return object.class == &classes.WaterCompartment_Class}
+	if !connection.asset_table_sent {return false}
 	budget := REPLICATION_ASSET_TICK_BYTES
 	if !replication_send_asset_entry(service, connection, entry, &budget) {return false}
 	connection.mesh_assets[strings.clone(id)] = true

@@ -554,6 +554,8 @@ read_i16s :: proc(r: ^Reader, out: []i16) -> bool {
 
 asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, bool) {
 	switch class_name {
+	case "WaterCompartment":
+		if property == "MeshId" {return .Mesh, true}
 	case "MeshPart", "SoftBody", "UnionOperation", "NegateOperation", "IntersectOperation":
 		switch property {
 		case "MeshId", "MeshContent":

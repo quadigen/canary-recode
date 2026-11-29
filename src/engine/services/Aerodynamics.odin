@@ -5,6 +5,7 @@ import aero "../aerodynamics"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
+import jolt "../physics"
 import vm "../vm"
 import "core:fmt"
 import "core:math"
@@ -19,6 +20,7 @@ Aerodynamics :: struct {
 	enabled:              bool,
 	atmosphere:           enums.AerodynamicsAtmosphere,
 	density:              f32,
+	water_density:        f32,
 	meters_per_unit:      f32,
 	reference_height:     f64,
 	density_scale_height: f32,
@@ -54,6 +56,7 @@ aerodynamics_apply_defaults :: proc(service: ^Aerodynamics) {
 	service.enabled = false
 	service.atmosphere = .Standard
 	service.density = aero.DEFAULT_SETTINGS.density
+	service.water_density = jolt.Material_Get_Properties(.Water).density
 	service.meters_per_unit = aero.DEFAULT_SETTINGS.meters_per_unit
 	service.reference_height = aero.DEFAULT_SETTINGS.reference_height
 	service.density_scale_height = aero.DEFAULT_SETTINGS.density_scale_height
@@ -280,6 +283,8 @@ aerodynamics_get :: proc(
 		)
 	case "Density":
 		vm.PushNumber(L, f64(service.density))
+	case "WaterDensity":
+		vm.PushNumber(L, f64(service.water_density))
 	case "MetersPerUnit":
 		vm.PushNumber(L, f64(service.meters_per_unit))
 	case "ReferenceHeight":
@@ -371,6 +376,8 @@ aerodynamics_set :: proc(
 		service.normal_axis = enums.AerodynamicsNormalAxis(item.value)
 	case "Density":
 		aerodynamics_set_f32(L, value_index, &service.density, "Density", 0, 100)
+	case "WaterDensity":
+		aerodynamics_set_f32(L, value_index, &service.water_density, "WaterDensity", 0, 100)
 	case "MetersPerUnit":
 		aerodynamics_set_f32(
 			L,
@@ -499,6 +506,7 @@ Register_Aerodynamics_Class :: proc(registry: ^classes.Registry) {
 			"Enabled",
 			"Atmosphere",
 			"Density",
+			"WaterDensity",
 			"MetersPerUnit",
 			"ReferenceHeight",
 			"DensityScaleHeight",

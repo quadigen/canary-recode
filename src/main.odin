@@ -73,6 +73,46 @@ runtime_background_playtest :: proc(user_data: rawptr) -> bool {
 	return service.running && service.client_process.pid != 0
 }
 
+// Read live Editor settings each frame, so users can tune inactive FPS without a restart.
+runtime_unfocused_fps :: proc(user_data: rawptr) -> int {
+	ctx := cast(^Runtime_Render_Context)user_data
+	if ctx == nil || ctx.environment == nil {return 10}
+	desc := services.Find_Service(&ctx.environment.services, "Studio")
+	if desc == nil || desc.object == nil {return 10}
+	studio := cast(^services.Studio)desc.object
+	if setting, ok := studio.settings["unfocusedFPS"]; ok && setting.kind == .String {
+		switch setting.string_val {
+		case "Unlimited": return 0
+		case "5 FPS": return 5
+		case "10 FPS": return 10
+		case "15 FPS": return 15
+		case "30 FPS": return 30
+		case "60 FPS": return 60
+		case "120 FPS": return 120
+		}
+	}
+	return 10
+}
+
+runtime_focus_recovery_delay_ms :: proc(user_data: rawptr) -> int {
+	ctx := cast(^Runtime_Render_Context)user_data
+	if ctx == nil || ctx.environment == nil {return 0}
+	desc := services.Find_Service(&ctx.environment.services, "Studio")
+	if desc == nil || desc.object == nil {return 0}
+	studio := cast(^services.Studio)desc.object
+	if setting, ok := studio.settings["focusRecoveryDelay"]; ok && setting.kind == .String {
+		switch setting.string_val {
+		case "50 ms": return 50
+		case "100 ms": return 100
+		case "250 ms": return 250
+		case "500 ms": return 500
+		case "1 second": return 1000
+		case "2 seconds": return 2000
+		}
+	}
+	return 0
+}
+
 runtime_render_3d_dirty :: proc(user_data: rawptr) -> bool {
 	ctx := cast(^Runtime_Render_Context)user_data
 	if ctx == nil {return true}
@@ -262,6 +302,8 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		renderer_object.Cache2D = true
 		renderer_object.Render3DCheck = runtime_render_3d_dirty
 		renderer_object.BackgroundPlaytest = runtime_background_playtest
+		renderer_object.UnfocusedFPS = runtime_unfocused_fps
+		renderer_object.FocusRecoveryDelayMS = runtime_focus_recovery_delay_ms
 		renderer_object.OverlayNeedsBackdrop = runtime_overlay_needs_backdrop
 		if !target.is_editor() && os.get_env("KINE_GC_PACING", context.temp_allocator) == "1" {
 			renderer_object.FrameMaintenance = runtime_frame_maintenance

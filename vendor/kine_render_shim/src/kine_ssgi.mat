@@ -48,6 +48,7 @@ material {
         { type : float, name : grain },
         { type : float, name : grainSize },
         { type : float, name : effectTime },
+        { type : bool, name : underwater },
         { type : float, name : cavityIntensity },
         { type : float, name : cavityRadius },
         { type : float, name : cavityBias },
@@ -486,6 +487,19 @@ fragment {
         if (materialParams.grain > 0.0) {
             vec2 pixel = floor(uv/materialParams.texel/materialParams.grainSize);
             color += (fogHash(vec3(pixel, floor(materialParams.effectTime*24.0)))-0.5)*materialParams.grain;
+        }
+        if (materialParams.underwater) {
+            vec2 spread = materialParams.texel * 2.4;
+            vec3 blurred = center * 0.25;
+            for (int i = 0; i < 8; ++i) {
+                float angle = float(i) * 0.7853981634;
+                vec2 tap = uv + vec2(cos(angle), sin(angle)) * spread;
+                blurred += texture(materialParams_inputTexture, tap).rgb * 0.09375;
+            }
+            color += (blurred - center) * 0.8;
+            color = mix(color * vec3(0.56, 0.89, 0.98), vec3(0.018, 0.20, 0.28), 0.27);
+            float edge = smoothstep(0.30, 0.71, length(uv - 0.5));
+            color *= 1.0 - edge * 0.56;
         }
         material.baseColor = vec4(max(color,vec3(0.0)),1.0);
     }
