@@ -3,7 +3,6 @@ package main
 
 import "core:fmt"
 import "core:path/filepath"
-import extensions "engine/extensions"
 import serializer "engine/serializer"
 import vm "engine/vm"
 import engine_runtime "engine/runtime"
@@ -74,7 +73,7 @@ load_game_library :: proc(environment: ^engine_runtime.Environment, options: Sta
 		return false
 	}
 	defer delete(path)
-	if err := extensions.Game_Load(&environment.extensions, path, options.mode); err != "" {
+	if err := engine_runtime.Game_Load(&environment.game_library, &environment.native_context, path, options.mode); err != "" {
 		fmt.eprintf("Could not start game library %q: %s\n", path, err)
 		delete(err)
 		return false

@@ -3,7 +3,7 @@ title: Instance metadata and scene queries
 description: Read and write Instance attributes, manage tags, and inspect class methods, events, and descendants from C.
 ---
 
-The unified native SDK exposes Roblox-style Instance attributes and tags, plus class and scene traversal APIs. These APIs work in standalone applications and borrowed plugin contexts.
+The unified native SDK exposes Roblox-style Instance attributes and tags, plus class and scene traversal APIs. These APIs work in applications that own an embedded Kinemium context.
 
 ## Attributes
 
@@ -83,7 +83,7 @@ bool has_method = Kinemium_ClassHasMethod(ctx, "Part", "IsA");
 
 Class-level methods and events can be enumerated with **Kinemium_ClassGetMethodCount**, **Kinemium_ClassCopyMethodName**, **Kinemium_ClassGetEventCount**, and **Kinemium_ClassCopyEventName**. Handle event functions operate on a live Instance.
 
-These APIs expose registered class metadata. They do not bypass Luau member-security checks or grant additional plugin capabilities.
+These APIs expose registered class metadata. They do not bypass Luau member-security checks or grant additional Luau plugin capabilities.
 
 ## Validation
 

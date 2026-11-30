@@ -48,7 +48,7 @@ create_owned :: proc(
 	render_object: ^renderer.RendererObject
 	if filament != nil {render_object = &owned.sdk_renderer}
 	engine_runtime.Environment_Init(&owned.environment, &owned.script_vm, render_object, mode)
-	ctx := &owned.environment.extensions.native_context
+	ctx := &owned.environment.native_context
 	ctx.engine_owner = owned
 	ctx.owns_engine = true
 	return ctx

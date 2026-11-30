@@ -418,6 +418,13 @@ script_context_start :: proc(
 
 	common.thread = thread
 	common.thread_ref = thread_ref
+	if common.plugin_security {
+		capabilities := vm.ThreadSecurityAddCapability(
+			vm.GetThreadSecurityCapabilities(thread),
+			i64(enums.SecurityCapability.Plugin),
+		)
+		vm.SetThreadSecurityCapabilities(thread, capabilities)
+	}
 	vm.SetThreadActorPhase(thread, classes.Actor_Ancestor_ID(object), false)
 	script_context_remember_thread(script_context, object, thread)
 

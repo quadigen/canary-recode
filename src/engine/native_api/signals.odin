@@ -1,6 +1,7 @@
 package native_api
 
 import classes "../classes"
+import datatypes "../datatypes"
 import signals "../signals"
 import vm "../vm"
 import odin_runtime "base:runtime"
@@ -21,9 +22,7 @@ next_native_connection_id: u64 = 1
 
 find_native_connection :: proc(ctx: ^Context, handle: u64) -> ^Native_Connection {
 	if ctx == nil || handle == 0 {return nil}
-	root := ctx.root
-	if root == nil {return nil}
-	for conn in root.all_connections {
+	for conn in ctx.all_connections {
 		if conn != nil && conn.handle == handle && conn.active {
 			return conn
 		}
@@ -54,9 +53,12 @@ native_signal_callback :: proc "c" (opaque: rawptr, L: ^vm.State) -> i32 {
 		case .Boolean:
 			value.kind = .Boolean
 			value.boolean = vm.ArgBoolean(L, index)
-		case .Number, .Integer:
+		case .Number:
 			value.kind = .Number
 			value.number = vm.ArgNumber(L, index)
+		case .Integer:
+			value.kind = .Integer
+			value.integer = vm.ArgInteger(L, index)
 		case .String:
 			value.kind = .String
 			text := strings.clone_to_cstring(vm.ArgString(L, index))
@@ -74,6 +76,10 @@ native_signal_callback :: proc "c" (opaque: rawptr, L: ^vm.State) -> i32 {
 					c.owner,
 					cast(^classes.Object)vm.UserdataValue(L, index),
 				)
+			} else if binding != nil && binding.name == "Color3" {
+				color := datatypes.Arg_Color3(L, index, c.owner.datatypes)
+				value.kind = .Color3
+				value.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
 			} else {value.kind = .Other}
 		case:
 			value.kind = .Other
@@ -140,9 +146,6 @@ Kinemium_ConnectSignal :: proc "c" (
 	}
 	conn.active = true
 	append(&ctx.all_connections, conn)
-	if ctx.root != ctx {
-		append(&ctx.root.all_connections, conn)
-	}
 	return conn.handle
 }
 
@@ -183,7 +186,7 @@ Kinemium_ConnectLuauSignal :: proc "c" (
 Kinemium_DisconnectSignal :: proc "c" (ctx: ^Context, handle: u64) -> bool {
 	context = odin_runtime.default_context()
 	conn := find_native_connection(ctx, handle)
-	if conn == nil || (ctx != conn.owner && ctx != ctx.root) {return false}
+	if conn == nil || ctx != conn.owner {return false}
 	if conn.connection != nil {
 		signals.Disconnect_Connection(conn.connection)
 	}
@@ -234,12 +237,10 @@ ClearOwnerConnections :: proc(ctx: ^Context) {
 		conn.callback = nil
 		conn.owner = nil
 	}
-	if ctx.root == ctx {
-		for conn in ctx.all_connections {
-			if conn != nil {
-				if conn.connection != nil {free(conn.connection)}
-				free(conn)
-			}
+	for conn in ctx.all_connections {
+		if conn != nil {
+			if conn.connection != nil {free(conn.connection)}
+			free(conn)
 		}
 	}
 	delete(ctx.all_connections)

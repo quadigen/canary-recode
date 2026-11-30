@@ -1,0 +1,106 @@
+---
+title: UIScaleDetector
+description: Let players resize a GuiObject by dragging its edges, corners, or interior.
+---
+
+`UIScaleDetector` makes a `GuiObject` resizable by mouse. Parent one directly to the frame, panel, or other GUI object you want to resize. The detector changes the target's `Size` and `Position` while the pointer is dragged.
+
+## Getting started
+
+```lua
+local panel = Instance.new("Frame")
+panel.Name = "ResizablePanel"
+panel.Size = UDim2.fromOffset(280, 180)
+panel.Position = UDim2.fromOffset(80, 80)
+panel.Parent = script.Parent
+
+local resize = Instance.new("UIScaleDetector")
+resize.ScaleStyle = Enum.UIScaleDetectorScaleStyle.Edges
+resize.MinSize = Vector2.new(140, 90)
+resize.MaxSize = Vector2.new(640, 480)
+resize.Parent = panel
+
+resize.ScaleContinue:Connect(function(size)
+    print("Panel size:", size.X, size.Y)
+end)
+```
+
+The detector must be a direct child of the `GuiObject` it controls. It is not a standalone handle: the target's edge or corner hit regions are the handles.
+
+## Properties
+
+All properties are read/write.
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Enabled` | `boolean` | `true` | Enables resizing. Setting it to false cancels an active drag. |
+| `ScaleStyle` | `Enum.UIScaleDetectorScaleStyle` | `Edges` | Where a drag can begin: edges, corners, or anywhere inside the target. |
+| `ResponseStyle` | `Enum.UIScaleDetectorResponseStyle` | `Offset` | Whether resizing changes the Offset or Scale components of `UDim2`. |
+| `EdgeThickness` | `number` | `6` | Thickness of the hit band around edges, in screen units. Negative values clamp to zero. Used by `Edges` and `Corners`. |
+| `KeepAspectRatio` | `boolean` | `false` | Preserves the target's starting width-to-height ratio while resizing. |
+| `ScaleFromCenter` | `boolean` | `false` | Resizes around the center instead of keeping the opposite edge fixed. |
+| `MinSize` | `Vector2` | `Vector2.new(10, 10)` | Minimum absolute width and height in pixels. |
+| `MaxSize` | `Vector2` | `Vector2.new(0, 0)` | Maximum absolute width and height in pixels. A nonpositive component means no maximum on that axis. |
+
+`MinSize` is enforced with a minimum of one pixel per axis. A positive `MaxSize` limits that axis; when it is smaller than the minimum, the minimum wins.
+
+## Scale styles
+
+`Enum.UIScaleDetectorScaleStyle` has three values:
+
+| Value | Behavior |
+| --- | --- |
+| `Edges` | Start resizing by dragging any edge band. The opposite edge stays fixed unless `ScaleFromCenter` is enabled. |
+| `Corners` | Start resizing only where a horizontal and vertical edge band overlap. |
+| `Uniform` | Start anywhere inside the target and scale width and height together from the center. |
+
+For `Edges` and `Corners`, `EdgeThickness` determines the edge band and is capped at half the target's width or height. `Uniform` does not use an edge band and always scales from the center.
+
+## Response styles
+
+`Enum.UIScaleDetectorResponseStyle` has two values:
+
+| Value | Behavior |
+| --- | --- |
+| `Offset` | Changes the pixel Offset components of `Position` and `Size` while preserving their Scale components. |
+| `Scale` | Changes the Scale components of `Position` and `Size` while preserving their Offset components. |
+
+Choose `Offset` for fixed-pixel panels. Choose `Scale` when the panel should resize proportionally to its parent. The detector works with the target's existing `UDim2` values; it does not replace the layout system.
+
+## Events
+
+| Event | Argument | Meaning |
+| --- | --- | --- |
+| `ScaleStart` | `Vector2` | Pointer position in screen coordinates when a resize begins. |
+| `ScaleContinue` | `Vector2` | Current absolute target size in pixels as the pointer moves. |
+| `ScaleEnd` | `Vector2` | Final absolute target size in pixels when the drag ends. |
+
+The `ScaleContinue` and `ScaleEnd` arguments are dimensions, not pointer positions or `UDim2` values:
+
+```lua
+resize.ScaleStart:Connect(function(pointer)
+    print("Resize started at", pointer.X, pointer.Y)
+end)
+
+resize.ScaleContinue:Connect(function(size)
+    print("Current size in pixels", size.X, size.Y)
+end)
+
+resize.ScaleEnd:Connect(function(size)
+    print("Resize finished at", size.X, size.Y)
+end)
+```
+
+## Input and limitations
+
+- The current implementation handles the left mouse button and mouse movement. It does not currently expose touch or gamepad resize input.
+- Keep the detector parented directly under the target `GuiObject`. Nested descendants are not searched for a resize handle.
+- `ScaleStart` only fires when the initial pointer position hits an eligible edge/corner, or lies inside the object for `Uniform`.
+- Disabling the detector during a drag cancels the interaction; do not depend on a `ScaleEnd` event for that cancellation.
+- `Uniform` always preserves the aspect ratio and scales from the center, regardless of `KeepAspectRatio` and `ScaleFromCenter`.
+
+## See also
+
+- `UIDragDetector` for moving GUI objects by dragging.
+- `GuiObject` for layout, anchors, and absolute dimensions.
+- [Input and UI](/docs/guides/input-and-ui) for GUI construction and input handling.

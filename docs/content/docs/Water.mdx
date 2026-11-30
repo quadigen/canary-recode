@@ -78,4 +78,4 @@ cabin.Parent = hullPart
 
 Compartments are massless and have no collision geometry. Build the hull geometry separately and fit the compartment inside its walls. Use a sealed mesh of the air space and keep its bounds aligned with the local axes. The engine fits those bounds to `Size` and samples the interior on a 40 × 40 × 40 grid. Fine details smaller than a grid cell may be lost. A missing, open, or invalid mesh leaves the compartment flooded.
 
-Sealing is explicit and flooding is immediate, so a ballast tank can flood while the cabin stays dry. The main viewport clips the water surface against up to 32 sealed compartments nearest the camera. Water physics and the camera's underwater check use every sealed compartment.
+Sealing is explicit and flooding is immediate, so a ballast tank can flood while the cabin stays dry. The main viewport clips the water surface against up to 32 sealed compartments nearest the camera. Water physics and the camera's underwater check use every sealed compartment. See [WaterCompartment](/docs/WaterCompartment) for the class reference and supported properties.

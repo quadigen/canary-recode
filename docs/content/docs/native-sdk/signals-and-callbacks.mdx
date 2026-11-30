@@ -8,7 +8,7 @@ description: Connect native listeners to Instance signals and retain Luau functi
 Use `Kinemium_ConnectSignal` to subscribe to an Instance event:
 
 ```c
-#include "kinemium_plugin.h"
+#include "kinemium.h"
 #include <stdio.h>
 
 static void on_child(Kinemium_Context *ctx, void *user_data,
@@ -63,7 +63,7 @@ Kinemium_CallLuauCallback(ctx, callback, &argument, 1,
 Kinemium_ReleaseLuauCallback(ctx, callback);
 ```
 
-`Kinemium_RetainLuauCallback` retains an existing Luau function by stack index. Retained references remain valid until explicitly released or their owning plugin unloads. Avoid calling into the VM from another thread; borrowed callback argument buffers are valid only during the invocation.
+`Kinemium_RetainLuauCallback` retains an existing Luau function by stack index. Retained references remain valid until explicitly released or their owning context is destroyed. Avoid calling into the VM from another thread; borrowed callback argument buffers are valid only during the invocation.
 
 ## Connect a retained Luau function to a signal
 
@@ -80,4 +80,4 @@ Kinemium_DisconnectSignal(ctx, link);
 Kinemium_ReleaseLuauCallback(ctx, callback);
 ```
 
-Once the Luau callback has been released, any still-active connection skips it; it never calls an invalid reference. Use an owning engine thread, and do not call `Kinemium_Destroy` on a borrowed plugin context.
+Once the Luau callback has been released, any still-active connection skips it; it never calls an invalid reference. Use an owning engine thread, and do not destroy the context while callbacks still use it.

@@ -78,7 +78,7 @@ Kinemium_HandleSetAttribute :: proc "c" (
 		return false
 	}
 	#partial switch value.kind {
-	case .Nil, .Boolean, .Number, .String, .Vector3:
+	case .Nil, .Boolean, .Number, .Integer, .String, .Vector3:
 	case:
 		sdk_error(ctx, "unsupported attribute value kind")
 		return false

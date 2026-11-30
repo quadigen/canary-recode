@@ -1,0 +1,78 @@
+---
+title: WaterCompartment
+description: Define sealed interior volumes for buoyancy, flooding, and underwater camera clipping.
+---
+
+`WaterCompartment` describes the interior volume of a hull part. It does not create visible water or collision geometry. The water system uses it to exclude water from sealed interiors and to account for the displaced volume of floating vehicles.
+
+Parent it directly to a hull `Part` inside `Workspace`. Its `CFrame` is relative to that part.
+
+## Getting started
+
+```lua
+local hull = Instance.new("Part")
+hull.Name = "Hull"
+hull.Size = Vector3.new(8, 1, 18)
+hull.Anchored = false
+hull.Parent = workspace
+
+local cabin = Instance.new("WaterCompartment")
+cabin.Name = "Cabin"
+cabin.Size = Vector3.new(6, 4, 14)
+cabin.CFrame = CFrame.new(0, 2.5, 0)
+cabin.Parent = hull
+```
+
+A compartment with no `MeshId` is a box defined by `Size` and `CFrame`. Set `Sealed` to false to let water flood the compartment:
+
+```lua
+local ballastTank = Instance.new("WaterCompartment")
+ballastTank.Name = "BallastTank"
+ballastTank.Size = Vector3.new(2, 2, 3)
+ballastTank.CFrame = CFrame.new(1, -0.5, 4)
+ballastTank.Sealed = false
+ballastTank.Parent = hull
+```
+
+## Properties
+
+All properties are read/write.
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `CFrame` | `CFrame` | Identity | Local position and rotation relative to the parent part. |
+| `Size` | `Vector3` | `Vector3.new(1, 1, 1)` | Positive interior dimensions. Every component must be finite and greater than zero. |
+| `Sealed` | `boolean` | `true` | When true, the compartment excludes water and contributes sealed displacement. When false, it is treated as flooded. |
+| `MeshId` | `string` | `""` | Optional asset URI for a closed mesh that defines the interior shape. An empty value uses the box volume. |
+| `MeshIndex` | `number` | `0` | Zero-based mesh index within the asset. Must be a nonnegative integer. |
+
+## Custom interior meshes
+
+Use `MeshId` when a box does not fit the shape of the empty interior, such as a curved cabin or a concave hull:
+
+```lua
+cabin.MeshId = "project://assets/cabin-interior.glb"
+cabin.MeshIndex = 0
+```
+
+The selected mesh must be closed and have a nonzero interior. The engine voxelizes it into an interior volume grid; small details can be lost at that resolution. The asset must resolve in the project/runtime. A missing, open, or invalid mesh does not seal the compartment, so the interior remains flooded.
+
+The mesh's bounds are fitted to `Size`. Keep its local axes and bounds aligned with the compartment's dimensions. Change `MeshId` or `MeshIndex` to invalidate and reload the cached volume.
+
+## Eligibility and behavior
+
+A compartment contributes to water physics only when all of the following are true:
+
+- It is parented directly to a `Part`.
+- The parent part is inside the `Workspace` physics world.
+- The parent part is not itself using the `Water` material.
+- `Sealed` is true.
+- Its transform and size are valid, and any specified interior mesh can be loaded.
+
+`WaterCompartment` is massless and does not add collision geometry. Build the hull separately, then fit compartments inside the hull walls. Use multiple compartments to model separate cabins and ballast tanks.
+
+The camera's water-surface clipping supports up to 32 sealed compartments nearest the camera. Water physics and the underwater-camera check consider all eligible sealed compartments. See [Water](/docs/Water) for buoyancy, density, flooding, and vehicle examples.
+
+## Methods and events
+
+`WaterCompartment` has no class-specific methods or events. It supports the inherited `Instance` lifecycle and can be cloned; clones copy its transform, size, seal state, mesh URI, and mesh index.

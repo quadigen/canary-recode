@@ -29,9 +29,7 @@ def build(output):
     else:
         raise RuntimeError(f"Unsupported host: {system}")
 
-    for directory in ("include", "lib", "examples/plugin", "bin",
-                      "plugins/native.example", "plugins/native.secondary",
-                      "lib/pkgconfig", "lib/cmake/Kinemium"):
+    for directory in ("include", "lib", "examples", "bin", "lib/pkgconfig", "lib/cmake/Kinemium"):
         (output / directory).mkdir(parents=True, exist_ok=True)
     (ROOT / "build").mkdir(exist_ok=True)
 
@@ -40,7 +38,7 @@ def build(output):
         f"-out:{ROOT / 'build' / library}", f"-extra-linker-flags:{flags}")
     shutil.copy2(ROOT / "build" / library, output / "lib" / library)
 
-    for filename in ("kinemium.h", "kinemium_plugin.h", "kinemium_runtime.h",
+    for filename in ("kinemium.h", "kinemium_game.h", "kinemium_runtime.h",
                      "kinemium_runtime_symbols.h"):
         shutil.copy2(ROOT / "include" / filename, output / "include" / filename)
     samples = {
@@ -51,8 +49,8 @@ def build(output):
         "dynamic.c": "examples/kinemium_sdk/dynamic.c",
         "gpu_compute.c": "examples/kinemium_sdk/gpu_compute.c",
         "dynamic_windowed.c": "examples/kinemium_sdk/dynamic_windowed.c",
-        "plugin/main.c": "examples/kinemium_sdk/plugin/main.c",
-        "plugin/secondary.c": "examples/kinemium_sdk/plugin/secondary.c",
+        "class_gui.c": "examples/kinemium_sdk/class_gui.c",
+        "native_game.c": "examples/kinemium_sdk/native_game.c",
         "CMakeLists.txt": "examples/kinemium_sdk/CMakeLists.txt",
     }
     for target, source in samples.items():
@@ -61,7 +59,7 @@ def build(output):
     (output / "lib/pkgconfig/kinemium.pc").write_text(
         "prefix=${pcfiledir}/../..\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n"
         "\nName: kinemium\nDescription: Kinemium Unified Native C SDK ABI 2\n"
-        "Version: 2.0.0\nLibs: -L${libdir} -lkinemium\nCflags: -I${includedir}\n"
+        "Version: 2.1.0\nLibs: -L${libdir} -lkinemium\nCflags: -I${includedir}\n"
     )
     shutil.copy2(ROOT / "examples/kinemium_sdk/KinemiumConfig.cmake",
                  output / "lib/cmake/Kinemium/KinemiumConfig.cmake")
@@ -101,19 +99,8 @@ def build(output):
         else:
             print("SDL3 development files unavailable; skipping windowed examples")
 
-        for plugin, source in (("native.example", "main.c"),
-                               ("native.secondary", "secondary.c")):
-            directory = output / "plugins" / plugin
-            soname = plugin.replace(".", "_") + ".so"
-            run("cc", "-std=c11", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror",
-                *inc, examples / "plugin" / source, "-o", directory / soname)
-            manifest = {
-                "id": plugin,
-                "name": "Native Example" if plugin == "native.example" else "Secondary Native Plugin",
-                "version": "1.0.0", "api": 2, "api_minor": 0,
-                "library": soname, "entry": "Kinemium_PluginEntry", "enabled": True,
-            }
-            (directory / "extension.json").write_text(json.dumps(manifest) + "\n")
+        run("cc", "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+            *inc, "-fsyntax-only", examples / "class_gui.c", examples / "native_game.c")
 
     run("python3", ROOT / "tests/sdk/verify_exports.py",
         output / "include/kinemium.h", output / "lib" / library)

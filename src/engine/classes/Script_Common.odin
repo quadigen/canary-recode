@@ -27,6 +27,7 @@ Script_Common :: struct {
 	execution_state:     Script_Execution_State,
 	enabled:             bool,
 	run_as_plugin:       bool,
+	plugin_security:     bool,
 	restart_requested:   bool,
 	thread:              ^vm.State,
 	thread_ref:          i32,

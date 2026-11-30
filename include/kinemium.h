@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 0u
+#define KINEMIUM_ABI_MINOR 1u
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,6 +17,7 @@ extern "C" {
 #  define KINEMIUM_API __attribute__((visibility("default")))
 #endif
 typedef struct Kinemium_Context Kinemium_Context;
+typedef struct Kinemium_GuiCanvas Kinemium_GuiCanvas;
 KINEMIUM_API uint32_t Kinemium_GetABIVersion(void);
 KINEMIUM_API Kinemium_Context *Kinemium_Create(void);
 KINEMIUM_API void Kinemium_Destroy(Kinemium_Context *context);
@@ -79,7 +80,9 @@ typedef enum Kinemium_PropertyType {
     KINEMIUM_PROPERTY_STRING = 3,
     KINEMIUM_PROPERTY_VECTOR3 = 4,
     KINEMIUM_PROPERTY_INSTANCE = 5,
-    KINEMIUM_PROPERTY_OTHER = 6
+    KINEMIUM_PROPERTY_OTHER = 6,
+    KINEMIUM_PROPERTY_COLOR3 = 7,
+    KINEMIUM_PROPERTY_INTEGER = 8
 } Kinemium_PropertyType;
 KINEMIUM_API int32_t Kinemium_HandleGetPropertyType(Kinemium_Context *context, Kinemium_Handle handle, const char *property);
 KINEMIUM_API bool Kinemium_HandleGetDynamicBoolean(Kinemium_Context *context, Kinemium_Handle handle, const char *property, bool *output);
@@ -159,17 +162,23 @@ typedef enum Kinemium_ValueKind {
     KINEMIUM_VALUE_STRING = 3,
     KINEMIUM_VALUE_VECTOR3 = 4,
     KINEMIUM_VALUE_INSTANCE = 5,
-    KINEMIUM_VALUE_OTHER = 6
+    KINEMIUM_VALUE_OTHER = 6,
+    KINEMIUM_VALUE_COLOR3 = 7,
+    KINEMIUM_VALUE_INTEGER = 8
 } Kinemium_ValueKind;
+/* KINEMIUM_VALUE_INTEGER uses integer; KINEMIUM_VALUE_COLOR3 stores RGB in vector. */
 typedef struct Kinemium_Value {
     Kinemium_ValueKind kind;
     double number;
+    int64_t integer;
     bool boolean;
     Kinemium_Vector3 vector;
     Kinemium_Handle instance;
     const char *text;
     uint64_t text_length;
 } Kinemium_Value;
+KINEMIUM_API bool Kinemium_HandleGetValue(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity);
+KINEMIUM_API bool Kinemium_HandleSetValue(Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_Value *value);
 KINEMIUM_API bool Kinemium_Invoke(Kinemium_Context *context, Kinemium_Handle handle,
     const char *method, const Kinemium_Value *args, uint64_t arg_count,
     Kinemium_Value *output, char *text_buffer, uint64_t text_capacity);
@@ -203,23 +212,8 @@ KINEMIUM_API bool Kinemium_HandleGetColor3(Kinemium_Context *context, Kinemium_H
 KINEMIUM_API bool Kinemium_HandleSetColor3(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Color3 value);
 KINEMIUM_API bool Kinemium_HandleGetCFrame(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_CFrame *output);
 KINEMIUM_API bool Kinemium_HandleSetCFrame(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_CFrame value);
-typedef uint64_t Kinemium_PluginHandle;
-typedef struct Kinemium_PluginInfo {
-    Kinemium_PluginHandle handle;
-    bool active;
-    uint32_t abi_major;
-    uint32_t abi_minor;
-} Kinemium_PluginInfo;
 KINEMIUM_API uint32_t Kinemium_GetABIMajor(void);
 KINEMIUM_API uint32_t Kinemium_GetABIMinor(void);
-KINEMIUM_API bool Kinemium_ContextIsBorrowed(Kinemium_Context *context);
-KINEMIUM_API Kinemium_PluginHandle Kinemium_ContextGetPlugin(Kinemium_Context *context);
-KINEMIUM_API uint64_t Kinemium_ContextGetCapabilities(Kinemium_Context *context);
-KINEMIUM_API bool Kinemium_PluginLoad(Kinemium_Context *context, const char *path, Kinemium_PluginHandle *out_plugin);
-KINEMIUM_API bool Kinemium_PluginUnload(Kinemium_Context *context, Kinemium_PluginHandle plugin);
-KINEMIUM_API bool Kinemium_PluginReload(Kinemium_Context *context, Kinemium_PluginHandle plugin);
-KINEMIUM_API uint64_t Kinemium_PluginGetCount(Kinemium_Context *context);
-KINEMIUM_API bool Kinemium_PluginGetInfo(Kinemium_Context *context, Kinemium_PluginHandle plugin, Kinemium_PluginInfo *output);
 typedef enum Kinemium_PropertyKind {
     KINEMIUM_BOOLEAN = 1,
     KINEMIUM_NUMBER = 2,
@@ -255,6 +249,9 @@ typedef struct Kinemium_BatchInstance {
 } Kinemium_BatchInstance;
 typedef void (*Kinemium_ClassBatchStepFn)(Kinemium_Context *context,
     Kinemium_BatchInstance *instances, uint32_t count, double delta_seconds);
+typedef uint32_t (*Kinemium_ClassRenderFn)(Kinemium_Context *context, Kinemium_Handle instance,
+    void *data, Kinemium_GuiCanvas *canvas);
+#define KINEMIUM_GUI_RENDER_DYNAMIC 1u
 typedef struct Kinemium_ClassDesc {
     uint32_t size;
     uint32_t flags;
@@ -271,12 +268,37 @@ typedef struct Kinemium_ClassDesc {
     Kinemium_ClassBatchStepFn on_batch_step;
     Kinemium_ClassGetFn on_get;
     Kinemium_ClassSetFn on_set;
+    Kinemium_ClassRenderFn on_render;
 } Kinemium_ClassDesc;
 typedef Kinemium_ClassDesc Kinemium_ServiceDesc;
 KINEMIUM_API bool Kinemium_RegisterClass(Kinemium_Context *context, const Kinemium_ClassDesc *desc);
 KINEMIUM_API bool Kinemium_UnregisterClass(Kinemium_Context *context, const char *name);
 KINEMIUM_API bool Kinemium_RegisterService(Kinemium_Context *context, const Kinemium_ServiceDesc *desc);
 KINEMIUM_API void *Kinemium_HandleGetNativeData(Kinemium_Context *context, Kinemium_Handle handle);
+KINEMIUM_API bool Kinemium_GuiGetSize(Kinemium_GuiCanvas *canvas, float *width, float *height);
+KINEMIUM_API bool Kinemium_GuiInvalidate(Kinemium_Context *context, Kinemium_Handle instance);
+KINEMIUM_API void Kinemium_GuiDrawRect(Kinemium_GuiCanvas *canvas, float x, float y, float width, float height,
+    uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width);
+KINEMIUM_API void Kinemium_GuiDrawRoundRect(Kinemium_GuiCanvas *canvas, float x, float y, float width, float height,
+    float radius, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width);
+KINEMIUM_API void Kinemium_GuiDrawCircle(Kinemium_GuiCanvas *canvas, float cx, float cy, float radius,
+    uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width);
+KINEMIUM_API void Kinemium_GuiDrawLine(Kinemium_GuiCanvas *canvas, float x0, float y0, float x1, float y1,
+    float stroke_width, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+KINEMIUM_API void Kinemium_GuiDrawArc(Kinemium_GuiCanvas *canvas, float x, float y, float width, float height,
+    float start_angle, float sweep_angle, bool use_center, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width);
+KINEMIUM_API void Kinemium_GuiDrawPolygon(Kinemium_GuiCanvas *canvas, const float *points, uint32_t point_count,
+    bool closed, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width);
+KINEMIUM_API void Kinemium_GuiDrawText(Kinemium_GuiCanvas *canvas, const char *text, float x, float baseline_y,
+    float font_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+KINEMIUM_API bool Kinemium_GuiDrawPixels(Kinemium_GuiCanvas *canvas, const void *pixels, uint64_t data_size,
+    int32_t pixel_width, int32_t pixel_height, uint32_t row_bytes, float x, float y, float width, float height, uint8_t alpha);
+KINEMIUM_API void Kinemium_GuiSave(Kinemium_GuiCanvas *canvas);
+KINEMIUM_API void Kinemium_GuiRestore(Kinemium_GuiCanvas *canvas);
+KINEMIUM_API void Kinemium_GuiTranslate(Kinemium_GuiCanvas *canvas, float x, float y);
+KINEMIUM_API void Kinemium_GuiRotate(Kinemium_GuiCanvas *canvas, float degrees);
+KINEMIUM_API void Kinemium_GuiScale(Kinemium_GuiCanvas *canvas, float x, float y);
+KINEMIUM_API void Kinemium_GuiClipRect(Kinemium_GuiCanvas *canvas, float x, float y, float width, float height);
 typedef uint64_t Kinemium_Connection;
 typedef void (*Kinemium_SignalCallback)(Kinemium_Context *context, void *user_data,
     uint32_t argument_count, const Kinemium_Value *arguments);
@@ -325,6 +347,58 @@ typedef struct Kinemium_DatatypeDesc {
 } Kinemium_DatatypeDesc;
 KINEMIUM_API bool Kinemium_RegisterDatatype(Kinemium_Context *context, const Kinemium_DatatypeDesc *desc);
 KINEMIUM_API bool Kinemium_UnregisterDatatype(Kinemium_Context *context, const char *name);
+
+#ifdef __cplusplus
+#define KINEMIUM_ZERO_INIT {}
+#else
+#define KINEMIUM_ZERO_INIT {0}
+#endif
+
+static inline Kinemium_ClassDesc Kinemium_Class(const char *name, const char *base, uint64_t data_size) {
+    Kinemium_ClassDesc desc = KINEMIUM_ZERO_INIT;
+    desc.size = sizeof(desc); desc.flags = KINEMIUM_CLASS_CREATABLE;
+    desc.name = name; desc.base = base; desc.data_size = data_size;
+    return desc;
+}
+static inline Kinemium_ServiceDesc Kinemium_Service(const char *name, uint64_t data_size) {
+    Kinemium_ServiceDesc desc = Kinemium_Class(name, "Service", data_size);
+    desc.flags = KINEMIUM_CLASS_SERVICE;
+    return desc;
+}
+static inline bool Kinemium_ClassProperty(Kinemium_ClassDesc *desc, const char *name,
+                                            Kinemium_PropertyKind kind, uint64_t offset) {
+    if (!desc || !name || desc->property_count >= KINEMIUM_CLASS_MAX_PROPERTIES) return false;
+    Kinemium_ClassPropertyDesc *prop = &desc->properties[desc->property_count++];
+    prop->name = name; prop->kind = kind; prop->offset = offset;
+    return true;
+}
+static inline bool Kinemium_ClassMethod(Kinemium_ClassDesc *desc, const char *name,
+                                          Kinemium_ClassMethodFn callback) {
+    if (!desc || !name || !callback || desc->method_count >= KINEMIUM_CLASS_MAX_METHODS) return false;
+    Kinemium_ClassMethodDesc *method = &desc->methods[desc->method_count++];
+    method->name = name; method->callback = callback;
+    return true;
+}
+static inline Kinemium_DatatypeDesc Kinemium_Datatype(const char *name, uint64_t data_size) {
+    Kinemium_DatatypeDesc desc = KINEMIUM_ZERO_INIT;
+    desc.size = sizeof(desc); desc.name = name; desc.data_size = data_size;
+    return desc;
+}
+static inline bool Kinemium_DatatypeField(Kinemium_DatatypeDesc *desc, const char *name,
+                                          Kinemium_PropertyKind kind, uint64_t offset) {
+    if (!desc || !name || desc->property_count >= KINEMIUM_CLASS_MAX_PROPERTIES) return false;
+    Kinemium_ClassPropertyDesc *prop = &desc->properties[desc->property_count++];
+    prop->name = name; prop->kind = kind; prop->offset = offset;
+    return true;
+}
+static inline bool Kinemium_DatatypeMethod(Kinemium_DatatypeDesc *desc, const char *name,
+                                            Kinemium_ClassMethodFn callback) {
+    if (!desc || !name || !callback || desc->method_count >= KINEMIUM_CLASS_MAX_METHODS) return false;
+    Kinemium_ClassMethodDesc *method = &desc->methods[desc->method_count++];
+    method->name = name; method->callback = callback;
+    return true;
+}
+
 typedef uint64_t Kinemium_Callback;
 KINEMIUM_API Kinemium_Callback Kinemium_RetainLuauCallback(Kinemium_Context *context, int32_t vm_index);
 KINEMIUM_API Kinemium_Callback Kinemium_RetainGlobalFunction(Kinemium_Context *context, const char *name);

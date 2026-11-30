@@ -5,7 +5,6 @@ import sandbox "./sandboxed"
 import "core:fmt"
 import "core:time"
 import classes "engine/classes"
-import extensions "engine/extensions"
 import engine_runtime "engine/runtime"
 import services "engine/services"
 import target "engine/target"
@@ -29,7 +28,7 @@ run_headless :: proc(options: Startup_Options) -> bool {
 	)
 	defer sandbox.shutdown()
 	defer vm.Close(&script_vm)
-	defer extensions.Game_Unload(&environment.extensions)
+	defer engine_runtime.Game_Unload(&environment.game_library)
 	if options.singleplayer {
 		vm.AddGlobal_Boolean(&script_vm, "IsServer", true)
 		vm.AddGlobal_Boolean(&script_vm, "IsClient", true)
@@ -81,7 +80,7 @@ run_headless :: proc(options: Startup_Options) -> bool {
 		}
 	}
 	previous := time.now()
-	for !extensions.Game_Exit_Requested(&environment.extensions) {
+	for !engine_runtime.Game_Exit_Requested(&environment.game_library) {
 		now := time.now()
 		delta_time := f32(time.diff(previous, now)) / f32(time.Second)
 		previous = now

@@ -196,7 +196,7 @@ CreateWebStreamClient(
 ): WebStreamClient
 ```
 
-Opens a WebSocket client. This method is only available in the editor, only when HTTP is enabled, and only supports `Enum.WebStreamClientType.WebSocket` with a `ws://` or `wss://` URL.
+Opens a WebSocket client on the native editor target. It is not restricted to internal Studio scripts: the calling thread must pass the normal `HttpService` authorization check (HTTP enabled and either script HTTP access or the `Network` security capability). The method only supports `Enum.WebStreamClientType.WebSocket` with a `ws://` or `wss://` URL.
 
 ```lua
 local client = HttpService:CreateWebStreamClient(

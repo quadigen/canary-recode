@@ -90,7 +90,7 @@ assert(mesh.MeshId == "replacement")
 		panic("Luau regression failed")
 	}
 
-	ctx := &environment.extensions.native_context
+	ctx := &environment.native_context
 	handle := native_api.Kinemium_HandleCreateInstance(ctx, "MeshPart")
 	assert(handle != 0)
 	assert(native_api.Kinemium_HandleSetDynamicString(ctx, handle, "MeshId", "original"))

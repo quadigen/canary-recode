@@ -32,11 +32,9 @@ Context :: struct {
 	services:               ^services.Registry,
 	renderer:               ^renderer.RendererObject,
 	mode:                   target.Mode,
-	root:                   ^Context,
 	active:                 bool,
 	owns_engine:            bool,
 	engine_owner:           rawptr,
-	plugin_owner:           rawptr,
 	gpu_device:             ^gpu.Device,
 	last_error:             string,
 	handle_slots:           [dynamic]Handle_Slot,
@@ -44,13 +42,10 @@ Context :: struct {
 	native_classes:         [dynamic]^Native_Class_Registration,
 	native_datatypes:       [dynamic]^Native_Datatype_Registration,
 	retired_datatypes:      [dynamic]^Native_Datatype_Registration,
-	plugin_id:              string,
 	all_connections:        [dynamic]^Native_Connection,
 	all_retained_callbacks: [dynamic]^Native_Retained_Callback,
 	previous_destroy_hook:  proc(_: ^classes.Object, _: rawptr),
 	previous_destroy_ctx:   rawptr,
-	plugin_manager:         rawptr,
-	plugin_hooks:           Plugin_Manager_Hooks,
 }
 
 Context_Init :: proc(
@@ -69,7 +64,6 @@ Context_Init :: proc(
 		services  = service_registry,
 		renderer  = renderer_object,
 		mode      = mode,
-		root      = ctx,
 		active    = true,
 	}
 	if registry != nil {
@@ -77,21 +71,6 @@ Context_Init :: proc(
 		ctx.previous_destroy_ctx = registry.destroy_hook_ctx
 		registry.destroy_hook = invalidate_destroyed_object
 		registry.destroy_hook_ctx = ctx
-	}
-}
-
-Context_Borrow :: proc(ctx: ^Context, root: ^Context, owner: rawptr = nil) {
-	if root == nil || !root.active {return}
-	ctx^ = Context {
-		script_vm    = root.script_vm,
-		classes      = root.classes,
-		datatypes    = root.datatypes,
-		services     = root.services,
-		renderer     = root.renderer,
-		mode         = root.mode,
-		root         = root.root,
-		active       = true,
-		plugin_owner = owner,
 	}
 }
 
@@ -115,29 +94,21 @@ Context_Destroy :: proc(ctx: ^Context) {
 	UnregisterOwnerDatatypes(ctx)
 	UnregisterOwnerClasses(ctx)
 	Context_Disable(ctx)
-	if ctx.root == ctx {
-		if ctx.classes != nil && ctx.classes.destroy_hook_ctx == ctx {
-			ctx.classes.destroy_hook = ctx.previous_destroy_hook
-			ctx.classes.destroy_hook_ctx = ctx.previous_destroy_ctx
-		}
-		delete(ctx.handle_slots)
-		for registration in ctx.retired_datatypes {free(registration)}
-		delete(ctx.retired_datatypes)
+	if ctx.classes != nil && ctx.classes.destroy_hook_ctx == ctx {
+		ctx.classes.destroy_hook = ctx.previous_destroy_hook
+		ctx.classes.destroy_hook_ctx = ctx.previous_destroy_ctx
 	}
+	delete(ctx.handle_slots)
+	for registration in ctx.retired_datatypes {free(registration)}
+	delete(ctx.retired_datatypes)
 	delete(ctx.last_error)
-	delete(ctx.plugin_id)
-	if ctx.root != ctx && ctx.root != nil && ctx.root.active {
-		append(&ctx.root.native_callbacks, ..ctx.native_callbacks[:])
-	} else {
-		for registration in ctx.native_callbacks {
-			delete(registration.name)
-			delete(registration.library)
-			free(registration)
-		}
+	for registration in ctx.native_callbacks {
+		delete(registration.name)
+		delete(registration.library)
+		free(registration)
 	}
 	delete(ctx.native_callbacks)
-	ctx.root = nil
-}
+	}
 
 @(export)
 Kinemium_GetABIVersion :: proc "c" () -> u32 {
@@ -145,22 +116,10 @@ Kinemium_GetABIVersion :: proc "c" () -> u32 {
 }
 
 @(export)
-Kinemium_ContextIsBorrowed :: proc "c" (ctx: ^Context) -> bool {
-	return ctx != nil && ctx.active && ctx.plugin_owner != nil
-}
+Kinemium_GetABIMajor :: proc "c" () -> u32 {return 2}
 
 @(export)
-Kinemium_ContextGetCapabilities :: proc "c" (ctx: ^Context) -> u64 {
-	if ctx == nil || !ctx.active {return 0}
-	if ctx.plugin_owner != nil {return 1}
-	return 0xffffffffffffffff
-}
-
-@(export)
-Kinemium_ContextGetPlugin :: proc "c" (ctx: ^Context) -> u64 {
-	if ctx == nil || !ctx.active || ctx.plugin_owner == nil {return 0}
-	return u64(uintptr(ctx.plugin_owner))
-}
+Kinemium_GetABIMinor :: proc "c" () -> u32 {return 1}
 
 @(export)
 Kinemium_RunLuau :: proc "c" (ctx: ^Context, source: cstring) -> bool {
@@ -259,7 +218,7 @@ find_object_descriptor :: proc(
 invalidate_destroyed_object :: proc(object: ^classes.Object, opaque: rawptr) {
 	ctx := cast(^Context)opaque
 	if ctx == nil || !ctx.active {return}
-	for &slot in ctx.root.handle_slots {
+	for &slot in ctx.handle_slots {
 		if slot.object == object {
 			slot.object = nil
 			slot.descriptor = nil
@@ -275,33 +234,33 @@ register_handle :: proc(ctx: ^Context, object: ^classes.Object) -> u64 {
 	if ctx == nil || !ctx.active || object == nil {return 0}
 	descriptor := find_object_descriptor(ctx, object)
 	if descriptor == nil || object.destroyed {return 0}
-	for slot, i in ctx.root.handle_slots {
+	for slot, i in ctx.handle_slots {
 		if slot.object == object && slot.descriptor == descriptor {
 			return (u64(slot.generation) << 32) | u64(u32(i) + 1)
 		}
 	}
-	for i in 0 ..< len(ctx.root.handle_slots) {
-		if ctx.root.handle_slots[i].object == nil {
-			ctx.root.handle_slots[i].object = object
-			ctx.root.handle_slots[i].descriptor = descriptor
-			ctx.root.handle_slots[i].generation = next_generation()
-			return (u64(ctx.root.handle_slots[i].generation) << 32) | u64(u32(i) + 1)
+	for i in 0 ..< len(ctx.handle_slots) {
+		if ctx.handle_slots[i].object == nil {
+			ctx.handle_slots[i].object = object
+			ctx.handle_slots[i].descriptor = descriptor
+			ctx.handle_slots[i].generation = next_generation()
+			return (u64(ctx.handle_slots[i].generation) << 32) | u64(u32(i) + 1)
 		}
 	}
 	generation := next_generation()
 	append(
-		&ctx.root.handle_slots,
+		&ctx.handle_slots,
 		Handle_Slot{object = object, descriptor = descriptor, generation = generation},
 	)
-	return (u64(generation) << 32) | u64(len(ctx.root.handle_slots))
+	return (u64(generation) << 32) | u64(len(ctx.handle_slots))
 }
 
 resolve_handle :: proc(ctx: ^Context, handle: u64) -> ^classes.Object {
-	if ctx == nil || !ctx.active || ctx.root == nil || !ctx.root.active || handle == 0 {return nil}
+	if ctx == nil || !ctx.active || !ctx.active || handle == 0 {return nil}
 	index := u32(handle & 0xffffffff)
 	generation := u32(handle >> 32)
-	if index == 0 || u64(index) > u64(len(ctx.root.handle_slots)) {return nil}
-	slot := &ctx.root.handle_slots[int(index) - 1]
+	if index == 0 || u64(index) > u64(len(ctx.handle_slots)) {return nil}
+	slot := &ctx.handle_slots[int(index) - 1]
 	if slot.object == nil || slot.descriptor == nil || slot.generation != generation {return nil}
 	found := false
 	for candidate in slot.descriptor.instances {
@@ -401,8 +360,8 @@ Kinemium_HandleRelease :: proc "c" (ctx: ^Context, handle: u64) -> bool {
 	if ctx == nil || !ctx.active || handle == 0 {return false}
 	index := u32(handle & 0xffffffff)
 	generation := u32(handle >> 32)
-	if index == 0 || u64(index) > u64(len(ctx.root.handle_slots)) {return false}
-	slot := &ctx.root.handle_slots[int(index) - 1]
+	if index == 0 || u64(index) > u64(len(ctx.handle_slots)) {return false}
+	slot := &ctx.handle_slots[int(index) - 1]
 	if slot.object == nil || slot.generation != generation {return false}
 	slot.object = nil
 	slot.descriptor = nil
@@ -695,3 +654,6 @@ Kinemium_HandleGetDynamicString :: proc "c" (
 	sdk_clear_error(ctx)
 	return result
 }
+
+SetError :: proc(ctx: ^Context, message: string) {sdk_error(ctx, message)}
+ClearError :: proc(ctx: ^Context) {sdk_clear_error(ctx)}

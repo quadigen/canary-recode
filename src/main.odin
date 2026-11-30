@@ -9,7 +9,6 @@ import "core:time"
 import audio "engine/audio"
 import globals "engine/global"
 import classes "engine/classes"
-import extensions "engine/extensions"
 import sdl3 "engine/platform"
 import profiling "engine/profiling"
 import renderer "engine/renderer"
@@ -33,7 +32,7 @@ runtime_update_step :: proc(user_data: rawptr, delta_time: f32) {
 	services.Playtest_Tree_Pump(ctx.playtest_tree_dir, &ctx.environment.services, ctx.vm_state.L)
 	if !services.Log_Is_Playtest_Paused() {
 		engine_runtime.Environment_Update_Step(ctx.environment, ctx.vm_state, delta_time)
-		if extensions.Game_Exit_Requested(&ctx.environment.extensions) {
+		if engine_runtime.Game_Exit_Requested(&ctx.environment.game_library) {
 			event := native_sdl.Event{}
 			event.type = .QUIT
 			_ = native_sdl.PushEvent(&event)
@@ -288,7 +287,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 				render_context.vm_state.L,
 				render_context.environment.services.data_model,
 			)
-			extensions.Game_Unload(&render_context.environment.extensions)
+			engine_runtime.Game_Unload(&render_context.environment.game_library)
 			vm.Close(render_context.vm_state)
 		},
 		CanClose = proc(user_data: rawptr) -> bool {
@@ -346,24 +345,13 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 	environment.services.fast_editor_viewport = options.fast_viewport
 
 
-	if environment.mode != .Editor {
-		loaded, extension_error := extensions.Discover_Default(&environment.extensions)
-		if loaded > 0 {
-			fmt.printf("Loaded %d native KNE extension(s)\n", loaded)
-		}
-		if extension_error != "" {
-			fmt.eprintln(extension_error)
-			delete(extension_error)
-		}
-	}
-
 	if options.singleplayer {
 		vm.AddGlobal_Boolean(&script_vm, "IsServer", true)
 		vm.AddGlobal_Boolean(&script_vm, "IsClient", true)
 	}
 	defer sandbox.shutdown()
 	defer vm.Close(&script_vm)
-	defer extensions.Game_Unload(&environment.extensions)
+	defer engine_runtime.Game_Unload(&environment.game_library)
 
 	_ = services.Playtest_Debugger_Bootstrap(&script_vm, options.playtest_tree_dir)
 	if target.is_server() || options.singleplayer {

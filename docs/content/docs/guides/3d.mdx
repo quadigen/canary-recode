@@ -51,6 +51,29 @@ mesh.Parent = workspace
 
 The mesh is visual. Collision follows `Size` unless you choose a different `CollisionFidelity`, which trades accuracy for cost.
 
+## Procedural geometry with EditableMesh
+
+Use `AssetService:CreateEditableMesh()` when geometry needs to be generated or deformed at runtime. The returned object is separate from the scene tree; attach it to a visible `MeshPart` through `Content.fromObject()`:
+
+```lua
+local assetService = game:GetService("AssetService")
+local editable = assetService:CreateEditableMesh()
+
+local a = editable:AddVertex(Vector3.new(-2, 0, 0))
+local b = editable:AddVertex(Vector3.new(2, 0, 0))
+local c = editable:AddVertex(Vector3.new(0, 3, 0))
+assert(a ~= -1 and b ~= -1 and c ~= -1)
+assert(editable:AddTriangle(a, b, c) ~= -1)
+
+local part = Instance.new("MeshPart")
+part.Name = "RuntimeTriangle"
+part.Anchored = true
+part.MeshContent = Content.fromObject(editable)
+part.Parent = workspace
+```
+
+The mesh uses local-space coordinates and zero-based element IDs. Keep the `EditableMesh` alive while a `MeshPart` references it. Mutating vertices or attributes updates the same mesh; use `SetPosition()` for deformation instead of rebuilding the entire object. See [EditableMesh](/docs/EditableMesh) for topology, UVs, normals, colors, bones, spatial queries, and limits.
+
 ## The camera
 
 The camera assigned to `Workspace.CurrentCamera` is the one your players see through:

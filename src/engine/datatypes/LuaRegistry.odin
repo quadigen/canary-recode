@@ -5,41 +5,41 @@ import vm "../vm"
 
 DATATYPE_TAG_BASE :: 64
 
-EXTENSION_TAG_BASE :: 100
-EXTENSION_TAG_MAX :: 127
+NATIVE_TAG_BASE :: 100
+NATIVE_TAG_MAX :: 127
 
-Extension_Codec_Encode :: proc(
+Native_Codec_Encode :: proc(
 	user: rawptr,
 	payload: rawptr,
 	buffer: rawptr,
 	capacity: uintptr,
 	out_size: ^uintptr,
 ) -> i32
-Extension_Codec_Decode :: proc(
+Native_Codec_Decode :: proc(
 	user: rawptr,
 	L: ^vm.State,
 	registry: ^Registry,
 	data: rawptr,
 	size: uintptr,
 ) -> bool
-EXTENSION_PERSISTABLE :: u32(1)
-EXTENSION_REPLICATED :: u32(2)
+NATIVE_PERSISTABLE :: u32(1)
+NATIVE_REPLICATED :: u32(2)
 
-Extension_Codec :: struct {
+Native_Codec :: struct {
 	flags:        u32,
-	extension_id: string,
+	native_id: string,
 	type_name:    string,
 	wire_version: u32,
 	binding:      ^vm.Userdata_Binding,
-	encode:       Extension_Codec_Encode,
-	decode:       Extension_Codec_Decode,
+	encode:       Native_Codec_Encode,
+	decode:       Native_Codec_Decode,
 	user:         rawptr,
 }
 
 Registry :: struct {
 	enums:                       ^engine_enums.Registry,
-	extension_codecs:            [dynamic]Extension_Codec,
-	extension_tags:              [EXTENSION_TAG_MAX - EXTENSION_TAG_BASE + 1]bool,
+	native_codecs:            [dynamic]Native_Codec,
+	native_tags:              [NATIVE_TAG_MAX - NATIVE_TAG_BASE + 1]bool,
 	axes:                        vm.Userdata_Binding,
 	brick_color:                 vm.Userdata_Binding,
 	c_frame:                     vm.Userdata_Binding,
@@ -277,50 +277,50 @@ install_library :: proc(
 }
 
 
-Allocate_Extension_Tag :: proc(registry: ^Registry) -> i32 {
+Allocate_Native_Tag :: proc(registry: ^Registry) -> i32 {
 	if registry == nil {
 		return 0
 	}
-	for tag in EXTENSION_TAG_BASE ..= EXTENSION_TAG_MAX {
-		if !registry.extension_tags[tag - EXTENSION_TAG_BASE] {
-			registry.extension_tags[tag - EXTENSION_TAG_BASE] = true
+	for tag in NATIVE_TAG_BASE ..= NATIVE_TAG_MAX {
+		if !registry.native_tags[tag - NATIVE_TAG_BASE] {
+			registry.native_tags[tag - NATIVE_TAG_BASE] = true
 			return i32(tag)
 		}
 	}
 	return 0
 }
 
-Release_Extension_Tag :: proc(registry: ^Registry, tag: i32) {
-	if registry == nil || tag < EXTENSION_TAG_BASE || tag > EXTENSION_TAG_MAX {
+Release_Native_Tag :: proc(registry: ^Registry, tag: i32) {
+	if registry == nil || tag < NATIVE_TAG_BASE || tag > NATIVE_TAG_MAX {
 		return
 	}
-	registry.extension_tags[tag - EXTENSION_TAG_BASE] = false
+	registry.native_tags[tag - NATIVE_TAG_BASE] = false
 }
 
-Register_Extension_Codec :: proc(registry: ^Registry, codec: Extension_Codec) -> bool {
+Register_Native_Codec :: proc(registry: ^Registry, codec: Native_Codec) -> bool {
 	if registry == nil || len(codec.type_name) == 0 || codec.binding == nil {
 		return false
 	}
-	for &existing, index in registry.extension_codecs {
-		if existing.extension_id == codec.extension_id && existing.type_name == codec.type_name {
-			registry.extension_codecs[index] = codec
+	for &existing, index in registry.native_codecs {
+		if existing.native_id == codec.native_id && existing.type_name == codec.type_name {
+			registry.native_codecs[index] = codec
 			return true
 		}
 	}
-	append(&registry.extension_codecs, codec)
+	append(&registry.native_codecs, codec)
 	return true
 }
 
-Find_Extension_Codec :: proc(
+Find_Native_Codec :: proc(
 	registry: ^Registry,
-	extension_id, type_name: string,
+	native_id, type_name: string,
 	wire_version: u32,
-) -> ^Extension_Codec {
+) -> ^Native_Codec {
 	if registry == nil {
 		return nil
 	}
-	for &codec in registry.extension_codecs {
-		if codec.extension_id == extension_id &&
+	for &codec in registry.native_codecs {
+		if codec.native_id == native_id &&
 		   codec.type_name == type_name &&
 		   codec.wire_version == wire_version {
 			return &codec
@@ -329,14 +329,14 @@ Find_Extension_Codec :: proc(
 	return nil
 }
 
-Find_Extension_Codec_By_Binding :: proc(
+Find_Native_Codec_By_Binding :: proc(
 	registry: ^Registry,
 	binding: ^vm.Userdata_Binding,
-) -> ^Extension_Codec {
+) -> ^Native_Codec {
 	if registry == nil || binding == nil {
 		return nil
 	}
-	for &codec in registry.extension_codecs {
+	for &codec in registry.native_codecs {
 		if codec.binding == binding {
 			return &codec
 		}
@@ -344,18 +344,18 @@ Find_Extension_Codec_By_Binding :: proc(
 	return nil
 }
 
-Unregister_Extension_Codecs :: proc(registry: ^Registry, user: rawptr) {
+Unregister_Native_Codecs :: proc(registry: ^Registry, user: rawptr) {
 	if registry == nil {
 		return
 	}
-	for index := len(registry.extension_codecs) - 1; index >= 0; index -= 1 {
-		if registry.extension_codecs[index].user == user {
-			ordered_remove(&registry.extension_codecs, index)
+	for index := len(registry.native_codecs) - 1; index >= 0; index -= 1 {
+		if registry.native_codecs[index].user == user {
+			ordered_remove(&registry.native_codecs, index)
 		}
 	}
 }
 
-Extension_Codec_Encode_Value :: proc(
+Native_Codec_Encode_Value :: proc(
 	registry: ^Registry,
 	binding: ^vm.Userdata_Binding,
 	payload: rawptr,
@@ -363,22 +363,22 @@ Extension_Codec_Encode_Value :: proc(
 	capacity: uintptr,
 	out_size: ^uintptr,
 ) -> i32 {
-	codec := Find_Extension_Codec_By_Binding(registry, binding)
+	codec := Find_Native_Codec_By_Binding(registry, binding)
 	if codec == nil || codec.encode == nil || payload == nil {
 		return -1
 	}
 	return codec.encode(codec.user, payload, buffer, capacity, out_size)
 }
 
-Extension_Codec_Decode_Value :: proc(
+Native_Codec_Decode_Value :: proc(
 	registry: ^Registry,
 	L: ^vm.State,
-	extension_id, type_name: string,
+	native_id, type_name: string,
 	wire_version: u32,
 	data: rawptr,
 	size: uintptr,
 ) -> bool {
-	codec := Find_Extension_Codec(registry, extension_id, type_name, wire_version)
+	codec := Find_Native_Codec(registry, native_id, type_name, wire_version)
 	if codec == nil || codec.decode == nil {
 		return false
 	}
@@ -481,7 +481,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 }
 
 
-KNE_Require_Value :: proc(L: ^vm.State, index: int, binding: ^vm.Userdata_Binding) -> rawptr {
+Engine_Require_Value :: proc(L: ^vm.State, index: int, binding: ^vm.Userdata_Binding) -> rawptr {
 	if !vm.IsUserdataType(L, index, binding) {
 		_ = vm.RaiseError(L, "expected engine datatype")
 		return nil

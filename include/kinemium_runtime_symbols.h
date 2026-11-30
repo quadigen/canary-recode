@@ -97,6 +97,8 @@
     X(bool, ResizeRenderer, (Kinemium_Context *context, int32_t width, int32_t height)) \
     X(bool, GetRendererSize, (Kinemium_Context *context, int32_t *width, int32_t *height)) \
     X(void *, GetNativeRenderer, (Kinemium_Context *context)) \
+    X(bool, HandleGetValue, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity)) \
+    X(bool, HandleSetValue, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_Value *value)) \
     X(bool, Invoke, (Kinemium_Context *context, Kinemium_Handle handle, const char *method, const Kinemium_Value *args, uint64_t arg_count, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity)) \
     X(bool, RegisterNativeFunction, (Kinemium_Context *context, const char *name, Kinemium_NativeCallback callback, void *user_data)) \
     X(bool, UnregisterNativeFunction, (Kinemium_Context *context, const char *name)) \
@@ -108,18 +110,26 @@
     X(bool, HandleSetCFrame, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_CFrame value)) \
     X(uint32_t, GetABIMajor, (void)) \
     X(uint32_t, GetABIMinor, (void)) \
-    X(bool, ContextIsBorrowed, (Kinemium_Context *context)) \
-    X(Kinemium_PluginHandle, ContextGetPlugin, (Kinemium_Context *context)) \
-    X(uint64_t, ContextGetCapabilities, (Kinemium_Context *context)) \
-    X(bool, PluginLoad, (Kinemium_Context *context, const char *path, Kinemium_PluginHandle *out_plugin)) \
-    X(bool, PluginUnload, (Kinemium_Context *context, Kinemium_PluginHandle plugin)) \
-    X(bool, PluginReload, (Kinemium_Context *context, Kinemium_PluginHandle plugin)) \
-    X(uint64_t, PluginGetCount, (Kinemium_Context *context)) \
-    X(bool, PluginGetInfo, (Kinemium_Context *context, Kinemium_PluginHandle plugin, Kinemium_PluginInfo *output)) \
     X(bool, RegisterClass, (Kinemium_Context *context, const Kinemium_ClassDesc *desc)) \
     X(bool, UnregisterClass, (Kinemium_Context *context, const char *name)) \
     X(bool, RegisterService, (Kinemium_Context *context, const Kinemium_ServiceDesc *desc)) \
     X(void *, HandleGetNativeData, (Kinemium_Context *context, Kinemium_Handle handle)) \
+    X(bool, GuiGetSize, (Kinemium_GuiCanvas *canvas, float *width, float *height)) \
+    X(bool, GuiInvalidate, (Kinemium_Context *context, Kinemium_Handle instance)) \
+    X(void, GuiDrawRect, (Kinemium_GuiCanvas *canvas, float x, float y, float width, float height, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width)) \
+    X(void, GuiDrawRoundRect, (Kinemium_GuiCanvas *canvas, float x, float y, float width, float height, float radius, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width)) \
+    X(void, GuiDrawCircle, (Kinemium_GuiCanvas *canvas, float cx, float cy, float radius, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width)) \
+    X(void, GuiDrawLine, (Kinemium_GuiCanvas *canvas, float x0, float y0, float x1, float y1, float stroke_width, uint8_t r, uint8_t g, uint8_t b, uint8_t a)) \
+    X(void, GuiDrawArc, (Kinemium_GuiCanvas *canvas, float x, float y, float width, float height, float start_angle, float sweep_angle, bool use_center, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width)) \
+    X(void, GuiDrawPolygon, (Kinemium_GuiCanvas *canvas, const float *points, uint32_t point_count, bool closed, uint8_t r, uint8_t g, uint8_t b, uint8_t a, float stroke_width)) \
+    X(void, GuiDrawText, (Kinemium_GuiCanvas *canvas, const char *text, float x, float baseline_y, float font_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a)) \
+    X(bool, GuiDrawPixels, (Kinemium_GuiCanvas *canvas, const void *pixels, uint64_t data_size, int32_t pixel_width, int32_t pixel_height, uint32_t row_bytes, float x, float y, float width, float height, uint8_t alpha)) \
+    X(void, GuiSave, (Kinemium_GuiCanvas *canvas)) \
+    X(void, GuiRestore, (Kinemium_GuiCanvas *canvas)) \
+    X(void, GuiTranslate, (Kinemium_GuiCanvas *canvas, float x, float y)) \
+    X(void, GuiRotate, (Kinemium_GuiCanvas *canvas, float degrees)) \
+    X(void, GuiScale, (Kinemium_GuiCanvas *canvas, float x, float y)) \
+    X(void, GuiClipRect, (Kinemium_GuiCanvas *canvas, float x, float y, float width, float height)) \
     X(Kinemium_Connection, ConnectSignal, (Kinemium_Context *context, Kinemium_Handle instance, const char *name, Kinemium_SignalCallback callback, void *user_data, bool once)) \
     X(bool, DisconnectSignal, (Kinemium_Context *context, Kinemium_Connection connection)) \
     X(bool, SignalConnected, (Kinemium_Context *context, Kinemium_Connection connection)) \
@@ -251,6 +261,6 @@
     X(bool, GPUComputeDispatchMaterialTexture, (Kinemium_Context *context, Kinemium_Handle material_variant, const char *sampler_name, const char *glsl_source, uint32_t width, uint32_t height)) \
     X(bool, GPUComputeGetRenderStats, (Kinemium_GPUComputeRenderStats *output))
 
-#define KINEMIUM_RUNTIME_SYMBOL_COUNT 248u
+#define KINEMIUM_RUNTIME_SYMBOL_COUNT 258u
 
 #endif

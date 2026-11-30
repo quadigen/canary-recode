@@ -1266,7 +1266,7 @@ workspace_set :: proc(
 	return true
 }
 
-workspace_kne_raycast :: proc "contextless" (ctx: ^classes.Class_Export_Context) -> i32 {
+workspace_native_raycast :: proc "contextless" (ctx: ^classes.Class_Export_Context) -> i32 {
 	context = tracy.DefaultContext()
 	count, _ := workspace_namecall(ctx.L, ctx.object, ctx.datatypes, ctx.enums, "Raycast")
 	return count
@@ -1661,6 +1661,6 @@ Register_Workspace_Class :: proc(registry: ^classes.Registry) {
 			"DestroyInputReplay",
 		},
 		events = []string{"FinishedReplicating"},
-		exports = []classes.Class_Export{{name = "Raycast", handler = workspace_kne_raycast}},
+		exports = []classes.Class_Export{{name = "Raycast", handler = workspace_native_raycast}},
 	)
 }

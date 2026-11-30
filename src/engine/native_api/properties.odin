@@ -19,6 +19,8 @@ SDK_Property_Type :: enum i32 {
 	Vector3  = 4,
 	Instance = 5,
 	Other    = 6,
+	Color3   = 7,
+	Integer  = 8,
 }
 
 SDK_Input :: enum {
@@ -30,6 +32,7 @@ SDK_Input :: enum {
 	Nil,
 	Color3,
 	CFrame,
+	Integer,
 }
 
 sdk_copy_string :: proc(value: string, buffer: [^]u8, capacity: u64) -> i64 {
@@ -104,6 +107,7 @@ sdk_property_set :: proc(
 	boolean: bool = false,
 	string_value: string = "",
 	vector: SDK_Vector3 = {},
+	integer: i64 = 0,
 	reference: ^classes.Object = nil,
 	color: SDK_Color3 = {},
 	frame: SDK_CFrame = {},
@@ -132,6 +136,8 @@ sdk_property_set :: proc(
 		vm.PushBoolean(L, boolean)
 	case .Number:
 		vm.PushNumber(L, number)
+	case .Integer:
+		vm.PushInteger(L, integer)
 	case .String:
 		vm.PushString(L, string_value)
 	case .Vector3:
@@ -165,8 +171,10 @@ sdk_value_type :: proc(L: ^vm.State) -> SDK_Property_Type {
 		return .Nil
 	case .Boolean:
 		return .Boolean
-	case .Number, .Integer:
+	case .Number:
 		return .Number
+	case .Integer:
+		return .Integer
 	case .String:
 		return .String
 	case .Vector:
@@ -174,6 +182,7 @@ sdk_value_type :: proc(L: ^vm.State) -> SDK_Property_Type {
 	case .Userdata:
 		binding := vm.UserdataBindingOf(L, -1)
 		if binding != nil && binding.name == "Instance" {return .Instance}
+		if binding != nil && binding.name == "Color3" {return .Color3}
 		return .Other
 	case:
 		return .Other
@@ -439,4 +448,85 @@ Kinemium_GetGlobalInstance :: proc "c" (ctx: ^Context, name: cstring, output: ^u
 	if sdk_value_type(L) != .Instance {return false}
 	output^ = register_handle(ctx, cast(^classes.Object)vm.UserdataValue(L, -1))
 	return true
+}
+
+
+@(export)
+Kinemium_HandleGetValue :: proc "c" (
+	ctx: ^Context,
+	handle: u64,
+	property: cstring,
+	output: ^SDK_Value,
+	text_buffer: [^]u8,
+	text_capacity: u64,
+) -> bool {
+	context = odin_runtime.default_context()
+	object := resolve_handle(ctx, handle)
+	if ctx == nil || object == nil || property == nil || output == nil {return false}
+	L := ctx.script_vm.L
+	top := vm.StackTop(L)
+	defer vm.SetStackTop(L, top)
+	if !sdk_property_get(ctx, object, string(property)) {return false}
+	result: SDK_Value
+	#partial switch sdk_value_type(L) {
+	case .Nil: result.kind = .Nil
+	case .Boolean: result.kind = .Boolean; result.boolean = vm.ArgBoolean(L, -1)
+	case .Number: result.kind = .Number; result.number, _ = vm.ToNumber(L, -1)
+	case .Integer:
+		result.kind = .Integer
+		result.integer = vm.ArgInteger(L, -1)
+		result.number = f64(result.integer)
+	case .String:
+		result.kind = .String
+		value, _ := vm.ToString(L, -1)
+		result.text_length = u64(len(value))
+		_ = sdk_copy_string(value, text_buffer, text_capacity)
+		if text_buffer == nil || text_capacity == 0 {return false}
+		result.text = cast(cstring)text_buffer
+	case .Vector3:
+		result.kind = .Vector3
+		result.vector.x, result.vector.y, result.vector.z = vm.ArgVector3(L, -1)
+	case .Instance:
+		result.kind = .Instance
+		result.instance = register_handle(ctx, cast(^classes.Object)vm.UserdataValue(L, -1))
+	case .Color3:
+		result.kind = .Color3
+		color := datatypes.Arg_Color3(L, -1, ctx.datatypes)
+		result.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
+	case: return false
+	}
+	output^ = result
+	sdk_clear_error(ctx)
+	return true
+}
+
+@(export)
+Kinemium_HandleSetValue :: proc "c" (ctx: ^Context, handle: u64, property: cstring, value: ^SDK_Value) -> bool {
+	context = odin_runtime.default_context()
+	if ctx == nil || property == nil || value == nil {return false}
+	object := resolve_handle(ctx, handle)
+	if object == nil {return false}
+	switch value.kind {
+	case .Nil: return sdk_property_set(ctx, object, string(property), .Nil)
+	case .Boolean: return sdk_property_set(ctx, object, string(property), .Boolean, boolean = value.boolean)
+	case .Number: return sdk_property_set(ctx, object, string(property), .Number, number = value.number)
+	case .Integer: return sdk_property_set(ctx, object, string(property), .Integer, integer = value.integer)
+	case .String:
+		if value.text == nil {return false}
+		return sdk_property_set(ctx, object, string(property), .String, string_value = string(value.text))
+	case .Vector3:
+		return sdk_property_set(ctx, object, string(property), .Vector3, vector = value.vector)
+	case .Instance:
+		reference: ^classes.Object
+		if value.instance != 0 {
+			reference = resolve_handle(ctx, value.instance)
+			if reference == nil {return false}
+		}
+		return sdk_property_set(ctx, object, string(property), .Instance, reference = reference)
+	case .Color3:
+		return sdk_property_set(ctx, object, string(property), .Color3, color = SDK_Color3{value.vector.x, value.vector.y, value.vector.z})
+	case .Other:
+		return false
+	}
+	return false
 }

@@ -23,7 +23,20 @@ Keep the IDs returned by creation methods. An unsuccessful creation returns `-1`
 
 ## Creating a triangle
 
-The examples on this page assume you already have an `EditableMesh` object named `mesh`. How you obtain the object and attach it to a visible mesh depends on the creation and rendering APIs available in your project.
+Create an editable mesh with `AssetService:CreateEditableMesh()`. `EditableMesh` derives from `Object`, not `Instance`, so it is not parented into the DataModel. To render it, wrap it in object-backed `Content` and assign that content to a `MeshPart`:
+
+```lua
+local AssetService = game:GetService("AssetService")
+local mesh = AssetService:CreateEditableMesh()
+
+local meshPart = Instance.new("MeshPart")
+meshPart.Name = "GeneratedMesh"
+meshPart.Anchored = true
+meshPart.MeshContent = Content.fromObject(mesh)
+meshPart.Parent = workspace
+```
+
+Keep the `EditableMesh` alive while the `MeshPart` uses it. Geometry positions are in mesh-local space. Changes to the editable mesh are reflected by the `MeshPart` that references it.
 
 ```lua
 local function createTriangle(mesh: EditableMesh)
@@ -216,6 +229,10 @@ The mapping from `MergeVertices()` is a Luau array; use `remap[oldId + 1]` to ge
 | `GetVertexPosition(vertexId: number): Vector3` | Alias of `GetPosition()`. |
 | `GetFaces(): {{number}}` | Returns every face as an array of vertex IDs, not an array of face IDs. The face ID is its outer array index minus one. |
 | `GetFaceVertexIDs(faceId: number): {number}` | Returns the ordered vertex IDs of a face, or an empty array for an invalid face. |
+| `GetFaceVertices(faceId: number): {number}` | Alias of `GetFaceVertexIDs()`. Invalid face IDs raise an error. |
+| `GetVertices(): {number}` | Returns the list of zero-based vertex IDs. The returned Luau table itself is one-based. |
+| `GetNormals(): {number}` | Returns the list of zero-based normal IDs. The returned Luau table itself is one-based. |
+| `GetNormal(normalId: number): Vector3?` | Returns the normal value, or `nil` for an invalid ID. |
 | `GetFaceWithNormals(faceId: number): FaceWithNormals` | Returns the vertex IDs and corresponding normal IDs of a face. |
 | `GetFaceWithUV(faceId: number): FaceWithUV` | Returns the vertex IDs and corresponding UV IDs of a face. |
 | `GetFaceColor(faceId: number): Color3` | Returns the first valid color assigned to the face, or white if none is available. |
@@ -256,6 +273,7 @@ end
 | Method | Description |
 | --- | --- |
 | `GetColor(colorId: number): Color3` | Returns a stored color, or white for an invalid ID. |
+| `GetColorAlpha(colorId: number): number?` | Returns the stored alpha value, or `nil` for an invalid ID. |
 | `GetColorWithAttribute(colorId: number): Color3` | Alias of `GetColor()`. |
 | `GetColors(): {ColorEntry}` | Returns all stored colors with their alpha values, in ID order. |
 | `GetUV(uvId: number): Vector2` | Returns a stored UV, or a zero vector for an invalid ID. |
@@ -290,6 +308,10 @@ Unlike the face-corner getters, the plural vertex attribute getters return attri
 | `SetVertexFaceColor(vertexId: number, faceId: number, colorId: number): ()` | Assigns an existing color ID to a single face corner. |
 | `SetVertexFaceNormal(vertexId: number, faceId: number, normalId: number): ()` | Assigns an existing normal ID to a single face corner. |
 | `SetVertexFaceUV(vertexId: number, faceId: number, uvId: number): ()` | Assigns an existing UV ID to a single face corner. |
+| `SetColor(colorId: number, color: Color3): ()` | Replaces the color value for an existing color ID. |
+| `SetColorAlpha(colorId: number, alpha: number): ()` | Replaces the alpha value for an existing color ID. |
+| `SetNormal(normalId: number, normal: Vector3): ()` | Replaces the value of an existing normal ID. |
+| `SetUV(uvId: number, uv: Vector2): ()` | Replaces the value of an existing UV ID. |
 | `SetVertexColor(vertexId: number, color: Color3): ()` | Creates a color with alpha `1` and assigns it to the vertex's first connected face. |
 | `SetVertexNormal(vertexId: number, normal: Vector3): ()` | Creates a normal and assigns it to the vertex's first connected face. |
 | `SetVertexUV(vertexId: number, uv: Vector2): ()` | Creates a UV and assigns it to the vertex's first connected face. |
@@ -397,5 +419,5 @@ These are creation-time limits; topology operations can produce different result
 - Many setters and removal methods return no values even if the requested change is rejected. Validate IDs and inputs before calling them.
 - Don't use `if id then` to check a mesh ID: `0` and `-1` are both truthy in Luau. Check explicitly for `-1`.
 - Store IDs only as long as they remain valid. Refresh them after removing, welding, clearing, or triangulating geometry.
-- The current API does not expose a `GetVertices()`, `SetNormal()`, `SetColor()`, or `SetUV()` method. Use the available face and vertex operations instead.
+- `GetVertices()` and `GetNormals()` return arrays of IDs, not arrays of positions or normal vectors. Use `GetPosition()` and `GetNormal()` for the values.
 - `BatchGetTriangles()` is not implemented beyond its method entry point.

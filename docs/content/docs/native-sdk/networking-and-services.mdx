@@ -3,7 +3,7 @@ title: Networking and service APIs
 description: Configure replication, monitor connections, route native events and access registered engine services from C.
 ---
 
-The unified native C SDK exposes the engine's existing ReplicatorService and service registry through typed functions. These APIs work for standalone embedding and plugins attached to the host's existing context.
+The unified native C SDK exposes the engine's existing ReplicatorService and service registry through typed functions. These APIs work through the application-owned embedded context.
 
 ## Discover and access services
 
@@ -109,7 +109,7 @@ Kinemium_Connection link = Kinemium_NetworkConnectEvent(
 // Server: allow a named event from clients.
 Kinemium_NetworkSetClientEventAllowed(ctx, "PlayerReady", true);
 
-// Later, before the plugin unloads:
+// Before destroying the Kinemium context:
 Kinemium_DisconnectSignal(ctx, link);
 ~~~
 
@@ -138,7 +138,7 @@ Kinemium_NetworkSetJoinToken(ctx, "your-session-token");
 Kinemium_NetworkSetRequireJoinToken(ctx, true);
 ~~~
 
-These operations are rejected on client contexts. Configure them on the server before allowing clients to connect. The token is write-only through these functions; no token-reading API is provided. Avoid storing secrets in plugin source or console logs.
+These operations are rejected on client contexts. Configure them on the server before allowing clients to connect. The token is write-only through these functions; no token-reading API is provided. Avoid storing secrets in application source or console logs.
 
 ## Validation
 

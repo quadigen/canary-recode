@@ -1920,6 +1920,12 @@ Gui_Render_Revision :: #force_inline proc "contextless" () -> u64 {return gui_re
 
 Gui_Render_Mark_Dirty :: #force_inline proc "contextless" () {gui_render_revision += 1}
 
+Gui_Render_Invalidate :: proc(object: ^Object) {
+	if object == nil || object.destroyed || !Is_A_Class(object, &GuiObject_Class) {return}
+	gui_invalidate_draw(object)
+	Gui_Render_Mark_Dirty()
+}
+
 Gui_Layout_Mark_Dirty :: #force_inline proc "contextless" () {
 	gui_layout_dirty = true
 	gui_layout_full_dirty = true
@@ -2773,6 +2779,10 @@ GuiObject_render :: proc(object: ^Object, ctx: ^Class_Step_Context, skip_shadow:
 				f32(magnifier.inset),
 			)
 		}
+	}
+
+	if object.class != nil && object.class.gui_render != nil {
+		object.class.gui_render(object, ctx)
 	}
 
 	tracy.ZoneNC("GuiObject Render Children", 0x61AFEF)

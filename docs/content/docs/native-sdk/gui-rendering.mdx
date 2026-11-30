@@ -1,0 +1,77 @@
+---
+title: Native GUI rendering
+description: Register GuiObject-derived native classes and draw their custom UI through Kinemium's Skia surface.
+---
+
+A native class derived from `GuiObject` can provide an `on_render` callback in its `Kinemium_ClassDesc`. Kinemium invokes it during the normal 2D GUI pass and supplies a temporary `Kinemium_GuiCanvas` bound to the component's Skia surface.
+
+The canvas uses component-local coordinates: `(0, 0)` is the top-left of the GUI object's content rectangle. Drawing is clipped to that rectangle. The callback runs after the object's normal background/backdrop and before its GUI children and `UIStroke`.
+
+## Register a custom GUI class
+
+```c
+#include "kinemium.h"
+
+static uint32_t meter_render(Kinemium_Context *ctx, Kinemium_Handle instance,
+                             void *data, Kinemium_GuiCanvas *canvas) {
+    float width = 0, height = 0;
+    if (!Kinemium_GuiGetSize(canvas, &width, &height)) return 0;
+
+    Kinemium_GuiDrawRoundRect(canvas, 0, 0, width, height, 8,
+                              24, 28, 38, 255, 0);
+    Kinemium_GuiDrawRect(canvas, 10, height * 0.5f - 4,
+                         width - 20, 8, 60, 65, 82, 255, 0);
+    Kinemium_GuiDrawText(canvas, "Native meter", 10, 20, 14,
+                         240, 242, 248, 255);
+    (void)ctx;
+    (void)instance;
+    (void)data;
+    return 0;
+}
+
+bool register_meter(Kinemium_Context *ctx) {
+    Kinemium_ClassDesc desc = Kinemium_Class("NativeMeter", "GuiObject", 0);
+    desc.on_render = meter_render;
+    return Kinemium_RegisterClass(ctx, &desc);
+}
+```
+
+Create instances through the regular handle API, parent them to a `ScreenGui`, and set their size/position properties through Luau or the typed property helpers. The example `examples/kinemium_sdk/class_gui.c` contains a reusable callback.
+
+## Callback and cache behavior
+
+The callback must not retain the canvas pointer. The canvas is valid only for the duration of `on_render`; Kinemium closes any unmatched save/restore stack entries when the callback returns. Save nesting is limited to 32 levels.
+
+For output that changes every frame, return `KINEMIUM_GUI_RENDER_DYNAMIC` from `on_render`. For cached output, return `0` and call `Kinemium_GuiInvalidate(ctx, instance)` after changing the native state that affects drawing.
+
+The callback receives the same `Kinemium_Context` that registered the class. Native class registrations and the callback code must remain valid until that owning context is destroyed. Registering a native class is an embedding API operation, not a plugin-loading mechanism.
+
+## Drawing functions
+
+All color components are 8-bit RGBA values. A `stroke_width` of `0` fills a shape; a positive value draws its outline. Text uses a baseline Y coordinate.
+
+| Function | Purpose |
+| --- | --- |
+| `Kinemium_GuiGetSize` | Read the component's local width and height |
+| `Kinemium_GuiDrawRect` | Draw a rectangle |
+| `Kinemium_GuiDrawRoundRect` | Draw a rounded rectangle |
+| `Kinemium_GuiDrawCircle` | Draw a circle |
+| `Kinemium_GuiDrawLine` | Draw a line |
+| `Kinemium_GuiDrawArc` | Draw an elliptical arc; angles are in degrees |
+| `Kinemium_GuiDrawPolygon` | Draw points from an interleaved `x, y` float array |
+| `Kinemium_GuiDrawText` | Draw text using the configured Skia typeface |
+| `Kinemium_GuiDrawPixels` | Draw an RGBA pixel buffer |
+| `Kinemium_GuiSave` / `Kinemium_GuiRestore` | Save and restore the Skia canvas state |
+| `Kinemium_GuiTranslate` | Translate subsequent drawing |
+| `Kinemium_GuiRotate` | Rotate around the component's top-left origin |
+| `Kinemium_GuiScale` | Scale around the component's top-left origin |
+| `Kinemium_GuiClipRect` | Intersect the clip with a local rectangle |
+| `Kinemium_GuiInvalidate` | Invalidate cached output for a GUI handle |
+
+`Kinemium_GuiDrawPixels` expects premultiplied-alpha RGBA8888 data. `row_bytes` must contain at least four bytes per source pixel. Source width and height are limited to 8192 pixels, and the supplied buffer is limited to 64 MiB. The function returns `false` for invalid dimensions, stride, or buffer length.
+
+## Transforms and clipping
+
+Translate offsets are expressed in component-local logical pixels. Rotation and scaling are centered on the component's top-left origin; use `Kinemium_GuiTranslate` before a transform to establish another pivot. Clips are intersected with the component's outer clip, so drawing cannot escape the GUI object's bounds.
+
+See the [full API reference](/docs/native-sdk/reference) for the class descriptor and handle APIs.

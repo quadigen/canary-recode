@@ -143,7 +143,9 @@ main :: proc() {
 			"pluginpkg",
 			"1.0.0",
 			"plugin.kine",
-			`plugin:CreateToolbar("MarketplaceSmoke")`,
+			`assert(SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.Plugin), "plugin thread lacks Plugin capability")
+assert(not SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.CapabilityControl), "plugin thread gained elevated capabilities")
+plugin:CreateToolbar("MarketplaceSmoke")`,
 			`"Plugin"`,
 		),
 		"could not build the plugin package",

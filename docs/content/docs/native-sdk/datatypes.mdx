@@ -8,7 +8,7 @@ A datatype is a native **value type**, unlike an Instance: it has no parent and 
 ## Example: damage information
 
 ```c
-#include "kinemium_plugin.h"
+#include "kinemium.h"
 #include <stddef.h>
 
 typedef struct {
@@ -56,4 +56,4 @@ Set the optional datatype descriptor callbacks `on_add`, `on_subtract`, `on_mult
 
 For a serializable or replicated type, set `KINEMIUM_DATATYPE_PERSISTABLE` or `KINEMIUM_DATATYPE_REPLICATED`, provide a `wire_version`, and implement both `on_encode` and `on_decode`. Encoding reports required output size or writes a stable byte representation. Decoding should reject malformed or incompatible data.
 
-The reference plugin in `examples/kinemium_sdk/plugin/main.c` demonstrates a serializable `NativeDamageInfo` datatype with a native constructor and `Double()` method. The engine detaches datatype VM bindings before unloading a plugin library.
+A native application can register a serializable datatype with `Kinemium_RegisterDatatype`, including constructor, methods, arithmetic, equality, and encode/decode callbacks. The datatype binding remains active for the owning context and is detached when that context is destroyed.

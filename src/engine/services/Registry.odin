@@ -233,7 +233,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS {Register_PlaytestService_Class(registry.classes)}
 	when ODIN_OS != .JS {Register_Plugin_Class(registry.classes)}
 	when ODIN_OS != .JS {Register_PluginMarketplace_Class(registry.classes)}
-	when ODIN_OS != .JS {Register_PluginLoader_Class(registry.classes)}
 	when (ODIN_OS == .Linux ||
 		ODIN_OS == .Darwin ||
 		ODIN_OS == .Windows) && !#config(KINE_ANDROID, false) {
@@ -327,7 +326,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS {Register_Service(registry, "PlaytestService", "PlaytestService")}
 	when ODIN_OS != .JS {Register_Service(registry, "Plugin", "Plugin", "plugin")}
 	when ODIN_OS != .JS {Register_Service(registry, "PluginMarketplace", "PluginMarketplace", "PluginMarketplace")}
-	when ODIN_OS != .JS {Register_Service(registry, "PluginLoader", "PluginLoader")}
 	when (ODIN_OS == .Linux ||
 		ODIN_OS == .Darwin ||
 		ODIN_OS == .Windows) && !#config(KINE_ANDROID, false) {

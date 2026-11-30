@@ -48,6 +48,7 @@ Class_Method :: struct {
 
 Class_Construct_Fn :: proc "c" (ctx: ^Context, data: rawptr)
 Class_Step_Fn :: proc "c" (ctx: ^Context, data: rawptr, delta_seconds: f64)
+Class_Render_Fn :: proc "c" (ctx: ^Context, instance: u64, data: rawptr, canvas: rawptr) -> u32
 Class_Get_Fn :: proc "c" (ctx: ^Context, data: rawptr, name: cstring, out: ^SDK_Value) -> bool
 Class_Set_Fn :: proc "c" (ctx: ^Context, data: rawptr, name: cstring, input: ^SDK_Value) -> bool
 Class_Batch_Instance :: struct {
@@ -77,6 +78,7 @@ Class_Description :: struct {
 	on_batch_step:  Class_Batch_Step_Fn,
 	on_get:         Class_Get_Fn,
 	on_set:         Class_Set_Fn,
+	on_render:      Class_Render_Fn,
 }
 
 Native_Class_Registration :: struct {
@@ -296,9 +298,12 @@ native_class_namecall :: proc(
 		case .Boolean:
 			input.kind = .Boolean
 			input.boolean = vm.ArgBoolean(L, index)
-		case .Number, .Integer:
+		case .Number:
 			input.kind = .Number
 			input.number = vm.ArgNumber(L, index)
+		case .Integer:
+			input.kind = .Integer
+			input.integer = vm.ArgInteger(L, index)
 		case .String:
 			input.kind = .String
 			str := strings.clone_to_cstring(vm.ArgString(L, index))
@@ -307,6 +312,13 @@ native_class_namecall :: proc(
 		case .Vector:
 			input.kind = .Vector3
 			input.vector.x, input.vector.y, input.vector.z = vm.ArgVector3(L, index)
+		case .Userdata:
+			binding := vm.UserdataBindingOf(L, index)
+			if binding != nil && binding.name == "Color3" {
+				color := datatypes.Arg_Color3(L, index, reg.owner.datatypes)
+				input.kind = .Color3
+				input.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
+			} else {input.kind = .Other}
 		case:
 			input.kind = .Other
 		}
@@ -322,6 +334,10 @@ native_class_namecall :: proc(
 		vm.PushBoolean(L, result.boolean)
 	case .Number:
 		vm.PushNumber(L, result.number)
+	case .Integer:
+		vm.PushInteger(L, result.integer)
+	case .Color3:
+		datatypes.Push_Color3(L, reg.owner.datatypes, datatypes.Color3{R = f32(result.vector.x), G = f32(result.vector.y), B = f32(result.vector.z)})
 	case .String:
 		if result.text == nil {vm.PushString(L, "")} else {vm.PushString(L, string(result.text))}
 	case .Vector3:
@@ -357,13 +373,6 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 	if parent == nil {
 		sdk_error(ctx, "unknown or unsupported class base")
 		return false
-	}
-	if base != "Instance" && base != "Service" {
-		parent_reg := find_native_class(parent.info)
-		if parent_reg == nil || parent_reg.owner != ctx {
-			sdk_error(ctx, "native classes may only derive from classes owned by the same context")
-			return false
-		}
 	}
 	if (description.flags & u32(Class_Flags.Service)) != 0 {
 		service_base := false
@@ -420,6 +429,9 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 	if description.size >= u32(offset_of(Class_Description, on_set) + size_of(Class_Set_Fn)) {
 		reg.description.on_set = description.on_set
 	}
+	if description.size >= u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
+		reg.description.on_render = description.on_render
+	}
 	reg.description.name = strings.clone_to_cstring(name)
 	reg.description.base = strings.clone_to_cstring(base)
 	reg.instance_data = make(map[^classes.Object][]u8)
@@ -437,8 +449,9 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 	}
 	reg.class_info = new(classes.Class_Info)
 	reg.class_info^ = classes.Class_Info {
-		name   = reg.name,
-		parent = parent.info,
+		name       = reg.name,
+		parent     = parent.info,
+		gui_render = native_class_gui_render if reg.description.on_render != nil || parent.info.gui_render != nil else nil,
 	}
 	exported_methods: [dynamic]classes.Class_Export
 	defer delete(exported_methods)
@@ -502,6 +515,9 @@ Kinemium_RegisterService :: proc "c" (ctx: ^Context, description: ^Class_Descrip
 	}
 	if description.size >= u32(offset_of(Class_Description, on_set) + size_of(Class_Set_Fn)) {
 		copy.on_set = description.on_set
+	}
+	if description.size >= u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
+		copy.on_render = description.on_render
 	}
 	return Kinemium_RegisterClass(ctx, &copy)
 }
@@ -580,13 +596,13 @@ Kinemium_HandleGetNativeData :: proc "c" (ctx: ^Context, handle: u64) -> rawptr 
 	return native_class_data(reg, object)
 }
 
-StepNativeClasses :: proc(root: ^Context, delta_seconds: f64) {
-	if root == nil || !root.active {return}
+StepNativeClasses :: proc(ctx: ^Context, delta_seconds: f64) {
+	if ctx == nil || !ctx.active {return}
 	for _, registration in native_class_registrations {
 		if registration == nil ||
 		   registration.owner == nil ||
 		   !registration.owner.active ||
-		   registration.owner.root != root ||
+		   registration.owner != ctx ||
 		   registration.descriptor == nil ||
 		   (registration.description.on_step == nil &&
 				   registration.description.on_batch_step == nil) {

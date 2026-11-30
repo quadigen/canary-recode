@@ -7,23 +7,14 @@ const output = path.join(root, 'out');
 
 const routes = [
   'docs.html',
-  'docs/kne.html',
-  'docs/kne/getting-started.html',
-  'docs/kne/lifecycle.html',
-  'docs/kne/host-api.html',
-  'docs/kne/luau-interop.html',
-  'docs/kne/classes-and-datatypes.html',
-  'docs/kne/signals-and-callbacks.html',
-  'docs/kne/distribution.html',
   'docs/native-sdk.html',
   'docs/native-sdk/getting-started.html',
   'docs/native-sdk/runtime-loading.html',
-  'docs/native-sdk/plugin-authoring.html',
   'docs/native-sdk/classes-and-services.html',
+  'docs/native-sdk/gui-rendering.html',
   'docs/native-sdk/datatypes.html',
   'docs/native-sdk/signals-and-callbacks.html',
   'docs/native-sdk/reference.html',
-  'docs/native-sdk/migrating-from-kne.html',
   'docs/native-sdk/instance-metadata.html',
   'docs/native-sdk/networking-and-services.html',
   'docs/native-sdk/players-and-physics.html',
@@ -43,17 +34,15 @@ const checks = [
   ['docs.html', '/docs/native-sdk'],
   ['docs/native-sdk.html', '/docs/native-sdk/getting-started'],
   ['docs/native-sdk.html', '/docs/native-sdk/runtime-loading'],
-  ['docs/native-sdk.html', '/docs/native-sdk/plugin-authoring'],
   ['docs/native-sdk.html', '/docs/native-sdk/classes-and-services'],
+  ['docs/native-sdk.html', '/docs/native-sdk/gui-rendering'],
   ['docs/native-sdk.html', '/docs/native-sdk/datatypes'],
   ['docs/native-sdk.html', '/docs/native-sdk/signals-and-callbacks'],
   ['docs/native-sdk.html', '/docs/native-sdk/reference'],
-  ['docs/native-sdk.html', '/docs/native-sdk/migrating-from-kne'],
   ['docs/native-sdk.html', '/docs/native-sdk/instance-metadata'],
   ['docs/native-sdk.html', '/docs/native-sdk/networking-and-services'],
   ['docs/native-sdk.html', '/docs/native-sdk/players-and-physics'],
   ['docs/native-sdk.html', '/docs/native-sdk/gpu-compute'],
-  ['docs/kne.html', '/docs/native-sdk/plugin-authoring'],
 ];
 
 for (const [route, href] of checks) {
@@ -124,7 +113,7 @@ if (brokenLinks.length !== 0) {
 }
 
 const index = await readFile(path.join(output, 'api/search'), 'utf8');
-for (const url of ['/docs/kne', '/docs/native-sdk', '/docs/native-sdk/reference', '/docs/native-sdk/runtime-loading', '/docs/native-sdk/plugin-authoring', '/docs/native-sdk/classes-and-services', '/docs/native-sdk/networking-and-services', '/docs/native-sdk/players-and-physics', '/docs/native-sdk/gpu-compute', '/docs/native-sdk/datatypes', '/docs/native-sdk/signals-and-callbacks', '/docs/VRService']) {
+for (const url of ['/docs/native-sdk', '/docs/native-sdk/reference', '/docs/native-sdk/runtime-loading', '/docs/native-sdk/gui-rendering', '/docs/native-sdk/classes-and-services', '/docs/native-sdk/networking-and-services', '/docs/native-sdk/players-and-physics', '/docs/native-sdk/gpu-compute', '/docs/native-sdk/datatypes', '/docs/native-sdk/signals-and-callbacks', '/docs/VRService']) {
   if (!index.includes(url)) throw new Error('Missing search entry: ' + url);
 }
 

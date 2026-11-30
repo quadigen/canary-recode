@@ -4,7 +4,7 @@ import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
 import engine_enums "../enum"
-import extensions "../extensions"
+import native_api "../native_api"
 import globals "../global"
 import packages "../packages"
 import sdl3 "../platform"
@@ -26,7 +26,8 @@ Environment :: struct {
 	modules:                    vm.Environment,
 	renderer:                   ^renderer.RendererObject,
 	packages:                   packages.Registry,
-	extensions:                 extensions.Context,
+	native_context:             native_api.Context,
+	game_library:               Game_Library,
 	mode:                       target.Mode,
 	render_3d_revision_drawn:   u64,
 	render_3d_drawn:            bool,
@@ -135,18 +136,15 @@ Environment_Init :: proc(
 	vm.Environment_Install(&environment.modules, vm_state)
 	packages.Init(&environment.packages, vm_state, renderer_object)
 
-	extensions.Context_Init(
-		&environment.extensions,
+	native_api.Context_Init(
+		&environment.native_context,
 		&environment.classes,
-		&environment.services,
 		&environment.datatypes,
-		&environment.enums,
+		&environment.services,
 		vm_state,
 		renderer_object,
+		mode,
 	)
-	environment.extensions.native_context.mode = mode
-	when ODIN_OS != .JS {Native_Plugin_Bridge_Install(environment)}
-	extensions.Install_Luau_Api(&environment.extensions, vm_state)
 }
 
 
@@ -157,9 +155,6 @@ Environment_Set_Mode :: proc(environment: ^Environment, mode: target.Mode) {
 	environment.mode = mode
 	environment.services.mode = mode
 	classes.Set_Mode(&environment.classes, mode)
-	when ODIN_OS != .JS {
-		if mode != .Editor {services.PluginLoader_Set_Backend({})}
-	}
 }
 
 Environment_Destroy :: proc(environment: ^Environment) {
@@ -167,8 +162,8 @@ Environment_Destroy :: proc(environment: ^Environment) {
 		return
 	}
 	if environment.gui_cursor_valid {sdl3.Set_GUI_Cursor(.DEFAULT)}
-	when ODIN_OS != .JS {services.PluginLoader_Set_Backend({})}
-	extensions.Context_Destroy(&environment.extensions)
+	Game_Unload(&environment.game_library)
+	native_api.Context_Destroy(&environment.native_context)
 	packages.Destroy(&environment.packages)
 	vm.Environment_Destroy(&environment.modules)
 	services.Registry_Destroy(&environment.services)
@@ -205,10 +200,10 @@ Environment_Update_Step :: proc(environment: ^Environment, vm_state: ^vm.VM, del
 	}
 
 	{
-		tracy.ZoneNC("Extensions Step", 0xC792EA)
-		z := profiling.Begin("Extensions Step", 0xC792EA)
-		extensions.Step(&environment.extensions, delta_time)
-		extensions.Game_Update(&environment.extensions, f64(delta_time))
+		tracy.ZoneNC("Native Classes Step", 0xC792EA)
+		z := profiling.Begin("Native Classes Step", 0xC792EA)
+		native_api.StepNativeClasses(&environment.native_context, f64(delta_time))
+		Game_Update(&environment.game_library, f64(delta_time))
 	}
 
 	{

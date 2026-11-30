@@ -13,8 +13,8 @@ Native_Retained_Callback :: struct {
 next_callback_handle: u64 = 1
 
 find_callback :: proc(ctx: ^Context, handle: u64) -> ^Native_Retained_Callback {
-	if ctx == nil || ctx.root == nil || handle == 0 {return nil}
-	for callback in ctx.root.all_retained_callbacks {
+	if ctx == nil || handle == 0 {return nil}
+	for callback in ctx.all_retained_callbacks {
 		if callback != nil && callback.handle == handle && callback.active {
 			return callback
 		}
@@ -35,7 +35,7 @@ retain_callback :: proc(ctx: ^Context, index: int) -> u64 {
 	next_callback_handle += 1
 	if next_callback_handle == 0 {next_callback_handle = 1}
 	callback.active = true
-	append(&ctx.root.all_retained_callbacks, callback)
+	append(&ctx.all_retained_callbacks, callback)
 	return callback.handle
 }
 
@@ -62,7 +62,7 @@ Kinemium_LuauCallbackIsValid :: proc "c" (ctx: ^Context, handle: u64) -> bool {
 	if ctx == nil || !ctx.active {return false}
 	callback := find_callback(ctx, handle)
 	if callback == nil || callback.owner == nil || !callback.owner.active {return false}
-	return callback.reference > 0 && (ctx == callback.owner || ctx == ctx.root)
+	return callback.reference > 0 && ctx == callback.owner
 }
 
 @(export)
@@ -70,7 +70,7 @@ Kinemium_ReleaseLuauCallback :: proc "c" (ctx: ^Context, handle: u64) -> bool {
 	context = odin_runtime.default_context()
 	if ctx == nil || !ctx.active {return false}
 	target := find_callback(ctx, handle)
-	if target == nil || (target.owner != ctx && ctx != ctx.root) {return false}
+	if target == nil || target.owner != ctx {return false}
 	if target.reference > 0 && target.owner != nil && target.owner.script_vm != nil {
 		vm.ReleaseValue(target.owner.script_vm.L, target.reference)
 	}
@@ -95,7 +95,7 @@ Kinemium_CallLuauCallback :: proc "c" (
 	callback := find_callback(ctx, handle)
 	if callback == nil ||
 	   callback.owner == nil ||
-	   (callback.owner != ctx && ctx != ctx.root) ||
+	   callback.owner != ctx ||
 	   !callback.owner.active ||
 	   callback.reference <= 0 {
 		return false
@@ -129,8 +129,8 @@ Kinemium_CallLuauCallback :: proc "c" (
 }
 
 ClearOwnerCallbacks :: proc(ctx: ^Context) {
-	if ctx == nil || ctx.root == nil {return}
-	for callback in ctx.root.all_retained_callbacks {
+	if ctx == nil {return}
+	for callback in ctx.all_retained_callbacks {
 		if callback == nil || callback.owner != ctx {continue}
 		if callback.active &&
 		   callback.reference > 0 &&
@@ -142,10 +142,6 @@ ClearOwnerCallbacks :: proc(ctx: ^Context) {
 		callback.active = false
 		callback.owner = nil
 	}
-	if ctx == ctx.root {
-		for callback in ctx.all_retained_callbacks {
-			free(callback)
-		}
-		delete(ctx.all_retained_callbacks)
-	}
+	for callback in ctx.all_retained_callbacks {free(callback)}
+	delete(ctx.all_retained_callbacks)
 }

@@ -1050,23 +1050,23 @@ write_value :: proc(
 			write_i64(w, item.value)
 			return true
 		}
-		if codec := datatypes.Find_Extension_Codec_By_Binding(registry.datatypes, binding);
+		if codec := datatypes.Find_Native_Codec_By_Binding(registry.datatypes, binding);
 		   codec != nil {
 			if w.version <
 			   KINE_EXTENSION_VERSION {return writer_skip(w, "%s requires KINE version 6", binding.name)}
 			required_flag :=
-				datatypes.EXTENSION_REPLICATED if w.replicated_value else datatypes.EXTENSION_PERSISTABLE
+				datatypes.NATIVE_REPLICATED if w.replicated_value else datatypes.NATIVE_PERSISTABLE
 			if codec.flags & required_flag == 0 {
 				purpose := "replication" if w.replicated_value else "persistence"
 				return writer_skip(w, "%s does not allow %s", binding.name, purpose)
 			}
 			write_u8(w, u8(Value_Tag.ExtensionDatatype))
-			write_string(w, codec.extension_id)
+			write_string(w, codec.native_id)
 			write_string(w, codec.type_name)
 			write_u32(w, codec.wire_version)
 			size: uintptr
 			payload := vm.UserdataValue(L, value_index)
-			status := datatypes.Extension_Codec_Encode_Value(
+			status := datatypes.Native_Codec_Encode_Value(
 				registry.datatypes,
 				binding,
 				payload,
@@ -1081,7 +1081,7 @@ write_value :: proc(
 			if size > 0 {
 				offset := len(w.data)
 				resize(&w.data, offset + int(size))
-				status = datatypes.Extension_Codec_Encode_Value(
+				status = datatypes.Native_Codec_Encode_Value(
 					registry.datatypes,
 					binding,
 					payload,
@@ -1707,37 +1707,37 @@ read_value_record :: proc(
 		}
 		return read_datatype_value(r, L, registry.datatypes, Datatype_Id(id))
 	case .ExtensionDatatype:
-		extension_id, id_ok := read_string(r)
+		native_id, id_ok := read_string(r)
 		type_name, type_ok := read_string(r)
 		wire_version, version_ok := read_u32(r)
 		size, size_ok := read_var_u32(r)
 		if !id_ok || !type_ok || !version_ok || !size_ok || size > KINE_MAX_STRING_LENGTH {
-			delete(extension_id)
+			delete(native_id)
 			delete(type_name)
 			return reader_fail(r, .Unknown_Datatype, "a truncated extension datatype record")
 		}
 		bytes, bytes_ok := read_bytes(r, int(size))
 		if !bytes_ok {
-			delete(extension_id)
+			delete(native_id)
 			delete(type_name)
 			return reader_fail(r, .Truncated, "the extension datatype payload")
 		}
 		allowed := true
 		if r.replicated_value {
-			codec := datatypes.Find_Extension_Codec(
+			codec := datatypes.Find_Native_Codec(
 				registry.datatypes,
-				extension_id,
+				native_id,
 				type_name,
 				wire_version,
 			)
-			allowed = codec != nil && codec.flags & datatypes.EXTENSION_REPLICATED != 0
+			allowed = codec != nil && codec.flags & datatypes.NATIVE_REPLICATED != 0
 		}
 		decoded :=
 			allowed &&
-			datatypes.Extension_Codec_Decode_Value(
+			datatypes.Native_Codec_Decode_Value(
 				registry.datatypes,
 				L,
-				extension_id,
+				native_id,
 				type_name,
 				wire_version,
 				raw_data(bytes),
@@ -1746,13 +1746,13 @@ read_value_record :: proc(
 		if !decoded {
 			fmt.eprintf(
 				"[kine] skipped unavailable extension datatype %s.%s (wire %d)\n",
-				extension_id,
+				native_id,
 				type_name,
 				wire_version,
 			)
 			vm.PushNil(L)
 		}
-		delete(extension_id)
+		delete(native_id)
 		delete(type_name)
 		return true
 	case .EnumItem:

@@ -223,7 +223,7 @@ local query = "name=" .. HttpService:UrlEncode("Ada Lovelace")
 
 `OpenURL()` asks the platform to open a URL in the browser or default handler. It doesn't fetch the page for your script.
 
-`CreateWebStreamClient()` opens a WebSocket, but only in the editor, only when HTTP is enabled, and only for `Enum.WebStreamClientType.WebSocket` with a `ws://` or `wss://` URL. Opening is asynchronous; wait for `Opened` before sending if the server requires a handshake.
+`CreateWebStreamClient()` opens a WebSocket on the native editor target. It is not restricted to internal Studio scripts; the caller must have normal `HttpService` authorization (HTTP enabled and either script HTTP access or the `Network` capability). It supports `Enum.WebStreamClientType.WebSocket` with a `ws://` or `wss://` URL. Opening is asynchronous; wait for `Opened` before sending if the server requires a handshake.
 
 ## Common failures
 

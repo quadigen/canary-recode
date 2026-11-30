@@ -1,20 +1,19 @@
 {
   "title": "Kinemium Native SDK",
-  "description": "One Kinemium_* C API for embedding and native engine plugins.",
+  "description": "Embed the Kinemium engine in native C and C++ applications.",
   "root": true,
   "pages": [
     "index",
     "getting-started",
     "runtime-loading",
-    "plugin-authoring",
     "classes-and-services",
+    "gui-rendering",
     "instance-metadata",
     "networking-and-services",
     "players-and-physics",
     "gpu-compute",
     "datatypes",
     "signals-and-callbacks",
-    "migrating-from-kne",
     "reference"
   ]
 }

@@ -17,7 +17,7 @@ sdk.Destroy(ctx);
 Kinemium_RuntimeClose(&sdk);
 ```
 
-The generated `kinemium_runtime_symbols.h` includes type-safe pointers for all **248 public C exports**. The runtime loader enforces ABI major v2 and checks required entry points. `Kinemium_RuntimeOpen` permits missing optional functions (NULL pointers), and `Kinemium_RuntimeOpenStrict` requires all 248. Use `Kinemium_RuntimeHasSymbol` to test optional functions before calling them. The generation script is `tools/generate_kinemium_runtime_loader.py`; rerun it after editing `kinemium.h`.
+The generated `kinemium_runtime_symbols.h` includes type-safe pointers for all public C exports. The runtime loader enforces ABI major v2 and checks required entry points. `Kinemium_RuntimeOpen` permits missing optional functions (NULL pointers), and `Kinemium_RuntimeOpenStrict` requires all exported. Use `Kinemium_RuntimeHasSymbol` to test optional functions before calling them. The generation script is `tools/generate_kinemium_runtime_loader.py`; rerun it after editing `kinemium.h`.
 
 ```sh
 cc -std=c11 -Iinclude src/kinemium_runtime.c \
@@ -47,7 +47,9 @@ For non-GUI tests use `examples/kinemium_sdk/headless.c` or `build/sdk-example/k
 
 To verify windowed rendering, build the CMake examples above and launch `kinemium_sdk_example` in a desktop session. The offscreen GPUCompute example is also included in the packaged SDK.
 
-The Kinemium shared library exposes the Kinemium engine, instance tree, Luau runtime, physics, renderer, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` currently returns `2`.
+The Kinemium shared library exposes the Kinemium engine, instance tree, Luau runtime, physics, renderer, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2` (ABI minor `1`).
+
+`Kinemium_Value` carries nil, boolean, double, exact 64-bit integer, string, Vector3, Color3, and Instance values. `Color3` uses the `vector` triple as RGB; `Integer` uses the `integer` member. The generic `Kinemium_HandleGetValue` / `Kinemium_HandleSetValue` functions support typed property access, with a caller-owned buffer for copied string results.
 
 The SDK is **experimental**. The Linux build has been compiled and integration-tested against the current source tree. The macOS build recipe is provided but has not been tested here. Windows binary packaging, browser/WASM exports, and ABI freeze are not implemented or verified.
 
@@ -64,12 +66,11 @@ python3 tools/build_kinemium_sdk.py
 The generated `dist/kinemium/` contains:
 
 - `include/kinemium.h`
-- `include/kinemium_plugin.h`
+- `include/kinemium_game.h` (optional native game-library entry point)
 - `include/kinemium_runtime.h` and `include/kinemium_runtime_symbols.h`
 - `lib/libkinemium.so`
 - `lib/libGameNetworkingSockets.so`
-- `examples/main.c` (visible SDL3 window), `examples/dynamic.c`, `examples/dynamic_windowed.c` and `examples/gpu_compute.c` (runtime linking), `examples/headless.c`, and `examples/plugin/{main,secondary}.c`
-- `plugins/native.{example,secondary}/` native plugin sample binaries/manifests
+- `examples/main.c` (visible SDL3 window), `examples/dynamic.c`, `examples/dynamic_windowed.c` and `examples/gpu_compute.c` (runtime linking), `examples/headless.c`, `examples/class_gui.c`, and `examples/native_game.c`
 - `lib/pkgconfig/kinemium.pc` and `lib/cmake/Kinemium/KinemiumConfig.cmake`
 - `bin/kinemium_sdk_gpu_compute` (offscreen Vulkan GPU-renderer example)
 - `bin/kinemium_sdk_dynamic` (runtime link, no -lkinemium) and `bin/kinemium_sdk_dynamic_windowed` (when SDL3 is available)
@@ -249,7 +250,7 @@ for (uint64_t i = 0; i < Kinemium_NetworkGetPeerCount(ctx); ++i) {
 }
 ```
 
-These APIs preserve existing per-service property validation and support the same standalone and borrowed-plugin contexts. For callback lifetimes, join-token restrictions, service metadata and tested server/client behavior, see the [networking and services guide](/docs/native-sdk/networking-and-services).
+These APIs preserve existing per-service property validation and support the same owning embedded context. For callback lifetimes, join-token restrictions, service metadata and tested server/client behavior, see the [networking and services guide](/docs/native-sdk/networking-and-services).
 
 ## Stability: native Instance creation and Luau stack balance
 
@@ -259,25 +260,13 @@ Both creation paths restore the pre-call stack height and reject near-full Lua s
 
 Validate native handles and property operations under the workload you intend to ship, and monitor Luau stack stability when invoking exported functions repeatedly.
 
-## Native plugins
+## Custom native GUI classes
 
-The unified SDK also supports plugins loaded inside an existing editor, server or game runtime. Both embedding and plugins use the **same** `Kinemium_*` functions; the plugin receives a borrowed view of the existing context, so it must not call `Kinemium_Destroy`.
+Native classes are registered directly on the application's `Kinemium_Context` with `Kinemium_RegisterClass`. A class derived from `GuiObject` may set `Kinemium_ClassDesc.on_render` to draw through a callback-scoped `Kinemium_GuiCanvas`. The SDK provides `Kinemium_GuiDrawRect`, `Kinemium_GuiDrawRoundRect`, `Kinemium_GuiDrawCircle`, `Kinemium_GuiDrawLine`, `Kinemium_GuiDrawArc`, `Kinemium_GuiDrawPolygon`, `Kinemium_GuiDrawText`, and `Kinemium_GuiDrawPixels`, plus clipping, transforms, and save/restore helpers. `Kinemium_GuiInvalidate` invalidates cached output; return `KINEMIUM_GUI_RENDER_DYNAMIC` for continuous updates.
 
-Include `kinemium_plugin.h` for the tiny `Kinemium_PluginDescriptor` entry-point contract and convenience builders. A plugin exports `Kinemium_PluginEntry` and returns a static descriptor with `abi_major=2` and `abi_minor=0`. The host invokes `on_load`, `on_start`, `on_update`, `on_stop`, and `on_unload` when provided. Native plugin classes, services, datatypes, signal connections, and retained callbacks are cleaned up on unload.
+The sample source `examples/class_gui.c` shows a custom meter class. Native callback code is trusted in-process code and must remain valid until its owning context is destroyed. No native plugin loader or native plugin ABI is included.
 
-See `examples/kinemium_sdk/plugin/main.c` for a complete native plugin that registers a custom Instance class, singleton service, serializable datatype, and Luau function. Its manifest uses `{ "api": 2, "api_minor": 0, "entry": "Kinemium_PluginEntry" }`.
-
-You can load and unload a plugin from an embedded application with `Kinemium_PluginLoad(ctx, directory, &plugin)` and `Kinemium_PluginUnload(ctx, plugin)`; the engine's plugin manager shares the same context.
-
-Native class descriptors can optionally provide `on_get` and `on_set` for computed properties and validated writes in addition to fixed offset properties. An ABI-size check preserves compatibility with earlier descriptor layouts. `on_step` and `on_batch_step` provide per-instance or batched updates.
-
-Signal subscriptions may invoke C callbacks through `Kinemium_ConnectSignal`, or an existing retained Luau callback through `Kinemium_ConnectLuauSignal`. Check retained callback validity with `Kinemium_LuauCallbackIsValid`, and release callbacks with `Kinemium_ReleaseLuauCallback`.
-
-The plugin API includes `Kinemium_RegisterClass`, `Kinemium_RegisterService`, `Kinemium_RegisterDatatype`, `Kinemium_ConnectSignal`, `Kinemium_ConnectLuauSignal`, `Kinemium_RetainLuauCallback`, `Kinemium_CallLuauCallback`, `Kinemium_EvaluateLuau`, and `Kinemium_PluginReload`.
-
-The unified API also includes `Kinemium_Log`, service discovery (`Kinemium_GetServiceCount`, `Kinemium_CopyServiceName`, `Kinemium_ServiceExists`), `Kinemium_CopyEngineVersion` and namespaced `Kinemium_RegisterLibraryFunction` for Luau libraries. The [KNE migration guide](https://kinemium.docs.quadigen.com/docs/native-sdk/migrating-from-kne) explains compatibility differences and the migration path. Native datatype descriptors also support optional arithmetic, equality, string conversion, and encode/decode hooks.
-
-The KNE 3.x loader supports legacy plugins. Use the unified SDK for plugin authoring.
+Native datatype descriptors support optional arithmetic, equality, string conversion, and encode/decode hooks. Signal subscriptions and retained Luau callbacks are owned by the context and released when it is destroyed.
 
 ## Native callback example
 

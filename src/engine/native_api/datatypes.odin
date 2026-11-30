@@ -152,9 +152,12 @@ datatype_stack_value :: proc(
 	case .Boolean:
 		result.kind = .Boolean
 		result.boolean = vm.ArgBoolean(L, index)
-	case .Number, .Integer:
+	case .Number:
 		result.kind = .Number
 		result.number = vm.ArgNumber(L, index)
+	case .Integer:
+		result.kind = .Integer
+		result.integer = vm.ArgInteger(L, index)
 	case .String:
 		result.kind = .String
 		str := strings.clone_to_cstring(vm.ArgString(L, index))
@@ -169,6 +172,10 @@ datatype_stack_value :: proc(
 		if binding != nil && binding.name == "Instance" {
 			result.kind = .Instance
 			result.instance = register_handle(ctx, cast(^classes.Object)vm.UserdataValue(L, index))
+		} else if binding != nil && binding.name == "Color3" {
+			color := datatypes.Arg_Color3(L, index, ctx.datatypes)
+			result.kind = .Color3
+			result.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
 		} else {
 			result.kind = .Other
 		}
@@ -457,8 +464,8 @@ remove_datatype :: proc(reg: ^Native_Datatype_Registration) {
 	ctx := reg.ctx
 	if ctx.datatypes != nil {
 		vm.DetachBinding(&reg.binding)
-		datatypes.Unregister_Extension_Codecs(ctx.datatypes, reg)
-		datatypes.Release_Extension_Tag(ctx.datatypes, reg.tag)
+		datatypes.Unregister_Native_Codecs(ctx.datatypes, reg)
+		datatypes.Release_Native_Tag(ctx.datatypes, reg.tag)
 	}
 	if ctx.script_vm != nil && ctx.script_vm.L != nil {
 		vm.PushNil(ctx.script_vm.L)
@@ -471,11 +478,7 @@ remove_datatype :: proc(reg: ^Native_Datatype_Registration) {
 	delete(reg.library)
 	reg.ctx = nil
 	reg.tag = 0
-	if ctx.root != nil {
-		append(&ctx.root.retired_datatypes, reg)
-	} else {
-		free(reg)
-	}
+	append(&ctx.retired_datatypes, reg)
 }
 
 UnregisterOwnerDatatypes :: proc(ctx: ^Context) {
@@ -533,7 +536,7 @@ Kinemium_RegisterDatatype :: proc "c" (ctx: ^Context, description: ^Datatype_Des
 	vm.Pop(L)
 	if exists {sdk_error(ctx, "datatype name already defined"); return false}
 
-	tag := datatypes.Allocate_Extension_Tag(ctx.datatypes)
+	tag := datatypes.Allocate_Native_Tag(ctx.datatypes)
 	if tag == 0 {sdk_error(ctx, "no datatype tags available"); return false}
 	reg := new(Native_Datatype_Registration)
 	reg.ctx = ctx
@@ -613,11 +616,11 @@ Kinemium_RegisterDatatype :: proc "c" (ctx: ^Context, description: ^Datatype_Des
 		equal        = native_datatype_equal if reg.desc.on_equal != nil else nil,
 	}
 	if description.flags != 0 {
-		if !datatypes.Register_Extension_Codec(
+		if !datatypes.Register_Native_Codec(
 			ctx.datatypes,
-			datatypes.Extension_Codec {
+			datatypes.Native_Codec {
 				flags = description.flags,
-				extension_id = ctx.plugin_id,
+				native_id = "kinemium-native",
 				type_name = reg.name,
 				wire_version = description.wire_version,
 				binding = &reg.binding,

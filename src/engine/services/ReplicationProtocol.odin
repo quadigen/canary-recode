@@ -592,7 +592,7 @@ replication_encode_value :: proc(
 	case .Userdata:
 		binding := vm.UserdataBindingOf(L, index)
 		if binding == nil {return false}
-		extension_codec := datatypes.Find_Extension_Codec_By_Binding(
+		extension_codec := datatypes.Find_Native_Codec_By_Binding(
 			cast(^datatypes.Registry)binding.owner,
 			binding,
 		)
@@ -685,10 +685,10 @@ replication_encode_value :: proc(
 			append(bytes, 17)
 			replication_put_u32(bytes, object.network_id)
 		} else if extension_codec != nil {
-			if extension_codec.flags & datatypes.EXTENSION_REPLICATED == 0 {return false}
+			if extension_codec.flags & datatypes.NATIVE_REPLICATED == 0 {return false}
 			size: uintptr
 			payload := vm.UserdataValue(L, index)
-			status := datatypes.Extension_Codec_Encode_Value(
+			status := datatypes.Native_Codec_Encode_Value(
 				cast(^datatypes.Registry)binding.owner,
 				binding,
 				payload,
@@ -698,14 +698,14 @@ replication_encode_value :: proc(
 			)
 			if status < 0 || size > 1048576 {return false}
 			append(bytes, 18)
-			replication_put_string(bytes, extension_codec.extension_id)
+			replication_put_string(bytes, extension_codec.native_id)
 			replication_put_string(bytes, extension_codec.type_name)
 			replication_put_u32(bytes, extension_codec.wire_version)
 			replication_put_u32(bytes, u32(size))
 			if size > 0 {
 				offset := len(bytes^)
 				resize(bytes, offset + int(size))
-				status = datatypes.Extension_Codec_Encode_Value(
+				status = datatypes.Native_Codec_Encode_Value(
 					cast(^datatypes.Registry)binding.owner,
 					binding,
 					payload,
@@ -921,7 +921,7 @@ replication_decode_value :: proc(
 		}
 		classes.Push_Object(L, entity.object)
 	case 18:
-		extension_id := replication_read_string(reader)
+		native_id := replication_read_string(reader)
 		type_name := replication_read_string(reader)
 		wire_version := replication_read_u32(reader)
 		size := replication_read_u32(reader)
@@ -930,10 +930,10 @@ replication_decode_value :: proc(
 		}
 		payload := reader.data[reader.offset:reader.offset + int(size)]
 		reader.offset += int(size)
-		if !datatypes.Extension_Codec_Decode_Value(
+		if !datatypes.Native_Codec_Decode_Value(
 			datatype_registry,
 			L,
-			extension_id,
+			native_id,
 			type_name,
 			wire_version,
 			raw_data(payload),
@@ -941,7 +941,7 @@ replication_decode_value :: proc(
 		) {
 			fmt.eprintf(
 				"[replication] skipped unavailable extension datatype %s.%s (wire %d)\n",
-				extension_id,
+				native_id,
 				type_name,
 				wire_version,
 			)

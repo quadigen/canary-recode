@@ -51,7 +51,7 @@ int main(void) {
 }
 ~~~
 
-All 215 currently declared C functions have type-safe function pointers in Kinemium_Runtime, generated from kinemium.h. Call them as sdk.Create, sdk.HandleService, sdk.RunLuau, etc. The original Kinemium exports and ABI 2 remain unchanged.
+All 258 currently declared C functions have type-safe function pointers in Kinemium_Runtime, generated from kinemium.h. Call them as sdk.Create, sdk.HandleService, sdk.RunLuau, sdk.GuiDrawRect, etc. The ABI major version remains 2; the current minor version is 1.
 
 ## Build without linking to Kinemium
 
@@ -103,7 +103,7 @@ The generation step fails on unrecognized or duplicate exported signatures; it m
 
 ## Library lifetime and security
 
-**Always destroy every Kinemium context, stop callbacks and unload native plugins before calling Kinemium_RuntimeClose.** Closing the library while any instance, callback, thread or function pointer from the library is still active can crash the process.
+**Always destroy every Kinemium context, stop callbacks and unload any native game library before calling Kinemium_RuntimeClose.** Closing the library while any instance, callback, thread or function pointer from the library is still active can crash the process.
 
 Do not call cached sdk functions after Kinemium_RuntimeClose. The table is cleared on close. To load a new version of the library, shut down the old context completely, close the module, then open the new library.
 

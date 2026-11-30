@@ -321,6 +321,18 @@ assert(not pcall(function() http:RequestAsync({ Url = base .. "/hello", Method =
 		`local h=game:GetService("HttpService"); assert(not h.HttpEnabled); assert(not pcall(function() h.HttpEnabled=true end)); assert(not pcall(function() h:GetAsync("http://127.0.0.1") end))`,
 		"http_security_default",
 	)
+	network_capabilities := vm.ThreadSecurityAddCapability(vm.THREAD_SECURITY_NONE, 10)
+	websocket_ok, websocket_err := vm.RunWithSecurityCapabilities(
+		&script_vm,
+		`local h = game:GetService("HttpService")
+assert(h.HttpEnabled)
+local client = h:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "wss://127.0.0.1:1/socket" })
+assert(client ~= nil)
+client:Close()`,
+		network_capabilities,
+		"http_websocket_network_capability",
+	)
+	expect(websocket_ok, websocket_err)
 	config_ok, config_err := vm.RunInternal(
 		&script_vm,
 		`local h=game:GetService("HttpService"); h.HttpEnabled=true`,

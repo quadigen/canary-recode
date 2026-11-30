@@ -8,7 +8,7 @@ The unified SDK supports native Instance subclasses, typed properties, native me
 ## Register a class
 
 ```c
-#include "kinemium_plugin.h"
+#include "kinemium.h"
 #include <stddef.h>
 
 typedef struct { double value; } Counter;
@@ -51,7 +51,7 @@ assert(counter:Increment(5) == 15)
 counter.Value = 20
 ```
 
-The engine owns per-instance native storage. Constructor and destructor callbacks can initialize and release external resources. `Kinemium_HandleGetNativeData` returns native storage for instances owned by your plugin. The descriptor also accepts an `on_step` callback.
+The engine owns per-instance native storage. Constructor and destructor callbacks can initialize and release external resources. `Kinemium_HandleGetNativeData` returns native storage for instances owned by your Kinemium context. The descriptor also accepts an `on_step` callback.
 
 ## Singleton services
 
@@ -75,7 +75,7 @@ weather.Temperature = 26
 print(weather.Temperature)
 ```
 
-Property types include boolean, number, integer, string, Vector3, Color3, and CFrame. Each field's offset and size are validated when registering. Classes and services are unregistered when their plugin unloads.
+Property types include boolean, number, integer, string, Vector3, Color3, and CFrame. Each field's offset and size are validated when registering. Classes and services are unregistered when their owning context is destroyed.
 
 ## Custom properties
 
@@ -83,7 +83,7 @@ Property types include boolean, number, integer, string, Vector3, Color3, and CF
 
 For example, a custom getter can calculate `SquaredValue` from a counter's stored `Value` without allocating another field. A custom setter can validate or clamp `Value` before accepting it. A read-only offset property rejects writes before calling `on_set`.
 
-The descriptor's `size` is validated before reading appended callbacks so earlier ABI-2 plugins continue to work with the existing layout. The [sample plugin](/docs/native-sdk/plugin-authoring) exercises a computed property, a validating setter, a native method and batch stepping.
+The descriptor's `size` is validated before reading appended callbacks so earlier ABI-2 descriptors remain readable. Native class registration is performed directly against the application-owned context.
 
 ## Native exports and introspection
 

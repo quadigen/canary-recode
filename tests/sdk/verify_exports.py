@@ -5,7 +5,7 @@ import sys
 
 header = pathlib.Path(sys.argv[1]).read_text()
 library = pathlib.Path(sys.argv[2])
-declared = set(re.findall(r"\b(Kinemium_[A-Za-z0-9_]+)\s*\(", header))
+declared = set(re.findall(r"KINEMIUM_API[^;]*?\b(Kinemium_[A-Za-z0-9_]+)\s*\(", header, re.S))
 if not declared:
     raise SystemExit("No Kinemium API declarations found")
 

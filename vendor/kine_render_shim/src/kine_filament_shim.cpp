@@ -3586,7 +3586,9 @@ bool rebuildRenderTarget(KineFilamentContext *ctx, unsigned int textureId, int w
 
 static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key, bool inheritGlobalShader = true) {
 	const bool fade = key.materialKind == KINE_MAT_FADE || key.materialKind == KINE_MAT_NEON_FADE;
-	KineFilamentShader *runtimeShader = key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr);
+	const bool outlineMask = key.materialKind == KINE_MAT_OUTLINE_MASK;
+	KineFilamentShader *runtimeShader = outlineMask ? nullptr :
+		(key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
 	if (runtimeShader && runtimeShader->material) {
 		const auto *uniformSource = runtimeShader->opacitySource ? runtimeShader->opacitySource : runtimeShader;
 		TextureSampler sampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
@@ -3883,6 +3885,10 @@ static float kine_draw_opacity(uint32_t reserved) {
 static Material *kine_select_material(
 	KineFilamentContext *ctx, int materialKind, KineFilamentShader *shader = nullptr,
 	bool inheritGlobalShader = true, const KineMesh *mesh = nullptr) {
+	// Outline masks must render to their private silhouette target with the
+	// built-in unlit mask material, never a user-supplied global shader.
+	if (materialKind == KINE_MAT_OUTLINE_MASK)
+		return ctx->outlineMaskMaterial;
 	if (shader && shader->ctx == ctx && shader->material)
 		return shader->material;
 	if (inheritGlobalShader && materialKind != KINE_MAT_FADE && materialKind != KINE_MAT_NEON_FADE &&
@@ -4573,6 +4579,10 @@ static bool kine_build_outline_pipeline(KineFilamentContext *ctx) {
 
 	ctx->outlineMaskView->setScene(ctx->outlineMaskScene);
 	ctx->outlineMaskView->setCamera(ctx->camera);
+	// KINE_MAT_OUTLINE_MASK geometry is assigned overlay layer 2, while a
+	// newly created Filament View only exposes layer 1 by default. Without
+	// this the mask pass is empty and its contour composite draws nothing.
+	ctx->outlineMaskView->setVisibleLayers(0xff, 0x02);
 	ctx->outlineMaskView->setRenderTarget(ctx->outlineMaskTarget);
 	ctx->outlineMaskView->setViewport({0, 0, uint32_t(viewportWidth), uint32_t(viewportHeight)});
 
@@ -10059,7 +10069,8 @@ static void kine_queue_mesh(
 	const bool instanceAlpha = kine_material_uses_instance_alpha(materialKind) &&
         !(key.shader && key.shader->opacitySource);
     const bool builtinAlpha = instanceAlpha && !key.shader &&
-        (!ctx->globalShader || materialKind==KINE_MAT_FADE || materialKind==KINE_MAT_NEON_FADE);
+        (!ctx->globalShader || materialKind==KINE_MAT_FADE || materialKind==KINE_MAT_NEON_FADE ||
+            materialKind==KINE_MAT_OUTLINE_MASK);
     key.transmission = builtinAlpha ? 0.0f : transmission;
 	key.particleUvOffsetY = particleUvOffsetY;
 	key.castShadow = castShadow;

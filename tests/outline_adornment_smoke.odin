@@ -60,6 +60,95 @@ test_outline_draw_path :: proc() {
         "visible fill and outline must use separate render paths")
 }
 
+test_box_meshpart_outline :: proc() {
+    native_mesh: k.KineFilamentMesh
+    filament: k.KineFilamentContext
+    other_filament: k.KineFilamentContext
+    mesh_part := classes.MeshPart_Init()
+    mesh_part.part.size = {4, 2, 6}
+    mesh_part.part.cframe = datatypes.CFrame_Identity
+    mesh_part.part.cframe.x = 12
+    mesh_part.part.cframe.y = -3
+    mesh_part.part.cframe.z = 8
+    mesh_part.native_mesh = &native_mesh
+    mesh_part.native_context = &filament
+
+    color := datatypes.Color3{0.15, 0.4, 0.9}
+    item, ready := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &filament, color)
+    assert(ready, "loaded MeshPart must produce an outline draw item")
+    assert(item.mesh == &native_mesh, "outline must use the visible MeshPart geometry, not a box")
+    assert(item.materialKind == k.KINE_MAT_OUTLINE_MASK,
+        "MeshPart outline must use the isolated silhouette mask, never the full-surface hull")
+    assert(item.param1 == 1, "silhouette mask must be fully present")
+    assert(item.param2 >= 1 && item.param2 <= 6, "silhouette must be a thin screen-space outline")
+    assert(item.flags & k.KINE_FILAMENT_DRAW_WORLD_POSITION != 0)
+    expect_close(item.transform[0], 2, "mesh X scale")
+    expect_close(item.transform[5], 1, "mesh Y scale")
+    expect_close(item.transform[10], 3, "mesh Z scale")
+    expect_close(item.transform[3], 12, "mesh translation X")
+    expect_close(item.transform[7], -3, "mesh translation Y")
+    expect_close(item.transform[11], 8, "mesh translation Z")
+    expect_close(item.r, color.R, "mesh outline red")
+    expect_close(item.g, color.G, "mesh outline green")
+    expect_close(item.b, color.B, "mesh outline blue")
+    expect_close(item.transmission, 1, "mesh outline opacity")
+    assert(item.param1 > 0)
+
+    _, stale := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &other_filament, color)
+    assert(!stale, "cannot render a mesh from another renderer context")
+    mesh_part.native_mesh = nil
+    _, missing := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &filament, color)
+    assert(!missing, "unloaded meshes must not fall back to an unrelated box outline")
+
+    // CSG unions inherit MeshPart and must take this same mesh silhouette path.
+    union_part := classes.MeshPart_Init()
+    union_part.part.object.class = &classes.UnionOperation_Class
+    union_part.native_mesh = &native_mesh
+    union_part.native_context = &filament
+    assert(classes.Is_A(&union_part.part.object, "MeshPart"),
+        "CSG UnionOperation must be recognized as MeshPart")
+    union_item, union_ready := classes.BoxHandleAdornment_Mesh_Outline_Item(&union_part, &filament, color)
+    assert(union_ready && union_item.materialKind == k.KINE_MAT_OUTLINE_MASK,
+        "union adornments must use mesh silhouette masks instead of box or solid overlays")
+}
+
+test_box_cloth_outline :: proc() {
+	filament: k.KineFilamentContext
+	other_filament: k.KineFilamentContext
+	mesh: k.KineFilamentMesh
+	cloth := classes.Cloth {
+		object = classes.Object_Init(&classes.Cloth_Class),
+		enabled = true,
+		initialized = true,
+		segments_x = 10,
+		segments_y = 10,
+		simulation_origin = {100, 200, 300},
+		mesh = &mesh,
+		mesh_context = &filament,
+	}
+	classes.Cloth_Ensure_Grid(&cloth)
+	defer classes.cloth_free_grid(&cloth)
+	cloth.initialized = true
+	cloth.particles[5].position = {1, 2, 3}
+	color := datatypes.Color3{0.2, 0.7, 0.9}
+	item, ready := classes.BoxHandleAdornment_Cloth_Outline_Item(&cloth, &filament, color)
+	assert(ready && item.mesh == &mesh, "Cloth outline must use the simulated surface mesh")
+	assert(item.materialKind == k.KINE_MAT_OUTLINE_MASK)
+	assert(item.flags & k.KINE_FILAMENT_DRAW_WORLD_POSITION != 0)
+	expect_close(item.transform[3], 1, "cloth relative transform X")
+	expect_close(item.transform[7], 2, "cloth relative transform Y")
+	expect_close(item.transform[11], 3, "cloth relative transform Z")
+	expect_close(f32(item.worldPosition[0]), 101, "cloth world origin X")
+	expect_close(f32(item.worldPosition[1]), 202, "cloth world origin Y")
+	expect_close(f32(item.worldPosition[2]), 303, "cloth world origin Z")
+	assert(item.r == color.R && item.g == color.G && item.b == color.B)
+	_, wrong_context := classes.BoxHandleAdornment_Cloth_Outline_Item(&cloth, &other_filament, color)
+	assert(!wrong_context)
+	cloth.enabled = false
+	_, disabled := classes.BoxHandleAdornment_Cloth_Outline_Item(&cloth, &filament, color)
+	assert(!disabled)
+}
+
 test_script_properties :: proc() {
     script_vm := vm.New()
     env: runtime.Environment
@@ -116,6 +205,8 @@ print("OUTLINE_ADORNMENT_SCRIPT_PROPERTIES_PASSED")
 
 main :: proc() {
     test_outline_draw_path()
+    test_box_meshpart_outline()
+    test_box_cloth_outline()
     test_script_properties()
     fmt.println("OUTLINE_ADORNMENT_SMOKE_PASSED")
 }

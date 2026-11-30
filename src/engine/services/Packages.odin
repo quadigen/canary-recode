@@ -432,6 +432,7 @@ packages_run_plugin_dir :: proc(service: ^Packages, version_dir: string) -> bool
 	}
 
 	common.run_as_plugin = true
+	common.plugin_security = true
 	append(&service.plugin_roots, root)
 	service.loaded_plugins[strings.clone(key)] = true
 	fmt.printf("[Packages] running plugin %s\n", key)

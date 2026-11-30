@@ -1,6 +1,7 @@
 package native_api
 
 import classes "../classes"
+import datatypes "../datatypes"
 import vm "../vm"
 import odin_runtime "base:runtime"
 import "core:strings"
@@ -44,9 +45,12 @@ sdk_native_dispatch :: proc "c" (L: ^vm.State) -> i32 {
 		case .Boolean:
 			value.kind = .Boolean
 			value.boolean = vm.ArgBoolean(L, index)
-		case .Number, .Integer:
+		case .Number:
 			value.kind = .Number
 			value.number, _ = vm.ToNumber(L, index)
+		case .Integer:
+			value.kind = .Integer
+			value.integer = vm.ArgInteger(L, index)
 		case .String:
 			value.kind = .String
 			text_value, _ := vm.ToString(L, index)
@@ -65,6 +69,10 @@ sdk_native_dispatch :: proc "c" (L: ^vm.State) -> i32 {
 					registration.ctx,
 					cast(^classes.Object)vm.UserdataValue(L, index),
 				)
+			} else if binding != nil && binding.name == "Color3" {
+				color := datatypes.Arg_Color3(L, index, registration.ctx.datatypes)
+				value.kind = .Color3
+				value.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
 			} else {
 				value.kind = .Other
 			}

@@ -1,6 +1,7 @@
 package native_api
 
 import classes "../classes"
+import datatypes "../datatypes"
 import vm "../vm"
 import odin_runtime "base:runtime"
 
@@ -12,11 +13,14 @@ SDK_Value_Kind :: enum i32 {
 	Vector3  = 4,
 	Instance = 5,
 	Other    = 6,
+	Color3   = 7,
+	Integer  = 8,
 }
 
 SDK_Value :: struct {
 	kind:        SDK_Value_Kind,
 	number:      f64,
+	integer:     i64,
 	boolean:     bool,
 	vector:      SDK_Vector3,
 	instance:    u64,
@@ -33,6 +37,10 @@ sdk_push_value :: proc(ctx: ^Context, value: SDK_Value) -> bool {
 		vm.PushBoolean(L, value.boolean)
 	case .Number:
 		vm.PushNumber(L, value.number)
+	case .Integer:
+		vm.PushInteger(L, value.integer)
+	case .Color3:
+		datatypes.Push_Color3(L, ctx.datatypes, datatypes.Color3{R = f32(value.vector.x), G = f32(value.vector.y), B = f32(value.vector.z)})
 	case .String:
 		if value.text == nil {return false}
 		vm.PushString(L, string(value.text))
@@ -64,6 +72,10 @@ sdk_pull_value :: proc(ctx: ^Context, output: ^SDK_Value, text_buffer: [^]u8, ca
 	case .Number:
 		result.kind = .Number
 		result.number, _ = vm.ToNumber(L, -1)
+	case .Integer:
+		result.kind = .Integer
+		result.integer = vm.ArgInteger(L, -1)
+		result.number = f64(result.integer)
 	case .String:
 		result.kind = .String
 		value, _ := vm.ToString(L, -1)
@@ -72,6 +84,10 @@ sdk_pull_value :: proc(ctx: ^Context, output: ^SDK_Value, text_buffer: [^]u8, ca
 	case .Vector3:
 		result.kind = .Vector3
 		result.vector.x, result.vector.y, result.vector.z = vm.ArgVector3(L, -1)
+	case .Color3:
+		result.kind = .Color3
+		color := datatypes.Arg_Color3(L, -1, ctx.datatypes)
+		result.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
 	case .Instance:
 		result.kind = .Instance
 		result.instance = register_handle(ctx, cast(^classes.Object)vm.UserdataValue(L, -1))

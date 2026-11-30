@@ -81,6 +81,27 @@ local audio = AssetService:CreateEditableSound({
 
 See `EditableSound` for generating and modifying samples.
 
+### CreateEditableMesh
+
+`CreateEditableMesh(options: table?): EditableMesh`
+
+Creates an empty editable mesh. The optional argument must be a table when supplied; no option fields are currently interpreted. Add vertices, faces, attributes, and bones through the returned object.
+
+```lua
+local mesh = AssetService:CreateEditableMesh()
+local a = mesh:AddVertex(Vector3.new(0, 0, 0))
+local b = mesh:AddVertex(Vector3.new(4, 0, 0))
+local c = mesh:AddVertex(Vector3.new(0, 4, 0))
+local face = mesh:AddTriangle(a, b, c)
+
+local part = Instance.new("MeshPart")
+part.MeshContent = Content.fromObject(mesh)
+part.Anchored = true
+part.Parent = workspace
+```
+
+The mesh is an `Object`, not an `Instance`; do not parent it. `Content.fromObject()` creates the object-backed content used by `MeshPart.MeshContent`. See [EditableMesh](/docs/EditableMesh) for the geometry API, ID rules, limits, and editing behavior.
+
 ## Encoded and animated sources
 
 Pass Source to CreateImage to reference an image URI, including GIF or Aseprite animation. Pass Buffer to create an image from encoded PNG/GIF/Aseprite bytes. For PNG, the image exposes editable RGBA pixels; for GIF/Aseprite, the image holds the source URI and renders with its native frame timing.

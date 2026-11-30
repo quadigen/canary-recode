@@ -839,11 +839,7 @@ http_service_namecall :: proc(
 			true
 
 	case "CreateWebStreamClient":
-		if !http_service_trusted(L) ||
-		   !http_service_script_allowed(
-				   service,
-				   L,
-			   ) {return vm.RaiseError(L, "WebSocket access requires trusted editor permissions"), true}
+		if !http_service_script_allowed(service, L) {return vm.RaiseError(L, "HTTP requests are disabled"), true}
 		return http_service_create_web_stream(service, L, enum_registry), true
 
 	case "RequestAsync":

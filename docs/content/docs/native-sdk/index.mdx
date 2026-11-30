@@ -1,23 +1,22 @@
 ---
 title: Kinemium Native SDK
-description: One Kinemium_* C API for embedding and extending the engine.
+description: Embed the Kinemium engine in native C and C++ applications.
 ---
 
-The unified Kinemium Native SDK has **one C API and two ways to use it**.
+The Kinemium Native SDK is the public C ABI for applications that embed the engine. A host creates and owns a `Kinemium_Context`, then uses its generation-checked handles to access engine services, Instances, Luau, native class descriptors, custom datatypes, signals, rendering, and GPU compute.
 
-| Mode | Entry point | Context |
-| --- | --- | --- |
-| **Embedding** | Kinemium_CreateWithMode() | Your application owns an engine |
-| **Native plugins** | Kinemium_PluginEntry() | The plugin borrows an existing engine context |
-
-Both modes use the **same functions, types, handle validation and engine registries**, without separate KNE host tables.
+| Header | Purpose |
+| --- | --- |
+| `kinemium.h` | Engine context, handles, class/datatype registration, and GUI drawing API |
+| `kinemium_runtime.h` | Optional runtime `dlopen` / `LoadLibrary` function table |
+| `kinemium_game.h` | Optional native game-library entry point |
 
 ## Documentation
 
 - [Embedding quickstart](/docs/native-sdk/getting-started)
 - [Runtime library loading](/docs/native-sdk/runtime-loading)
-- [Creating a native plugin](/docs/native-sdk/plugin-authoring)
 - [Custom classes and services](/docs/native-sdk/classes-and-services)
+- [Custom GUI rendering](/docs/native-sdk/gui-rendering)
 - [Instance attributes, tags, and queries](/docs/native-sdk/instance-metadata)
 - [Networking and services](/docs/native-sdk/networking-and-services)
 - [Players and Part physics](/docs/native-sdk/players-and-physics)
@@ -25,10 +24,7 @@ Both modes use the **same functions, types, handle validation and engine registr
 - [Custom datatypes](/docs/native-sdk/datatypes)
 - [Signals and callbacks](/docs/native-sdk/signals-and-callbacks)
 - [Full API reference](/docs/native-sdk/reference)
-- [Migration from KNE](/docs/native-sdk/migrating-from-kne)
 
-Include **include/kinemium.h**, and for native plugin entry-point helpers, also **include/kinemium_plugin.h**. Unified SDK ABI: **2.0**.
+Include **`include/kinemium.h`** for the engine API. ABI version: **2.1**. The native API is for embedding the engine; plugins are authored in Luau and managed by the engine's plugin services.
 
-The unified Native SDK is the public interface for embedding and plugin authoring. The KNE 3.x runtime supports legacy plugins; see the [legacy documentation](/docs/kne) for its API.
-
-Linux embedding, native plugin lifecycle, classes, services, datatypes, signals, and callbacks have integration tests. Editor executable linking and Windows/macOS packaging still require additional validation.
+Linux embedding and the shared-library exports are checked against the current source tree. Windows/macOS packaging and a frozen long-term ABI still require additional validation.

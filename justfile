@@ -171,6 +171,10 @@ tests_services := '''
     plugin_api_smoke
     plugin_marketplace_smoke
     marketplace_plugin_smoke
+    native_sdk_export_smoke
+    native_sdk_persistence_smoke
+    native_sdk_export_smoke
+    native_sdk_persistence_smoke
 '''
 
 tests_gui := '''
@@ -429,18 +433,3 @@ deps-rebuild:
     cmake --build vendor/build
 
 all: deps build
-
-[windows]
-kne-example:
-    New-Item -ItemType Directory -Force build/kne-extensions/hello_kne | Out-Null
-    odin build include/sdk/examples/odin -build-mode:dll -out:build/kne-extensions/hello_kne/hello_kne.{{dll_ext}}
-    Copy-Item include/sdk/examples/odin/extension.json build/kne-extensions/hello_kne/extension.json -Force
-
-[unix]
-kne-example:
-    mkdir -p build/kne-extensions/hello_kne
-    odin build include/sdk/examples/odin -build-mode:dll -out:build/kne-extensions/hello_kne/hello_kne.{{dll_ext}}
-    cp -f include/sdk/examples/odin/extension.json build/kne-extensions/hello_kne/extension.json
-
-kne-test: kne-example
-    {{if os() == "windows" { "" } else { "LD_LIBRARY_PATH=${PWD}/vendor/build/lib:${LD_LIBRARY_PATH:-}" }}} odin run tests/kne_extension_smoke.odin -file {{gns_linker}}

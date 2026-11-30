@@ -13,6 +13,7 @@ Class_Info :: struct {
 	name:      string,
 	parent:    ^Class_Info,
 	ancestors: [dynamic]^Class_Info,
+	gui_render: Class_Step,
 }
 
 
