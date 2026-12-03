@@ -174,19 +174,22 @@ Animation_Import_Clips :: proc(
 	if ctx == nil || mesh == nil || source == "" {return false}
 
 	temporary: ^kineffi.KineFilamentMesh
-	if data, found := assetstore.Resolve_Bytes(source); found && len(data) > 0 {
-		hint := assetstore.Format_Hint(source)
-		defer delete(hint)
-		c_hint := strings.clone_to_cstring(hint == "" ? "glb" : hint)
-		defer delete(c_hint)
-		temporary = kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
-			ctx,
-			raw_data(data),
-			uintptr(len(data)),
-			c_hint,
-			0,
-		)
-	} else if !assetstore.Is_Uri(source) {
+	hint := assetstore.Format_Hint(source)
+	defer delete(hint)
+	if hint != "gltf" {
+		if data, found := assetstore.Resolve_Bytes(source); found && len(data) > 0 {
+			c_hint := strings.clone_to_cstring(hint == "" ? "glb" : hint)
+			defer delete(c_hint)
+			temporary = kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
+				ctx,
+				raw_data(data),
+				uintptr(len(data)),
+				c_hint,
+				0,
+			)
+		}
+	}
+	if temporary == nil && (!assetstore.Is_Uri(source) || hint == "gltf") {
 		path := assetstore.Resolve_Path(source)
 		defer delete(path)
 		if path != "" {

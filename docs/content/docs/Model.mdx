@@ -68,7 +68,7 @@ GetBoundingBox(): (CFrame, Vector3)
 GetExtentsSize(): Vector3
 ```
 
-`GetBoundingBox()` returns the center and size of the model's axis-aligned bounding box, in world space. `GetExtentsSize()` returns just the size, which is convenient for checking how much room the model needs.
+`GetBoundingBox()` returns the center `CFrame` and size of the model's bounding box, aligned to the model's pivot. `GetExtentsSize()` returns just the size, which is convenient for checking how much room the model needs.
 
 ```lua
 local center, size = model:GetBoundingBox()
@@ -106,5 +106,6 @@ The scale must be finite and greater than `0`; anything else raises an error. Sc
 ## See also
 
 - `Part`, the geometry that makes up a model.
+- `InstancedModel`, for GPU-batched render-only groups of 3D parts.
 - `Attachment`, pivot points that scale with the model.
 - `Instance`, cloning, parenting, and hierarchy behavior.

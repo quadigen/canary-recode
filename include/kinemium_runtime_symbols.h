@@ -3,6 +3,8 @@
 
 #define KINEMIUM_RUNTIME_SYMBOLS(X) \
     X(uint32_t, GetABIVersion, (void)) \
+    X(bool, StaticInitialize, (void)) \
+    X(void, StaticShutdown, (void)) \
     X(Kinemium_Context *, Create, (void)) \
     X(void, Destroy, (Kinemium_Context *context)) \
     X(void, Update, (Kinemium_Context *context, float delta_seconds)) \
@@ -57,6 +59,18 @@
     X(bool, HandleSetDynamicString, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, const char *value)) \
     X(bool, HandleGetDynamicVector3, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector3 *output)) \
     X(bool, HandleSetDynamicVector3, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector3 value)) \
+    X(bool, HandleGetVector2, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector2 *output)) \
+    X(bool, HandleSetVector2, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector2 value)) \
+    X(bool, HandleGetUDim, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim *output)) \
+    X(bool, HandleSetUDim, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim value)) \
+    X(bool, HandleGetUDim2, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim2 *output)) \
+    X(bool, HandleSetUDim2, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim2 value)) \
+    X(bool, HandleGetNumberRange, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_NumberRange *output)) \
+    X(bool, HandleSetNumberRange, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_NumberRange value)) \
+    X(int64_t, HandleCopyNumberSequence, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_NumberSequenceKeypoint *output, uint64_t capacity)) \
+    X(bool, HandleSetNumberSequence, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_NumberSequenceKeypoint *keypoints, uint64_t count)) \
+    X(int64_t, HandleCopyColorSequence, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_ColorSequenceKeypoint *output, uint64_t capacity)) \
+    X(bool, HandleSetColorSequence, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_ColorSequenceKeypoint *keypoints, uint64_t count)) \
     X(bool, HandleGetDynamicInstance, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Handle *output)) \
     X(bool, HandleSetDynamicInstance, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Handle value)) \
     X(bool, HandleSetDynamicNil, (Kinemium_Context *context, Kinemium_Handle handle, const char *property)) \
@@ -64,6 +78,18 @@
     X(bool, GetGlobalBoolean, (Kinemium_Context *context, const char *name, bool *output)) \
     X(bool, SetGlobalVector3, (Kinemium_Context *context, const char *name, Kinemium_Vector3 value)) \
     X(bool, GetGlobalVector3, (Kinemium_Context *context, const char *name, Kinemium_Vector3 *output)) \
+    X(bool, SetGlobalVector2, (Kinemium_Context *context, const char *name, Kinemium_Vector2 value)) \
+    X(bool, GetGlobalVector2, (Kinemium_Context *context, const char *name, Kinemium_Vector2 *output)) \
+    X(bool, SetGlobalUDim, (Kinemium_Context *context, const char *name, Kinemium_UDim value)) \
+    X(bool, GetGlobalUDim, (Kinemium_Context *context, const char *name, Kinemium_UDim *output)) \
+    X(bool, SetGlobalUDim2, (Kinemium_Context *context, const char *name, Kinemium_UDim2 value)) \
+    X(bool, GetGlobalUDim2, (Kinemium_Context *context, const char *name, Kinemium_UDim2 *output)) \
+    X(bool, SetGlobalNumberRange, (Kinemium_Context *context, const char *name, Kinemium_NumberRange value)) \
+    X(bool, GetGlobalNumberRange, (Kinemium_Context *context, const char *name, Kinemium_NumberRange *output)) \
+    X(bool, SetGlobalNumberSequence, (Kinemium_Context *context, const char *name, const Kinemium_NumberSequenceKeypoint *keypoints, uint64_t count)) \
+    X(int64_t, CopyGlobalNumberSequence, (Kinemium_Context *context, const char *name, Kinemium_NumberSequenceKeypoint *output, uint64_t capacity)) \
+    X(bool, SetGlobalColorSequence, (Kinemium_Context *context, const char *name, const Kinemium_ColorSequenceKeypoint *keypoints, uint64_t count)) \
+    X(int64_t, CopyGlobalColorSequence, (Kinemium_Context *context, const char *name, Kinemium_ColorSequenceKeypoint *output, uint64_t capacity)) \
     X(bool, SetGlobalInstance, (Kinemium_Context *context, const char *name, Kinemium_Handle handle)) \
     X(bool, GetGlobalInstance, (Kinemium_Context *context, const char *name, Kinemium_Handle *output)) \
     X(Kinemium_Context *, CreateWithMode, (int32_t mode)) \
@@ -94,9 +120,12 @@
     X(bool, NetworkGetStats, (Kinemium_Context *context, Kinemium_NetworkStats *output)) \
     X(Kinemium_Context *, CreateHeadlessRenderer, (int32_t width, int32_t height, int32_t mode)) \
     X(bool, RenderFrame, (Kinemium_Context *context, float delta_seconds)) \
+    X(bool, SetFramebuffer, (Kinemium_Context *context, const void *pixels, int32_t width, int32_t height, uint32_t row_bytes, Kinemium_FramebufferFormat format, bool flip_y, uint8_t alpha)) \
+    X(bool, SetFramebufferEx, (Kinemium_Context *context, const void *pixels, int32_t width, int32_t height, uint32_t row_bytes, Kinemium_FramebufferFormat format, Kinemium_FramebufferAlphaMode alpha_mode, bool flip_y, uint8_t alpha)) \
     X(bool, ResizeRenderer, (Kinemium_Context *context, int32_t width, int32_t height)) \
     X(bool, GetRendererSize, (Kinemium_Context *context, int32_t *width, int32_t *height)) \
     X(void *, GetNativeRenderer, (Kinemium_Context *context)) \
+    X(bool, CopyHeadlessPixels, (Kinemium_Context *context, void *buffer, uint64_t capacity, uint64_t *required_bytes, uint32_t *row_bytes)) \
     X(bool, HandleGetValue, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity)) \
     X(bool, HandleSetValue, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_Value *value)) \
     X(bool, Invoke, (Kinemium_Context *context, Kinemium_Handle handle, const char *method, const Kinemium_Value *args, uint64_t arg_count, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity)) \
@@ -191,6 +220,15 @@
     X(bool, ServiceIsInitialized, (Kinemium_Context *context, const char *name)) \
     X(bool, ServiceGetProperty, (Kinemium_Context *context, const char *name, const char *property, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity)) \
     X(bool, ServiceSetProperty, (Kinemium_Context *context, const char *name, const char *property, const Kinemium_Value *value)) \
+    X(bool, AerodynamicsGetBoolean, (Kinemium_Context *context, const char *property, bool *output)) \
+    X(bool, AerodynamicsSetBoolean, (Kinemium_Context *context, const char *property, bool value)) \
+    X(bool, AerodynamicsGetNumber, (Kinemium_Context *context, const char *property, double *output)) \
+    X(bool, AerodynamicsSetNumber, (Kinemium_Context *context, const char *property, double value)) \
+    X(bool, AerodynamicsGetVector3, (Kinemium_Context *context, const char *property, Kinemium_Vector3 *output)) \
+    X(bool, AerodynamicsSetVector3, (Kinemium_Context *context, const char *property, Kinemium_Vector3 value)) \
+    X(bool, AerodynamicsGetEnum, (Kinemium_Context *context, const char *property, int32_t *output)) \
+    X(bool, AerodynamicsSetEnum, (Kinemium_Context *context, const char *property, int32_t value)) \
+    X(bool, AerodynamicsResetToDefaults, (Kinemium_Context *context)) \
     X(int32_t, NetworkGetMode, (Kinemium_Context *context)) \
     X(uint32_t, NetworkGetProtocolVersion, (void)) \
     X(bool, NetworkGetDiagnostics, (Kinemium_Context *context, Kinemium_NetworkDiagnostics *output)) \
@@ -261,6 +299,6 @@
     X(bool, GPUComputeDispatchMaterialTexture, (Kinemium_Context *context, Kinemium_Handle material_variant, const char *sampler_name, const char *glsl_source, uint32_t width, uint32_t height)) \
     X(bool, GPUComputeGetRenderStats, (Kinemium_GPUComputeRenderStats *output))
 
-#define KINEMIUM_RUNTIME_SYMBOL_COUNT 258u
+#define KINEMIUM_RUNTIME_SYMBOL_COUNT 296u
 
 #endif

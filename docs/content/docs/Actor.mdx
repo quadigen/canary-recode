@@ -3,7 +3,7 @@ title: Actor
 description: Groups scripts into a Parallel Luau execution domain and provides asynchronous message passing.
 ---
 
-Use an `Actor` to group scripts that calculate results separately from updates to the world. Actors inherit from [Model](/docs/Model).
+Use an `Actor` to group scripts that calculate results separately from updates to the world. Actors inherit from [Model](/docs/Model). `BindToMessage()` callbacks start in the serial phase, while `BindToMessageParallel()` callbacks start in the parallel phase.
 
 ## Getting started
 
@@ -42,4 +42,4 @@ Connects a message handler that starts in the serial phase. Must be called in se
 BindToMessageParallel(topic: string, callback: (...any) -> ()): KinemiumConnection
 ```
 
-Works like `BindToMessage()`, but callbacks begin in the parallel phase. Call `task.synchronize()` before changing ordinary instance properties.
+Works like `BindToMessage()`, but callbacks begin in the parallel phase. Call `task.synchronize()` before changing ordinary instance properties. Actor callbacks don't run concurrently with one another, so Actors organize phase-safe work rather than providing multi-core Luau execution.

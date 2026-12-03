@@ -543,3 +543,98 @@ missing_asset_reports_own_keys_and_reset_map :: proc(t: ^testing.T) {
 		testing.expect(t, missing_reported == nil, "report map reset after freeing owned keys")
 	}
 }
+
+
+@(test)
+materialize_gltf_copies_relative_sidecars :: proc(t: ^testing.T) {
+	hold_store()
+	defer release_store()
+	Clear()
+	defer Clear()
+
+	temp, temp_err := os.temp_dir(context.allocator)
+	testing.expect(t, temp_err == nil, "temporary directory resolves")
+	if temp_err != nil {return}
+	defer delete(temp)
+	source_dir, dir_err := os.make_directory_temp(temp, "assetstore-gltf-*", context.allocator)
+	testing.expect(t, dir_err == nil, "source directory created")
+	if dir_err != nil {return}
+	defer {
+		_ = os.remove_all(source_dir)
+		delete(source_dir)
+	}
+
+	texture_dir, texture_dir_err := filepath.join([]string{source_dir, "textures"}, context.allocator)
+	testing.expect(t, texture_dir_err == nil, "texture directory path built")
+	if texture_dir_err != nil {return}
+	defer delete(texture_dir)
+	_ = os.make_directory(texture_dir)
+
+	gltf_path, gltf_join_err := filepath.join([]string{source_dir, "scene.gltf"}, context.allocator)
+	testing.expect(t, gltf_join_err == nil, "GLTF path built")
+	if gltf_join_err != nil {return}
+	defer delete(gltf_path)
+	bin_path, bin_join_err := filepath.join([]string{source_dir, "scene.bin"}, context.allocator)
+	testing.expect(t, bin_join_err == nil, "buffer path built")
+	if bin_join_err != nil {return}
+	defer delete(bin_path)
+	texture_path, texture_join_err := filepath.join([]string{texture_dir, "albedo.png"}, context.allocator)
+	testing.expect(t, texture_join_err == nil, "texture path built")
+	if texture_join_err != nil {return}
+	defer delete(texture_path)
+
+	gltf_text := "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"scene.bin\",\"byteLength\":4}],\"images\":[{\"uri\":\"textures/albedo.png\"}]}"
+	gltf_bytes := make([]u8, len(gltf_text))
+	for i in 0 ..< len(gltf_text) {gltf_bytes[i] = gltf_text[i]}
+	buffer_bytes := make([]u8, 4)
+	buffer_bytes[0], buffer_bytes[1], buffer_bytes[2], buffer_bytes[3] = 1, 2, 3, 4
+	texture_bytes := make([]u8, 4)
+	texture_bytes[0], texture_bytes[1], texture_bytes[2], texture_bytes[3] = 5, 6, 7, 8
+	expect := testing.expect
+	expect(t, os.write_entire_file(gltf_path, gltf_bytes) == nil, "GLTF source written")
+	expect(t, os.write_entire_file(bin_path, buffer_bytes) == nil, "external buffer written")
+	expect(t, os.write_entire_file(texture_path, texture_bytes) == nil, "external texture written")
+
+	id := Register(gltf_bytes, "kineasset://scene.gltf", .Mesh)
+	defer delete(id)
+	buffer_key := Gltf_Sidecar_Key(id, "scene.bin")
+	texture_key := Gltf_Sidecar_Key(id, "textures/albedo.png")
+	expect(t, Gltf_Sidecar_Key(id, "../outside.bin") == "", "sidecar key rejects traversal")
+	defer delete(buffer_key)
+	defer delete(texture_key)
+	buffer_id := Register(buffer_bytes, buffer_key, .Path_File)
+	defer delete(buffer_id)
+	texture_id := Register(texture_bytes, texture_key, .Path_File)
+	defer delete(texture_id)
+	// Simulate a client that only has the KINE asset table, not the original
+	// source directory. Materialize must reconstruct the external references
+	// from the serialized Path_File assets.
+	_ = os.remove(bin_path)
+	_ = os.remove(texture_path)
+	materialized, ok := Materialize(id)
+	expect(t, ok, "GLTF materializes")
+	if !ok {return}
+	defer delete(materialized)
+	defer {
+		cache_dir := filepath.dir(materialized)
+		_ = os.remove_all(cache_dir)
+	}
+
+	materialized_dir := filepath.dir(materialized)
+	cached_bin, cached_bin_err := filepath.join([]string{materialized_dir, "scene.bin"}, context.allocator)
+	expect(t, cached_bin_err == nil, "materialized buffer path built")
+	if cached_bin_err == nil {
+		defer delete(cached_bin)
+		bytes, read_err := os.read_entire_file(cached_bin, context.allocator)
+		expect(t, read_err == nil && bytes_equal(bytes, buffer_bytes), "external buffer copied beside GLTF")
+		delete(bytes)
+	}
+	cached_texture, cached_texture_err := filepath.join([]string{materialized_dir, "textures", "albedo.png"}, context.allocator)
+	expect(t, cached_texture_err == nil, "materialized texture path built")
+	if cached_texture_err == nil {
+		defer delete(cached_texture)
+		bytes, read_err := os.read_entire_file(cached_texture, context.allocator)
+		expect(t, read_err == nil && bytes_equal(bytes, texture_bytes), "external texture retains its relative directory")
+		delete(bytes)
+	}
+}

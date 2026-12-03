@@ -553,6 +553,13 @@ profiler_service_get :: proc(
 	     "GetThreadStats",
 	     "GetThreadHistory",
 	     "GetScripts",
+	     "GetInstanceStats",
+	     "GetUnparentedInstances",
+	     "GetAssetStats",
+	     "GetAudioStats",
+	     "GetAnimationStats",
+	     "GetMeshStats",
+	     "GetMemoryStats",
 	     "SetTrackingEnabled":
 		vm.PushUserdataMethod(L, key)
 	case:
@@ -612,6 +619,31 @@ profiler_service_namecall :: proc(
 		return 1, true
 	case "GetObjectStats":
 		profiler_push_object_stats(L, object.signal_registry)
+		return 1, true
+	case "GetInstanceStats":
+		profiler_push_instance_stats(L, object.signal_registry)
+		return 1, true
+	case "GetUnparentedInstances":
+		profiler_push_unparented_instances(
+			L,
+			object.signal_registry,
+			profiler_result_limit(L, 2, 256, 2048),
+		)
+		return 1, true
+	case "GetAssetStats":
+		profiler_push_asset_stats(L)
+		return 1, true
+	case "GetAudioStats":
+		profiler_push_audio_stats(L, object.signal_registry)
+		return 1, true
+	case "GetAnimationStats":
+		profiler_push_animation_stats(L, object.signal_registry)
+		return 1, true
+	case "GetMeshStats":
+		profiler_push_mesh_stats(L, object.signal_registry, profiler_result_limit(L, 2, 256, 2048))
+		return 1, true
+	case "GetMemoryStats":
+		profiler_push_memory_stats(L, object.signal_registry)
 		return 1, true
 	case "GetFrameStats":
 		include_history := vm.StackTop(L) < 2 || vm.IsNil(L, 2) || vm.ArgBoolean(L, 2)

@@ -7,8 +7,10 @@ import "core:fmt"
 import "core:io"
 import "core:slice"
 import "core:math"
+import "core:mem"
 import "core:net"
 import "core:strings"
+import "core:thread"
 import "core:time"
 import "vendor:sdl3"
 
@@ -30,12 +32,46 @@ HttpService_Class := classes.Class_Info {
 
 guid_counter: u64 = 1
 
+services_async_allocator_state: mem.Mutex_Allocator
+services_async_allocator_ready := false
+
+services_async_allocator :: proc() -> mem.Allocator {
+	if !services_async_allocator_ready {
+		mem.mutex_allocator_init(&services_async_allocator_state, context.allocator)
+		services_async_allocator_ready = true
+	}
+	return mem.mutex_allocator(&services_async_allocator_state)
+}
+
+Http_Async_Job :: struct {
+	allocator:           mem.Allocator,
+	worker:              ^thread.Thread,
+	request:             http_client.Request,
+	url:                 string,
+	callback_ref:        i32,
+	caller_thread_ref:    i32,
+	main_thread:         ^vm.State,
+	response_body:             string,
+	start_error:                string,
+	start_failed:               bool,
+	response_status:            int,
+	response_status_message:    string,
+	response_header_keys:       [dynamic]string,
+	response_header_values:     [dynamic]string,
+	success:                    bool,
+	image:                      bool,
+	response_table:             bool,
+	owned_header_keys:          [dynamic]string,
+	owned_header_values:        [dynamic]string,
+}
+
 HttpService :: struct {
 	using service:         Service,
 	http_enabled:          bool,
 	script_http_enabled:   bool,
 	allow_private_network: bool,
 	web_streams:           [dynamic]^WebStreamClient,
+	async_jobs:            [dynamic]^Http_Async_Job,
 }
 
 http_service_construct :: proc(
@@ -52,6 +88,7 @@ http_service_construct :: proc(
 }
 
 HTTP_SCRIPT_MAX_BODY :: 16 * 1024 * 1024
+HTTP_ASYNC_MAX_WORKERS :: 8
 
 http_service_trusted :: proc(L: ^vm.State) -> bool {
 	return vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS)
@@ -122,6 +159,336 @@ http_service_body_string :: proc(body: http_client.Body_Type) -> string {
 	}
 
 	return ""
+}
+
+http_async_job_destroy :: proc(job: ^Http_Async_Job) {
+	if job == nil {return}
+	allocator := job.allocator
+	http_client.request_destroy(&job.request)
+	if job.url != "" {delete(job.url, allocator)}
+	if job.response_body != "" {delete(job.response_body, allocator)}
+	if job.start_error != "" {delete(job.start_error, allocator)}
+	if job.response_status_message != "" {delete(job.response_status_message, allocator)}
+	for key in job.response_header_keys {delete(key, allocator)}
+	for value in job.response_header_values {delete(value, allocator)}
+	delete(job.response_header_keys)
+	delete(job.response_header_values)
+	for key in job.owned_header_keys {delete(key, allocator)}
+	for value in job.owned_header_values {delete(value, allocator)}
+	delete(job.owned_header_keys)
+	delete(job.owned_header_values)
+	free(job, allocator)
+}
+
+http_async_worker :: proc(data: rawptr) {
+	job := cast(^Http_Async_Job)data
+	context.allocator = job.allocator
+	response, request_err := http_client.request(&job.request, job.url, job.allocator)
+	if request_err != nil {
+		job.success = false
+		return
+	}
+	defer http_client.response_destroy(&response)
+
+	job.response_status = int(response.status)
+	job.success = http.status_is_success(response.status)
+	status_line := http.status_string(response.status)
+	status_message := status_line
+	if len(status_line) > 4 {status_message = status_line[4:]}
+	job.response_status_message = strings.clone(status_message, job.allocator)
+	if job.response_table {
+		job.response_header_keys = make([dynamic]string, 0, job.allocator)
+		job.response_header_values = make([dynamic]string, 0, job.allocator)
+		for key, value in response.headers._kv {
+			append(&job.response_header_keys, strings.clone(key, job.allocator))
+			append(&job.response_header_values, strings.clone(value, job.allocator))
+		}
+	}
+	body, body_allocated, body_err := http_client.response_body(
+		&response,
+		max_length = HTTP_SCRIPT_MAX_BODY,
+		allocator = job.allocator,
+	)
+	if body_err != nil {
+		job.success = false
+		return
+	}
+	defer http_client.body_destroy(body, body_allocated, job.allocator)
+
+	text := http_service_body_string(body)
+	if text != "" {
+		job.response_body = strings.clone(text, job.allocator)
+	}
+}
+
+http_service_start_pending :: proc(service: ^HttpService) {
+	active := 0
+	for job in service.async_jobs {
+		if job != nil && job.worker != nil {active += 1}
+	}
+	if active >= HTTP_ASYNC_MAX_WORKERS {return}
+
+	for job in service.async_jobs {
+		if active >= HTTP_ASYNC_MAX_WORKERS {break}
+		if job == nil || job.worker != nil || job.start_failed {continue}
+		job.worker = thread.create_and_start_with_data(
+			rawptr(job),
+			http_async_worker,
+			name = "Kinemium HTTP request",
+		)
+		if job.worker == nil {
+			job.start_failed = true
+			job.start_error = strings.clone("Could not start the HTTP worker thread", job.allocator)
+		} else {
+			active += 1
+		}
+	}
+}
+
+http_service_queue_get :: proc(
+	service: ^HttpService,
+	L: ^vm.State,
+	url: string,
+	callback_index: int,
+	headers_index: int = 0,
+	image := false,
+) -> i32 {
+	if !thread.IS_SUPPORTED {
+		return vm.RaiseError(L, "Asynchronous HTTP is unavailable on this platform")
+	}
+	if vm.TypeOf(L, callback_index) != .Function {
+		return vm.RaiseError(L, "Asynchronous HTTP expects a callback function")
+	}
+	if len(url) == 0 || len(url) > 8192 {
+		return vm.RaiseError(L, "HTTP URL is empty or too long")
+	}
+
+	allocator := services_async_allocator()
+	job := new(Http_Async_Job, allocator)
+	job.allocator = allocator
+	job.url = strings.clone(url, allocator)
+	job.image = image
+	http_client.request_init(&job.request, .Get, allocator)
+	job.request.public_only = !service.allow_private_network
+
+	if headers_index != 0 && vm.IsTable(L, headers_index) {
+		job.owned_header_keys = make([dynamic]string, 0, allocator)
+		job.owned_header_values = make([dynamic]string, 0, allocator)
+		vm.PushNil(L)
+		for vm.Next(L, headers_index) {
+			key, key_ok := vm.ToString(L, -2)
+			value, value_ok := vm.ToString(L, -1)
+			if key_ok && value_ok && key != "" && !strings.contains(key, "\r") && !strings.contains(key, "\n") &&
+			   !strings.contains(value, "\r") && !strings.contains(value, "\n") {
+				owned_value := strings.clone(value, allocator)
+				owned_key := http.headers_set(&job.request.headers, key, owned_value)
+				append(&job.owned_header_keys, owned_key)
+				append(&job.owned_header_values, owned_value)
+			}
+			vm.Pop(L)
+		}
+	}
+
+	vm.PushValue(L, callback_index)
+	job.callback_ref = vm.RetainValue(L)
+	vm.Pop(L)
+	vm.PushCurrentThread(L)
+	job.caller_thread_ref = vm.RetainValue(L)
+	vm.Pop(L)
+	job.main_thread = L
+	append(&service.async_jobs, job)
+	http_service_start_pending(service)
+	return 0
+}
+
+http_service_queue_request :: proc(
+	service: ^HttpService,
+	L: ^vm.State,
+	request_index: int,
+	callback_index: int,
+) -> i32 {
+	if !thread.IS_SUPPORTED {
+		return vm.RaiseError(L, "Asynchronous HTTP is unavailable on this platform")
+	}
+	if vm.TypeOf(L, callback_index) != .Function {
+		return vm.RaiseError(L, "RequestAsync callback must be a function")
+	}
+	if !vm.IsTable(L, request_index) {
+		return vm.RaiseError(L, "RequestAsync expects a request table")
+	}
+
+	vm.GetField(L, request_index, "Url")
+	if !vm.IsString(L, -1) {
+		vm.Pop(L)
+		return vm.RaiseError(L, "RequestAsync requires Url")
+	}
+	url := vm.ArgString(L, -1)
+	vm.Pop(L)
+	if len(url) == 0 || len(url) > 8192 {
+		return vm.RaiseError(L, "RequestAsync URL is empty or too long")
+	}
+
+	vm.GetField(L, request_index, "Method")
+	method_string := vm.ArgOptionalString(L, -1, "GET")
+	vm.Pop(L)
+	method, method_ok := http.method_parse(method_string)
+	if !method_ok {
+		return vm.RaiseError(L, fmt.tprintf("Unsupported HTTP method '%s'", method_string))
+	}
+
+	vm.GetField(L, request_index, "Body")
+	request_body := vm.ArgOptionalString(L, -1, "")
+	vm.Pop(L)
+
+	allocator := services_async_allocator()
+	job := new(Http_Async_Job, allocator)
+	job.allocator = allocator
+	job.url = strings.clone(url, allocator)
+	job.response_table = true
+	http_client.request_init(&job.request, method, allocator)
+	local_plugin_loopback := http_service_trusted(L) && http_service_loopback_url(url)
+	job.request.public_only = !(service.allow_private_network || local_plugin_loopback)
+	if request_body != "" {
+		if _, write_err := bytes.buffer_write_string(&job.request.body, request_body); write_err != nil {
+			http_async_job_destroy(job)
+			return vm.RaiseError(L, fmt.tprintf("HttpService failed to write request body: %v", write_err))
+		}
+	}
+
+	vm.GetField(L, request_index, "Headers")
+	if vm.IsTable(L, -1) {
+		headers_index := vm.StackTop(L)
+		job.owned_header_keys = make([dynamic]string, 0, allocator)
+		job.owned_header_values = make([dynamic]string, 0, allocator)
+		vm.PushNil(L)
+		for vm.Next(L, headers_index) {
+			key, key_ok := vm.ToString(L, -2)
+			value, value_ok := vm.ToString(L, -1)
+			if key_ok && value_ok && key != "" && !strings.contains(key, "\r") &&
+			   !strings.contains(key, "\n") && !strings.contains(value, "\r") &&
+			   !strings.contains(value, "\n") {
+				owned_value := strings.clone(value, allocator)
+				owned_key := http.headers_set(&job.request.headers, key, owned_value)
+				append(&job.owned_header_keys, owned_key)
+				append(&job.owned_header_values, owned_value)
+			}
+			vm.Pop(L)
+		}
+		vm.Pop(L)
+	} else {
+		vm.Pop(L)
+	}
+
+	vm.PushValue(L, callback_index)
+	job.callback_ref = vm.RetainValue(L)
+	vm.Pop(L)
+	vm.PushCurrentThread(L)
+	job.caller_thread_ref = vm.RetainValue(L)
+	vm.Pop(L)
+	job.main_thread = L
+	append(&service.async_jobs, job)
+	http_service_start_pending(service)
+	return 0
+}
+
+HttpService_Update :: proc(
+	registry: ^Registry,
+	L: ^vm.State,
+	datatype_registry: ^datatypes.Registry,
+) {
+	if registry == nil || L == nil {return}
+	descriptor := Find_Service(registry, "HttpService")
+	if descriptor == nil || descriptor.object == nil {return}
+	service := cast(^HttpService)descriptor.object
+
+	for index := len(service.async_jobs) - 1; index >= 0; index -= 1 {
+		job := service.async_jobs[index]
+		if job == nil {
+			continue
+		}
+		if job.worker == nil && !job.start_failed {
+			continue
+		}
+		if job.worker != nil {
+			if !thread.is_done(job.worker) {continue}
+			thread.destroy(job.worker)
+		} else {
+			job.success = false
+			job.response_body = ""
+		}
+		callback_state := job.main_thread if job.main_thread != nil else L
+		vm.PushRegistryReference(callback_state, job.callback_ref)
+		argument_count := 2
+		if job.image {
+			content := datatypes.Content{}
+			content_ok := false
+			if job.success && job.response_body != "" {
+				hash := assetstore.Content_Id(transmute([]u8)job.response_body)
+				content_id := fmt.aprintf("memory://http/%s", hash, allocator = job.allocator)
+				registered := classes.ImageLabel_Register_Runtime_Image(content_id, job.response_body)
+				if registered != "" {
+					content = datatypes.Content_From_URI(registered)
+					content_ok = true
+				}
+				delete(content_id, job.allocator)
+				delete(hash)
+			}
+			vm.PushBoolean(callback_state, content_ok)
+			if content_ok {
+				datatypes.Push_Content(callback_state, datatype_registry, content)
+			} else {
+				vm.PushNil(callback_state)
+			}
+		} else if job.response_table {
+			argument_count = 1
+			vm.NewTable(callback_state, 0, 5)
+			vm.PushBoolean(callback_state, job.success)
+			vm.SetField(callback_state, -2, "Success")
+			vm.PushNumber(callback_state, f64(job.response_status))
+			vm.SetField(callback_state, -2, "StatusCode")
+			status_message := job.response_status_message
+			if status_message == "" {status_message = "Network Error"}
+			vm.PushString(callback_state, status_message)
+			vm.SetField(callback_state, -2, "StatusMessage")
+			vm.PushBytes(callback_state, transmute([]u8)job.response_body)
+			vm.SetField(callback_state, -2, "Body")
+			vm.NewTable(callback_state, 0, len(job.response_header_keys))
+			for header_index in 0 ..< len(job.response_header_keys) {
+				vm.PushString(callback_state, job.response_header_values[header_index])
+				vm.SetField(callback_state, -2, job.response_header_keys[header_index])
+			}
+			vm.SetField(callback_state, -2, "Headers")
+		} else {
+			vm.PushBoolean(callback_state, job.success)
+			vm.PushString(callback_state, job.start_error if job.start_failed else job.response_body)
+		}
+		callback_stack_top := vm.StackTop(callback_state)
+		if scheduler_descriptor := Find_Service(registry, "TaskScheduler");
+		   scheduler_descriptor != nil && scheduler_descriptor.object != nil {
+			callback_index := callback_stack_top - argument_count
+			_ = queue_function(
+				cast(^TaskScheduler)scheduler_descriptor.object,
+				callback_state,
+				callback_index,
+				callback_index + 1,
+				0,
+				true,
+				"HttpService callback",
+			)
+			vm.SetStackTop(callback_state, callback_stack_top - argument_count - 1)
+		} else {
+			call_ok, call_error := vm.ProtectedCall(callback_state, argument_count, 0)
+			if !call_ok {
+				fmt.eprintf("[HttpService] async callback failed: %s\n", call_error)
+				delete(call_error)
+			}
+		}
+		vm.ReleaseValue(callback_state, job.callback_ref)
+		vm.ReleaseValue(callback_state, job.caller_thread_ref)
+		http_async_job_destroy(job)
+		ordered_remove(&service.async_jobs, index)
+	}
+	http_service_start_pending(service)
 }
 
 http_service_apply_headers :: proc(
@@ -467,6 +834,7 @@ http_service_get :: proc(
 		return true
 
 	case "GetAsync",
+	     "GetImageBytesAsync",
 	     "GetImageBytes",
 	     "PostAsync",
 	     "RequestAsync",
@@ -779,7 +1147,9 @@ http_service_namecall :: proc(
 		}
 
 		url := vm.ArgString(L, 2)
-
+		if vm.TypeOf(L, 3) == .Function {
+			return http_service_queue_get(service, L, url, 3), true
+		}
 		return http_service_send(L, .Get, url, service.allow_private_network), true
 	case "OpenURL":
 		if !http_service_trusted(
@@ -799,6 +1169,20 @@ http_service_namecall :: proc(
 				true
 		}
 		return 0, true
+	case "GetImageBytesAsync":
+		if !http_service_script_allowed(service, L) {
+			return vm.RaiseError(L, "HTTP requests are disabled"), true
+		}
+		headers_index := 0
+		callback_index := 3
+		if vm.TypeOf(L, 4) == .Function {
+			callback_index = 4
+			if vm.IsTable(L, 3) {
+				headers_index = 3
+			}
+		}
+		return http_service_queue_get(service, L, vm.ArgString(L, 2), callback_index, headers_index, image = true), true
+
 	case "GetImageBytes":
 		if !http_service_script_allowed(service, L) {
 			return vm.RaiseError(L, "HTTP requests are disabled"), true
@@ -845,6 +1229,9 @@ http_service_namecall :: proc(
 	case "RequestAsync":
 		if !http_service_script_allowed(service, L) {
 			return vm.RaiseError(L, "HTTP requests are disabled"), true
+		}
+		if vm.TypeOf(L, 3) == .Function {
+			return http_service_queue_request(service, L, 2, 3), true
 		}
 
 		if !vm.IsTable(L, 2) {
@@ -989,6 +1376,17 @@ http_service_namecall :: proc(
 
 http_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	service := cast(^HttpService)object
+	for job in service.async_jobs {
+		if job != nil {
+			if job.worker != nil {thread.destroy(job.worker)}
+			if job.main_thread != nil {
+				vm.ReleaseValue(job.main_thread, job.callback_ref)
+				vm.ReleaseValue(job.main_thread, job.caller_thread_ref)
+			}
+			http_async_job_destroy(job)
+		}
+	}
+	delete(service.async_jobs)
 	for client in service.web_streams {
 		client.service = nil
 		client.state = .Closed
@@ -1044,6 +1442,7 @@ Register_HttpService_Class :: proc(registry: ^classes.Registry) {
 			"AllowPrivateNetwork",
 			"GetAsync",
 			"GetImageBytes",
+			"GetImageBytesAsync",
 			"PostAsync",
 			"RequestAsync",
 			"JSONDecode",
@@ -1059,6 +1458,7 @@ Register_HttpService_Class :: proc(registry: ^classes.Registry) {
 		methods = []string {
 			"CreateWebStreamClient",
 			"GetAsync",
+			"GetImageBytesAsync",
 			"PostAsync",
 			"RequestAsync",
 			"JSONEncode",

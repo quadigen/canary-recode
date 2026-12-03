@@ -756,6 +756,8 @@ struct KineFilamentContext {
 	std::array<math::float4, KINE_MAX_RENDER_WATER_COMPARTMENTS * 3> waterCompartmentRows{};
 	std::array<float, KINE_MAX_RENDER_WATER_COMPARTMENTS> waterCompartmentMeshes{};
 	std::array<uint64_t, KINE_MAX_RENDER_WATER_COMPARTMENTS> waterMeshRevisions{};
+	std::array<math::float4, KINE_MAX_WATER_SPLASHES> waterSplashEvents{};
+	int waterSplashCount = 0;
 	Texture *waterMeshAtlas = nullptr;
 	int waterCompartmentCount = 0;
 	bool underwater = false;
@@ -3635,12 +3637,15 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 			}
 		}
 		if (runtimeShader->opacitySource) mi->setParameter("kineSoftBodyOpacity", key.transmission);
-		if (key.mesh && key.mesh->doubleSided) {
-			mi->setDoubleSided(true);
-			mi->setCullingMode(MaterialInstance::CullingMode::NONE);
-		} else if (key.mesh) {
-			mi->setDoubleSided(false);
-			mi->setCullingMode(MaterialInstance::CullingMode::BACK);
+		if (key.mesh) {
+			// setDoubleSided is only valid when the material was compiled with
+			// Filament's double-sided capability (the _doubleSided uniform).
+			if (mi->getMaterial()->hasParameter("_doubleSided")) {
+				mi->setDoubleSided(key.mesh->doubleSided);
+			}
+			mi->setCullingMode(key.mesh->doubleSided
+				? MaterialInstance::CullingMode::NONE
+				: MaterialInstance::CullingMode::BACK);
 		}
 		return;
 	}
@@ -3672,6 +3677,11 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setParameter("octaves", w.octaves);
 		mi->setParameter("height", w.height);
 		mi->setParameter("foamAmount", w.foamAmount);
+		const int splashCount = inheritGlobalShader ? ctx->waterSplashCount : 0;
+		mi->setParameter("splashCount", splashCount);
+		if (splashCount > 0) {
+			mi->setParameter("splashEvents", ctx->waterSplashEvents.data(), splashCount);
+		}
 		const int compartmentCount = inheritGlobalShader ? ctx->waterCompartmentCount : 0;
 		mi->setParameter("compartmentCount", compartmentCount);
 		if (compartmentCount > 0) {
@@ -3760,9 +3770,12 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setParameter("metallic", key.param2);
 		mi->setParameter("baseColorFactor", math::float4{1.0f});
 		mi->setParameter("alphaCutoff", 0.0f);
-		mi->setDoubleSided(key.mesh->doubleSided);
-		mi->setCullingMode(key.mesh->doubleSided ?
-			MaterialInstance::CullingMode::NONE : MaterialInstance::CullingMode::BACK);
+		if (mi->getMaterial()->hasParameter("_doubleSided")) {
+			mi->setDoubleSided(key.mesh->doubleSided);
+		}
+		mi->setCullingMode(key.mesh->doubleSided
+			? MaterialInstance::CullingMode::NONE
+			: MaterialInstance::CullingMode::BACK);
 		mi->setParameter("shadowStrength", 0.4f);
 
 		mi->setParameter("uvScale", math::float2{1.0f, 1.0f});
@@ -5511,8 +5524,25 @@ KINE_API void Kine_Filament_SetWaterTime(KineFilamentContext *ctx, float time) {
 	if (ctx && std::isfinite(time)) {ctx->waterTime = time; ctx->explicitWaterTime = true;}
 }
 
+KINE_API void Kine_Filament_SetWaterSplashes(
+    KineFilamentContext *ctx, const KineFilamentWaterSplash *splashes, int count) {
+    if (!ctx) return;
+    ctx->waterSplashCount = splashes ? std::clamp(count, 0, KINE_MAX_WATER_SPLASHES) : 0;
+    for (int i = 0; i < ctx->waterSplashCount; ++i) {
+        const auto &splash = splashes[i];
+        if (!std::isfinite(splash.x) || !std::isfinite(splash.z) ||
+            !std::isfinite(splash.age) || !std::isfinite(splash.strength) ||
+            splash.age < 0.0f || splash.age > 2.5f || splash.strength <= 0.0f) {
+            ctx->waterSplashEvents[i] = {0.0f, 0.0f, -1.0f, 0.0f};
+            continue;
+        }
+        ctx->waterSplashEvents[i] = {splash.x, splash.z, splash.age,
+            std::clamp(splash.strength, 0.0f, 1.25f)};
+    }
+}
+
 KINE_API void Kine_Filament_SetUnderwater(KineFilamentContext *ctx, bool underwater) {
-	if (ctx) ctx->underwater = underwater;
+    if (ctx) ctx->underwater = underwater;
 }
 
 static bool kine_upload_water_mesh(KineFilamentContext *ctx, int slot,
@@ -8501,7 +8531,9 @@ static int kine_create_decal(
 	KineMesh *mesh = surface ? surface : buildDecalQuad();
 	if (!surface) uploadMesh(mesh, ctx->engine);
 	if (surface) {
-		material->setDoubleSided(false);
+		if (material->getMaterial()->hasParameter("_doubleSided")) {
+			material->setDoubleSided(false);
+		}
 		material->setCullingMode(MaterialInstance::CullingMode::BACK);
 	}
 
@@ -9532,6 +9564,52 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateMeshFromMemoryIndexed(
 KINE_API int Kine_Filament_GetMeshBoneCount(const KineFilamentMesh *mesh) {
 	const auto *m = reinterpret_cast<const KineMesh *>(mesh);
 	return m ? (int)m->bones.size() : 0;
+}
+
+KINE_API uint64_t Kine_Filament_GetMeshVertexCount(const KineFilamentMesh *mesh) {
+	const auto *m = reinterpret_cast<const KineMesh *>(mesh);
+	return m ? uint64_t(m->vertices.size()) : 0;
+}
+
+KINE_API uint64_t Kine_Filament_GetMeshIndexCount(const KineFilamentMesh *mesh) {
+	const auto *m = reinterpret_cast<const KineMesh *>(mesh);
+	return m ? uint64_t(m->indices.size()) : 0;
+}
+
+KINE_API uint64_t Kine_Filament_GetMeshTriangleCount(const KineFilamentMesh *mesh) {
+	const auto *m = reinterpret_cast<const KineMesh *>(mesh);
+	return m ? uint64_t(m->indices.size() / 3) : 0;
+}
+
+KINE_API uint64_t Kine_Filament_GetMeshCpuGeometryBufferBytes(const KineFilamentMesh *mesh) {
+	const auto *m = reinterpret_cast<const KineMesh *>(mesh);
+	if (!m) return 0;
+	return uint64_t(m->vertices.capacity() * sizeof(KineVertex)) +
+		uint64_t(m->indices.capacity() * sizeof(uint32_t)) +
+		uint64_t(m->vertexColors.capacity() * sizeof(math::float4)) +
+		uint64_t(m->terrainWeights.capacity() * sizeof(KineTerrainWeights)) +
+		uint64_t(m->skinVertices.capacity() * sizeof(KineSkinVertex));
+}
+
+KINE_API uint64_t Kine_Filament_GetMeshCpuAnimationBufferBytes(const KineFilamentMesh *mesh) {
+	const auto *m = reinterpret_cast<const KineMesh *>(mesh);
+	if (!m) return 0;
+	uint64_t bytes = uint64_t(m->animations.capacity() * sizeof(KineAnimation));
+	for (const auto &animation : m->animations) {
+		bytes += uint64_t(animation.name.capacity());
+		bytes += uint64_t(animation.channels.capacity() * sizeof(KineAnimationChannel));
+		bytes += uint64_t(animation.events.capacity() * sizeof(KineClipEvent));
+		for (const auto &channel : animation.channels) {
+			bytes += uint64_t(channel.translations.capacity() * sizeof(KineVecKey));
+			bytes += uint64_t(channel.rotations.capacity() * sizeof(KineQuatKey));
+			bytes += uint64_t(channel.scales.capacity() * sizeof(KineVecKey));
+		}
+		for (const auto &event : animation.events) {
+			bytes += uint64_t(event.name.capacity());
+			bytes += uint64_t(event.parameter.capacity());
+		}
+	}
+	return bytes;
 }
 
 KINE_API KineFilamentTex *Kine_Filament_GetMeshTexture(const KineFilamentMesh *mesh) {

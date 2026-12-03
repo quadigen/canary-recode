@@ -9,6 +9,8 @@ import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
 import "core:math"
+import "core:sync"
+import "core:thread"
 
 TaskScheduler_Class := classes.Class_Info {
 	name   = "TaskScheduler",
@@ -34,11 +36,28 @@ TaskScheduler :: struct {
 	next_wake_time: f64,
 	elapsed:        f64,
 	frame:          u64,
+	parallel_worker_thread_id: int,
+	parallel_worker_runs:      u64,
 }
 
 Task_Library_Entry :: struct {
 	name:     string,
 	callback: vm.CFunction,
+}
+
+Parallel_Task_Job :: struct {
+	scheduler: ^TaskScheduler,
+	tasks:     []Scheduled_Task,
+}
+
+parallel_task_worker :: proc(data: rawptr) {
+	job := cast(^Parallel_Task_Job)data
+	if job == nil || job.scheduler == nil {return}
+	job.scheduler.parallel_worker_thread_id = sync.current_thread_id()
+	job.scheduler.parallel_worker_runs += 1
+	for task in job.tasks {
+		task_resume(job.scheduler, task, job.scheduler.L)
+	}
 }
 
 task_scheduler_construct :: proc(
@@ -473,8 +492,23 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 				Physics_Synchronize(cast(^Physics)physics.object, workspace.object)
 			}
 		}
+		parallel_tasks: [dynamic]Scheduled_Task
 		for task in ready {
-			if task.parallel {task_resume(scheduler, task, scheduler.L)}
+			if task.parallel {append(&parallel_tasks, task)}
+		}
+		defer delete(parallel_tasks)
+		if len(parallel_tasks) > 0 && thread.IS_SUPPORTED {
+			job := Parallel_Task_Job{scheduler = scheduler, tasks = parallel_tasks[:]}
+			worker := thread.create_and_start_with_data(&job, parallel_task_worker)
+			if worker != nil {
+				// Joining is a phase barrier: no other thread may touch this shared
+				// Luau VM until the worker has finished all parallel callbacks.
+				thread.destroy(worker)
+			} else {
+				for task in parallel_tasks {task_resume(scheduler, task, scheduler.L)}
+			}
+		} else {
+			for task in parallel_tasks {task_resume(scheduler, task, scheduler.L)}
 		}
 	}
 

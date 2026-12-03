@@ -3,11 +3,13 @@
 #include <stdint.h>
 #include <stdbool.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 1u
+#define KINEMIUM_ABI_MINOR 8u
 #ifdef __cplusplus
 extern "C" {
 #endif
-#if defined(_WIN32)
+#if defined(KINEMIUM_STATIC)
+#  define KINEMIUM_API
+#elif defined(_WIN32)
 #  if defined(KINEMIUM_BUILD)
 #    define KINEMIUM_API __declspec(dllexport)
 #  else
@@ -18,7 +20,13 @@ extern "C" {
 #endif
 typedef struct Kinemium_Context Kinemium_Context;
 typedef struct Kinemium_GuiCanvas Kinemium_GuiCanvas;
+typedef struct Kinemium_NumberSequenceKeypoint Kinemium_NumberSequenceKeypoint;
+typedef struct Kinemium_ColorSequenceKeypoint Kinemium_ColorSequenceKeypoint;
 KINEMIUM_API uint32_t Kinemium_GetABIVersion(void);
+/* Static builds must initialize the Odin runtime before any other SDK call.
+   Call shutdown only after every Kinemium context has been destroyed. */
+KINEMIUM_API bool Kinemium_StaticInitialize(void);
+KINEMIUM_API void Kinemium_StaticShutdown(void);
 KINEMIUM_API Kinemium_Context *Kinemium_Create(void);
 KINEMIUM_API void Kinemium_Destroy(Kinemium_Context *context);
 KINEMIUM_API void Kinemium_Update(Kinemium_Context *context, float delta_seconds);
@@ -72,6 +80,24 @@ typedef struct Kinemium_Vector3 {
     double y;
     double z;
 } Kinemium_Vector3;
+typedef struct Kinemium_Vector2 {
+    double x;
+    double y;
+} Kinemium_Vector2;
+typedef struct Kinemium_UDim {
+    double scale;
+    double offset;
+} Kinemium_UDim;
+typedef struct Kinemium_UDim2 {
+    double x_scale;
+    double x_offset;
+    double y_scale;
+    double y_offset;
+} Kinemium_UDim2;
+typedef struct Kinemium_NumberRange {
+    double minimum;
+    double maximum;
+} Kinemium_NumberRange;
 typedef enum Kinemium_PropertyType {
     KINEMIUM_PROPERTY_INVALID = -1,
     KINEMIUM_PROPERTY_NIL = 0,
@@ -82,7 +108,13 @@ typedef enum Kinemium_PropertyType {
     KINEMIUM_PROPERTY_INSTANCE = 5,
     KINEMIUM_PROPERTY_OTHER = 6,
     KINEMIUM_PROPERTY_COLOR3 = 7,
-    KINEMIUM_PROPERTY_INTEGER = 8
+    KINEMIUM_PROPERTY_INTEGER = 8,
+    KINEMIUM_PROPERTY_VECTOR2 = 9,
+    KINEMIUM_PROPERTY_UDIM = 10,
+    KINEMIUM_PROPERTY_UDIM2 = 11,
+    KINEMIUM_PROPERTY_NUMBER_RANGE = 12,
+    KINEMIUM_PROPERTY_NUMBER_SEQUENCE = 13,
+    KINEMIUM_PROPERTY_COLOR_SEQUENCE = 14
 } Kinemium_PropertyType;
 KINEMIUM_API int32_t Kinemium_HandleGetPropertyType(Kinemium_Context *context, Kinemium_Handle handle, const char *property);
 KINEMIUM_API bool Kinemium_HandleGetDynamicBoolean(Kinemium_Context *context, Kinemium_Handle handle, const char *property, bool *output);
@@ -91,6 +123,20 @@ KINEMIUM_API bool Kinemium_HandleSetDynamicNumber(Kinemium_Context *context, Kin
 KINEMIUM_API bool Kinemium_HandleSetDynamicString(Kinemium_Context *context, Kinemium_Handle handle, const char *property, const char *value);
 KINEMIUM_API bool Kinemium_HandleGetDynamicVector3(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector3 *output);
 KINEMIUM_API bool Kinemium_HandleSetDynamicVector3(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector3 value);
+KINEMIUM_API bool Kinemium_HandleGetVector2(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector2 *output);
+KINEMIUM_API bool Kinemium_HandleSetVector2(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Vector2 value);
+KINEMIUM_API bool Kinemium_HandleGetUDim(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim *output);
+KINEMIUM_API bool Kinemium_HandleSetUDim(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim value);
+KINEMIUM_API bool Kinemium_HandleGetUDim2(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim2 *output);
+KINEMIUM_API bool Kinemium_HandleSetUDim2(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_UDim2 value);
+KINEMIUM_API bool Kinemium_HandleGetNumberRange(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_NumberRange *output);
+KINEMIUM_API bool Kinemium_HandleSetNumberRange(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_NumberRange value);
+/* Sequence copy functions return the required keypoint count. Pass NULL, 0 to query it.
+   Set functions accept 2..256 keypoints and require ordered times from 0 through 1. */
+KINEMIUM_API int64_t Kinemium_HandleCopyNumberSequence(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_NumberSequenceKeypoint *output, uint64_t capacity);
+KINEMIUM_API bool Kinemium_HandleSetNumberSequence(Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_NumberSequenceKeypoint *keypoints, uint64_t count);
+KINEMIUM_API int64_t Kinemium_HandleCopyColorSequence(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_ColorSequenceKeypoint *output, uint64_t capacity);
+KINEMIUM_API bool Kinemium_HandleSetColorSequence(Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_ColorSequenceKeypoint *keypoints, uint64_t count);
 KINEMIUM_API bool Kinemium_HandleGetDynamicInstance(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Handle *output);
 KINEMIUM_API bool Kinemium_HandleSetDynamicInstance(Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Handle value);
 KINEMIUM_API bool Kinemium_HandleSetDynamicNil(Kinemium_Context *context, Kinemium_Handle handle, const char *property);
@@ -98,6 +144,19 @@ KINEMIUM_API bool Kinemium_SetGlobalBoolean(Kinemium_Context *context, const cha
 KINEMIUM_API bool Kinemium_GetGlobalBoolean(Kinemium_Context *context, const char *name, bool *output);
 KINEMIUM_API bool Kinemium_SetGlobalVector3(Kinemium_Context *context, const char *name, Kinemium_Vector3 value);
 KINEMIUM_API bool Kinemium_GetGlobalVector3(Kinemium_Context *context, const char *name, Kinemium_Vector3 *output);
+KINEMIUM_API bool Kinemium_SetGlobalVector2(Kinemium_Context *context, const char *name, Kinemium_Vector2 value);
+KINEMIUM_API bool Kinemium_GetGlobalVector2(Kinemium_Context *context, const char *name, Kinemium_Vector2 *output);
+KINEMIUM_API bool Kinemium_SetGlobalUDim(Kinemium_Context *context, const char *name, Kinemium_UDim value);
+KINEMIUM_API bool Kinemium_GetGlobalUDim(Kinemium_Context *context, const char *name, Kinemium_UDim *output);
+KINEMIUM_API bool Kinemium_SetGlobalUDim2(Kinemium_Context *context, const char *name, Kinemium_UDim2 value);
+KINEMIUM_API bool Kinemium_GetGlobalUDim2(Kinemium_Context *context, const char *name, Kinemium_UDim2 *output);
+KINEMIUM_API bool Kinemium_SetGlobalNumberRange(Kinemium_Context *context, const char *name, Kinemium_NumberRange value);
+KINEMIUM_API bool Kinemium_GetGlobalNumberRange(Kinemium_Context *context, const char *name, Kinemium_NumberRange *output);
+/* Global sequence copy functions follow the same required-count convention. */
+KINEMIUM_API bool Kinemium_SetGlobalNumberSequence(Kinemium_Context *context, const char *name, const Kinemium_NumberSequenceKeypoint *keypoints, uint64_t count);
+KINEMIUM_API int64_t Kinemium_CopyGlobalNumberSequence(Kinemium_Context *context, const char *name, Kinemium_NumberSequenceKeypoint *output, uint64_t capacity);
+KINEMIUM_API bool Kinemium_SetGlobalColorSequence(Kinemium_Context *context, const char *name, const Kinemium_ColorSequenceKeypoint *keypoints, uint64_t count);
+KINEMIUM_API int64_t Kinemium_CopyGlobalColorSequence(Kinemium_Context *context, const char *name, Kinemium_ColorSequenceKeypoint *output, uint64_t capacity);
 KINEMIUM_API bool Kinemium_SetGlobalInstance(Kinemium_Context *context, const char *name, Kinemium_Handle handle);
 KINEMIUM_API bool Kinemium_GetGlobalInstance(Kinemium_Context *context, const char *name, Kinemium_Handle *output);
 typedef enum Kinemium_Mode {
@@ -152,9 +211,72 @@ KINEMIUM_API bool Kinemium_NetworkSetSendRate(Kinemium_Context *context, uint32_
 KINEMIUM_API bool Kinemium_NetworkGetStats(Kinemium_Context *context, Kinemium_NetworkStats *output);
 KINEMIUM_API Kinemium_Context *Kinemium_CreateHeadlessRenderer(int32_t width, int32_t height, int32_t mode);
 KINEMIUM_API bool Kinemium_RenderFrame(Kinemium_Context *context, float delta_seconds);
+typedef enum Kinemium_FramebufferFormat {
+    /* Four-byte channel order in memory, not a native-endian packed integer. */
+    KINEMIUM_FRAMEBUFFER_RGBA8 = 0,
+    KINEMIUM_FRAMEBUFFER_BGRA8 = 1,
+    KINEMIUM_FRAMEBUFFER_ARGB8 = 2,
+    KINEMIUM_FRAMEBUFFER_ABGR8 = 3,
+
+    /* Opaque 24-bit and 32-bit byte layouts. X is ignored. */
+    KINEMIUM_FRAMEBUFFER_RGB8 = 4,
+    KINEMIUM_FRAMEBUFFER_BGR8 = 5,
+    KINEMIUM_FRAMEBUFFER_RGBX8 = 6,
+    KINEMIUM_FRAMEBUFFER_BGRX8 = 7,
+    KINEMIUM_FRAMEBUFFER_XRGB8 = 8,
+    KINEMIUM_FRAMEBUFFER_XBGR8 = 9,
+
+    /* 16-bit packed words, with byte order stated explicitly. */
+    KINEMIUM_FRAMEBUFFER_RGB565_LE = 10,
+    KINEMIUM_FRAMEBUFFER_BGR565_LE = 11,
+    KINEMIUM_FRAMEBUFFER_RGB565_BE = 12,
+    KINEMIUM_FRAMEBUFFER_BGR565_BE = 13,
+
+    /* 32-bit packed words, little-endian; R/G/B use 10 bits, A/X uses 2. */
+    KINEMIUM_FRAMEBUFFER_RGB10A2_LE = 14,
+    KINEMIUM_FRAMEBUFFER_BGR10A2_LE = 15,
+    KINEMIUM_FRAMEBUFFER_RGB10X2_LE = 16,
+    KINEMIUM_FRAMEBUFFER_BGR10X2_LE = 17,
+
+    /* 16-bit normalized channels, little-endian per channel. */
+    KINEMIUM_FRAMEBUFFER_RGBA16_UNORM_LE = 18,
+    KINEMIUM_FRAMEBUFFER_BGRA16_UNORM_LE = 19,
+    KINEMIUM_FRAMEBUFFER_ARGB16_UNORM_LE = 20,
+    KINEMIUM_FRAMEBUFFER_ABGR16_UNORM_LE = 21,
+    KINEMIUM_FRAMEBUFFER_RGB16_UNORM_LE = 22,
+    KINEMIUM_FRAMEBUFFER_BGR16_UNORM_LE = 23
+} Kinemium_FramebufferFormat;
+
+typedef enum Kinemium_FramebufferAlphaMode {
+    /* Ignore any source alpha and treat each pixel as fully opaque. */
+    KINEMIUM_FRAMEBUFFER_ALPHA_OPAQUE = 0,
+    /* RGB channels are already multiplied by alpha. */
+    KINEMIUM_FRAMEBUFFER_ALPHA_PREMULTIPLIED = 1,
+    /* RGB channels are straight; Kinemium premultiplies them while copying. */
+    KINEMIUM_FRAMEBUFFER_ALPHA_UNPREMULTIPLIED = 2
+} Kinemium_FramebufferAlphaMode;
+
+/* Copies caller-owned pixels into the context. Supports RGBA/BGRA/ARGB/ABGR
+   and RGB/BGR byte layouts, RGB565, and 10:10:10:2 packed formats.
+   SetFramebuffer preserves the original RGBA8/BGRA8 premultiplied behavior.
+   Use SetFramebufferEx to select opaque, premultiplied, or straight alpha.
+   row_bytes is the source stride; input is limited to 64 MiB per frame.
+   Windowed output draws in the post-3D overlay pass; headless output draws
+   into its 2D output surface. The frame is scaled to the full render target.
+   Pass NULL pixels and zero dimensions/stride to clear the framebuffer. */
+KINEMIUM_API bool Kinemium_SetFramebuffer(Kinemium_Context *context, const void *pixels,
+    int32_t width, int32_t height, uint32_t row_bytes, Kinemium_FramebufferFormat format,
+    bool flip_y, uint8_t alpha);
+KINEMIUM_API bool Kinemium_SetFramebufferEx(Kinemium_Context *context, const void *pixels,
+    int32_t width, int32_t height, uint32_t row_bytes, Kinemium_FramebufferFormat format,
+    Kinemium_FramebufferAlphaMode alpha_mode, bool flip_y, uint8_t alpha);
 KINEMIUM_API bool Kinemium_ResizeRenderer(Kinemium_Context *context, int32_t width, int32_t height);
 KINEMIUM_API bool Kinemium_GetRendererSize(Kinemium_Context *context, int32_t *width, int32_t *height);
 KINEMIUM_API void *Kinemium_GetNativeRenderer(Kinemium_Context *context);
+/* Copies the latest headless GUI frame as premultiplied RGBA8. row_bytes includes any row padding.
+   Pass a null buffer to query required_bytes and row_bytes before allocating. */
+KINEMIUM_API bool Kinemium_CopyHeadlessPixels(Kinemium_Context *context, void *buffer,
+    uint64_t capacity, uint64_t *required_bytes, uint32_t *row_bytes);
 typedef enum Kinemium_ValueKind {
     KINEMIUM_VALUE_NIL = 0,
     KINEMIUM_VALUE_BOOLEAN = 1,
@@ -194,6 +316,27 @@ typedef struct Kinemium_Color3 {
     double g;
     double b;
 } Kinemium_Color3;
+struct Kinemium_NumberSequenceKeypoint {
+    double time;
+    double value;
+    double envelope;
+};
+struct Kinemium_ColorSequenceKeypoint {
+    double time;
+    Kinemium_Color3 value;
+};
+/* Slice descriptors used only as native-class field storage. Their keypoint
+   buffers are engine-managed after a native property is assigned. */
+typedef struct Kinemium_NumberSequence {
+    Kinemium_NumberSequenceKeypoint *keypoints;
+    uint64_t count;
+    uint64_t capacity;
+} Kinemium_NumberSequence;
+typedef struct Kinemium_ColorSequence {
+    Kinemium_ColorSequenceKeypoint *keypoints;
+    uint64_t count;
+    uint64_t capacity;
+} Kinemium_ColorSequence;
 typedef struct Kinemium_CFrame {
     double x;
     double y;
@@ -221,7 +364,13 @@ typedef enum Kinemium_PropertyKind {
     KINEMIUM_VECTOR3 = 4,
     KINEMIUM_COLOR3 = 5,
     KINEMIUM_CFRAME = 6,
-    KINEMIUM_INTEGER = 7
+    KINEMIUM_INTEGER = 7,
+    KINEMIUM_VECTOR2 = 8,
+    KINEMIUM_UDIM = 9,
+    KINEMIUM_UDIM2 = 10,
+    KINEMIUM_NUMBER_RANGE = 11,
+    KINEMIUM_NUMBER_SEQUENCE = 12,
+    KINEMIUM_COLOR_SEQUENCE = 13
 } Kinemium_PropertyKind;
 #define KINEMIUM_CLASS_CREATABLE 1u
 #define KINEMIUM_CLASS_SERVICE 2u
@@ -241,6 +390,36 @@ typedef struct Kinemium_ClassMethodDesc {
 } Kinemium_ClassMethodDesc;
 typedef void (*Kinemium_ClassConstructFn)(Kinemium_Context *context, void *data);
 typedef void (*Kinemium_ClassStepFn)(Kinemium_Context *context, void *data, double delta_seconds);
+typedef enum Kinemium_GuiInputType {
+    KINEMIUM_GUI_INPUT_MOUSE_MOVE = 1,
+    KINEMIUM_GUI_INPUT_MOUSE_BUTTON_DOWN = 2,
+    KINEMIUM_GUI_INPUT_MOUSE_BUTTON_UP = 3,
+    KINEMIUM_GUI_INPUT_MOUSE_WHEEL = 4,
+    KINEMIUM_GUI_INPUT_KEY_DOWN = 5,
+    KINEMIUM_GUI_INPUT_KEY_UP = 6,
+    KINEMIUM_GUI_INPUT_TEXT = 7,
+    KINEMIUM_GUI_INPUT_FOCUS_GAINED = 8,
+    KINEMIUM_GUI_INPUT_FOCUS_LOST = 9
+} Kinemium_GuiInputType;
+#define KINEMIUM_GUI_MOD_CTRL      (1u << 0)
+#define KINEMIUM_GUI_MOD_SHIFT     (1u << 1)
+#define KINEMIUM_GUI_MOD_ALT       (1u << 2)
+#define KINEMIUM_GUI_MOD_META      (1u << 3)
+#define KINEMIUM_GUI_MOD_CAPSLOCK  (1u << 4)
+#define KINEMIUM_GUI_MOD_NUMLOCK   (1u << 5)
+typedef struct Kinemium_GuiInputEvent {
+    uint32_t size;
+    Kinemium_GuiInputType type;
+    float x, y;
+    float delta_x, delta_y;
+    float wheel_x, wheel_y;
+    uint32_t button;
+    uint32_t scancode;
+    uint32_t modifiers;
+    const char *text;
+} Kinemium_GuiInputEvent;
+typedef void (*Kinemium_ClassInputFn)(Kinemium_Context *context, Kinemium_Handle instance,
+    void *data, const Kinemium_GuiInputEvent *event);
 typedef bool (*Kinemium_ClassGetFn)(Kinemium_Context *context, void *data, const char *name, Kinemium_Value *output);
 typedef bool (*Kinemium_ClassSetFn)(Kinemium_Context *context, void *data, const char *name, const Kinemium_Value *input);
 typedef struct Kinemium_BatchInstance {
@@ -269,6 +448,7 @@ typedef struct Kinemium_ClassDesc {
     Kinemium_ClassGetFn on_get;
     Kinemium_ClassSetFn on_set;
     Kinemium_ClassRenderFn on_render;
+    Kinemium_ClassInputFn on_input;
 } Kinemium_ClassDesc;
 typedef Kinemium_ClassDesc Kinemium_ServiceDesc;
 KINEMIUM_API bool Kinemium_RegisterClass(Kinemium_Context *context, const Kinemium_ClassDesc *desc);
@@ -474,6 +654,31 @@ KINEMIUM_API bool Kinemium_ServiceGetProperty(Kinemium_Context *context, const c
 KINEMIUM_API bool Kinemium_ServiceSetProperty(Kinemium_Context *context, const char *name, const char *property,
     const Kinemium_Value *value);
 
+typedef enum Kinemium_AerodynamicsAtmosphere {
+    KINEMIUM_AERODYNAMICS_ATMOSPHERE_LEGACY = 0,
+    KINEMIUM_AERODYNAMICS_ATMOSPHERE_STANDARD = 1
+} Kinemium_AerodynamicsAtmosphere;
+typedef enum Kinemium_AerodynamicsMode {
+    KINEMIUM_AERODYNAMICS_MODE_AUTO = 0,
+    KINEMIUM_AERODYNAMICS_MODE_DRAG_ONLY = 1,
+    KINEMIUM_AERODYNAMICS_MODE_WING = 2,
+    KINEMIUM_AERODYNAMICS_MODE_DISABLED = 3
+} Kinemium_AerodynamicsMode;
+typedef enum Kinemium_AerodynamicsNormalAxis {
+    KINEMIUM_AERODYNAMICS_NORMAL_AXIS_AUTO = 0,
+    KINEMIUM_AERODYNAMICS_NORMAL_AXIS_X = 1,
+    KINEMIUM_AERODYNAMICS_NORMAL_AXIS_Y = 2,
+    KINEMIUM_AERODYNAMICS_NORMAL_AXIS_Z = 3
+} Kinemium_AerodynamicsNormalAxis;
+KINEMIUM_API bool Kinemium_AerodynamicsGetBoolean(Kinemium_Context *context, const char *property, bool *output);
+KINEMIUM_API bool Kinemium_AerodynamicsSetBoolean(Kinemium_Context *context, const char *property, bool value);
+KINEMIUM_API bool Kinemium_AerodynamicsGetNumber(Kinemium_Context *context, const char *property, double *output);
+KINEMIUM_API bool Kinemium_AerodynamicsSetNumber(Kinemium_Context *context, const char *property, double value);
+KINEMIUM_API bool Kinemium_AerodynamicsGetVector3(Kinemium_Context *context, const char *property, Kinemium_Vector3 *output);
+KINEMIUM_API bool Kinemium_AerodynamicsSetVector3(Kinemium_Context *context, const char *property, Kinemium_Vector3 value);
+KINEMIUM_API bool Kinemium_AerodynamicsGetEnum(Kinemium_Context *context, const char *property, int32_t *output);
+KINEMIUM_API bool Kinemium_AerodynamicsSetEnum(Kinemium_Context *context, const char *property, int32_t value);
+KINEMIUM_API bool Kinemium_AerodynamicsResetToDefaults(Kinemium_Context *context);
 
 typedef enum Kinemium_NetworkMode {
     KINEMIUM_NETWORK_STOPPED = 0,

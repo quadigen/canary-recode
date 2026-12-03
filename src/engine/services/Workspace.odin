@@ -193,45 +193,46 @@ workspace_meshpart_mesh :: proc(
 	part.native_mesh_id = strings.clone(mesh_path)
 	part.native_mesh_index = part.mesh_index
 
-	if data, found := assetstore.Resolve_Bytes(mesh_path); found && len(data) > 0 {
-
-
-		if shared := classes.Shared_Mesh_Acquire(ctx, mesh_path, part.mesh_index, 0, true);
-		   shared != nil {
-			part.native_mesh = shared
-			part.native_context = ctx
-			return shared
-		}
-
-		hint := assetstore.Format_Hint(mesh_path)
-		defer delete(hint)
-		c_hint := hint == "" ? "glb" : strings.clone_to_cstring(hint)
-		defer delete(c_hint)
-		loaded := kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
-			ctx,
-			raw_data(data),
-			uintptr(len(data)),
-			c_hint,
-			part.mesh_index,
-		)
-		if loaded != nil {
-			if classes.Shared_Mesh_Can_Share(loaded) {
-				loaded = classes.Shared_Mesh_Register(
-					ctx,
-					mesh_path,
-					part.mesh_index,
-					0,
-					true,
-					loaded,
-				)
+	hint := assetstore.Format_Hint(mesh_path)
+	defer delete(hint)
+	// A .gltf may reference external .bin buffers and image files. Materialize
+	// it with its relative sidecars and let Assimp resolve them from disk.
+	if hint != "gltf" {
+		if data, found := assetstore.Resolve_Bytes(mesh_path); found && len(data) > 0 {
+			if shared := classes.Shared_Mesh_Acquire(ctx, mesh_path, part.mesh_index, 0, true);
+			   shared != nil {
+				part.native_mesh = shared
+				part.native_context = ctx
+				return shared
 			}
-			part.native_mesh = loaded
-			part.native_context = ctx
+			c_hint := hint == "" ? "glb" : strings.clone_to_cstring(hint)
+			defer delete(c_hint)
+			loaded := kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
+				ctx,
+				raw_data(data),
+				uintptr(len(data)),
+				c_hint,
+				part.mesh_index,
+			)
+			if loaded != nil {
+				if classes.Shared_Mesh_Can_Share(loaded) {
+					loaded = classes.Shared_Mesh_Register(
+						ctx,
+						mesh_path,
+						part.mesh_index,
+						0,
+						true,
+						loaded,
+					)
+				}
+				part.native_mesh = loaded
+				part.native_context = ctx
+			}
+			return part.native_mesh
 		}
-		return part.native_mesh
 	}
 
-	if assetstore.Is_Uri(mesh_path) {
+	if assetstore.Is_Uri(mesh_path) && hint != "gltf" {
 		assetstore.Report_Missing_Asset(mesh_path, "Part mesh")
 		return nil
 	}

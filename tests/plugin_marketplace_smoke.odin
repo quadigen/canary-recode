@@ -1,6 +1,7 @@
 package main
 
 import engine_runtime "../src/engine/runtime"
+import enums "../src/engine/enum"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
@@ -58,9 +59,30 @@ assert(marketplace.GetPlugins == nil)
 		"plugin_marketplace_user",
 	)
 
-	// Internal execution holds the Internals capability, so GetPlugins is a
-	// callable member. We only index it (never invoke it: that would perform a
-	// real network fetch of the registry and make the test nondeterministic).
+	// Public capabilities must not grant the privileged Marketplace API.
+	public_capabilities := vm.ThreadSecurityAddCapability(
+		vm.ThreadSecurityAddCapability(
+			vm.THREAD_SECURITY_NONE,
+			i64(enums.SecurityCapability.AccessOutsideWrite),
+		),
+		i64(enums.SecurityCapability.Plugin),
+	)
+	public_access_ok, public_access_error := vm.RunWithSecurityCapabilities(
+		&script_vm,
+		`local marketplace = game:GetService("PluginMarketplace")
+local okCall = pcall(function()
+    marketplace:GetPlugins()
+end)
+assert(not okCall, "public security capabilities must not grant GetPlugins")`,
+		public_capabilities,
+		"plugin_marketplace_public_capabilities_denied",
+	)
+	expect(public_access_ok, "AccessOutsideWrite or Plugin capability exposed GetPlugins")
+	delete(public_access_error)
+
+	// Internal execution holds the reserved internal security-admin capability,
+	// so GetPlugins is callable. We only index it here; invoking it would fetch
+	// the real registry and make this test nondeterministic.
 	run_internal_script(
 		&script_vm,
 		`
@@ -69,6 +91,30 @@ assert(marketplace ~= nil)
 assert(marketplace.GetPlugins ~= nil)
 `,
 		"plugin_marketplace_internal",
+	)
+
+	run_user_script(
+		&script_vm,
+		`
+local packages = game:GetService("Packages")
+assert(packages.SetPluginEnabled == nil, "ordinary scripts must not access plugin management")
+local ok = pcall(function()
+    packages:SetPluginEnabled("missing", "plugin", "1.0.0", false)
+end)
+assert(not ok, "ordinary scripts must not call SetPluginEnabled")
+`,
+		"packages_plugin_management_user_denied",
+	)
+
+	run_internal_script(
+		&script_vm,
+		`
+local packages = game:GetService("Packages")
+assert(packages.SetPluginEnabled ~= nil, "internal editor scripts should access plugin management")
+local changed = packages:SetPluginEnabled("missing", "plugin", "1.0.0", false)
+assert(changed == false, "a missing downloaded plugin must not be changed")
+`,
+		"packages_plugin_management_internal",
 	)
 
 	// The gate is per-thread: GetPlugins is nil again on the user level after

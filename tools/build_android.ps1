@@ -77,10 +77,35 @@ foreach ($abi in $Abis) {
     [void]$vcpkgArgs.Add("curl[core,openssl,websockets]:$triplet")
 }
 
-& $vcpkgExecutable install $vcpkgArgs "--x-install-root=$vcpkgInstalled"
+$vcpkgInstallArgs = @("install") + $vcpkgArgs.ToArray() + @("--x-install-root=$vcpkgInstalled")
+& $vcpkgExecutable @vcpkgInstallArgs
 
 if ($LASTEXITCODE -ne 0) {
     throw "Android dependency build failed"
+}
+
+# Resolve the exported package config from the exact vcpkg triplet root. Pass
+# that directory to CMake explicitly rather than guessing the config layout.
+$GameNetworkingSocketsConfigDirs = @{}
+foreach ($abi in $Abis) {
+    $tripletRoot = Join-Path $vcpkgInstalled $VcpkgTriplets[$abi]
+    if (-not (Test-Path -LiteralPath $tripletRoot -PathType Container)) {
+        throw "vcpkg did not create the Android triplet root: $tripletRoot"
+    }
+
+    $gnsConfig = $null
+    foreach ($searchRoot in @((Join-Path $tripletRoot "share"), (Join-Path $tripletRoot "lib/cmake"))) {
+        if (-not (Test-Path -LiteralPath $searchRoot -PathType Container)) { continue }
+        $gnsConfig = Get-ChildItem -LiteralPath $searchRoot -Filter "*networkingsockets*config.cmake" -File -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($gnsConfig) { break }
+    }
+    if (-not $gnsConfig) {
+        throw "vcpkg installed GameNetworkingSockets for $abi but its CMake config was not found under $tripletRoot"
+    }
+
+    $GameNetworkingSocketsConfigDirs[$abi] = $gnsConfig.Directory.FullName
+    Write-Host "GameNetworkingSockets ($abi): $($gnsConfig.FullName)"
 }
 
 $filamentVersion = "1.81.0"
@@ -226,7 +251,9 @@ foreach ($abi in $Abis) {
     }
 
     # ---- CMake native dependencies (per ABI) ----
-    & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild -G Ninja @skiaCmakeArgs "-DCMAKE_MAKE_PROGRAM=$ninjaExecutable" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" "-DANDROID_PLATFORM=android-$ApiLevel" -DANDROID_STL=c++_static "-DFILAMENT_DIR=$filamentRoot" "-DFILAMENT_LIB_ARCH=$filamentArch" "-DKINE_SKIA_DIR=$skiaRoot" "-DKINE_SKIA_BUILD_NAME=$skiaBuildName" "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ANDROID_VCPKG_DIR=$(Join-Path $vcpkgInstalled $VcpkgTriplets[$abi])" "-DKINE_ANDROID_JNI_DIR=$jniOut" "-DKINE_ANDROID_VENDOR_DIR=$vendorOut" -DCMAKE_BUILD_TYPE=Release
+    $tripletRoot = Join-Path $vcpkgInstalled $VcpkgTriplets[$abi]
+    $gnsConfigDir = $GameNetworkingSocketsConfigDirs[$abi]
+    & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild -G Ninja @skiaCmakeArgs "-DCMAKE_MAKE_PROGRAM=$ninjaExecutable" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" "-DANDROID_PLATFORM=android-$ApiLevel" -DANDROID_STL=c++_static "-DFILAMENT_DIR=$filamentRoot" "-DFILAMENT_LIB_ARCH=$filamentArch" "-DKINE_SKIA_DIR=$skiaRoot" "-DKINE_SKIA_BUILD_NAME=$skiaBuildName" "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ANDROID_VCPKG_DIR=$tripletRoot" "-DGameNetworkingSockets_DIR=$gnsConfigDir" "-DKINE_ANDROID_JNI_DIR=$jniOut" "-DKINE_ANDROID_VENDOR_DIR=$vendorOut" -DCMAKE_BUILD_TYPE=Release
     if ($LASTEXITCODE -ne 0) { throw "Native Android $abi configuration failed" }
     & cmake --build $nativeBuild --parallel
     if ($LASTEXITCODE -ne 0) { throw "Native Android $abi dependency build failed" }
@@ -274,9 +301,9 @@ foreach ($abi in $Abis) {
     New-Item -ItemType Directory -Force $odinObjects | Out-Null
     Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File -ErrorAction SilentlyContinue | Remove-Item -Force
     $env:ODIN_ANDROID_NDK = $ndk
-    & odin check (Join-Path $repo "src") -target:$odinTarget -subtarget:android -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
+    & odin check (Join-Path $repo "src") -target:$odinTarget -subtarget:android -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi source check failed" }
-    & odin build (Join-Path $repo "src") -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjects\kinemium.o" -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
+    & odin build (Join-Path $repo "src") -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjects\kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi compilation failed" }
 
     # ---- Link libmain.so (per ABI) ----

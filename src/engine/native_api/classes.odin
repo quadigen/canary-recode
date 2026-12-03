@@ -22,8 +22,14 @@ Property_Kind :: enum u32 {
 	String  = 3,
 	Vector3 = 4,
 	Color3  = 5,
-	CFrame  = 6,
-	Integer = 7,
+	CFrame       = 6,
+	Integer      = 7,
+	Vector2      = 8,
+	UDim         = 9,
+	UDim2        = 10,
+	NumberRange  = 11,
+	NumberSequence = 12,
+	ColorSequence = 13,
 }
 
 Class_Property :: struct {
@@ -49,6 +55,18 @@ Class_Method :: struct {
 Class_Construct_Fn :: proc "c" (ctx: ^Context, data: rawptr)
 Class_Step_Fn :: proc "c" (ctx: ^Context, data: rawptr, delta_seconds: f64)
 Class_Render_Fn :: proc "c" (ctx: ^Context, instance: u64, data: rawptr, canvas: rawptr) -> u32
+SDK_Gui_Input_Event :: struct {
+	size: u32,
+	type: u32,
+	x, y: f32,
+	delta_x, delta_y: f32,
+	wheel_x, wheel_y: f32,
+	button: u32,
+	scancode: u32,
+	modifiers: u32,
+	text: cstring,
+}
+Class_Input_Fn :: proc "c" (ctx: ^Context, instance: u64, data: rawptr, event: ^SDK_Gui_Input_Event)
 Class_Get_Fn :: proc "c" (ctx: ^Context, data: rawptr, name: cstring, out: ^SDK_Value) -> bool
 Class_Set_Fn :: proc "c" (ctx: ^Context, data: rawptr, name: cstring, input: ^SDK_Value) -> bool
 Class_Batch_Instance :: struct {
@@ -79,11 +97,13 @@ Class_Description :: struct {
 	on_get:         Class_Get_Fn,
 	on_set:         Class_Set_Fn,
 	on_render:      Class_Render_Fn,
+	on_input:       Class_Input_Fn,
 }
 
 Native_Class_Registration :: struct {
 	owner:          ^Context,
 	class_info:     ^classes.Class_Info,
+	base_descriptor: ^classes.Class_Descriptor,
 	descriptor:     ^classes.Class_Descriptor,
 	name:           string,
 	description:    Class_Description,
@@ -97,6 +117,41 @@ native_class_registrations: map[^classes.Class_Info]^Native_Class_Registration
 find_native_class :: proc(info: ^classes.Class_Info) -> ^Native_Class_Registration {
 	if info == nil {return nil}
 	return native_class_registrations[info]
+}
+
+native_class_gui_input :: proc(object: rawptr, event: classes.Gui_Input_Event) {
+	object_ptr := cast(^classes.Object)object
+	if object_ptr == nil || object_ptr.destroyed || object_ptr.class == nil {return}
+	for info := object_ptr.class; info != nil; info = info.parent {
+		registration := find_native_class(info)
+		if registration == nil ||
+		   registration.owner == nil ||
+		   !registration.owner.active ||
+		   registration.description.on_input == nil {
+			continue
+		}
+		native_event := SDK_Gui_Input_Event {
+			size      = u32(size_of(SDK_Gui_Input_Event)),
+			type      = u32(event.type),
+			x         = event.x,
+			y         = event.y,
+			delta_x   = event.delta_x,
+			delta_y   = event.delta_y,
+			wheel_x   = event.wheel_x,
+			wheel_y   = event.wheel_y,
+			button    = event.button,
+			scancode  = event.scancode,
+			modifiers = event.modifiers,
+			text      = event.text,
+		}
+		registration.description.on_input(
+			registration.owner,
+			register_handle(registration.owner, object_ptr),
+			native_class_data(registration, object_ptr),
+			&native_event,
+		)
+		return
+	}
 }
 
 native_class_find_property :: proc(
@@ -133,12 +188,27 @@ native_class_create :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	context = odin_runtime.default_context()
-	_ = renderer
-	_ = data_model
 	reg := cast(^Native_Class_Registration)context_ptr
-	if reg == nil || reg.class_info == nil || reg.owner == nil || !reg.owner.active {return nil}
-	object := new(classes.Object)
-	object^ = classes.Object_Init(reg.class_info, reg.name)
+	if reg == nil ||
+	   reg.class_info == nil ||
+	   reg.base_descriptor == nil ||
+	   reg.owner == nil ||
+	   !reg.owner.active {return nil}
+
+	// Native subclasses must use the actual base-class allocation. A plain
+	// Object allocation is too small for bases such as GuiObject, Frame, etc.
+	base := reg.base_descriptor
+	object: ^classes.Object
+	if base.construct_with_ctx != nil {
+		object = base.construct_with_ctx(base.construct_ctx, renderer, data_model)
+	} else if base.construct != nil {
+		object = base.construct(renderer, data_model)
+	}
+	if object == nil {return nil}
+
+	object.class = reg.class_info
+	object.name = reg.name
+
 	buffer := make([]u8, max(1, int(reg.description.data_size)))
 	reg.instance_data[object] = buffer
 	if reg.description.on_construct != nil {
@@ -158,7 +228,6 @@ native_class_unbound :: proc(
 
 native_class_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	context = odin_runtime.default_context()
-	_ = renderer
 	if object == nil {return}
 	reg := find_native_class(object.class)
 	if reg != nil {
@@ -176,6 +245,14 @@ native_class_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rendere
 			}
 			delete(buffer)
 			delete_key(&reg.instance_data, object)
+		}
+		// Match the allocator and cleanup path used by the concrete base class.
+		// Native base destructors resolve their registration through object.class,
+		// so expose the immediate base while its destructor chain is running.
+		if reg.base_descriptor != nil && reg.base_descriptor.destroy != nil {
+			object.class = reg.base_descriptor.info
+			reg.base_descriptor.destroy(object, renderer)
+			return
 		}
 	}
 	classes.Object_Destroy(object)
@@ -198,6 +275,18 @@ native_property_size :: proc(kind: Property_Kind) -> u64 {
 		return u64(size_of(SDK_Color3))
 	case .CFrame:
 		return u64(size_of(SDK_CFrame))
+	case .Vector2:
+		return u64(size_of(SDK_Vector2))
+	case .UDim:
+		return u64(size_of(SDK_UDim))
+	case .UDim2:
+		return u64(size_of(SDK_UDim2))
+	case .NumberRange:
+		return u64(size_of(SDK_NumberRange))
+	case .NumberSequence:
+		return u64(size_of(SDK_NumberSequence))
+	case .ColorSequence:
+		return u64(size_of(SDK_ColorSequence))
 	}
 	return 0
 }
@@ -224,7 +313,16 @@ native_class_get :: proc(
 			return sdk_push_value(reg.owner, result)
 		}
 	}
-	if prop == nil {return false}
+	if prop == nil {
+		if reg.base_descriptor != nil && reg.base_descriptor.get != nil {
+			previous_class := object.class
+			object.class = reg.base_descriptor.info
+			handled := reg.base_descriptor.get(L, object, datatypes_registry, enum_registry, key)
+			object.class = previous_class
+			return handled
+		}
+		return false
+	}
 	return native_field_get(L, datatypes_registry, prop.kind, uintptr(base) + uintptr(prop.offset))
 }
 
@@ -254,7 +352,16 @@ native_class_set :: proc(
 		input := datatype_stack_value(L, reg.owner, index, &copies)
 		if reg.description.on_set(reg.owner, base, name, &input) {return true}
 	}
-	if prop == nil {return false}
+	if prop == nil {
+		if reg.base_descriptor != nil && reg.base_descriptor.set != nil {
+			previous_class := object.class
+			object.class = reg.base_descriptor.info
+			handled := reg.base_descriptor.set(L, object, datatypes_registry, enum_registry, key, index)
+			object.class = previous_class
+			return handled
+		}
+		return false
+	}
 	return native_field_set(
 		L,
 		datatypes_registry,
@@ -280,7 +387,22 @@ native_class_namecall :: proc(
 	reg := find_native_class(object.class)
 	if reg == nil || reg.owner == nil || !reg.owner.active {return 0, false}
 	method := native_class_find_method(reg, method_name)
-	if method == nil || method.callback == nil {return 0, false}
+	if method == nil || method.callback == nil {
+		if reg.base_descriptor != nil && reg.base_descriptor.namecall != nil {
+			previous_class := object.class
+			object.class = reg.base_descriptor.info
+			count, handled := reg.base_descriptor.namecall(
+				L,
+				object,
+				datatypes_registry,
+				enum_registry,
+				method_name,
+			)
+			object.class = previous_class
+			return count, handled
+		}
+		return 0, false
+	}
 	count := vm.StackTop(L) - 1
 	if count < 0 || count > 32 {return 0, true}
 	inputs: [32]SDK_Value
@@ -404,6 +526,7 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 	}
 	reg := new(Native_Class_Registration)
 	reg.owner = ctx
+	reg.base_descriptor = parent
 	reg.name = strings.clone(name)
 	reg.description = Class_Description {
 		size           = description.size,
@@ -432,6 +555,9 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 	if description.size >= u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
 		reg.description.on_render = description.on_render
 	}
+	if description.size >= u32(offset_of(Class_Description, on_input) + size_of(Class_Input_Fn)) {
+		reg.description.on_input = description.on_input
+	}
 	reg.description.name = strings.clone_to_cstring(name)
 	reg.description.base = strings.clone_to_cstring(base)
 	reg.instance_data = make(map[^classes.Object][]u8)
@@ -452,6 +578,7 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 		name       = reg.name,
 		parent     = parent.info,
 		gui_render = native_class_gui_render if reg.description.on_render != nil || parent.info.gui_render != nil else nil,
+		gui_input = native_class_gui_input if reg.description.on_input != nil || parent.info.gui_input != nil else nil,
 	}
 	exported_methods: [dynamic]classes.Class_Export
 	defer delete(exported_methods)
@@ -518,6 +645,9 @@ Kinemium_RegisterService :: proc "c" (ctx: ^Context, description: ^Class_Descrip
 	}
 	if description.size >= u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
 		copy.on_render = description.on_render
+	}
+	if description.size >= u32(offset_of(Class_Description, on_input) + size_of(Class_Input_Fn)) {
+		copy.on_input = description.on_input
 	}
 	return Kinemium_RegisterClass(ctx, &copy)
 }

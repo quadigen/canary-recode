@@ -35,6 +35,8 @@ Sound :: struct {
 	volume:                       f32,
 	looping:                      bool,
 	pcm_id, pcm_rate, pcm_frames: u32,
+	// Sample payload size supplied to the browser PCM backend; excludes browser allocator overhead.
+	pcm_sample_bytes: u64,
 }
 
 init :: proc() -> bool {
@@ -68,6 +70,7 @@ load_sound :: proc(sound: ^Sound, path: string, flags := Sound_Flags{}) -> bool 
 	sound.path = strings.clone(path)
 	sound.loaded = true
 	sound.volume = 1
+	sound.pcm_sample_bytes = 0
 	return true
 }
 
@@ -82,6 +85,7 @@ load_pcm :: proc(sound: ^Sound, samples: []f32, rate, channels: int) -> bool {
 	id := host_pcm_load(raw_data(samples), frames, u32(rate), u32(channels))
 	if id == 0 {return false}
 	sound.pcm_id, sound.pcm_rate, sound.pcm_frames = id, u32(rate), frames
+	sound.pcm_sample_bytes = u64(len(samples)) * u64(size_of(f32))
 	sound.loaded = true
 	return true
 }

@@ -2779,6 +2779,11 @@ ParticleEmitterShapeStyle :: enum {
 	Surface = 1,
 }
 
+ParticleEmitter2DEmissionMode :: enum {
+	Point       = 0,
+	BoundingBox = 1,
+}
+
 ParticleFlipbookLayout :: enum {
 	None    = 0,
 	Grid2x2 = 1,

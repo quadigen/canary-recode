@@ -203,10 +203,65 @@ print("OUTLINE_ADORNMENT_SCRIPT_PROPERTIES_PASSED")
     assert(ok, err)
 }
 
+test_handle_adornment_adornee_cleanup :: proc() {
+	script_vm := vm.New()
+	env: runtime.Environment
+	view: renderer.RendererObject
+	runtime.Environment_Init(&env, &script_vm, &view)
+	defer {
+		vm.Close(&script_vm)
+		runtime.Environment_Destroy(&env)
+	}
+
+	target, target_ok := classes.Push_New(&env.classes, &script_vm, "Part")
+	assert(target_ok && target != nil)
+	vm.Pop(script_vm.L)
+
+	box_object, box_ok := classes.Push_New(&env.classes, &script_vm, "BoxHandleAdornment")
+	assert(box_ok && box_object != nil)
+	vm.Pop(script_vm.L)
+	box := cast(^classes.BoxHandleAdornment)box_object
+	box.adornee = target
+
+	sphere_object, sphere_ok := classes.Push_New(&env.classes, &script_vm, "SphereHandleAdornment")
+	assert(sphere_ok && sphere_object != nil)
+	vm.Pop(script_vm.L)
+	sphere := cast(^classes.SphereHandleAdornment)sphere_object
+	sphere.adornee = target
+
+	line_object, line_ok := classes.Push_New(&env.classes, &script_vm, "LineHandleAdornment")
+	assert(line_ok && line_object != nil)
+	vm.Pop(script_vm.L)
+	line := cast(^classes.LineHandleAdornment)line_object
+	line.adornee = target
+
+	cone_object, cone_ok := classes.Push_New(&env.classes, &script_vm, "ConeHandleAdornment")
+	assert(cone_ok && cone_object != nil)
+	vm.Pop(script_vm.L)
+	cone := cast(^classes.ConeHandleAdornment)cone_object
+	cone.adornee = target
+
+	cylinder_object, cylinder_ok := classes.Push_New(&env.classes, &script_vm, "CylinderHandleAdornment")
+	assert(cylinder_ok && cylinder_object != nil)
+	vm.Pop(script_vm.L)
+	cylinder := cast(^classes.CylinderHandleAdornment)cylinder_object
+	cylinder.adornee = target
+
+	classes.Destroy_Hierarchy(target)
+	classes.Flush_Pending_Destroy(&env.classes)
+
+	assert(box.adornee == nil, "BoxHandleAdornment must forget a destroyed Adornee")
+	assert(sphere.adornee == nil, "SphereHandleAdornment must forget a destroyed Adornee")
+	assert(line.adornee == nil, "LineHandleAdornment must forget a destroyed Adornee")
+	assert(cone.adornee == nil, "ConeHandleAdornment must forget a destroyed Adornee")
+	assert(cylinder.adornee == nil, "CylinderHandleAdornment must forget a destroyed Adornee")
+}
+
 main :: proc() {
     test_outline_draw_path()
     test_box_meshpart_outline()
     test_box_cloth_outline()
     test_script_properties()
+    test_handle_adornment_adornee_cleanup()
     fmt.println("OUTLINE_ADORNMENT_SMOKE_PASSED")
 }

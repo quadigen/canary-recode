@@ -8,15 +8,19 @@ ParticleEmitter_Physics_Step :: proc(registry: ^Registry, delta_time: f32) {
 	if workspace == nil || workspace.object == nil {return}
 	wind := (cast(^Workspace)workspace.object).global_wind
 	physics := Find_Service(registry, "Physics")
+	gravity := f32(196.2)
+	if physics != nil && physics.object != nil {
+		gravity = (cast(^Physics)physics.object).gravity
+	}
 	if physics == nil ||
 	   physics.object == nil ||
 	   !classes.ParticleEmitter_Has_Collisions(registry.classes) {
-		classes.ParticleEmitter_Step(registry.classes, delta_time, wind)
+		classes.ParticleEmitter_Step(registry.classes, delta_time, wind, gravity = gravity)
 		return
 	}
 	service := cast(^Physics)physics.object
 	if !service.initialized {
-		classes.ParticleEmitter_Step(registry.classes, delta_time, wind)
+		classes.ParticleEmitter_Step(registry.classes, delta_time, wind, gravity = gravity)
 		return
 	}
 
@@ -36,5 +40,6 @@ ParticleEmitter_Physics_Step :: proc(registry: ^Registry, delta_time: f32) {
 		&service.system,
 		service.body_ids[:],
 		excluded[:],
+		gravity,
 	)
 }

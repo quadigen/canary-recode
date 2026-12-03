@@ -3,6 +3,7 @@
 package assetstore
 
 import "core:fmt"
+import json "core:encoding/json"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -63,10 +64,167 @@ resolve_project_path :: proc(uri: string) -> string {
 	return strings.clone(current)
 }
 
+gltf_dependency_relative_path :: proc(uri: string) -> (string, bool) {
+	if uri == "" ||
+	   strings.has_prefix(uri, "/") ||
+	   strings.has_prefix(uri, "\\") ||
+	   strings.contains_any(uri, "\\:\x00?#") ||
+	   strings.contains(uri, "://") ||
+	   strings.has_prefix(uri, "data:") {
+		return "", false
+	}
+	pieces := uri
+	for piece in strings.split_iterator(&pieces, "/") {
+		if piece == "" || piece == "." || piece == ".." {return "", false}
+	}
+	return strings.clone(uri), true
+}
+
+Gltf_Sidecar_Key :: proc(id, uri: string) -> string {
+	if !Id_Is_Valid(id) {return ""}
+	safe_uri, safe := gltf_dependency_relative_path(uri)
+	if !safe {return ""}
+	defer delete(safe_uri)
+	return owned_tprintf("%s%s/%s", GLTF_SIDECAR_SCHEME, id, safe_uri)
+}
+
+Gltf_External_Uris :: proc(data: []u8) -> [dynamic]string {
+	result: [dynamic]string
+	value, parse_err := json.parse_string(string(data), allocator = context.allocator)
+	if parse_err != nil {return result}
+	defer json.destroy_value(value)
+	root, root_ok := value.(json.Object)
+	if !root_ok {return result}
+
+	for field in ([]string{"buffers", "images"}) {
+		raw, exists := root[field]
+		if !exists {continue}
+		entries, array_ok := raw.(json.Array)
+		if !array_ok {continue}
+		for entry in entries {
+			object, object_ok := entry.(json.Object)
+			if !object_ok {continue}
+			raw_uri, has_uri := object["uri"]
+			if !has_uri {continue}
+			string_uri, string_ok := raw_uri.(json.String)
+			if !string_ok {continue}
+			uri, safe := gltf_dependency_relative_path(string(string_uri))
+			if !safe {continue}
+			duplicate := false
+			for existing in result {
+				if existing == uri {duplicate = true; break}
+			}
+			if duplicate {
+				delete(uri)
+			} else {
+				append(&result, uri)
+			}
+		}
+	}
+	return result
+}
+
+materialize_gltf :: proc(id: string, entry: ^Asset, directory: string) -> (string, bool) {
+	asset_dir, dir_err := filepath.join([]string{directory, id}, context.allocator)
+	if dir_err != nil {return "", false}
+	defer delete(asset_dir)
+	if !make_directories(asset_dir) {return "", false}
+
+	file_name := owned_tprintf("%s.gltf", id)
+	defer delete(file_name)
+	path, path_err := filepath.join([]string{asset_dir, file_name}, context.allocator)
+	if path_err != nil {return "", false}
+	if !cached_file_matches(path, entry.bytes) &&
+	   !write_cache_atomically(asset_dir, path, entry.bytes) {
+		delete(path)
+		return "", false
+	}
+
+	uris := Gltf_External_Uris(entry.bytes)
+	defer {
+		for uri in uris {delete(uri)}
+		delete(uris)
+	}
+	if len(uris) > 0 {
+		source_path := ""
+		source_dir := ""
+		if entry.path != "" && !strings.has_prefix(entry.path, KINE_ASSET_SCHEME) {
+			source_path = Resolve_Path(entry.path)
+			if source_path != "" {
+				source_dir = filepath.dir(source_path)
+			}
+		}
+		defer delete(source_path)
+
+		for uri in uris {
+			destination_sidecar, destination_join_err := filepath.join(
+				[]string{asset_dir, uri},
+				context.temp_allocator,
+			)
+			if destination_join_err != nil {continue}
+			destination_dir := filepath.dir(destination_sidecar)
+			if !make_directories(destination_dir) {continue}
+
+			// Prefer serialized GLTF-relative Path_File assets. They work even
+			// when the source path is a kineasset URI or belongs to another host.
+			sidecar_key := Gltf_Sidecar_Key(id, uri)
+			sidecar_asset, found := Find_Path_File(sidecar_key)
+			delete(sidecar_key)
+			if found {
+				cached_sidecar, extracted := Materialize(sidecar_asset.id)
+				if extracted {
+					_ = os.copy_file(destination_sidecar, cached_sidecar)
+					delete(cached_sidecar)
+				}
+				continue
+			}
+
+			if source_dir == "" {continue}
+			source_sidecar, source_join_err := filepath.join(
+				[]string{source_dir, uri},
+				context.temp_allocator,
+			)
+			if source_join_err != nil {continue}
+			if source_data, exists := Read_Asset_File(source_sidecar); exists {
+				if !cached_file_matches(destination_sidecar, source_data) {
+					_ = write_cache_atomically(destination_dir, destination_sidecar, source_data)
+				}
+				delete(source_data)
+				continue
+			}
+
+			// Keep compatibility with older path-keyed asset tables.
+			sidecar_asset, found = Find_Path_File(source_sidecar)
+			if found {
+				cached_sidecar, extracted := Materialize(sidecar_asset.id)
+				if extracted {
+					_ = os.copy_file(destination_sidecar, cached_sidecar)
+					delete(cached_sidecar)
+				}
+			}
+		}
+	}
+
+	delete(entry.cached)
+	entry.cached = strings.clone(path)
+	result := strings.clone(path)
+	delete(path)
+	return result, true
+}
+
 Materialize :: proc(id: string) -> (string, bool) {
 	entry, found := Find(id)
 	if !found {
 		return "", false
+	}
+	asset_extension := extension_of(entry.path)
+	defer delete(asset_extension)
+	if asset_extension == "gltf" {
+		directory := cache_directory()
+		if directory == "" || !make_directories(directory) {
+			return "", false
+		}
+		return materialize_gltf(id, entry, directory)
 	}
 	if len(entry.cached) > 0 {
 		if cached_file_matches(entry.cached, entry.bytes) {

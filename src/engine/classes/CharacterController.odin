@@ -32,6 +32,8 @@ CharacterController :: struct {
 	step_count:        u32,
 	knockback:         datatypes.Vector3,
 	ragdoll:           bool,
+	water_submersion:  f32,
+	water_submersion_initialized: bool,
 }
 
 character_controller_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -73,6 +75,8 @@ character_controller_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.step_count = 0
 	dst.knockback = datatypes.Vector3{}
 	dst.ragdoll = false
+	dst.water_submersion = 0
+	dst.water_submersion_initialized = false
 }
 
 CharacterController_Root :: proc(cc: ^CharacterController) -> ^Part {

@@ -1,0 +1,145 @@
+---
+title: Native plugins
+description: Package, discover, review, load, update, and unload native Kinemium plugins.
+---
+
+`NativePluginLoader` loads native shared libraries from extension packages. A package can be a ZIP archive or an extracted directory. This is separate from the game-library `--game-library` entrypoint.
+
+Native plugins are supported on desktop Linux, Windows, and macOS. JavaScript, WASI, and Android builds do not support native plugin loading.
+
+## Extension ZIP layout
+
+Put `extension.json` at the ZIP root and include one library for each supported desktop platform:
+
+```text
+my-plugin.zip
+├── extension.json
+└── native/
+    ├── my_plugin.dll
+    ├── my_plugin.dylib
+    └── my_plugin.so
+```
+
+Example `extension.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "quadigen.my-plugin",
+  "name": "My Native Plugin",
+  "version": "1.0.0",
+  "description": "An example native plugin",
+  "author": "Your Name",
+  "type": "native-plugin",
+  "libraries": {
+    "windows": "native/my_plugin.dll",
+    "macos": "native/my_plugin.dylib",
+    "linux": "native/my_plugin.so"
+  },
+  "capabilities": ["gui", "native-api"],
+  "classes": ["MyCustomClass", "MyOtherClass"]
+}
+```
+
+`libraries.windows`, `libraries.macos`, and `libraries.linux` are relative paths inside the ZIP. The loader selects only the current platform's library. It does not try to load another platform's binary as a fallback.
+
+The optional `classes` array lists the custom Kinemium class names registered by the plugin. Keep it accurate so tooling and developers can see which classes the extension provides. It is metadata; the export API still requires you to pass each needed extension package explicitly.
+
+The loader validates the manifest, rejects absolute or traversal library paths, and limits `extension.json` to 1 MiB and each native library to 256 MiB. When loading a ZIP archive, it extracts the selected platform library to Kinemium's per-user native-plugin cache. When loading an extracted package directory, it loads the library from that directory.
+
+Install ZIPs in the directory returned by `GetExtensionDirectory()`. The default location is the current user's application data directory under `Kinemium/extensions`. Discovery scans ZIP archives and extracted package directories directly in this directory; it does not recursively scan subdirectories. `LoadNativePlugin` also accepts a direct package path.
+
+## Editor workflow
+
+Open **Plugins → Native Plugins** in Kinemium Editor. The panel discovers extension ZIPs without loading their code, shows the selected platform library, and warns when that binary is missing. Choose **Review and Load** to see the native-code warning and approve loading for the current session. Plugins are not automatically loaded at startup. The editor may show a reminder when extensions are waiting for review.
+
+## Game exports and playtests
+
+For an export, pass the required extension ZIP paths through the `nativeExtensions` option. The exporter unpacks each package beside the executable under `extensions/<manifest-id>/`, preserving `extension.json` and its declared platform libraries instead of copying the ZIP. It verifies that the package contains a library for the export target. At startup, Kinemium loads the extracted packages before deserializing the map, so plugin-defined classes are registered before game instances are created. The exported package's shared library is loaded from that directory; ZIP-based installs use the per-user cache.
+
+The optional `classes` array records the custom class names provided by an extension. Keep it accurate and include every extension that provides a class your game uses. The export API accepts the dependency list explicitly; it doesn't infer required extensions by scanning the map or Luau source.
+
+Playtests accept the same required extension ZIP paths. Kinemium extracts them into a private temporary directory and passes that directory to the playtest server and client. It doesn't modify the project directory or `.kine` file, and removes the temporary files when the playtest stops or exits.
+
+## Luau API
+
+The loader methods require the `Internal` security capability. Use them only from trusted engine or editor scripts; ordinary game scripts and the public `Plugin` capability can't load native code.
+
+```lua
+local loader = game:GetService("NativePluginLoader")
+
+print("Install extensions in:", loader:GetExtensionDirectory())
+
+for _, plugin in loader:GetNativePlugins() do
+    print(plugin.Name, plugin.Version, plugin.Library)
+    if plugin.Warning ~= "" then
+        warn(plugin.Name, plugin.Warning)
+    end
+end
+
+local ok, err = loader:LoadNativePlugin("quadigen.my-plugin")
+assert(ok, err)
+
+for _, plugin in loader:GetLoadedPlugins() do
+    print("Loaded:", plugin.Name, plugin.Library, plugin.Path)
+    for _, className in ipairs(plugin.Classes) do
+        print("Provides class:", className)
+    end
+end
+
+assert(loader:UnloadNativePlugin("quadigen.my-plugin"))
+```
+
+`GetNativePlugins()` returns manifest metadata, `Classes`, `Loaded`, and a `Warning` string. A non-empty warning means the current target cannot load that archive, commonly because its platform library is missing. `LoadNativePlugin(idOrPackagePath)` returns `success, errorMessage`. `Load` is an alias.
+
+`GetLoadedPlugins()` lists loaded modules. `UnloadNativePlugin(idOrName)` invokes the plugin's `stop` callback before unloading; `Unload` is an alias. `UnloadAll()` unloads all native plugins. These methods require the `Internal` security capability permission.
+
+## C ABI
+
+Build each platform library against the SDK headers and export `Kinemium_PluginEntry` from `kinemium_plugin.h`:
+
+```c
+#include "kinemium_plugin.h"
+
+static Kinemium_Context *plugin_context;
+
+static bool KINEMIUM_PLUGIN_CALL plugin_start(Kinemium_Context *context) {
+    if (context == NULL) return false;
+    plugin_context = context;
+    return true;
+}
+
+static void KINEMIUM_PLUGIN_CALL plugin_update(double delta_seconds) {
+    (void)delta_seconds;
+    /* Runs on the engine update thread. */
+}
+
+static void KINEMIUM_PLUGIN_CALL plugin_stop(void) {
+    plugin_context = NULL;
+}
+
+static const Kinemium_PluginDesc descriptor = {
+    .size = sizeof(Kinemium_PluginDesc),
+    .abi_major = KINEMIUM_PLUGIN_ABI_MAJOR,
+    .abi_minor = KINEMIUM_PLUGIN_ABI_MINOR,
+    .name = "MyPlugin",
+    .start = plugin_start,
+    .update = plugin_update,
+    .stop = plugin_stop,
+};
+
+KINEMIUM_PLUGIN_EXPORT const Kinemium_PluginDesc *
+KINEMIUM_PLUGIN_CALL Kinemium_PluginEntry(void) {
+    return &descriptor;
+}
+```
+
+The descriptor must have static lifetime until the library is unloaded. Build it as a `.dll` on Windows, `.dylib` on macOS, and `.so` on Linux, then package all three in the ZIP.
+
+## Security and lifecycle
+
+`NativePluginLoader` requires the reserved internal security-admin capability. Only trusted internal engine/editor scripts can discover, load, or unload native modules. The public `Plugin` capability is deliberately insufficient, and the service rechecks the internal capability on method access as defense in depth.
+
+**This permission check is not a native-code sandbox.** A loaded library runs inside the Kinemium process with the operating-system permissions of the user. It can access local files, the network, process memory, and operating-system APIs, and can crash the engine. Manifest `capabilities` are informational declarations, not enforced restrictions. Only load binaries from publishers you trust.
+
+`start` runs once after validation and loading. `update` runs once per engine update while the plugin is loaded. `stop` runs before unload and during environment shutdown. Callbacks execute synchronously on the engine thread; keep them short and do not re-enter the loader from a lifecycle callback.

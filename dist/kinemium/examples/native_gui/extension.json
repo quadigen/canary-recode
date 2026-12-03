@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "quadigen.kinemium.native-gui-example",
+  "name": "Kinemium Native GUI Example",
+  "version": "1.0.0",
+  "description": "Demonstrates a custom GuiObject rendered by a native C plugin loaded from the Kinemium marketplace extension archive.",
+  "author": "Quadigen CORP",
+  "type": "native-plugin",
+  "libraries": {
+    "windows": "native/kinemium_sdk_native_gui_plugin.dll",
+    "macos": "native/libkinemium_sdk_native_gui_plugin.dylib",
+    "linux": "native/libkinemium_sdk_native_gui_plugin.so"
+  },
+  "capabilities": [
+    "custom-gui-object",
+    "native-canvas-rendering",
+    "luau-ui-integration"
+  ]
+}

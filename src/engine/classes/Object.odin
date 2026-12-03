@@ -9,11 +9,37 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 
+Gui_Input_Event_Type :: enum u32 {
+	Mouse_Move = 1,
+	Mouse_Button_Down = 2,
+	Mouse_Button_Up = 3,
+	Mouse_Wheel = 4,
+	Key_Down = 5,
+	Key_Up = 6,
+	Text = 7,
+	Focus_Gained = 8,
+	Focus_Lost = 9,
+}
+
+Gui_Input_Event :: struct {
+	type: Gui_Input_Event_Type,
+	x, y: f32,
+	delta_x, delta_y: f32,
+	wheel_x, wheel_y: f32,
+	button: u32,
+	scancode: u32,
+	modifiers: u32,
+	text: cstring,
+}
+
+Class_Gui_Input_Fn :: proc(object: rawptr, event: Gui_Input_Event)
+
 Class_Info :: struct {
 	name:      string,
 	parent:    ^Class_Info,
 	ancestors: [dynamic]^Class_Info,
 	gui_render: Class_Step,
+	gui_input: Class_Gui_Input_Fn,
 }
 
 
@@ -449,6 +475,11 @@ Object_Destroy :: proc(self: ^Object) {
 	}
 
 	if !self.destroyed {Object_Fire_Destroying(self)}
+
+	// Clear raw object references before the target can be freed. Render-step
+	// adornments may outlive their Adornee and otherwise dereference freed memory.
+	handles_forget_adornee(self)
+	Handle_Adornments_Forget_Adornee(self)
 
 	for child in self.children {
 		if child != nil && child.parent == self {

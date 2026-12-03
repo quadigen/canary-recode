@@ -192,6 +192,14 @@ unregister_swapchain :: proc(window_id: u32) {
 	_ = kineffi.Kine_VulkanCompositor_RegisterSwapchainBackend(window_id, nil)
 }
 
+Register_Swapchain :: proc(window_id: u32, offscreen := false) -> bool {
+	return register_swapchain(window_id, offscreen)
+}
+
+Unregister_Swapchain :: proc(window_id: u32) {
+	unregister_swapchain(window_id)
+}
+
 create_swapchain_callback :: proc "c" (
 	dispatch: ^kineffi.KineVulkanSwapchainDispatch,
 	output: ^kineffi.KineVulkanSwapchainResult,

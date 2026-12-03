@@ -14,7 +14,7 @@ import "core:time"
 PLUGIN_MARKETPLACE_BASE_URL :: "https://kinemiumplugins.quadigen.com/"
 
 PLUGIN_MARKETPLACE_REGISTRY_URL :: "https://kinemiumplugins.quadigen.com/plugins.json"
-PLUGIN_MARKETPLACE_INTERNALS_CAPABILITY :: i64(2)
+PLUGIN_MARKETPLACE_INTERNALS_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN
 
 PluginMarketplace_Class := classes.Class_Info {
 	name   = "PluginMarketplace",

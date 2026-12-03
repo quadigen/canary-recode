@@ -57,7 +57,7 @@ Aerodynamics.Density = 1.225
 
 ## High-speed vehicles
 
-The default airspeed cap is now disabled, so aerodynamic pressure continues to increase with speed rather than flattening at 200 m/s. Set `MaxSpeed = 200` to restore the old cap. The analytical wing model includes bounded Mach-dependent lift and a smooth wave-drag rise; custom airfoil coefficient curves retain their values. This is a real-time engineering approximation, not CFD or a certified transonic/supersonic flight model.
+`MaxSpeed` defaults to `0`, which means aerodynamic forces have no service-level airspeed cap. Set `MaxSpeed = 200` to cap the airspeed used by the aerodynamic model at 200 m/s. The wing model includes Mach-dependent lift and wave drag; custom airfoil coefficient curves retain their values. This is a real-time engineering approximation, not CFD or a certified transonic/supersonic flight model.
 
 Rigid bodies have a default speed limit of 500 world units/s. To permit faster aircraft, configure their enclosing PhysicsModel before creating its parts:
 

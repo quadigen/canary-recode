@@ -145,6 +145,7 @@ Environment_Init :: proc(
 		renderer_object,
 		mode,
 	)
+	environment.services.native_context = &environment.native_context
 }
 
 
@@ -162,6 +163,9 @@ Environment_Destroy :: proc(environment: ^Environment) {
 		return
 	}
 	if environment.gui_cursor_valid {sdl3.Set_GUI_Cursor(.DEFAULT)}
+	when ODIN_OS != .JS {
+		services.NativePluginLoader_Unload_All(&environment.services)
+	}
 	Game_Unload(&environment.game_library)
 	native_api.Context_Destroy(&environment.native_context)
 	packages.Destroy(&environment.packages)
@@ -199,10 +203,19 @@ Environment_Update_Step :: proc(environment: ^Environment, vm_state: ^vm.VM, del
 		packages.Update(&environment.packages, delta_time)
 	}
 
+	when ODIN_OS != .JS {
+		services.Packages_Update(&environment.services, vm_state.L)
+		services.HttpService_Update(&environment.services, vm_state.L, &environment.datatypes)
+	}
+
 	{
 		tracy.ZoneNC("Native Classes Step", 0xC792EA)
 		z := profiling.Begin("Native Classes Step", 0xC792EA)
-		native_api.StepNativeClasses(&environment.native_context, f64(delta_time))
+		when ODIN_OS != .JS {
+			services.NativePluginLoader_Update(&environment.services, f64(delta_time))
+			native_api.StepNativeClasses(&environment.native_context, f64(delta_time))
+		}
+
 		Game_Update(&environment.game_library, f64(delta_time))
 	}
 

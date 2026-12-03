@@ -46,13 +46,19 @@ Wave speed and strength affect the animated surface and water behavior. You can 
 
 The renderer uses animated wave shading and foam, but `Water` doesn't simulate a full ocean. Add actual water geometry to see the result, and test your settings in the full rendered viewport.
 
+Fast-moving unanchored rigid bodies and character controllers create a splash when they enter a water volume. The impact produces expanding surface ripples and a short-lived foam ring; the renderer keeps up to 16 recent impacts visible for roughly 2.5 seconds. Slow contact, anchored parts, and characters or objects that start already submerged do not create entry splashes.
+
 The active camera gets a soft blur, blue-green tint, and darkened edges when it enters a water Part or terrain water. The effect clears when the camera leaves the water or enters a sealed compartment.
 
 ## Buoyancy and ballast
 
 An unanchored rigid body displaces water with its submerged collision volume. The solver estimates the submerged fraction by sampling vertical columns through the body's bounds. The upward force equals water density × displaced volume × gravity. A body rises when the displaced water weighs more than the body. For a welded vehicle, compare the total part mass to the mass of the water displaced by its submerged parts and sealed compartments.
 
-`game:GetService("Aerodynamics").WaterDensity` defaults to 1 mass unit per cubic world unit. For example, 20 cubic units of fully submerged displacement supports a total mass of 20. Add or remove welded ballast to make a submarine sink or rise while keeping the cabin sealed.
+`game:GetService("Aerodynamics").WaterDensity` defaults to 1 mass unit per cubic world unit. For example, 20 cubic units of fully submerged displacement supports a total mass of 20.
+
+Material density determines whether a part floats at that setting: Plastic/SmoothPlastic is 0.7, Wood is 0.35, Brick is 1.922, and Metal is 7.85. Plastic and wood can float, while brick and metal sink unless the displaced volume is large enough. This is expected behavior, not a missing buoyancy force. Set `CustomPhysicalProperties.Density` to override a part's material density, or raise `WaterDensity` to make denser materials buoyant. Custom physical properties update the body's mass when changed.
+
+Add or remove welded ballast to make a submarine sink or rise while keeping the cabin sealed.
 
 ## Watertight compartments
 

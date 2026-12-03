@@ -655,6 +655,31 @@ physics_remote_owned :: proc(
 }
 
 
+physics_part_material_properties :: proc(part: ^classes.Part) -> enums.Material_Properties {
+	// Inline the small catalog lookup here. Returning Material_Properties from
+	// the imported helper is miscompiled by the current Odin nightly as a
+	// recursive call to this function (stack overflow in optimized builds).
+	properties := enums.Material_Properties{
+		density = 1,
+		friction = 0.3,
+		restitution = 0.1,
+		friction_weight = 1,
+		restitution_weight = 1,
+	}
+	if enums.Material_Is_Valid(int(part.material)) {
+		properties = enums.Material_Physical_Properties[part.material]
+	}
+	if part.has_custom_physical_properties {
+		custom := part.custom_physical_properties
+		properties.density = custom.Density
+		properties.friction = custom.Friction
+		properties.restitution = custom.Elasticity
+		properties.friction_weight = custom.FrictionWeight
+		properties.restitution_weight = custom.ElasticityWeight
+	}
+	return properties
+}
+
 physics_create_body :: proc(
 	service: ^Physics,
 	part: ^classes.Part,
@@ -713,7 +738,7 @@ physics_create_body :: proc(
 	}
 	defer kineffi.JPH_BodyCreationSettings_Destroy(settings)
 
-	properties := jolt.Material_Get_Properties(part.material)
+	properties := physics_part_material_properties(part)
 	kineffi.JPH_BodyCreationSettings_SetMaterialProperties(
 		settings,
 		properties.density,
@@ -812,6 +837,8 @@ physics_create_body :: proc(
 			size = part.size,
 			shape = part.shape,
 			material = part.material,
+			has_custom_physical_properties = part.has_custom_physical_properties,
+			custom_physical_properties = part.custom_physical_properties,
 			anchored = part.anchored,
 			can_collide = part.can_collide,
 			remote = remote,
@@ -834,10 +861,13 @@ physics_create_body :: proc(
 physics_update_body_material :: proc(
 	service: ^Physics,
 	body: ^Physics_Body,
-	material: enums.Material,
+	part: ^classes.Part,
 ) {
-	if body.material == material {return}
-	properties := jolt.Material_Get_Properties(material)
+	if service == nil || body == nil || part == nil {return}
+	custom_changed := body.has_custom_physical_properties != part.has_custom_physical_properties ||
+		body.custom_physical_properties != part.custom_physical_properties
+	if body.material == part.material && !custom_changed {return}
+	properties := physics_part_material_properties(part)
 	kineffi.JPH_PhysicsSystem_SetBodyMaterialProperties(
 		service.system.handle,
 		body.body_id,
@@ -847,7 +877,12 @@ physics_update_body_material :: proc(
 		properties.friction_weight,
 		properties.restitution_weight,
 	)
-	body.material = material
+	body.material = part.material
+	body.has_custom_physical_properties = part.has_custom_physical_properties
+	body.custom_physical_properties = part.custom_physical_properties
+	if !body.anchored && !body.remote {
+		kineffi.JPH_BodyInterface_ActivateBody(service.system.body_interface, body.body_id)
+	}
 }
 
 
@@ -1327,6 +1362,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 		   part.part_index == i &&
 		   !part.destroyed &&
 		   part.material != .Water &&
+		   classes.InstancedModel_Physics_Enabled(&part.object) &&
 		   (!structure_changed || workspace_contains_physics_object(workspace, &part.object)) {
 			continue
 		}
@@ -1345,7 +1381,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 	tracy.ZoneNC("Physics Create Bodies", 0xE06C75)
 
 	for part in parts {
-
+		if !classes.InstancedModel_Physics_Enabled(&part.object) {continue}
 
 		mesh_part := physics_mesh_part_of(part)
 
@@ -1423,7 +1459,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 			body.layer = layer
 			service.broadphase_dirty = true
 		}
-		physics_update_body_material(service, body, part.material)
+		physics_update_body_material(service, body, part)
 		if body.can_collide != part.can_collide {
 			kineffi.JPH_PhysicsSystem_SetBodyIsSensor(
 				service.system.handle,

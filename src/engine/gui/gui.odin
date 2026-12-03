@@ -787,6 +787,8 @@ drawImageScaled :: proc(
 	color: datatypes.Color3,
 	hasColor: bool,
 	transparency: f32,
+	blendMode: i32 = 3,
+	brightness: f32 = 1,
 ) {
 	if surface == nil || imageObject == nil {
 		return
@@ -795,7 +797,7 @@ drawImageScaled :: proc(
 	r, g, b := colorToU8(color)
 	colorA := hasColor ? u8(255) : u8(0)
 
-	kineffi.Kine_Skia_Surface_DrawImageScaled(
+	kineffi.Kine_Skia_Surface_DrawImageScaledEx(
 		surface,
 		imageObject,
 		srcX,
@@ -815,6 +817,8 @@ drawImageScaled :: proc(
 		b,
 		colorA,
 		alphaToU8(transparency),
+		blendMode,
+		brightness,
 	)
 }
 

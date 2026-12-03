@@ -3869,7 +3869,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageRect(
 		SkCanvas::kStrict_SrcRectConstraint);
 }
 
-KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
+KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaledEx(
 	KineSkiaSurface *surface,
 	KineSkiaImage *image,
 	float srcX, float srcY, float srcWidth, float srcHeight,
@@ -3878,7 +3878,9 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 	int scaleType,
 	int resample,
 	uint8_t r, uint8_t g, uint8_t b, uint8_t colorA,
-	uint8_t alpha) {
+	uint8_t alpha,
+	int blendMode,
+	float brightness) {
 	if (!surface || !surface->surface || !image ||
 		dstWidth <= 0.0f || dstHeight <= 0.0f || alpha == 0) {
 		return;
@@ -3890,14 +3892,28 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 	const SkRect dst = SkRect::MakeXYWH(dstX, dstY, dstWidth, dstHeight);
 
 	const bool hasTint = colorA > 0 && !(r == 255 && g == 255 && b == 255);
+	const bool hasBrightness = std::isfinite(brightness) && std::abs(brightness - 1.0f) > 0.0001f;
 	sk_sp<SkColorFilter> tintFilter;
-	if (hasTint) {
-		tintFilter = SkColorFilters::Blend(
-			SkColorSetARGB(255, r, g, b), SkBlendMode::kModulate);
+	if (hasTint || hasBrightness) {
+		const float rScale = (hasTint ? r / 255.0f : 1.0f) * (hasBrightness ? brightness : 1.0f);
+		const float gScale = (hasTint ? g / 255.0f : 1.0f) * (hasBrightness ? brightness : 1.0f);
+		const float bScale = (hasTint ? b / 255.0f : 1.0f) * (hasBrightness ? brightness : 1.0f);
+		const float colorMatrix[20] = {
+			rScale, 0, 0, 0, 0,
+			0, gScale, 0, 0, 0,
+			0, 0, bScale, 0, 0,
+			0, 0, 0, 1, 0,
+		};
+		tintFilter = SkColorFilters::Matrix(colorMatrix);
 	}
 
 	if (image->svg) {
-		if (hasTint) {
+		if (blendMode != 3) {
+			SkPaint blendPaint;
+			blendPaint.setBlendMode(static_cast<SkBlendMode>(blendMode));
+			canvas->saveLayer(&dst, &blendPaint);
+		}
+		if (tintFilter) {
 			SkPaint layerPaint;
 			layerPaint.setColorFilter(tintFilter);
 			canvas->saveLayer(&dst, &layerPaint);
@@ -3906,6 +3922,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 		} else {
 			kine_skia_draw_svg(canvas, image, dstX, dstY, dstWidth, dstHeight, alpha);
 		}
+		if (blendMode != 3) canvas->restore();
 		return;
 	}
 
@@ -3952,6 +3969,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 	SkPaint paint;
 	paint.setAntiAlias(true);
 	paint.setAlphaf(alpha / 255.0f);
+	if (blendMode != 3) paint.setBlendMode(static_cast<SkBlendMode>(blendMode));
 	if (tintFilter) {
 		paint.setColorFilter(tintFilter);
 	}
@@ -4011,5 +4029,161 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 	canvas->drawImageRect(
 		image->image, src, dst, sampling,
 		&paint, sourceConstraint);
+}
+
+KINE_SKIA_API void Kine_Skia_Surface_DrawParticleBatch(
+	KineSkiaSurface *surface,
+	KineSkiaImage *image,
+	const KineSkiaParticleDraw *draws,
+	size_t drawCount) {
+	if (!surface || !surface->surface || !image || !draws || drawCount == 0) {
+		return;
+	}
+
+	kine_skia_image_advance_animation(image);
+	SkCanvas *canvas = kine_skia_canvas(surface);
+	if (!canvas) {
+		return;
+	}
+
+	for (size_t index = 0; index < drawCount; ++index) {
+		const KineSkiaParticleDraw &draw = draws[index];
+		if (!std::isfinite(draw.halfSize) || draw.halfSize <= 0.0f ||
+			!std::isfinite(draw.opacity) || draw.opacity <= 0.0f) {
+			continue;
+		}
+
+		const uint8_t red = static_cast<uint8_t>(
+			std::round(std::clamp(draw.red, 0.0f, 1.0f) * 255.0f));
+		const uint8_t green = static_cast<uint8_t>(
+			std::round(std::clamp(draw.green, 0.0f, 1.0f) * 255.0f));
+		const uint8_t blue = static_cast<uint8_t>(
+			std::round(std::clamp(draw.blue, 0.0f, 1.0f) * 255.0f));
+		const uint8_t alpha = static_cast<uint8_t>(
+			std::round(std::clamp(draw.opacity, 0.0f, 1.0f) * 255.0f));
+		if (alpha == 0) {
+			continue;
+		}
+
+		const bool hasTint = red != 255 || green != 255 || blue != 255;
+		const bool hasBrightness =
+			std::isfinite(draw.brightness) &&
+			std::abs(draw.brightness - 1.0f) > 0.0001f;
+		sk_sp<SkColorFilter> tintFilter;
+		if (hasTint || hasBrightness) {
+			const float rScale =
+				(hasTint ? red / 255.0f : 1.0f) *
+				(hasBrightness ? draw.brightness : 1.0f);
+			const float gScale =
+				(hasTint ? green / 255.0f : 1.0f) *
+				(hasBrightness ? draw.brightness : 1.0f);
+			const float bScale =
+				(hasTint ? blue / 255.0f : 1.0f) *
+				(hasBrightness ? draw.brightness : 1.0f);
+			const float colorMatrix[20] = {
+				rScale, 0, 0, 0, 0,
+				0, gScale, 0, 0, 0,
+				0, 0, bScale, 0, 0,
+				0, 0, 0, 1, 0,
+			};
+			tintFilter = SkColorFilters::Matrix(colorMatrix);
+		}
+
+		const float halfSize = draw.halfSize;
+		const float dstSize = halfSize * 2.0f;
+		const SkRect localDst =
+			SkRect::MakeXYWH(-halfSize, -halfSize, dstSize, dstSize);
+
+		canvas->save();
+		canvas->translate(draw.x, draw.y);
+		canvas->rotate(draw.rotation);
+		canvas->scale(draw.scaleX, draw.scaleY);
+
+		if (image->svg) {
+			if (draw.blendMode != 3) {
+				SkPaint blendPaint;
+				blendPaint.setBlendMode(
+					static_cast<SkBlendMode>(draw.blendMode));
+				canvas->saveLayer(&localDst, &blendPaint);
+			}
+			if (tintFilter) {
+				SkPaint layerPaint;
+				layerPaint.setColorFilter(tintFilter);
+				canvas->saveLayer(&localDst, &layerPaint);
+				kine_skia_draw_svg(
+					canvas, image, -halfSize, -halfSize,
+					dstSize, dstSize, alpha);
+				canvas->restore();
+			} else {
+				kine_skia_draw_svg(
+					canvas, image, -halfSize, -halfSize,
+					dstSize, dstSize, alpha);
+			}
+			if (draw.blendMode != 3) {
+				canvas->restore();
+			}
+		} else if (image->image) {
+			const float imageWidth = image->width;
+			const float imageHeight = image->height;
+			float sx = draw.srcX;
+			float sy = draw.srcY;
+			float sw = draw.srcWidth;
+			float sh = draw.srcHeight;
+			if (sw <= 0.0f) sw = imageWidth - sx;
+			if (sh <= 0.0f) sh = imageHeight - sy;
+			if (sw <= 0.0f || sh <= 0.0f) {
+				sx = 0.0f;
+				sy = 0.0f;
+				sw = imageWidth;
+				sh = imageHeight;
+			}
+			sx = std::clamp(sx, 0.0f, std::max(0.0f, imageWidth - 1.0f));
+			sy = std::clamp(sy, 0.0f, std::max(0.0f, imageHeight - 1.0f));
+			sw = std::min(sw, imageWidth - sx);
+			sh = std::min(sh, imageHeight - sy);
+			if (sw > 0.0f && sh > 0.0f) {
+				SkPaint paint;
+				paint.setAntiAlias(true);
+				paint.setAlphaf(alpha / 255.0f);
+				if (draw.blendMode != 3) {
+					paint.setBlendMode(
+						static_cast<SkBlendMode>(draw.blendMode));
+				}
+				if (tintFilter) {
+					paint.setColorFilter(tintFilter);
+				}
+				const SkRect src = SkRect::MakeXYWH(sx, sy, sw, sh);
+				canvas->drawImageRect(
+					image->image, src, localDst,
+					SkSamplingOptions(SkFilterMode::kLinear),
+					&paint,
+					image->strictSourceRect
+						? SkCanvas::kStrict_SrcRectConstraint
+						: SkCanvas::kFast_SrcRectConstraint);
+			}
+		}
+
+		canvas->restore();
+	}
+}
+
+KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
+	KineSkiaSurface *surface,
+	KineSkiaImage *image,
+	float srcX, float srcY, float srcWidth, float srcHeight,
+	float dstX, float dstY, float dstWidth, float dstHeight,
+	float tileSizeX, float tileSizeY,
+	int scaleType,
+	int resample,
+	uint8_t r, uint8_t g, uint8_t b, uint8_t colorA,
+	uint8_t alpha) {
+	Kine_Skia_Surface_DrawImageScaledEx(
+		surface, image,
+		srcX, srcY, srcWidth, srcHeight,
+		dstX, dstY, dstWidth, dstHeight,
+		tileSizeX, tileSizeY,
+		scaleType, resample,
+		r, g, b, colorA, alpha,
+		3, 1.0f);
 }
 }

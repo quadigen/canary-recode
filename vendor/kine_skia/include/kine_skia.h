@@ -16,6 +16,14 @@ typedef struct KineSkiaGLContext KineSkiaGLContext;
 typedef struct KineSkiaRuntimeShader KineSkiaRuntimeShader;
 typedef struct KineSkiaTypeface KineSkiaTypeface;
 
+typedef struct KineSkiaParticleDraw {
+	float srcX, srcY, srcWidth, srcHeight;
+	float x, y, halfSize, scaleX, scaleY, rotation;
+	float red, green, blue, opacity;
+	int32_t blendMode;
+	float brightness;
+} KineSkiaParticleDraw;
+
 typedef struct KineSkiaVulkanBackend {
 	void *instance;
 	void *physicalDevice;
@@ -516,6 +524,25 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 	int resample,
 	uint8_t r, uint8_t g, uint8_t b, uint8_t colorA,
 	uint8_t alpha);
+
+KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaledEx(
+	KineSkiaSurface *surface,
+	KineSkiaImage *image,
+	float srcX, float srcY, float srcWidth, float srcHeight,
+	float dstX, float dstY, float dstWidth, float dstHeight,
+	float tileSizeX, float tileSizeY,
+	int scaleType,
+	int resample,
+	uint8_t r, uint8_t g, uint8_t b, uint8_t colorA,
+	uint8_t alpha,
+	int blendMode,
+	float brightness);
+
+KINE_SKIA_API void Kine_Skia_Surface_DrawParticleBatch(
+	KineSkiaSurface *surface,
+	KineSkiaImage *image,
+	const KineSkiaParticleDraw *draws,
+	size_t drawCount);
 
 #ifdef __cplusplus
 }

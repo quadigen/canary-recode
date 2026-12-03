@@ -351,6 +351,25 @@ Zip_Read :: proc(handle: ^Zip_Handle, path: string) -> ([]u8, bool) {
 	return result, true
 }
 
+Zip_Read_Limited :: proc(handle: ^Zip_Handle, path: string, max_bytes: u64) -> ([]u8, bool) {
+	if handle == nil || handle.mode != .Reader {return nil, false}
+	c_path, err := strings.clone_to_cstring(path)
+	if err != nil {return nil, false}
+	defer delete(c_path)
+	index := zip.mz_zip_reader_locate_file(&handle.archive, c_path, nil, 0)
+	if index < 0 {return nil, false}
+	stat: zip.mz_zip_archive_file_stat
+	if zip.mz_zip_reader_file_stat(&handle.archive, zip.mz_uint(index), &stat) == zip.MZ_FALSE ||
+	   stat.m_uncomp_size > max_bytes {return nil, false}
+	size: c.size_t
+	data := zip.mz_zip_reader_extract_to_heap(&handle.archive, zip.mz_uint(index), &size, 0)
+	if data == nil {return nil, false}
+	defer zip.mz_free(data)
+	result := make([]u8, int(size))
+	if size > 0 {copy(result, mem.slice_ptr(cast(^u8)data, int(size)))}
+	return result, true
+}
+
 Zip_Read_String :: proc(handle: ^Zip_Handle, path: string) -> (string, bool) {
 	data, ok := Zip_Read(handle, path)
 	if !ok {

@@ -3,6 +3,7 @@ package services
 import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
+import enums "../enum"
 import debuglog "../debuglog"
 import sdl3 "../platform"
 import profiling "../profiling"
@@ -27,6 +28,7 @@ Registry :: struct {
 	service_index:        map[string]int,
 	data_model:           ^DataModel,
 	vm_state:             ^vm.VM,
+	native_context:       rawptr,
 	signal_registry:      ^signals.Registry,
 	mode:                 target.Mode,
 	fast_editor_viewport: bool,
@@ -232,6 +234,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_PlayerScripts_Class(registry.classes)
 	when ODIN_OS != .JS {Register_PlaytestService_Class(registry.classes)}
 	when ODIN_OS != .JS {Register_Plugin_Class(registry.classes)}
+	when ODIN_OS != .JS {Register_NativePluginLoader_Class(registry.classes)}
 	when ODIN_OS != .JS {Register_PluginMarketplace_Class(registry.classes)}
 	when (ODIN_OS == .Linux ||
 		ODIN_OS == .Darwin ||
@@ -325,6 +328,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_Service(registry, "Players", "Players")
 	when ODIN_OS != .JS {Register_Service(registry, "PlaytestService", "PlaytestService")}
 	when ODIN_OS != .JS {Register_Service(registry, "Plugin", "Plugin", "plugin")}
+	when ODIN_OS != .JS {Register_Service(registry, "NativePluginLoader", "NativePluginLoader")}
 	when ODIN_OS != .JS {Register_Service(registry, "PluginMarketplace", "PluginMarketplace", "PluginMarketplace")}
 	when (ODIN_OS == .Linux ||
 		ODIN_OS == .Darwin ||
@@ -406,6 +410,14 @@ Register_Default_Services :: proc(registry: ^Registry) {
 		),
 	)
 	when ODIN_OS != .JS {
+		assert(
+			Set_Service_Security(
+				registry,
+				"NativePluginLoader",
+				// Native code runs in-process. Only trusted internal scripts may access this loader.
+				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN),
+			),
+		)
 		assert(
 			Set_Service_Security(
 				registry,

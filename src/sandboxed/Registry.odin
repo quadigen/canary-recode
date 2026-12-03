@@ -203,6 +203,8 @@ init :: proc(
 				}
 				return
 			}
+			// Native editor builds include Android. With an empty app-data cache,
+			// EditorService downloads the editor archive before internal modules run.
 			editor_object := services.Ensure_Service(&environment.services, "EditorService")
 			if editor_object == nil {
 				fmt.eprintln(

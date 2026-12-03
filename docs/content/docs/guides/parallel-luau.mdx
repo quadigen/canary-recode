@@ -7,7 +7,7 @@ Some scripts spend most of their time working out what to do before they actuall
 
 Parallel Luau gives you a way to keep that work separate from changes to the world. You do this by placing scripts inside [Actors](/docs/Actor) and choosing when they run in the serial or parallel phase.
 
-> Parallel Luau currently supports execution phases and Actor messaging, but doesn't yet run scripts across multiple CPU cores. You can write scripts using these APIs today, though you won't see a parallel performance gain yet.
+> Actor callbacks run in the parallel phase one at a time; they don't execute concurrently with one another. Use this phase to separate work from serial world updates, not to run multiple Luau calculations across CPU cores.
 
 ## Your first Actor
 
@@ -36,7 +36,7 @@ task.synchronize()
 actor:SetAttribute("Height", height)
 ```
 
-When the script starts, it's running in serial. Calling `task.desynchronize()` moves it into the parallel phase, where it calculates the height. Once the calculation is finished, `task.synchronize()` brings the script back into serial so it can save the result.
+When the script starts, it's running in serial. Calling `task.desynchronize()` yields until the next worker phase, where the calculation runs on a background OS thread. Once the calculation is finished, `task.synchronize()` yields until the script can resume in the serial phase and save the result. The current scheduler runs ready Actor callbacks one at a time on that worker; it does not run multiple Actor VMs concurrently.
 
 You can use `script:GetActor()` even if there are folders between the script and its Actor. It returns the nearest ancestor Actor, or `nil` if there isn't one.
 
@@ -92,7 +92,7 @@ You can bind more than one topic to an Actor. Messages sent to a topic that hasn
 
 Only scripts inside the receiving Actor can bind its topics, and binding must happen in serial. Both binding methods return a connection, which you can disconnect when you no longer need it.
 
-For now, Actors share the same runtime, including module caches and mutable values. Passing a table or buffer in a message doesn't give the receiver an independent copy. Prefer passing numbers, strings, and other simple values when dividing up work.
+Actors don't isolate data: scripts share module results and mutable tables or buffers. Passing a table or buffer in a message doesn't give the receiver an independent copy. Prefer simple values such as numbers and strings when dividing up work.
 
 ## Connecting to events
 
@@ -226,6 +226,6 @@ You can also read the values of common value objects, selected Player properties
 
 ## Where to go next
 
-Start by separating calculations from changes to the world. Actors are useful for organizing independent pieces of work, but creating more of them doesn't make a script faster in the current release.
+Use Actors to organize calculations and keep them separate from world updates. Adding more Actors doesn't make Luau work run concurrently or guarantee better performance.
 
 If your work is already suited to GPU calculations, see [Procedural images and GPU compute](/docs/guides/procedural-images-and-gpu). For terrain generation, see [Terrain and environment](/docs/guides/terrain-and-environment).

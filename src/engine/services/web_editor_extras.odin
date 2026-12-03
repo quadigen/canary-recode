@@ -134,6 +134,7 @@ web_editor_extra_get :: proc(
 		     "BrowseMarketplace",
 		     "GetMarketplacePackage",
 		     "DownloadPackage",
+		     "DownloadPackageAsync",
 		     "PublishInstance":
 			vm.PushUserdataMethod(L, key); return true
 		}
@@ -141,7 +142,8 @@ web_editor_extra_get :: proc(
 		if key == "SetPresence" ||
 		   key == "ClearPresence" {vm.PushUserdataMethod(L, key); return true}
 	case "Plugin":
-		if key == "__SyncPluginToolbars" ||
+		if key == "__GetLoadedPluginToolbars" ||
+		   key == "__SyncPluginToolbars" ||
 		   key == "__PluginActionClicked" ||
 		   key == "__PluginDockWidgetClosed" {vm.PushUserdataMethod(L, key); return true}
 	case "CollaborationService":
@@ -188,6 +190,9 @@ web_editor_extra_namecall :: proc(
 	     "__PluginActionClicked",
 	     "__PluginDockWidgetClosed":
 		return 0, true
+	case "__GetLoadedPluginToolbars":
+		vm.NewTable(L, 0)
+		return 1, true
 	case "GetProfile",
 	     "Login",
 	     "Register",
@@ -196,6 +201,7 @@ web_editor_extra_namecall :: proc(
 	     "BrowseMarketplace",
 	     "GetMarketplacePackage",
 	     "DownloadPackage",
+	     "DownloadPackageAsync",
 	     "PublishInstance":
 		vm.PushBoolean(L, false)
 		vm.PushString(L, "This desktop integration is unavailable in the web editor")

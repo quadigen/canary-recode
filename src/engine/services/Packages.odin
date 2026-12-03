@@ -9,6 +9,8 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import "core:time"
+import "core:mem"
+import "core:thread"
 
 import kineffi "../bindings"
 import classes "../classes"
@@ -23,12 +25,32 @@ PACKAGES_DOWNLOADS_DIR :: "downloaded-packages"
 PACKAGES_METADATA_DIR :: ".kinemium-package"
 PACKAGES_METADATA_FILE :: "metadata.json"
 PACKAGES_ARCHIVE_FILE :: "package.zip"
+PACKAGES_PLUGIN_SETTINGS_FILE :: "luau-plugin-settings.json"
 
 Packages :: struct {
-	using service:      Service,
-	marketplace_server: string,
-	plugin_roots:       [dynamic]^classes.Object,
-	loaded_plugins:     map[string]bool,
+	using service:              Service,
+	marketplace_server:         string,
+	plugin_roots:               [dynamic]^classes.Object,
+	loaded_plugins:             map[string]bool,
+	plugin_scripts:             map[string]^classes.Object,
+	plugin_enabled_settings:    map[string]bool,
+	async_download_jobs:        [dynamic]^Packages_Async_Download_Job,
+}
+
+Packages_Async_Download_Job :: struct {
+	allocator:   mem.Allocator,
+	worker:      ^thread.Thread,
+	service:     ^Packages,
+	main_thread: ^vm.State,
+	callback_ref: i32,
+	caller_thread_ref: i32,
+	namespace:   string,
+	name:        string,
+	version:     string,
+	base:        string,
+	token:       string,
+	message:     string,
+	success:     bool,
 }
 
 Packages_Class := classes.Class_Info {
@@ -43,7 +65,9 @@ Packages_construct :: proc(
 	service := new(Packages)
 	service.service = Service_Init(&Packages_Class, "Packages", data_model)
 	service.loaded_plugins = make(map[string]bool)
-
+	service.plugin_scripts = make(map[string]^classes.Object)
+	service.plugin_enabled_settings = make(map[string]bool)
+	packages_load_plugin_settings(service)
 
 	if root, ok := packages_downloads_root(); ok {
 		delete(root)
@@ -158,6 +182,140 @@ packages_downloads_root :: proc() -> (string, bool) {
 	return root, true
 }
 
+packages_plugin_settings_path :: proc() -> (string, bool) {
+	data_dir, data_err := os.user_data_dir(context.allocator)
+	if data_err != nil {return "", false}
+	defer delete(data_dir)
+	kinemium_dir, join_err := filepath.join([]string{data_dir, "Kinemium"}, context.allocator)
+	if join_err != nil {return "", false}
+	if !os.is_directory(kinemium_dir) {
+		if err := fsutil.Make_Directory_All(kinemium_dir); err != nil && !os.is_directory(kinemium_dir) {
+			delete(kinemium_dir)
+			return "", false
+		}
+	}
+	path, path_err := filepath.join(
+		[]string{kinemium_dir, PACKAGES_PLUGIN_SETTINGS_FILE},
+		context.allocator,
+	)
+	delete(kinemium_dir)
+	return path, path_err == nil
+}
+
+packages_load_plugin_settings :: proc(service: ^Packages) {
+	if service == nil {return}
+	path, ok := packages_plugin_settings_path()
+	if !ok {return}
+	defer delete(path)
+	if !os.is_file(path) {return}
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {return}
+	defer delete(data)
+	value, parse_err := json.parse_string(
+		string(data),
+		parse_integers = false,
+		allocator = context.allocator,
+	)
+	if parse_err != nil {return}
+	defer json.destroy_value(value)
+	settings, is_object := value.(json.Object)
+	if !is_object {return}
+	for key, value in settings {
+		#partial switch enabled in value {
+		case json.Boolean:
+			service.plugin_enabled_settings[strings.clone(key)] = enabled
+		}
+	}
+}
+
+packages_save_plugin_settings :: proc(service: ^Packages) {
+	if service == nil {return}
+	path, ok := packages_plugin_settings_path()
+	if !ok {return}
+	defer delete(path)
+	settings := make(json.Object, context.temp_allocator)
+	for key, enabled in service.plugin_enabled_settings {
+		settings[key] = json.Boolean(enabled)
+	}
+	data, err := json.marshal(json.Value(settings), {spec = .JSON}, context.temp_allocator)
+	if err != nil {return}
+	if os.write_entire_file(path, data) != nil {
+		fmt.eprintf("[Packages] failed writing Luau plugin settings to %s\n", path)
+	}
+}
+
+packages_luau_plugin_id :: proc(namespace, name: string) -> string {
+	return fmt.aprintf("%s/%s", namespace, name, allocator = context.allocator)
+}
+
+packages_plugin_is_enabled :: proc(service: ^Packages, namespace, name: string) -> bool {
+	if service == nil {return true}
+	id := packages_luau_plugin_id(namespace, name)
+	defer delete(id)
+	if enabled, exists := service.plugin_enabled_settings[id]; exists {
+		return enabled
+	}
+	return true
+}
+
+packages_set_plugin_enabled :: proc(
+	service: ^Packages,
+	namespace, name, version: string,
+	enabled: bool,
+) -> bool {
+	if service == nil {return false}
+	namespace_component, namespace_ok := packages_safe_component(namespace)
+	if !namespace_ok {return false}
+	defer delete(namespace_component)
+	name_component, name_ok := packages_safe_component(name)
+	if !name_ok {return false}
+	defer delete(name_component)
+	version_component, version_ok := packages_safe_component(version)
+	if !version_ok {return false}
+	defer delete(version_component)
+
+	root, root_ok := packages_downloads_root()
+	if !root_ok {return false}
+	defer delete(root)
+	version_dir, path_ok := packages_join_path(
+		[]string{root, namespace_component, name_component, version_component},
+	)
+	if !path_ok {return false}
+	defer delete(version_dir)
+	if !os.is_directory(version_dir) {return false}
+
+	id := packages_luau_plugin_id(namespace, name)
+	defer delete(id)
+	previous_enabled, had_setting := service.plugin_enabled_settings[id]
+	if had_setting {
+		service.plugin_enabled_settings[id] = enabled
+	} else {
+		service.plugin_enabled_settings[strings.clone(id)] = enabled
+	}
+	packages_save_plugin_settings(service)
+
+	key := fmt.aprintf("%s/%s@%s", namespace, name, version, allocator = context.allocator)
+	defer delete(key)
+	if script, exists := service.plugin_scripts[key]; exists && script != nil && !script.destroyed {
+		common := classes.Script_Common_Of(script)
+		if common == nil {return false}
+		_ = classes.Script_Common_Set_Enabled(common, enabled)
+		return true
+	}
+	if enabled {
+		if packages_run_plugin_dir(service, version_dir) {
+			return true
+		}
+		if had_setting {
+			service.plugin_enabled_settings[id] = previous_enabled
+		} else {
+			delete_key(&service.plugin_enabled_settings, id)
+		}
+		packages_save_plugin_settings(service)
+		return false
+	}
+	return true
+}
 
 packages_safe_component :: proc(value: string) -> (string, bool) {
 	if value == "" || value == "." || value == ".." || len(value) > 128 {
@@ -208,6 +366,7 @@ packages_json_number :: proc(value: json.Value) -> f64 {
 
 Package_Plugin_Metadata :: struct {
 	is_plugin:     bool,
+	is_native:     bool,
 	namespace:     string,
 	name:          string,
 	version:       string,
@@ -240,8 +399,34 @@ packages_json_array_has_plugin_tag :: proc(value: json.Value) -> bool {
 	return false
 }
 
+packages_json_array_has_native_plugin_tag :: proc(value: json.Value) -> bool {
+	array, ok := value.(json.Array)
+	if !ok {return false}
+	for item in array {
+		tag, is_string := item.(json.String)
+		if is_string && (
+			strings.equal_fold(string(tag), "native") ||
+			strings.equal_fold(string(tag), "native-plugin") ||
+			strings.equal_fold(string(tag), "native-extension")
+		) {
+			return true
+		}
+	}
+	return false
+}
+
 packages_json_is_plugin_type :: proc(value: json.Value) -> bool {
-	return strings.equal_fold(packages_json_string(value), "plugin")
+	type_name := packages_json_string(value)
+	return strings.equal_fold(type_name, "plugin") ||
+		strings.equal_fold(type_name, "native-plugin") ||
+		strings.equal_fold(type_name, "native-extension")
+}
+
+packages_json_is_native_plugin_type :: proc(value: json.Value) -> bool {
+	type_name := packages_json_string(value)
+	return strings.equal_fold(type_name, "native-plugin") ||
+		strings.equal_fold(type_name, "native-extension") ||
+		strings.equal_fold(type_name, "native")
 }
 
 packages_metadata_plugin_info :: proc(value: json.Value) -> (Package_Plugin_Metadata, bool) {
@@ -263,13 +448,16 @@ packages_metadata_plugin_info :: proc(value: json.Value) -> (Package_Plugin_Meta
 	}
 
 	is_plugin := false
+	is_native := false
 	if package_value, ok := package_data["package"].(json.Object); ok {
 		if tags, has_tags := package_value["tags"]; has_tags {
 			is_plugin = packages_json_array_has_plugin_tag(tags)
+			is_native = packages_json_array_has_native_plugin_tag(tags)
 		}
 		if packages_json_is_plugin_type(package_value["itemType"]) {
 			is_plugin = true
 		}
+		is_native = is_native || packages_json_is_native_plugin_type(package_value["itemType"])
 	}
 
 	entrypoint := ""
@@ -281,9 +469,13 @@ packages_metadata_plugin_info :: proc(value: json.Value) -> (Package_Plugin_Meta
 					is_plugin = packages_json_array_has_plugin_tag(tags)
 				}
 			}
+			if tags, has_tags := manifest["tags"]; has_tags {
+				is_native = is_native || packages_json_array_has_native_plugin_tag(tags)
+			}
 			if packages_json_is_plugin_type(manifest["type"]) {
 				is_plugin = true
 			}
+			is_native = is_native || packages_json_is_native_plugin_type(manifest["type"])
 			if entrypoint == "" {
 				entrypoint = packages_json_string(manifest["entrypoint"])
 			}
@@ -298,6 +490,7 @@ packages_metadata_plugin_info :: proc(value: json.Value) -> (Package_Plugin_Meta
 
 	info := Package_Plugin_Metadata {
 		is_plugin     = is_plugin,
+		is_native     = is_native,
 		namespace     = strings.clone(namespace),
 		name          = strings.clone(name),
 		version       = strings.clone(version),
@@ -373,8 +566,47 @@ packages_run_plugin_dir :: proc(service: ^Packages, version_dir: string) -> bool
 		return false
 	}
 	defer package_plugin_metadata_destroy(&info)
-	if !info.is_plugin {
+
+	// Native extension archives are installed for explicit editor review. They
+	// are never deserialized as Luau plugin packages or loaded automatically.
+	archive_path, archive_ok := packages_join_path(
+		[]string{version_dir, PACKAGES_METADATA_DIR, PACKAGES_ARCHIVE_FILE},
+	)
+	if archive_ok {
+		defer delete(archive_path)
+		if os.is_file(archive_path) {
+			native_manifest, is_native_plugin, manifest_error :=
+				native_plugin_archive_manifest(archive_path)
+			if manifest_error != "" {delete(manifest_error)}
+			if is_native_plugin {
+				installed, install_error := NativePluginLoader_Install_Archive(archive_path)
+				if !installed {
+					native_plugin_manifest_destroy(&native_manifest)
+					fmt.eprintf("[Packages] could not install native extension %s/%s@%s: %s\n", info.namespace, info.name, info.version, install_error)
+					delete(install_error)
+					return false
+				}
+				if !NativePluginLoader_Set_Marketplace_Package(
+					native_manifest.id,
+					info.namespace,
+					info.name,
+					info.version,
+				) {
+					fmt.eprintf("[Packages] could not save Marketplace identity for native extension %s/%s@%s\n", info.namespace, info.name, info.version)
+				}
+				native_plugin_manifest_destroy(&native_manifest)
+				fmt.printf("[Packages] staged native extension %s/%s@%s for editor review\n", info.namespace, info.name, info.version)
+				delete(install_error)
+				return true
+			}
+		}
+	}
+	if !info.is_plugin || info.is_native {
 		return false
+	}
+
+	if !packages_plugin_is_enabled(service, info.namespace, info.name) {
+		return true
 	}
 
 	key := strings.concatenate(
@@ -435,6 +667,7 @@ packages_run_plugin_dir :: proc(service: ^Packages, version_dir: string) -> bool
 	common.plugin_security = true
 	append(&service.plugin_roots, root)
 	service.loaded_plugins[strings.clone(key)] = true
+	service.plugin_scripts[strings.clone(key)] = script
 	fmt.printf("[Packages] running plugin %s\n", key)
 	return true
 }
@@ -807,6 +1040,62 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 		return false
 	}
 	keep_temp = true
+
+	// Native marketplace archives are installed as real extension directories
+	// after the package has been committed to its versioned download location.
+	package_info, package_info_ok := packages_metadata_plugin_info(json.Value(metadata))
+	if package_info_ok {defer package_plugin_metadata_destroy(&package_info)}
+	metadata_marks_native := package_info_ok && package_info.is_native
+
+	stored_metadata_dir, stored_metadata_ok := packages_join_path(
+		[]string{version_dir, PACKAGES_METADATA_DIR},
+	)
+	if stored_metadata_ok {
+		defer delete(stored_metadata_dir)
+		stored_archive_path, stored_archive_ok := packages_join_path(
+			[]string{stored_metadata_dir, PACKAGES_ARCHIVE_FILE},
+		)
+		if stored_archive_ok {
+			defer delete(stored_archive_path)
+			manifest, native_archive, manifest_error := native_plugin_archive_manifest(stored_archive_path)
+			if metadata_marks_native && !native_archive {
+				fmt.eprintf(
+					"[Packages] %s/%s@%s is marked as a native extension, but its archive has no valid root extension.json: %s\\n",
+					namespace,
+					name,
+					version,
+					manifest_error,
+				)
+				if manifest_error != "" {delete(manifest_error)}
+				return false
+			}
+			if native_archive {
+				defer native_plugin_manifest_destroy(&manifest)
+				staged, stage_error := NativePluginLoader_Install_Archive(stored_archive_path)
+				if !staged {
+					fmt.eprintf(
+						"[Packages] native plugin %s/%s@%s could not be installed into extensions: %s\\n",
+						namespace,
+						name,
+						version,
+						stage_error,
+					)
+					if stage_error != "" {delete(stage_error)}
+					if manifest_error != "" {delete(manifest_error)}
+					return false
+				}
+				if stage_error != "" {delete(stage_error)}
+				if !NativePluginLoader_Set_Marketplace_Package(manifest.id, namespace, name, version) {
+					fmt.eprintf("[Packages] could not save Marketplace identity for native extension %s/%s@%s\\n", namespace, name, version)
+				}
+			}
+			if manifest_error != "" {delete(manifest_error)}
+		}
+	} else if metadata_marks_native {
+		fmt.eprintf("[Packages] native plugin %s/%s@%s has no stored archive metadata directory\\n", namespace, name, version)
+		return false
+	}
+
 	return true
 }
 
@@ -857,7 +1146,157 @@ packages_download_package :: proc(L: ^vm.State, service: ^Packages) -> i32 {
 	return 3
 }
 
-packages_push_downloaded_entry :: proc(L: ^vm.State, version_dir, metadata_path: string) -> bool {
+packages_async_download_job_destroy :: proc(job: ^Packages_Async_Download_Job) {
+	if job == nil {return}
+	allocator := job.allocator
+	if job.namespace != "" {delete(job.namespace, allocator)}
+	if job.name != "" {delete(job.name, allocator)}
+	if job.version != "" {delete(job.version, allocator)}
+	if job.base != "" {delete(job.base, allocator)}
+	if job.token != "" {delete(job.token, allocator)}
+	if job.message != "" {delete(job.message, allocator)}
+	free(job, allocator)
+}
+
+packages_async_download_worker :: proc(data: rawptr) {
+	job := cast(^Packages_Async_Download_Job)data
+	context.allocator = job.allocator
+	path := strings.concatenate(
+		{
+			"/packages/",
+			kinemium_url_encode(job.namespace),
+			"/",
+			kinemium_url_encode(job.name),
+			"/versions/",
+			kinemium_url_encode(job.version),
+			"/download",
+		},
+		context.temp_allocator,
+	)
+
+	options := kinemium_options_raw()
+	success, response_data, body, meta := kinemium_call(job.base, job.token, "GET", path, options)
+	defer kinemium_options_destroy(options)
+	defer kinemium_call_destroy(response_data, body, meta)
+
+	if !success {
+		message := meta.errcode
+		if message == "" {message = body}
+		if message == "" {message = "Marketplace download request failed."}
+		job.message = strings.clone(message, job.allocator)
+		job.success = false
+		return
+	}
+	if len(body) == 0 {
+		job.message = strings.clone("Marketplace returned an empty package archive.", job.allocator)
+		job.success = false
+		return
+	}
+	if !packages_store_downloaded(job.base, job.token, job.namespace, job.name, job.version, body) {
+		job.message = strings.clone("The archive was downloaded but could not be installed.", job.allocator)
+		job.success = false
+		return
+	}
+	job.message = strings.clone("Package downloaded and installed.", job.allocator)
+	job.success = true
+}
+
+packages_download_package_async :: proc(L: ^vm.State, service: ^Packages) -> i32 {
+	if !thread.IS_SUPPORTED {
+		return vm.RaiseError(L, "Asynchronous package downloads are unavailable on this platform")
+	}
+	if vm.TypeOf(L, 5) != .Function {
+		return vm.RaiseError(L, "DownloadPackageAsync expects namespace, name, version and a callback")
+	}
+	base, token, authenticated := kinemium_resolve_auth(service.service.data_model.registry, L, 0)
+	if !authenticated {
+		return vm.RaiseError(L, "Not logged in.")
+	}
+
+	allocator := services_async_allocator()
+	job := new(Packages_Async_Download_Job, allocator)
+	job.allocator = allocator
+	job.service = service
+	job.main_thread = L
+	job.namespace = strings.clone(vm.ArgString(L, 2), allocator)
+	job.name = strings.clone(vm.ArgString(L, 3), allocator)
+	job.version = strings.clone(vm.ArgString(L, 4), allocator)
+	job.base = strings.clone(base, allocator)
+	job.token = strings.clone(token, allocator)
+	vm.PushValue(L, 5)
+	job.callback_ref = vm.RetainValue(L)
+	vm.Pop(L)
+	vm.PushCurrentThread(L)
+	job.caller_thread_ref = vm.RetainValue(L)
+	vm.Pop(L)
+
+	job.worker = thread.create_and_start_with_data(
+		rawptr(job),
+		packages_async_download_worker,
+		name = "Kinemium package download",
+	)
+	if job.worker == nil {
+		vm.ReleaseValue(L, job.callback_ref)
+		vm.ReleaseValue(L, job.caller_thread_ref)
+		packages_async_download_job_destroy(job)
+		return vm.RaiseError(L, "Could not start the package download worker")
+	}
+	append(&service.async_download_jobs, job)
+	return 0
+}
+
+Packages_Update :: proc(registry: ^Registry, L: ^vm.State) {
+	if registry == nil || L == nil {return}
+	descriptor := Find_Service(registry, "Packages")
+	if descriptor == nil || descriptor.object == nil {return}
+	service := cast(^Packages)descriptor.object
+
+	for index := len(service.async_download_jobs) - 1; index >= 0; index -= 1 {
+		job := service.async_download_jobs[index]
+		if job == nil || job.worker == nil || !thread.is_done(job.worker) {
+			continue
+		}
+		thread.destroy(job.worker)
+		if job.success {
+			packages_run_plugin_version(service, job.namespace, job.name, job.version)
+		}
+		callback_state := job.main_thread if job.main_thread != nil else L
+		callback_stack_top := vm.StackTop(callback_state)
+		vm.PushRegistryReference(callback_state, job.callback_ref)
+		vm.PushBoolean(callback_state, job.success)
+		vm.PushString(callback_state, job.message)
+		if scheduler_descriptor := Find_Service(registry, "TaskScheduler");
+		   scheduler_descriptor != nil && scheduler_descriptor.object != nil {
+			callback_index := callback_stack_top + 1
+			_ = queue_function(
+				cast(^TaskScheduler)scheduler_descriptor.object,
+				callback_state,
+				callback_index,
+				callback_index + 1,
+				0,
+				true,
+				"Package download callback",
+			)
+			vm.SetStackTop(callback_state, callback_stack_top)
+		} else {
+			call_ok, call_error := vm.ProtectedCall(callback_state, 2, 0)
+			if !call_ok {
+				fmt.eprintf("[Packages] async download callback failed: %s\n", call_error)
+				delete(call_error)
+			}
+		}
+		vm.ReleaseValue(callback_state, job.callback_ref)
+		vm.ReleaseValue(callback_state, job.caller_thread_ref)
+		packages_async_download_job_destroy(job)
+		ordered_remove(&service.async_download_jobs, index)
+	}
+}
+
+packages_push_downloaded_entry :: proc(
+	L: ^vm.State,
+	service: ^Packages,
+	version_dir, metadata_path: string,
+) -> bool {
 	metadata_bytes, read_err := os.read_entire_file(metadata_path, context.allocator)
 	if read_err != nil {
 		return false
@@ -890,7 +1329,27 @@ packages_push_downloaded_entry :: proc(L: ^vm.State, version_dir, metadata_path:
 		archive_value = archive_path
 	}
 
-	vm.NewTable(L, 0, 9)
+	info, info_ok := packages_metadata_plugin_info(value)
+	if info_ok {defer package_plugin_metadata_destroy(&info)}
+	is_plugin := info_ok && info.is_plugin
+	is_native_plugin := info_ok && info.is_native
+	plugin_id := ""
+	plugin_enabled := true
+	plugin_loaded := false
+	if is_plugin && !is_native_plugin {
+		plugin_id = packages_luau_plugin_id(info.namespace, info.name)
+		plugin_enabled = packages_plugin_is_enabled(service, info.namespace, info.name)
+		plugin_key := fmt.aprintf(
+			"%s/%s@%s",
+			info.namespace,
+			info.name,
+			info.version,
+			allocator = context.temp_allocator,
+		)
+		plugin_loaded = service != nil && service.loaded_plugins[plugin_key]
+	}
+
+	vm.NewTable(L, 0, 14)
 	vm.PushString(L, version_dir)
 	vm.SetField(L, -2, "path")
 	vm.PushString(L, packages_json_string(metadata["name"]))
@@ -905,6 +1364,17 @@ packages_push_downloaded_entry :: proc(L: ^vm.State, version_dir, metadata_path:
 	vm.SetField(L, -2, "downloadedAt")
 	vm.PushString(L, archive_value)
 	vm.SetField(L, -2, "archivePath")
+	vm.PushBoolean(L, is_plugin)
+	vm.SetField(L, -2, "isPlugin")
+	vm.PushBoolean(L, is_native_plugin)
+	vm.SetField(L, -2, "isNativePlugin")
+	vm.PushString(L, plugin_id)
+	vm.SetField(L, -2, "pluginId")
+	vm.PushBoolean(L, plugin_enabled)
+	vm.SetField(L, -2, "enabled")
+	vm.PushBoolean(L, plugin_loaded)
+	vm.SetField(L, -2, "loaded")
+	if plugin_id != "" {delete(plugin_id)}
 
 	if package_data, has_data := metadata["packageData"]; has_data {
 		http_push_json_value(L, package_data)
@@ -981,6 +1451,7 @@ packages_list_downloaded :: proc(L: ^vm.State, service: ^Packages) -> i32 {
 				if os.is_file(metadata_path) {
 					added = packages_push_downloaded_entry(
 						L,
+						service,
 						version_entry.fullpath,
 						metadata_path,
 					)
@@ -1028,6 +1499,7 @@ Packages_get :: proc(
 	     "GetPackageVersion",
 	     "YankPackageVersion",
 	     "DownloadPackage",
+	     "DownloadPackageAsync",
 	     "BrowseMarketplace",
 	     "GetMarketplacePackage",
 	     "AcquirePackage",
@@ -1037,6 +1509,15 @@ Packages_get :: proc(
 	     "GetService",
 	     "ListDownloadedPackages",
 	     "GetDownloadedPackages":
+		vm.PushUserdataMethod(L, key)
+		return true
+	case "SetPluginEnabled":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			return false
+		}
 		vm.PushUserdataMethod(L, key)
 		return true
 	}
@@ -1376,8 +1857,38 @@ Packages_namecall :: proc(
 		}
 		return packages_download_package(L, service), true
 
+	case "DownloadPackageAsync":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return vm.RaiseError(L, "Package installation requires Studio capability"), true
+		}
+		return packages_download_package_async(L, service), true
+
 	case "ListDownloadedPackages", "GetDownloadedPackages":
 		return packages_list_downloaded(L, service), true
+
+	case "SetPluginEnabled":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			return vm.RaiseError(L, "Luau plugin management requires Internal security capability"), true
+		}
+		if !vm.IsBoolean(L, 5) {
+			return vm.RaiseError(L, "SetPluginEnabled expects namespace, name, version, and a boolean"), true
+		}
+		enabled := vm.ArgBoolean(L, 5)
+		ok := packages_set_plugin_enabled(
+			service,
+			vm.ArgString(L, 2),
+			vm.ArgString(L, 3),
+			vm.ArgString(L, 4),
+			enabled,
+		)
+		vm.PushBoolean(L, ok)
+		return 1, true
 
 	case "BrowseMarketplace":
 		return packages_marketplace_public_call(
@@ -1455,6 +1966,17 @@ Packages_namecall :: proc(
 
 Packages_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	service := cast(^Packages)object
+	for job in service.async_download_jobs {
+		if job != nil {
+			if job.worker != nil {thread.destroy(job.worker)}
+			if job.main_thread != nil {
+				vm.ReleaseValue(job.main_thread, job.callback_ref)
+				vm.ReleaseValue(job.main_thread, job.caller_thread_ref)
+			}
+			packages_async_download_job_destroy(job)
+		}
+	}
+	delete(service.async_download_jobs)
 	if service.marketplace_server != "" {
 		delete(service.marketplace_server)
 	}
@@ -1471,6 +1993,14 @@ Packages_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Ob
 		delete(key)
 	}
 	delete(service.loaded_plugins)
+	for key, _ in service.plugin_scripts {
+		delete(key)
+	}
+	delete(service.plugin_scripts)
+	for key, _ in service.plugin_enabled_settings {
+		delete(key)
+	}
+	delete(service.plugin_enabled_settings)
 	classes.Object_Destroy(object)
 	free(service)
 }

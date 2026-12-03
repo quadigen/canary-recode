@@ -91,6 +91,37 @@ GuiObject :: struct {
 	layout_dirty:                bool,
 }
 
+gui_native_input_focus: ^GuiObject
+
+gui_object_dispatch_native_input :: proc(gui: ^GuiObject, event: Gui_Input_Event) {
+	if gui == nil || gui.destroyed || gui.object.class == nil || gui.object.class.gui_input == nil {return}
+	gui.object.class.gui_input(rawptr(&gui.object), event)
+}
+
+gui_object_set_native_input_focus :: proc(gui: ^GuiObject) {
+	if gui_native_input_focus == gui {return}
+	previous := gui_native_input_focus
+	gui_native_input_focus = nil
+	if previous != nil && !previous.destroyed {
+		gui_object_dispatch_native_input(previous, Gui_Input_Event{type = .Focus_Lost})
+	}
+	if gui != nil && !gui.destroyed && gui.object.class != nil && gui.object.class.gui_input != nil {
+		gui_native_input_focus = gui
+		gui_object_dispatch_native_input(gui, Gui_Input_Event{type = .Focus_Gained})
+	}
+}
+
+gui_object_native_modifiers :: proc(raw: u16) -> u32 {
+	result: u32
+	if (raw & 0x0003) != 0 {result |= 1 << 1} // shift
+	if (raw & 0x00c0) != 0 {result |= 1 << 0} // control
+	if (raw & 0x0300) != 0 {result |= 1 << 2} // alt
+	if (raw & 0x0c00) != 0 {result |= 1 << 3} // meta
+	if (raw & 0x2000) != 0 {result |= 1 << 4} // caps lock
+	if (raw & 0x1000) != 0 {result |= 1 << 5} // num lock
+	return result
+}
+
 GuiObject_Init :: proc() -> GuiObject {
 	Gui_Layout_Mark_Dirty()
 	return GuiObject {
@@ -203,6 +234,9 @@ GuiObject_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^
 
 GuiObject_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	Gui_Layout_Mark_Dirty()
+	if gui_native_input_focus == cast(^GuiObject)object {
+		gui_object_set_native_input_focus(nil)
+	}
 	GuiObject_Free_Signals(cast(^GuiObject)object)
 	Object_Destroy(object)
 	free(cast(^GuiObject)object)
@@ -1462,6 +1496,13 @@ gui_object_dispatch_motion :: proc(registry: ^Registry, L: ^vm.State, event: sdl
 		if target.destroyed {continue}
 		gui_object_fire_xy(L, target.mouse_moved, result.x, result.y)
 		if gui_object_event_invalid(target) {continue}
+		gui_object_dispatch_native_input(target, Gui_Input_Event{
+			type = .Mouse_Move,
+			x = result.x,
+			y = result.y,
+			delta_x = f32(event.motion.xrel),
+			delta_y = f32(event.motion.yrel),
+		})
 		if target.active && target.input_changed != nil {
 			gui_object_fire_input(
 				L,
@@ -1510,14 +1551,51 @@ GuiObject_Handle_Event :: proc(
 	case .WINDOW_MOUSE_LEAVE, .WINDOW_MINIMIZED:
 		sdl3.Set_GUI_Cursor(.DEFAULT)
 
+	case .KEY_DOWN:
+		gui := gui_native_input_focus
+		if gui != nil && !gui.destroyed {
+			gui_object_dispatch_native_input(gui, Gui_Input_Event{
+				type = .Key_Down,
+				scancode = u32(event.key.scancode),
+				modifiers = gui_object_native_modifiers(transmute(u16)event.key.mod),
+			})
+		}
+
+	case .KEY_UP:
+		gui := gui_native_input_focus
+		if gui != nil && !gui.destroyed {
+			gui_object_dispatch_native_input(gui, Gui_Input_Event{
+				type = .Key_Up,
+				scancode = u32(event.key.scancode),
+				modifiers = gui_object_native_modifiers(transmute(u16)event.key.mod),
+			})
+		}
+
+	case .TEXT_INPUT:
+		gui := gui_native_input_focus
+		if gui != nil && !gui.destroyed {
+			gui_object_dispatch_native_input(gui, Gui_Input_Event{text = event.text.text, type = .Text})
+		}
+
 	case .MOUSE_BUTTON_DOWN:
 		index := gui_object_mouse_index(event.button.button)
 		if index < 0 {return}
 
 		hit := GuiObject_hit_test(registry, f32(event.button.x), f32(event.button.y))
-		if hit.target == nil {return}
+		if hit.target == nil {
+			gui_object_set_native_input_focus(nil)
+			return
+		}
 
 		gui := hit.target
+		gui_object_set_native_input_focus(gui)
+		gui_object_dispatch_native_input(gui, Gui_Input_Event{
+			type = .Mouse_Button_Down,
+			x = hit.x,
+			y = hit.y,
+			button = u32(index),
+			modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
+		})
 		if !gui.mouse_input_down[index] {
 			gui.mouse_input_down[index] = true
 			append(&gui_mouse_captured[index], gui)
@@ -1549,6 +1627,13 @@ GuiObject_Handle_Event :: proc(
 				f32(event.button.x),
 				f32(event.button.y),
 			)
+			gui_object_dispatch_native_input(gui, Gui_Input_Event{
+				type = .Mouse_Button_Up,
+				x = px,
+				y = py,
+				button = u32(index),
+				modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
+			})
 			gui_object_fire_input(
 				L,
 				registry,
@@ -1565,6 +1650,22 @@ GuiObject_Handle_Event :: proc(
 		hit := GuiObject_hit_test(registry, f32(event.wheel.mouse_x), f32(event.wheel.mouse_y))
 		if hit.target == nil {return}
 		gui := hit.target
+		wheel_x := f32(event.wheel.x)
+		wheel_y := f32(event.wheel.y)
+		when ODIN_OS != .JS {
+			if event.wheel.direction == .FLIPPED {
+				wheel_x = -wheel_x
+				wheel_y = -wheel_y
+			}
+		}
+		gui_object_dispatch_native_input(gui, Gui_Input_Event{
+			type = .Mouse_Wheel,
+			x = hit.x,
+			y = hit.y,
+			wheel_x = wheel_x,
+			wheel_y = wheel_y,
+			modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
+		})
 		gui_object_fire_input(
 			L,
 			registry,
@@ -1577,10 +1678,6 @@ GuiObject_Handle_Event :: proc(
 			},
 		)
 		if gui_object_event_invalid(gui) {return}
-		wheel_y := f32(event.wheel.y)
-		when ODIN_OS != .JS {
-			if event.wheel.direction == .FLIPPED {wheel_y = -wheel_y}
-		}
 		if wheel_y > 0 {
 			gui_object_fire_xy(L, gui.mouse_wheel_forward, hit.x, hit.y)
 		} else if wheel_y < 0 {
@@ -2849,6 +2946,8 @@ GuiObject_render :: proc(object: ^Object, ctx: ^Class_Step_Context, skip_shadow:
 			}
 		}
 	}
+
+	ParticleEmitter2D_Render_Children(object, ctx)
 }
 
 GuiObject_set :: proc(

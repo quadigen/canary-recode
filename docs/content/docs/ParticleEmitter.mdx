@@ -1,14 +1,14 @@
 ---
 title: ParticleEmitter
-description: Spawn and animate particles from a part.
+description: Emit, simulate, and render configurable particle effects.
 ---
 
-`ParticleEmitter` emits particles from its parent part. Rate, lifetime, speed, size, color, transparency, rotation, and flipbook settings control how they look.
+`ParticleEmitter` emits particles from its parent part or attachment. In addition to visual sequences, emitters can apply gravity, buoyancy, drag, flow, turbulence, collision response, and optional particle-to-particle fluid forces.
 
 ## Getting started
 
 ```lua
-local emitter = Instance.new("ParticleEmitter")
+local emitter = Instance.new("ParticleEmitter", attachment)
 emitter.Rate = 40
 emitter.Lifetime = NumberRange.new(0.5, 1.2)
 emitter.Speed = NumberRange.new(4, 8)
@@ -18,7 +18,6 @@ emitter.Transparency = NumberSequence.new({
     NumberSequenceKeypoint.new(0, 0),
     NumberSequenceKeypoint.new(1, 1),
 })
-emitter.Parent = part
 ```
 
 ## Properties
@@ -33,8 +32,19 @@ emitter.Parent = part
 | `RotSpeed` | `NumberRange` | Read/write | Rotation speed range. |
 | `SpreadAngle` | `Vector2` | Read/write | Emission cone on each axis, clamped to `0` through `360`. |
 | `Acceleration` | `Vector3` | Read/write | Constant acceleration applied to particles. Must be finite. |
-| `Drag` | `number` | Read/write | Velocity damping, clamped to `0` through `1000`. |
-| `WindAffectsDrag` | `boolean` | Read/write | Whether wind influences drag. |
+| `Drag` | `number` | Read/write | Velocity damping toward the configured flow and wind velocity, clamped to `0` through `1000`. |
+| `GravityScale` | `number` | Read/write | Multiplier for the Physics service gravity. Defaults to `0` to preserve the previous particle motion. Supports `-10` through `10`. |
+| `Buoyancy` | `number` | Read/write | Upward acceleration expressed as a multiple of world gravity. A value of `1` cancels a `GravityScale` of `1`; values above it make particles rise. Clamped to `0` through `10`. |
+| `FlowVelocity` | `Vector3` | Read/write | Target velocity of a local flow, such as a current or moving air mass. Must be finite. |
+| `FlowInfluence` | `number` | Read/write | Strength of FlowVelocity as a drag target, clamped to `0` through `10`. Requires nonzero `Drag` to change particle velocity. |
+| `WindAffectsDrag` | `boolean` | Read/write | Adds Workspace wind to the drag target. |
+| `Turbulence` | `number` | Read/write | Strength of a smooth, animated procedural acceleration field, clamped to `0` through `1000`. |
+| `TurbulenceFrequency` | `number` | Read/write | Spatial and temporal frequency of turbulence, clamped to `0.001` through `100`. |
+| `FluidEnabled` | `boolean` | Read/write | Enables soft particle-to-particle pressure, viscosity, and cohesion forces within this emitter. Defaults to `false`. |
+| `FluidRadius` | `number` | Read/write | Neighbor interaction radius in world units, clamped to `0.01` through `1000`. |
+| `FluidPressure` | `number` | Read/write | Repulsion strength between nearby particles, clamped to `0` through `10000`. |
+| `FluidViscosity` | `number` | Read/write | Velocity matching between nearby particles, clamped to `0` through `1000`. |
+| `FluidCohesion` | `number` | Read/write | Attraction between nearby particles, clamped to `0` through `10000`. |
 | `CollisionEnabled` | `boolean` | Read/write | Whether particles collide with physics bodies. Defaults to `false`. |
 | `CollisionRadius` | `number` | Read/write | Radius of each particle's collision sphere in world units, independent of visual size. Defaults to `0.1`, clamped to `0.001` through `1000`. |
 | `CollisionRestitution` | `number` | Read/write | Bounciness, from `0` (no bounce) to `1` (full bounce). Defaults to `0.3`. |
@@ -56,6 +66,62 @@ emitter.Parent = part
 | `FlipbookFramerate` | `NumberRange` | Read/write | Flipbook frame rate, each bound clamped to `0` through `120`. |
 | `VelocitySpread` | `number` | Read/write | Convenience setter for both `SpreadAngle` axes, clamped to `0` through `360`. |
 
+New emitters default to `Enabled = true`, `Rate = 20`, `Lifetime = NumberRange.new(5, 10)`, `Speed = NumberRange.new(5, 5)`, white `Color`, `Size = NumberSequence.new(1)`, and `Transparency = NumberSequence.new(0)`. `TurbulenceFrequency`, `FluidRadius`, and `Brightness` default to `1`; `CollisionRadius`, `CollisionRestitution`, and `CollisionFriction` default to `0.1`, `0.3`, and `0.2`. `FlipbookFramerate` defaults to `NumberRange.new(1, 30)`. `EmissionDirection` defaults to `Enum.NormalId.Top`; `Shape`, `ShapeInOut`, `ShapeStyle`, `Orientation`, `FlipbookLayout`, and `FlipbookMode` default to `Enum.ParticleEmitterShape.Box`, `Enum.ParticleEmitterShapeInOut.Outward`, `Enum.ParticleEmitterShapeStyle.Volume`, `Enum.ParticleOrientation.FacingCamera`, `Enum.ParticleFlipbookLayout.None`, and `Enum.ParticleFlipbookMode.Loop`, respectively. Other numeric and vector properties default to zero, booleans to `false`, and `Texture` to an empty string.
+
+## Liquid-like particles
+
+Enable fluid interaction to make particles push away from crowded regions, exchange velocity, and loosely cohere. Fluid forces affect nearby particles from the same emitter, within the configured `FluidRadius`.
+
+```lua
+local waterSpray = Instance.new("ParticleEmitter", attachment)
+waterSpray.Rate = 90
+waterSpray.Lifetime = NumberRange.new(1.2, 2.5)
+waterSpray.Speed = NumberRange.new(2, 7)
+waterSpray.GravityScale = 1
+waterSpray.Buoyancy = 0.08
+waterSpray.Drag = 0.35
+waterSpray.CollisionEnabled = true
+waterSpray.CollisionRadius = 0.12
+waterSpray.CollisionRestitution = 0.12
+waterSpray.CollisionFriction = 0.65
+waterSpray.FluidEnabled = true
+waterSpray.FluidRadius = 0.55
+waterSpray.FluidPressure = 22
+waterSpray.FluidViscosity = 3
+waterSpray.FluidCohesion = 2
+waterSpray.Size = NumberSequence.new(0.18)
+```
+
+These are soft particle forces, not rigid particle collisions or a full incompressible fluid solver. Particles remain camera-facing sprites, so this is suited to splashes, droplets, foam, and stylized fluid effects. For an actual water surface or water volume, use `Water` and `WaterCompartment`.
+
+## Smoke and fog-like particles
+
+Use low gravity, drag, flow, and turbulence to create a drifting cloud. A soft round texture and a gradual transparency sequence help hide the billboard shape.
+
+```lua
+local smoke = Instance.new("ParticleEmitter", attachment)
+smoke.Rate = 24
+smoke.Lifetime = NumberRange.new(5, 9)
+smoke.Speed = NumberRange.new(0.2, 0.8)
+smoke.GravityScale = 0
+smoke.Buoyancy = 0.025
+smoke.Drag = 1.4
+smoke.FlowVelocity = Vector3.new(1.5, 0, 0)
+smoke.FlowInfluence = 0.25
+smoke.Turbulence = 1.1
+smoke.TurbulenceFrequency = 0.3
+smoke.Size = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 0.5),
+    NumberSequenceKeypoint.new(1, 4),
+})
+smoke.Transparency = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 0.55),
+    NumberSequenceKeypoint.new(1, 1),
+})
+```
+
+For true raymarched scene fog with height falloff and animated density, use `VolumetricFogEffect` under `Lighting`. Particle clouds are local sprite effects, not volumetric density fields.
+
 ## Particle collisions
 
 Enable collisions for effects like sparks bouncing off the floor. The emitting part is ignored, as are non-collidable parts.
@@ -68,25 +134,29 @@ emitter.CollisionFriction = 0.2
 emitter.Acceleration = Vector3.new(0, -30, 0)
 ```
 
-The particles react to physics bodies, but they don't push those bodies or collide with each other. Keep the emission rate modest when many emitters use collisions at once.
+Particles react to physics bodies but do not push those bodies. Collision sweeps and fluid interaction add cost; keep particle counts and collision radii appropriate for the effect.
 
 ## Methods
 
 | Signature | Description |
 | --- | --- |
-| `Emit(count?: number)` | Spawns a burst of particles. |
+| `Emit(count?: number)` | Spawns a burst of particles. Defaults to `16` when `count` is omitted; `count` is clamped to `0` through `2048`. |
 | `Clear()` | Removes all live particles. |
 
 ## Notes
 
-- Out-of-range numbers clamp rather than raise, except `NaN` and non-finite vectors, which raise an error for the affected property.
+- Scalar values clamp to their documented ranges. `Acceleration` and `FlowVelocity` reject non-finite vectors; `SpreadAngle` rejects `NaN` components. `NumberRange` properties clamp each bound to their documented ranges.
 - `VelocitySpread` writes the same value to both `SpreadAngle` components.
 - Parent the emitter to a part or an attachment on a part. Attachment emission starts at its origin.
-- Shape-based emission supports Kinemium’s current sampling and billboard rules; it may differ from Roblox’s exact particle distribution.
+- Particles are sampled from the configured emission shape; don't rely on a specific random distribution.
+- Fluid forces only interact with particles owned by the same emitter; use multiple emitters when independent fluids should not interact.
 - Changing `Texture` releases the previously loaded texture.
 - Color, size, and transparency sequences are copied on assignment.
+- Physics settings are copied when an emitter is cloned.
 
 ## See also
 
+- `Water` and `WaterCompartment` for water surfaces and bounded water volumes.
+- `VolumetricFogEffect` for raymarched scene fog.
 - `Part` for the emitter's parent.
 - `NumberSequenceValue` and `ColorSequenceValue` for reusable sequences.

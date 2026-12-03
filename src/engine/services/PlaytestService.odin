@@ -46,6 +46,7 @@ PlaytestService :: struct {
 	last_error:        string,
 	map_path:          string,
 	temp_map_dir:      string,
+	temp_extension_dir: string,
 	tree_dir:          string,
 	tree_sequence:     u32,
 	tree_pending:      [2]Playtest_Tree_Pending,
@@ -74,12 +75,16 @@ playtest_cleanup_temp_map :: proc(service: ^PlaytestService) {
 		delete(service.tree_dir)
 		service.tree_dir = ""
 	}
-	if len(service.temp_map_dir) == 0 {return}
-	if err := os.remove_all(service.temp_map_dir); err != nil {
-		_ = err
+	if service.temp_map_dir != "" {
+		if err := os.remove_all(service.temp_map_dir); err != nil {_ = err}
+		delete(service.temp_map_dir)
+		service.temp_map_dir = ""
 	}
-	delete(service.temp_map_dir)
-	service.temp_map_dir = ""
+	if service.temp_extension_dir != "" {
+		if err := os.remove_all(service.temp_extension_dir); err != nil {_ = err}
+		delete(service.temp_extension_dir)
+		service.temp_extension_dir = ""
+	}
 }
 
 playtest_close_output :: proc(output: ^Playtest_Output) {
@@ -440,6 +445,8 @@ Playtest_Launch :: struct {
 	client_headless: bool,
 	pause_on_error:  bool,
 	tree_dir:        string,
+	native_extensions: [dynamic]string,
+	native_extension_dir: string,
 }
 
 playtest_default_launch :: proc(mode: Playtest_Session_Mode) -> Playtest_Launch {
@@ -470,7 +477,124 @@ playtest_command :: proc(args: []string, launch: Playtest_Launch, client := true
 			context.temp_allocator,
 		)
 	}
+	if launch.native_extension_dir != "" {
+		command = slice.concatenate(
+			[][]string{command, {"--native-extension-dir", launch.native_extension_dir}},
+			context.temp_allocator,
+		)
+	}
 	return command
+}
+
+playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, string) {
+	directory, directory_err := os.make_directory_temp("", "kinemium-playtest-extensions-*", context.allocator)
+	if directory_err != nil {
+		return "", false, native_plugin_owned_error("could not create the temporary native extension directory")
+	}
+	when ODIN_OS != .Windows {
+		if os.change_mode(directory, os.Permissions{.Read_User, .Write_User, .Execute_User}) != nil {
+			_ = os.remove_all(directory)
+			delete(directory)
+			return "", false, native_plugin_owned_error("could not secure the temporary native extension directory")
+		}
+	}
+
+	seen_ids: [dynamic]string
+	defer {
+		for id in seen_ids {delete(id)}
+		delete(seen_ids)
+	}
+	for archive_path in archives {
+		if archive_path == "" || !os.is_file(archive_path) || !strings.has_suffix(archive_path, ".zip") {
+			_ = os.remove_all(directory)
+			delete(directory)
+			return "", false, fmt.aprintf("native extension package is missing or invalid: %s", archive_path)
+		}
+		manifest, valid, manifest_error := native_plugin_archive_manifest(archive_path)
+		if !valid {
+			_ = os.remove_all(directory)
+			delete(directory)
+			return "", false, manifest_error
+		}
+		duplicate := false
+		for id in seen_ids {
+			if id == manifest.id {duplicate = true; break}
+		}
+		if duplicate {
+			message := fmt.aprintf("duplicate native extension id in playtest dependencies: %s", manifest.id)
+			native_plugin_manifest_destroy(&manifest)
+			_ = os.remove_all(directory)
+			delete(directory)
+			return "", false, message
+		}
+		append(&seen_ids, strings.clone(manifest.id))
+
+		// A package may legitimately contain only the binaries it supports.
+		// Stage it only when a native library exists for this playtest host.
+		platform_warning := native_plugin_archive_warning(archive_path, manifest)
+		if platform_warning != "" {
+			fmt.printf(
+				"[Playtest] skipped native extension %s on %s: %s\n",
+				manifest.id,
+				native_plugin_current_platform(),
+				platform_warning,
+			)
+			delete(platform_warning)
+			native_plugin_manifest_destroy(&manifest)
+			continue
+		}
+		delete(platform_warning)
+
+		package_dir, join_err := os.join_path({directory, manifest.id}, context.allocator)
+		if join_err != nil {
+			native_plugin_manifest_destroy(&manifest)
+			_ = os.remove_all(directory)
+			delete(directory)
+			return "", false, native_plugin_owned_error("could not build a temporary native extension package path")
+		}
+		if !native_plugin_extract_archive(archive_path, package_dir) {
+			message := fmt.aprintf("could not extract native extension %s for playtest", manifest.id)
+			delete(package_dir)
+			native_plugin_manifest_destroy(&manifest)
+			_ = os.remove_all(directory)
+			delete(directory)
+			return "", false, message
+		}
+		fmt.printf("[Playtest] staged native extension %s as unpacked files\n", manifest.id)
+		delete(package_dir)
+		native_plugin_manifest_destroy(&manifest)
+	}
+	return directory, true, ""
+}
+
+playtest_native_extensions_destroy :: proc(paths: ^[dynamic]string) {
+	if paths == nil {return}
+	for path in paths^ {delete(path)}
+	delete(paths^)
+}
+
+playtest_parse_native_extensions :: proc(L: ^vm.State, index: int) -> ([dynamic]string, bool) {
+	paths: [dynamic]string
+	if vm.IsNoneOrNil(L, index) {return paths, true}
+	if !vm.IsTable(L, index) {return paths, false}
+	count := vm.RawLen(L, index)
+	if count > 128 {return paths, false}
+	for item_index in 0 ..< count {
+		if vm.RawGetIndex(L, index, item_index + 1) != .String {
+			vm.Pop(L, 1)
+			playtest_native_extensions_destroy(&paths)
+			return paths, false
+		}
+		path := vm.ArgString(L, -1)
+		if path == "" || len(path) > 4096 {
+			vm.Pop(L, 1)
+			playtest_native_extensions_destroy(&paths)
+			return paths, false
+		}
+		append(&paths, strings.clone(path))
+		vm.Pop(L, 1)
+	}
+	return paths, true
 }
 
 playtest_owns_map :: proc(mode: Playtest_Session_Mode) -> bool {
@@ -647,6 +771,12 @@ playtest_launch :: proc(
 
 
 	when #config(KINE_ANDROID, false) {
+		if len(launch.native_extensions) > 0 {
+			playtest_abandon_map(service, path, map_owned)
+			playtest_set_error(service, "native extensions are not supported in Android playtests")
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
 		return playtest_launch_android(L, service, launch, path, map_owned)
 	}
 
@@ -690,6 +820,16 @@ playtest_launch :: proc(
 			return 1, true
 		}
 	}
+	extension_dir, extensions_ok, extensions_error := playtest_stage_native_extensions(launch.native_extensions[:])
+	if !extensions_ok {
+		playtest_abandon_map(service, path, map_owned)
+		playtest_set_error(service, extensions_error)
+		delete(extensions_error)
+		vm.PushBoolean(L, false)
+		return 1, true
+	}
+	service.temp_extension_dir = extension_dir
+	launch.native_extension_dir = extension_dir
 	port := fmt.tprintf("%d", launch.port)
 
 	switch launch.mode {
@@ -955,6 +1095,10 @@ playtest_namecall :: proc(
 		launch.headless = vm.ArgOptionalBoolean(L, 4, false)
 		launch.client_headless = vm.ArgOptionalBoolean(L, 5, false)
 		launch.pause_on_error = vm.ArgOptionalBoolean(L, 6, false)
+		valid_extensions: bool
+		launch.native_extensions, valid_extensions = playtest_parse_native_extensions(L, 7)
+		if !valid_extensions {return vm.RaiseError(L, "PlaytestService nativeExtensions must be an array of at most 128 archive paths"), true}
+		defer playtest_native_extensions_destroy(&launch.native_extensions)
 		if !playtest_check_map_path(L, method, launch.map_path) {return 1, true}
 		return playtest_launch(L, service, launch)
 
@@ -963,6 +1107,10 @@ playtest_namecall :: proc(
 		launch.map_path = vm.ArgOptionalString(L, 2)
 		launch.headless = vm.ArgOptionalBoolean(L, 3, true)
 		launch.pause_on_error = vm.ArgOptionalBoolean(L, 4, false)
+		valid_extensions: bool
+		launch.native_extensions, valid_extensions = playtest_parse_native_extensions(L, 5)
+		if !valid_extensions {return vm.RaiseError(L, "PlaytestService nativeExtensions must be an array of at most 128 archive paths"), true}
+		defer playtest_native_extensions_destroy(&launch.native_extensions)
 		if !playtest_check_map_path(L, method, launch.map_path) {return 1, true}
 		return playtest_launch(L, service, launch)
 
@@ -980,6 +1128,10 @@ playtest_namecall :: proc(
 		launch.port = u16(i64(port_number))
 		launch.client_headless = vm.ArgOptionalBoolean(L, 4, false)
 		launch.pause_on_error = vm.ArgOptionalBoolean(L, 5, false)
+		valid_extensions: bool
+		launch.native_extensions, valid_extensions = playtest_parse_native_extensions(L, 6)
+		if !valid_extensions {return vm.RaiseError(L, "PlaytestService nativeExtensions must be an array of at most 128 archive paths"), true}
+		defer playtest_native_extensions_destroy(&launch.native_extensions)
 		return playtest_launch(L, service, launch)
 
 	case "StartSinglePlayer":
@@ -987,6 +1139,10 @@ playtest_namecall :: proc(
 		launch.map_path = vm.ArgOptionalString(L, 2)
 		launch.client_headless = vm.ArgOptionalBoolean(L, 3, false)
 		launch.pause_on_error = vm.ArgOptionalBoolean(L, 4, false)
+		valid_extensions: bool
+		launch.native_extensions, valid_extensions = playtest_parse_native_extensions(L, 5)
+		if !valid_extensions {return vm.RaiseError(L, "PlaytestService nativeExtensions must be an array of at most 128 archive paths"), true}
+		defer playtest_native_extensions_destroy(&launch.native_extensions)
 		if !playtest_check_map_path(L, method, launch.map_path) {return 1, true}
 		return playtest_launch(L, service, launch)
 
@@ -1021,6 +1177,10 @@ Register_PlaytestService_Class :: proc(registry: ^classes.Registry) {
 			),
 			classes.Method_Security(
 				"PollTreeRequest",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"RequestProfilerStats",
 				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
@@ -1075,6 +1235,7 @@ Register_PlaytestService_Class :: proc(registry: ^classes.Registry) {
 		methods = []string {
 			"RequestCopyInstance",
 			"PollTreeRequest",
+			"RequestProfilerStats",
 			"RequestSetInstanceReference",
 			"RequestSetInstanceProperty",
 			"RequestInstanceProperties",

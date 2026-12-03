@@ -1,5 +1,6 @@
 package main
 import k "../src/engine/bindings"
+import compositor "../src/engine/renderer/compositor"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -12,6 +13,9 @@ main :: proc() {
 		256,
 		sdl.WINDOW_VULKAN | sdl.WINDOW_HIDDEN,
 	); assert(window != nil); defer sdl.DestroyWindow(window)
+	window_id := sdl.GetWindowID(window)
+	assert(compositor.Register_Swapchain(u32(window_id)))
+	defer compositor.Unregister_Swapchain(u32(window_id))
 	ctx := k.Kine_Filament_CreateForVulkanCompositorWindow(
 		window,
 		320,
@@ -79,7 +83,9 @@ main :: proc() {
 	output := make([]u8, 320 * 256 * 3); defer delete(output)
 	before := make([]u8, len(output)); defer delete(before)
 	for iteration in 0 ..< 4 {
-		k.Kine_Filament_SetWaterTime(ctx, iteration < 2 ? 0 : 2)
+		water_time := iteration < 2 ? f32(0) : 2
+		if len(os.args) > 2 && os.args[2] == "still" {water_time = 0}
+		k.Kine_Filament_SetWaterTime(ctx, water_time)
 		base := cast(^k.KineSkiaSurface)k.Kine_VulkanCompositor_BeginFrame(
 			compositor,
 		); assert(base != nil); k.Kine_Skia_Surface_Clear(base, 180, 193, 205, 255)
@@ -100,11 +106,18 @@ main :: proc() {
 		k.Kine_Filament_Viewport_Draw(vp, overlay, 0, 0, 320, 256, 1, 1, 1, 1)
 		if iteration == 1 || iteration == 3 {
 			for y in 0 ..< 256 {for x in 0 ..< 320 {
-					r, g, b, a: u8; k.Kine_Skia_Surface_GetPixel(overlay, i32(x), i32(y), &r, &g, &b, &a)
-					offset := (y * 320 + x) * 3
-					if iteration ==
-					   1 {before[offset] = r; before[offset + 1] = g; before[offset + 2] = b} else {output[offset] = r; output[offset + 1] = g; output[offset + 2] = b}
-				}}
+				r, g, b, a: u8; k.Kine_Skia_Surface_GetPixel(overlay, i32(x), i32(y), &r, &g, &b, &a)
+				offset := (y * 320 + x) * 3
+				if iteration ==
+				   1 {before[offset] = r; before[offset + 1] = g; before[offset + 2] = b} else {output[offset] = r; output[offset + 1] = g; output[offset + 2] = b}
+			}}
+		}
+		if iteration == 1 {
+			splash := k.KineFilamentWaterSplash{0, 0, 0.35, 1.0}
+			k.Kine_Filament_SetWaterSplashes(ctx, &splash, 1)
+			params: k.KineFilamentWaterParams
+			assert(k.Kine_Filament_GetWaterParams(ctx, &params))
+			k.Kine_Filament_SetWaterParams(ctx, &params)
 		}
 		assert(k.Kine_VulkanCompositor_EndFrame(compositor) != 0)
 	}
@@ -114,14 +127,16 @@ main :: proc() {
 		   int(output[i * 3 + 2]) > int(output[i * 3 + 1]) + 8 {blue_pixels += 1}
 	}
 	assert(blue_pixels > 1000, "water did not render its blue surface")
-	if !(len(os.args) > 2 && os.args[2] == "still") {
-		changed := 0
-		for i in 0 ..< len(output) / 3 {
-			difference := 0
-			for channel in 0 ..< 3 {difference += abs(int(output[i * 3 + channel]) - int(before[i * 3 + channel]))}
-			if difference > 30 {changed += 1}
-		}
-		assert(changed > 100, "Gerstner waves did not animate the rendered water")
+	changed := 0
+	for i in 0 ..< len(output) / 3 {
+		difference := 0
+		for channel in 0 ..< 3 {difference += abs(int(output[i * 3 + channel]) - int(before[i * 3 + channel]))}
+		if difference > 30 {changed += 1}
+	}
+	if len(os.args) > 2 && os.args[2] == "still" {
+		assert(changed > 8, "water splash rings did not alter the rendered surface")
+	} else {
+		assert(changed > 100, "Gerstner waves or splash rings did not animate the rendered water")
 	}
 	if len(os.args) > 1 {
 		filename := os.args[1]

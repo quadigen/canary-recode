@@ -2339,6 +2339,14 @@ Plugin_get :: proc(
 		} else {
 			vm.PushNil(L)
 		}
+	case "__GetLoadedPluginToolbars":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return false
+		}
+		vm.PushUserdataMethod(L, key)
 	case "Add",
 	     "Echo",
 	     "MakeColor",
@@ -2492,6 +2500,39 @@ Plugin_namecall :: proc(
 	case "SelectRibbonTool":
 		plugin_select_ribbon_tool(service, L, enum_registry)
 		return 0, true
+	case "__GetLoadedPluginToolbars":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return vm.RaiseError(L, "Plugin toolbar inventory requires Studio capability"), true
+		}
+		vm.NewTable(L, 0, len(service.toolbars))
+		toolbar_index := 0
+		for toolbar in service.toolbars {
+			if toolbar == nil || toolbar.object.destroyed {
+				continue
+			}
+			toolbar_index += 1
+			vm.NewTable(L, 0, 3)
+			vm.PushString(L, toolbar.title)
+			vm.SetField(L, -2, "title")
+			vm.PushNumber(L, f64(len(toolbar.buttons)))
+			vm.SetField(L, -2, "buttonCount")
+			vm.NewTable(L, len(toolbar.buttons), 0)
+			button_index := 0
+			for button in toolbar.buttons {
+				if button == nil || button.object.destroyed {
+					continue
+				}
+				button_index += 1
+				vm.PushString(L, button.button.text)
+				vm.SetArrayValue(L, -2, button_index)
+			}
+			vm.SetField(L, -2, "buttons")
+			vm.SetArrayValue(L, -2, toolbar_index)
+		}
+		return 1, true
 	case "__SyncPluginToolbars":
 		if studio := plugin_studio(service); studio != nil {
 			for button in service.buttons {

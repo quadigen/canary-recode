@@ -81,7 +81,10 @@ static Manifold import_mesh(const CsgInput& input) {
     geometry.numProp = 3;
     uint32_t ordinal = 0;
     append_meshes(geometry, *scene, *scene->mRootNode, {}, input.mesh_index, ordinal);
-    geometry.Merge();
+    // Merge() returns a new MeshGL; it does not mutate the receiver.
+    // Assimp splits vertices across hard-normal seams, so keep the merged copy
+    // or Manifold will report the re-imported mesh as non-manifold.
+    geometry = geometry.Merge();
     Manifold solid(geometry);
     if (solid.Status() == Manifold::Error::NoError && solid.Volume() < 0) {
         for (size_t i = 0; i < geometry.triVerts.size(); i += 3) {

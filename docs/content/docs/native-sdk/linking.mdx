@@ -1,0 +1,309 @@
+---
+title: Link Kinemium into your app
+description: Link the Kinemium C SDK as a shared or static library with CMake, pkg-config, or a compiler command.
+---
+
+The Kinemium C SDK lets your application host an engine context and call the engine through `kinemium.h`. The normal integration uses a **shared library**: your app links against `libkinemium` when it is built, then loads that library when it starts.
+
+The SDK package also includes a static Kinemium archive. Shared linking remains the simplest option; static linking embeds Kinemium's engine and C SDK code in your executable, while third-party and operating-system dependencies are still linked separately.
+
+## 1. Build the SDK package
+
+Build the SDK from the Kinemium repository root:
+
+```bash
+python3 tools/build_kinemium_sdk.py
+```
+
+The package is written to `dist/kinemium/` by default. Its important files are:
+
+```text
+dist/kinemium/
+├── include/
+│   └── kinemium.h
+├── lib/
+│   ├── libkinemium.so
+│   ├── libkinemium_static.a
+│   ├── libGameNetworkingSockets.so
+│   ├── pkgconfig/
+│   │   ├── kinemium.pc
+│   │   └── kinemium-static.pc
+│   └── cmake/
+│       └── Kinemium/
+│           ├── KinemiumConfig.cmake
+│           └── KinemiumStaticDependencies.cmake
+└── examples/
+```
+
+The shared-library filename differs by platform: Linux uses `libkinemium.so`, and macOS uses `libkinemium.dylib`.
+
+The current packaging script builds on Linux and macOS. The macOS build recipe is not yet verified, and Windows SDK packaging is not implemented. The presence of Windows paths in the CMake package config does not mean a Windows SDK binary is available.
+
+## 2. Link with CMake
+
+This is the recommended approach for a CMake application. Point CMake at the SDK package's config directory, then link the imported `Kinemium::SDK` target.
+
+For example, if your project has this layout:
+
+```text
+MyApp/
+├── CMakeLists.txt
+├── src/
+│   └── main.c
+└── third_party/
+    └── kinemium/
+        ├── include/
+        ├── lib/
+        └── ...
+```
+
+Use the following in your `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.18)
+project(MyApp LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+set(KINEMIUM_SDK_ROOT
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kinemium"
+)
+
+find_package(Kinemium CONFIG REQUIRED
+    PATHS "${KINEMIUM_SDK_ROOT}/lib/cmake/Kinemium"
+    NO_DEFAULT_PATH
+)
+
+add_executable(MyApp src/main.c)
+target_link_libraries(MyApp PRIVATE Kinemium::SDK)
+
+# Find the shared library beside the app at runtime on Linux.
+if(UNIX AND NOT APPLE)
+    set_target_properties(MyApp PROPERTIES
+        BUILD_RPATH "$ORIGIN/../third_party/kinemium/lib"
+        INSTALL_RPATH "$ORIGIN/../third_party/kinemium/lib"
+    )
+endif()
+```
+
+The imported target supplies the SDK include directory and shared-library location. If you keep the SDK somewhere else, change `KINEMIUM_SDK_ROOT` to that package path.
+
+Build your app as usual:
+
+```bash
+cmake -S . -B build
+cmake --build build
+```
+
+Make sure the runtime library path matches where you actually deploy `libkinemium.so`. An RPATH is a search path, not a copy step: it does not place the Kinemium library beside your executable.
+
+## 3. Link directly with a compiler
+
+You can also link without CMake. This example is for Linux with the SDK package stored in `third_party/kinemium`:
+
+```bash
+cc -std=c11 src/main.c \
+  -Ithird_party/kinemium/include \
+  -Lthird_party/kinemium/lib \
+  -Wl,-rpath,'$ORIGIN/../third_party/kinemium/lib' \
+  -lkinemium \
+  -o build/MyApp
+```
+
+The important parts are:
+
+- `-I...` tells the compiler where to find `kinemium.h`.
+- `-L...` tells the linker where to find the Kinemium library.
+- `-lkinemium` links the application against `libkinemium.so`.
+- The RPATH tells the Linux dynamic loader where to look for the library when the application starts.
+
+You can use the package's pkg-config file instead of writing the include and link flags yourself:
+
+```bash
+export PKG_CONFIG_PATH="$PWD/third_party/kinemium/lib/pkgconfig:$PKG_CONFIG_PATH"
+cc -std=c11 src/main.c $(pkg-config --cflags --libs kinemium) \
+  -Wl,-rpath,'$ORIGIN/../third_party/kinemium/lib' \
+  -o build/MyApp
+```
+
+The pkg-config file supplies the include and library search flags. It does not configure your runtime library search path, so keep the RPATH (or configure an equivalent runtime search path for your deployment).
+
+
+## 4. Link statically
+
+The package contains `libkinemium_static.a` and provides the imported CMake target `Kinemium::Static`. The archive contains Kinemium's engine and C SDK code. It does **not** make the whole application fully static: some native dependencies, including GameNetworkingSockets, and system libraries remain separate link/runtime dependencies.
+
+Static applications must initialize Odin's runtime before the first SDK call and shut it down after destroying every Kinemium context:
+
+```c
+#include "kinemium.h"
+
+int main(void) {
+    if (!Kinemium_StaticInitialize()) {
+        return 1;
+    }
+
+    Kinemium_Context *ctx =
+        Kinemium_CreateWithMode(KINEMIUM_MODE_STANDALONE);
+    if (!ctx) {
+        Kinemium_StaticShutdown();
+        return 1;
+    }
+
+    /* Run the application and call the Kinemium API here. */
+
+    Kinemium_Destroy(ctx);
+    Kinemium_StaticShutdown();
+    return 0;
+}
+```
+
+Compile with `KINEMIUM_STATIC`. The `Kinemium::Static` CMake target sets this definition automatically. Do not call `Kinemium_StaticShutdown` while contexts, callbacks, or other engine-owned work remain active.
+
+### CMake
+
+Point `KINEMIUM_SDK_ROOT` at the SDK package:
+
+```cmake
+cmake_minimum_required(VERSION 3.18)
+project(MyApp LANGUAGES C)
+
+set(KINEMIUM_SDK_ROOT
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kinemium"
+)
+
+find_package(Kinemium CONFIG REQUIRED
+    PATHS "${KINEMIUM_SDK_ROOT}/lib/cmake/Kinemium"
+    NO_DEFAULT_PATH
+)
+
+add_executable(MyApp src/main.c)
+target_link_libraries(MyApp PRIVATE Kinemium::Static)
+```
+
+For the repository's packaged example, configure it with static linking enabled:
+
+```bash
+cmake -S examples/kinemium_sdk -B build/sdk-static \
+  -DKINEMIUM_SDK_ROOT="$PWD/dist/kinemium" \
+  -DKINEMIUM_USE_STATIC=ON
+cmake --build build/sdk-static --target kinemium_sdk_headless
+```
+
+The generated `KinemiumStaticDependencies.cmake` supplies the native link inputs discovered from the engine build. These archive paths refer to that Kinemium build tree, so keep the build tree available when using the generated static target. The runtime `GameNetworkingSockets` shared library is still required; the application must be able to find it when launched.
+
+### pkg-config
+
+Use `--static` so pkg-config includes the private native dependency flags:
+
+```bash
+export PKG_CONFIG_PATH="$PWD/third_party/kinemium/lib/pkgconfig:$PKG_CONFIG_PATH"
+cc -std=c11 -DKINEMIUM_STATIC \
+  $(pkg-config --cflags kinemium-static) src/main.c \
+  $(pkg-config --static --libs kinemium-static) \
+  -o build/MyApp
+```
+
+The Linux SDK packaging script checks the archive's exported C API and compiles/runs a static headless smoke test. Windows static packaging and macOS static-link execution are not yet verified.
+
+## 5. Create an engine context
+
+Include `kinemium.h`, create a context, and use that context for all engine calls. This minimal example creates a Part in Workspace, advances one simulation step, and then destroys the context:
+
+```c
+#include "kinemium.h"
+#include <stdio.h>
+
+int main(void) {
+    Kinemium_Context *ctx =
+        Kinemium_CreateWithMode(KINEMIUM_MODE_STANDALONE);
+
+    if (!ctx) {
+        fprintf(stderr, "Could not create Kinemium context\n");
+        return 1;
+    }
+
+    Kinemium_Handle workspace =
+        Kinemium_HandleService(ctx, "Workspace");
+    Kinemium_Handle part =
+        Kinemium_HandleCreateInstance(ctx, "Part");
+
+    if (!workspace || !part ||
+        !Kinemium_HandleSetParent(ctx, part, workspace) ||
+        !Kinemium_HandleSetDynamicString(ctx, part, "Name", "NativePart") ||
+        !Kinemium_Tick(ctx, 1.0f / 60.0f)) {
+        char error[512] = {0};
+        Kinemium_CopyLastError(ctx, error, sizeof(error));
+        fprintf(stderr, "Kinemium call failed: %s\n", error);
+        Kinemium_Destroy(ctx);
+        return 1;
+    }
+
+    Kinemium_Destroy(ctx);
+    return 0;
+}
+```
+
+Use the handle-based API (`Kinemium_Handle*`) for instance access. Handles belong to the context that created them and become invalid when their Instance or context is destroyed.
+
+## 6. Run the engine in your application's loop
+
+For a headless or non-windowed integration, call `Kinemium_Tick(ctx, delta_seconds)` from your application's update loop. If you create a headless renderer, call `Kinemium_RenderFrame` when you want to render a frame.
+
+If your application owns an SDL3 window, create the window first and attach Kinemium to it with `Kinemium_CreateForSDLWindow`. Forward SDL events to `Kinemium_ProcessSDLEvent`, call `Kinemium_ResizeRenderer` when the drawable pixel size changes, and drive `Kinemium_Tick` and `Kinemium_RenderFrame` from your loop. Your application remains responsible for the SDL window and event loop.
+
+The repository's `examples/kinemium_sdk/main.c` is the complete SDL3 integration example. Build it with:
+
+```bash
+cmake -S examples/kinemium_sdk -B build/sdk-example
+cmake --build build/sdk-example --target kinemium_sdk_example
+```
+
+SDL3 development files are required for the windowed example. The headless example does not require SDL3:
+
+```bash
+cmake --build build/sdk-example --target kinemium_sdk_headless
+```
+
+Destroy the Kinemium context before destroying the SDL window it is attached to.
+
+## 7. Deploy the shared libraries
+
+Linking successfully on your development machine does not guarantee the app will start on another machine. Ship the Kinemium shared library with your application and configure the operating system's library search path to find it.
+
+For Linux, a common layout is:
+
+```text
+MyApp/
+├── MyApp
+└── lib/
+    ├── libkinemium.so
+    └── libGameNetworkingSockets.so
+```
+
+If the executable is in the same directory as the `lib/` folder, use this RPATH:
+
+```cmake
+set_target_properties(MyApp PROPERTIES
+    INSTALL_RPATH "$ORIGIN/lib"
+)
+```
+
+Keep the SDK's companion libraries and all required system dependencies available as well. The SDK package is not a fully self-contained runtime: graphics drivers and system libraries such as Vulkan, SDL3, GTK, and OpenSSL may still be required, depending on the features and build you use. On Linux, inspect the shared library dependencies with:
+
+```bash
+ldd third_party/kinemium/lib/libkinemium.so
+```
+
+Do not assume that copying only `libkinemium.so` is enough.
+
+## Link at runtime instead
+
+If you don't want a link-time dependency on Kinemium, use the SDK runtime loader instead. It loads the shared library with the platform loader when your application starts and exposes typed function pointers. Follow the [runtime loading guide](/docs/native-sdk/runtime-loading) for that integration.
+
+## Next steps
+
+- [Getting started](/docs/native-sdk/getting-started) — build and run the SDK examples.
+- [C SDK reference](/docs/native-sdk/reference) — browse the exported API.
+- [Runtime loading](/docs/native-sdk/runtime-loading) — load Kinemium without linking it at build time.

@@ -1,9 +1,9 @@
 ---
 title: Native GUI rendering
-description: Register GuiObject-derived native classes and draw their custom UI through Kinemium's Skia surface.
+description: Register GuiObject-derived native classes and draw their custom UI through Kinemium's GUI drawing surface.
 ---
 
-A native class derived from `GuiObject` can provide an `on_render` callback in its `Kinemium_ClassDesc`. Kinemium invokes it during the normal 2D GUI pass and supplies a temporary `Kinemium_GuiCanvas` bound to the component's Skia surface.
+A native class derived from `GuiObject` can provide an `on_render` callback in its `Kinemium_ClassDesc`. Kinemium invokes it during the normal 2D GUI pass and supplies a temporary `Kinemium_GuiCanvas` for drawing into the component.
 
 The canvas uses component-local coordinates: `(0, 0)` is the top-left of the GUI object's content rectangle. Drawing is clipped to that rectangle. The callback runs after the object's normal background/backdrop and before its GUI children and `UIStroke`.
 
@@ -36,7 +36,7 @@ bool register_meter(Kinemium_Context *ctx) {
 }
 ```
 
-Create instances through the regular handle API, parent them to a `ScreenGui`, and set their size/position properties through Luau or the typed property helpers. The example `examples/kinemium_sdk/class_gui.c` contains a reusable callback.
+Create instances through the regular handle API, parent them to a `ScreenGui`, and set their size/position properties through Luau or the typed property helpers. The reusable callback in `examples/kinemium_sdk/class_gui.c` shows the minimal class definition. The runnable `examples/kinemium_sdk/native_gui_demo.c` builds a headless UI, registers a native meter, updates its native state, and writes the rendered frame to a PPM image.
 
 ## Callback and cache behavior
 
@@ -59,9 +59,9 @@ All color components are 8-bit RGBA values. A `stroke_width` of `0` fills a shap
 | `Kinemium_GuiDrawLine` | Draw a line |
 | `Kinemium_GuiDrawArc` | Draw an elliptical arc; angles are in degrees |
 | `Kinemium_GuiDrawPolygon` | Draw points from an interleaved `x, y` float array |
-| `Kinemium_GuiDrawText` | Draw text using the configured Skia typeface |
+| `Kinemium_GuiDrawText` | Draw text using the configured typeface |
 | `Kinemium_GuiDrawPixels` | Draw an RGBA pixel buffer |
-| `Kinemium_GuiSave` / `Kinemium_GuiRestore` | Save and restore the Skia canvas state |
+| `Kinemium_GuiSave` / `Kinemium_GuiRestore` | Save and restore the drawing state |
 | `Kinemium_GuiTranslate` | Translate subsequent drawing |
 | `Kinemium_GuiRotate` | Rotate around the component's top-left origin |
 | `Kinemium_GuiScale` | Scale around the component's top-left origin |

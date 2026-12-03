@@ -144,10 +144,17 @@ part_csg_input :: proc(part: ^Part) -> (input: kineffi.Csg_Input, valid: bool) {
 		if uri != "" {
 			input.shape = -1
 			input.mesh_index = mesh.mesh_index
+			hint := assetstore.Format_Hint(uri)
+			defer delete(hint)
+			if hint == "gltf" {
+				// GLTF JSON commonly references external buffers such as scene.bin.
+				input.path = assetstore.Resolve_C_Path(uri)
+				return input, input.path != nil
+			}
 			if data, found := assetstore.Resolve_Bytes(uri); found && len(data) > 0 {
 				input.bytes = raw_data(data)
 				input.length = uintptr(len(data))
-				input.hint = strings.clone_to_cstring(assetstore.Format_Hint(uri))
+				input.hint = strings.clone_to_cstring(hint)
 				return input, true
 			}
 			input.path = assetstore.Resolve_C_Path(uri)

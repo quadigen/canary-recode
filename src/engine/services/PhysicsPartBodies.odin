@@ -134,7 +134,7 @@ physics_hook_apply_impulse :: proc(
 	if physics == nil {return false}
 	part := cast(^classes.Part)object
 	if part.material == .Water {return false}
-	physics_update_body_material(physics, body, part.material)
+	physics_update_body_material(physics, body, part)
 	value := kineffi.JPH_Vec3{f32(impulse.x), f32(impulse.y), f32(impulse.z)}
 	kineffi.JPH_BodyInterface_AddImpulse(physics.system.body_interface, body.body_id, &value)
 	kineffi.JPH_BodyInterface_ActivateBody(physics.system.body_interface, body.body_id)
@@ -196,7 +196,7 @@ physics_hook_get_mass :: proc(ctx: rawptr, object: ^classes.Object) -> f64 {
 	shape := physics_shape_for_part(physics, part)
 	if shape == nil {return 0}
 	defer kineffi.JPH_Shape_Destroy(shape)
-	properties := jolt.Material_Get_Properties(part.material)
+	properties := physics_part_material_properties(part)
 	return f64(kineffi.JPH_Shape_GetVolume(shape)) * f64(properties.density)
 }
 

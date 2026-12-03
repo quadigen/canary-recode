@@ -35,6 +35,12 @@ typedef struct KineFilamentWaterParams {
 
 #define KINE_MAX_RENDER_WATER_COMPARTMENTS 32
 #define KINE_WATER_MESH_RESOLUTION 40
+#define KINE_MAX_WATER_SPLASHES 16
+typedef struct KineFilamentWaterSplash {
+    float x, z;
+    float age;
+    float strength;
+} KineFilamentWaterSplash;
 typedef struct KineFilamentWaterCompartment {
     float rows[3][4];
     const uint8_t *voxels;
@@ -45,6 +51,8 @@ KINE_API void Kine_Filament_SetWaterParams(KineFilamentContext *ctx, const KineF
 KINE_API void Kine_Filament_SetWaterCompartments(
     KineFilamentContext *ctx, const KineFilamentWaterCompartment *compartments, int count);
 KINE_API void Kine_Filament_SetWaterTime(KineFilamentContext *ctx, float time);
+KINE_API void Kine_Filament_SetWaterSplashes(
+    KineFilamentContext *ctx, const KineFilamentWaterSplash *splashes, int count);
 KINE_API void Kine_Filament_SetUnderwater(KineFilamentContext *ctx, bool underwater);
 KINE_API bool Kine_Filament_GetWaterParams(KineFilamentContext *ctx, KineFilamentWaterParams *out);
 
@@ -541,6 +549,11 @@ KINE_API void Kine_Filament_DestroyMesh(KineFilamentContext *ctx, KineFilamentMe
 
 
 KINE_API int Kine_Filament_GetMeshBoneCount(const KineFilamentMesh *mesh);
+KINE_API uint64_t Kine_Filament_GetMeshVertexCount(const KineFilamentMesh *mesh);
+KINE_API uint64_t Kine_Filament_GetMeshIndexCount(const KineFilamentMesh *mesh);
+KINE_API uint64_t Kine_Filament_GetMeshTriangleCount(const KineFilamentMesh *mesh);
+KINE_API uint64_t Kine_Filament_GetMeshCpuGeometryBufferBytes(const KineFilamentMesh *mesh);
+KINE_API uint64_t Kine_Filament_GetMeshCpuAnimationBufferBytes(const KineFilamentMesh *mesh);
 
 KINE_API bool Kine_Filament_GetMeshBounds(const KineFilamentMesh *mesh, float *center, float *halfExtent);
 

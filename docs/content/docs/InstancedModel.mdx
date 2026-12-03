@@ -1,0 +1,50 @@
+---
+title: InstancedModel
+description: Group 3D parts for GPU batching with physics disabled by default.
+---
+
+`InstancedModel` extends [`Model`](/docs/Model) for large groups of mostly static 3D geometry. Its descendants are still normal `Part` and `MeshPart` instances, so they keep their individual transforms, colors, materials, and other properties.
+
+Kinemium automatically batches compatible parts for GPU rendering. Parts inside an `InstancedModel` use the same path; you don't need to build or update GPU instance buffers yourself.
+
+## Getting started
+
+```lua
+local forest = Instance.new("InstancedModel")
+forest.Name = "Forest"
+forest.Parent = workspace
+
+for i = 1, 100 do
+    local tree = Instance.new("Part")
+    tree.Anchored = true
+    tree.Size = Vector3.new(2, 12, 2)
+    tree.Position = Vector3.new(i * 4, 6, 0)
+    tree.Parent = forest
+end
+```
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `PhysicsEnabled` | boolean | `false` | Enables normal rigid-body physics and physics queries for descendant parts. |
+
+With the default `PhysicsEnabled = false`, descendant parts don't create physics bodies. They're excluded from physics raycasts and overlap queries, contact events, and PathfindingService navigation geometry, but remain visible and render normally.
+
+Enable physics when the group needs collisions, gravity, touch events, raycasts, or navigation:
+
+```lua
+forest.PhysicsEnabled = true
+```
+
+A disabled enclosing `InstancedModel` also disables physics for nested groups. Every enclosing `InstancedModel` must have `PhysicsEnabled = true` for a descendant part to participate in physics.
+
+## How GPU batching works
+
+Parts with matching meshes and compatible rendering properties can share a GPU batch, even when their transforms or colors differ. Different meshes or incompatible materials need separate batches. `InstancedModel` doesn't merge unrelated geometry into one mesh or guarantee that every child is rendered in a single draw call.
+
+GPU instancing is already automatic for compatible 3D parts throughout Workspace. `InstancedModel` is useful when you also want a convenient render-only group that avoids the per-part physics cost.
+
+## Model API
+
+All standard `Model` properties and methods are available, including `PivotTo()`, `GetBoundingBox()`, `GetExtentsSize()`, `ScaleTo()`, and `PrimaryPart`. Cloning an `InstancedModel` preserves `PhysicsEnabled` and clones its descendants.

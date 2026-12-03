@@ -73,7 +73,7 @@ gpu_compute_sync_luau :: proc(L: ^vm.State, compute: ^GPUCompute, method: string
 		return gpu.write_buffer(device, entry.id, data, 0)
 	case "DownloadBuffer":
 		result, err := gpu.read_buffer(device, entry.id, 0, len(data))
-		if err == "" {copy(data, result)}
+		if err == "" {copy(data, result); delete(result)}
 		return err
 	case "ReleaseBuffer":
 		err := gpu.destroy_buffer(device, entry.id)

@@ -81,6 +81,71 @@ emitter.Enabled = true
 	run(
 		&script_vm,
 		`
+local fluidPart = Instance.new("Part", workspace)
+fluidPart.Position = Vector3.new(30, 30, 30)
+fluidEmitter = Instance.new("ParticleEmitter", fluidPart)
+fluidEmitter.Enabled = false
+fluidEmitter.Lifetime = NumberRange.new(5)
+fluidEmitter.Speed = NumberRange.new(0)
+fluidEmitter:Emit(2)
+fluidEmitter.GravityScale = 0
+fluidEmitter.Buoyancy = 0
+fluidEmitter.FlowVelocity = Vector3.new(12, 0, 0)
+fluidEmitter.FlowInfluence = 0.5
+fluidEmitter.Turbulence = 2
+fluidEmitter.TurbulenceFrequency = 0.25
+fluidEmitter.FluidEnabled = true
+fluidEmitter.FluidRadius = 1
+fluidEmitter.FluidPressure = 10
+fluidEmitter.FluidViscosity = 2
+fluidEmitter.FluidCohesion = 1
+local fluidClone = fluidEmitter:Clone()
+assert(fluidClone.FluidEnabled and fluidClone.FluidRadius == 1)
+assert(fluidClone.FluidPressure == 10 and fluidClone.FluidViscosity == 2)
+assert(fluidClone.FluidCohesion == 1 and fluidClone.Turbulence == 2)
+assert(fluidClone.TurbulenceFrequency == 0.25)
+assert(fluidClone.FlowVelocity.X == 12 and fluidClone.FlowInfluence == 0.5)
+fluidClone:Destroy()
+fluidEmitter.Turbulence = 0
+fluidEmitter.FlowInfluence = 0
+
+physicsEmitter = Instance.new("ParticleEmitter", fluidPart)
+physicsEmitter.Enabled = false
+physicsEmitter.Lifetime = NumberRange.new(5)
+physicsEmitter.Speed = NumberRange.new(0)
+physicsEmitter.GravityScale = 1
+physicsEmitter.Buoyancy = 0.5
+physicsEmitter:Emit(1)
+local physicsClone = physicsEmitter:Clone()
+assert(physicsClone.GravityScale == 1 and physicsClone.Buoyancy == 0.5)
+physicsClone:Destroy()
+` ,
+	)
+	vm.GetGlobal(script_vm.L, "fluidEmitter")
+	fluid_emitter := cast(^classes.ParticleEmitter)classes.Object_From_Argument(script_vm.L, -1)
+	vm.Pop(script_vm.L)
+	assert(fluid_emitter != nil && len(fluid_emitter.particles) == 2)
+	fluid_emitter.particles[0].position = {0, 0, 0}
+	fluid_emitter.particles[1].position = {0.5, 0, 0}
+	fluid_emitter.particles[0].velocity = {}
+	fluid_emitter.particles[1].velocity = {}
+
+	vm.GetGlobal(script_vm.L, "physicsEmitter")
+	physics_emitter := cast(^classes.ParticleEmitter)classes.Object_From_Argument(script_vm.L, -1)
+	vm.Pop(script_vm.L)
+	assert(physics_emitter != nil && len(physics_emitter.particles) == 1)
+	classes.ParticleEmitter_Step(&environment.classes, 0.1, {}, gravity = 196.2)
+	assert(
+		abs(physics_emitter.particles[0].velocity.y + 9.81) < 0.02,
+		"GravityScale and Buoyancy were not applied using world gravity",
+	)
+	assert(
+		fluid_emitter.particles[0].velocity.x < 0 && fluid_emitter.particles[1].velocity.x > 0,
+		"fluid pressure did not separate nearby particles",
+	)
+	run(
+		&script_vm,
+		`
 local source = Instance.new("Part", workspace)
 source.Position = Vector3.new(0, 20, 0)
 source.Size = Vector3.new(2, 2, 2)

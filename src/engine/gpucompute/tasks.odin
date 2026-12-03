@@ -214,12 +214,6 @@ submit_task_batch :: proc(device: ^Device) -> (id: u32, err: string) {
 	d := &device.procs
 	h := device.handle
 	lane := task_pick_lane(device)
-	after := vk.MemoryBarrier {
-		sType         = .MEMORY_BARRIER,
-		srcAccessMask = {.SHADER_WRITE},
-		dstAccessMask = {.HOST_READ},
-	}
-	d.CmdPipelineBarrier(c.command, {.COMPUTE_SHADER}, {.HOST}, {}, 1, &after, 0, nil, 0, nil)
 
 	if d.EndCommandBuffer(c.command) !=
 	   .SUCCESS {custom_clear_job(device); return 0, "could not end GPUCompute task"}

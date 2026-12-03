@@ -105,6 +105,7 @@ tests_services := '''
     physics_collider_smoke
     capsule_part_smoke
     workspace_physics_smoke
+    instanced_model_smoke
     world2d_smoke
     world2d_editor_smoke
     instances2d_smoke
@@ -164,6 +165,8 @@ tests_services := '''
     webview_service_smoke
     template_platform_smoke
     platform_export_smoke
+    singleplayer_export_smoke
+    export_native_extension_bundle_smoke
     filesystem_copy_smoke
     datastore_smoke
     messaging_service_smoke
@@ -178,10 +181,13 @@ tests_services := '''
 '''
 
 tests_gui := '''
+    particle_emitter2d_smoke
     gif_image_smoke
     gui_component_smoke
+    native_sdk_gui_render_smoke
     player_gui_smoke
     viewport_frame_smoke
+    viewport_selection_actions_smoke
     gui_hit_smoke
     gui_hit_test_smoke
     gui_rotation_smoke

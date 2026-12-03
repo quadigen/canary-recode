@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "com.example.hello-odin-extension",
+  "name": "Hello Kinemium Odin Extension",
+  "version": "1.0.0",
+  "description": "A minimal Kinemium native extension written in Odin using the C ABI.",
+  "author": "Your Name",
+  "type": "native-plugin",
+  "libraries": {
+    "windows": "native/kinemium_odin_extension_template.dll",
+    "macos": "native/libkinemium_odin_extension_template.dylib",
+    "linux": "native/libkinemium_odin_extension_template.so"
+  },
+  "capabilities": [],
+  "classes": []
+}

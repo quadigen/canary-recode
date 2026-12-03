@@ -7,8 +7,6 @@ import guilib "../gui"
 import vm "../vm"
 import "core:c"
 import "core:fmt"
-import "core:os"
-import "core:path/filepath"
 import strings "core:strings"
 
 IMAGE_LABEL_CLASS_ICONS := #load_directory("../assets/images/icons")
@@ -122,33 +120,6 @@ ImageLabel_Destroy_Stored_Image :: proc(image_label: ^ImageLabel) {
 		image_label.stored_image = nil
 	}
 }
-ImageLabel_Resolve_Cached_Roblox_Image :: proc(uri: string) -> ([]u8, bool) {
-	prefix := "rbxassetid://"
-	if !strings.has_prefix(uri, prefix) {return nil, false}
-	id := uri[len(prefix):]
-	if len(id) == 0 || len(id) > 20 {return nil, false}
-	for ch in id {
-		if ch < '0' || ch > '9' {return nil, false}
-	}
-	data_dir, err := os.user_data_dir(context.allocator)
-	if err != nil {return nil, false}
-	defer delete(data_dir)
-	name := fmt.tprintf("%s.bin", id)
-	path, join_error := filepath.join(
-		[]string{data_dir, "Kinemium", "roblox-image-cache", name},
-		context.allocator,
-	)
-	if join_error != nil {return nil, false}
-	defer delete(path)
-	data, read_error := os.read_entire_file(path, context.allocator)
-	if read_error != nil {return nil, false}
-	if len(data) == 0 || len(data) > 8 * 1024 * 1024 {
-		delete(data)
-		return nil, false
-	}
-	return data, true
-}
-
 ImageLabel_Load_Image :: proc(image_label: ^ImageLabel, path: string) {
 	if image_label == nil {
 		return

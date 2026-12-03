@@ -211,6 +211,13 @@ KineFilamentWaterParams :: struct {
 
 KINE_MAX_RENDER_WATER_COMPARTMENTS :: 32
 KINE_WATER_MESH_RESOLUTION :: 40
+KINE_MAX_WATER_SPLASHES :: 16
+
+KineFilamentWaterSplash :: struct {
+    x, z: f32,
+    age: f32,
+    strength: f32,
+}
 
 KineFilamentWaterCompartment :: struct {
 	rows:          [3][4]f32,
@@ -433,6 +440,8 @@ foreign kine_filament {
 
 	Kine_Filament_SetWaterTime :: proc(ctx: ^KineFilamentContext, time: f32) ---
 
+	Kine_Filament_SetWaterSplashes :: proc(ctx: ^KineFilamentContext, splashes: ^KineFilamentWaterSplash, count: i32) ---
+
 	Kine_Filament_SetUnderwater :: proc(ctx: ^KineFilamentContext, underwater: bool) ---
 
 
@@ -638,6 +647,11 @@ foreign kine_filament {
 
 
 	Kine_Filament_GetMeshBoneCount :: proc(mesh: ^KineFilamentMesh) -> i32 ---
+	Kine_Filament_GetMeshVertexCount :: proc(mesh: ^KineFilamentMesh) -> u64 ---
+	Kine_Filament_GetMeshIndexCount :: proc(mesh: ^KineFilamentMesh) -> u64 ---
+	Kine_Filament_GetMeshTriangleCount :: proc(mesh: ^KineFilamentMesh) -> u64 ---
+	Kine_Filament_GetMeshCpuGeometryBufferBytes :: proc(mesh: ^KineFilamentMesh) -> u64 ---
+	Kine_Filament_GetMeshCpuAnimationBufferBytes :: proc(mesh: ^KineFilamentMesh) -> u64 ---
 
 
 	Kine_Filament_GetMeshBounds :: proc(mesh: ^KineFilamentMesh, center, halfExtent: ^f32) -> bool ---

@@ -27,6 +27,7 @@ Playtest_Tree_Op :: enum u8 {
 	Reference,
 	Tree_Versioned,
 	Copy,
+	Profiler,
 }
 
 Playtest_Tree_Pending :: struct {
@@ -420,7 +421,7 @@ pt_execute :: proc(
 		   classes.Is_Descendant_Of(parent, object) {return "invalid parent or hierarchy cycle"}
 		classes.Set_Parent(object, parent)
 		if object.destroyed || object.parent != parent {return "reparenting was rejected"}
-	case .Tree, .Tree_Versioned:
+	case .Tree, .Tree_Versioned, .Profiler:
 	}
 	return ""
 }
@@ -449,7 +450,7 @@ Playtest_Tree_Pump :: proc(dir: string, registry: ^Registry, L: ^vm.State) {
 	   r.pos != len(data) ||
 	   sequence == 0 ||
 	   raw_op < 1 ||
-	   raw_op > u32(Playtest_Tree_Op.Copy) {return}
+	   raw_op > u32(Playtest_Tree_Op.Profiler) {return}
 	top := vm.StackTop(L)
 	security := vm.GetThreadSecurityCapabilities(L)
 	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
@@ -459,7 +460,30 @@ Playtest_Tree_Pump :: proc(dir: string, registry: ^Registry, L: ^vm.State) {
 	}
 	payload: [dynamic]u8
 	defer delete(payload)
-	err := pt_execute(&payload, registry, L, Playtest_Tree_Op(raw_op), id, key, aux, wire)
+	err := ""
+	if Playtest_Tree_Op(raw_op) == .Profiler {
+		profiler := Find_Service(registry, "ProfilerService")
+		if profiler == nil || profiler.object == nil {
+			err = "ProfilerService is unavailable in this playtest"
+		} else {
+			vm.PushNil(L)
+			if key == "GetFrameStats" {
+				vm.PushBoolean(L, aux == "true")
+			} else if key == "GetUnparentedInstances" || key == "GetMeshStats" {
+				limit, valid := strconv.parse_f64(aux)
+				if valid {vm.PushNumber(L, limit)}
+			}
+			count, handled := profiler_service_namecall(L, profiler.object, nil, nil, key)
+			if !handled || count != 1 {
+				err = fmt.tprintf("Profiler method is unavailable: %s", key)
+			} else if !serializer.Append_Replicated_Value(&payload, L, registry.classes) {
+				err = "Profiler result could not be serialized"
+			}
+			vm.SetStackTop(L, top)
+		}
+	} else {
+		err = pt_execute(&payload, registry, L, Playtest_Tree_Op(raw_op), id, key, aux, wire)
+	}
 	response: [dynamic]u8
 	defer delete(response)
 	if err != "" || len(payload) >= PLAYTEST_TREE_LIMIT {
@@ -482,6 +506,8 @@ playtest_tree_method :: proc(method: string) -> (Playtest_Tree_Op, bool) {
 	switch method {
 	case "GetGameTree":
 		return .Tree, true
+	case "RequestProfilerStats":
+		return .Profiler, true
 	case "RequestCopyInstance":
 		return .Copy, true
 	case "RequestGameTree":
@@ -557,6 +583,11 @@ pt_decode_result :: proc(
 		}
 	case .Copy:
 		vm.PushBuffer(L, pt_get_bytes(&r))
+	case .Profiler:
+		wire := r.data[r.pos:]
+		consumed, ok := serializer.Read_Replicated_Value(wire, L, registry)
+		if !ok || consumed != len(wire) {r.bad = true}
+		r.pos = len(r.data)
 	case .Properties:
 		count := pt_get_u32(&r)
 		if count > 10000 {return pt_fail(L, "invalid property response")}
@@ -607,6 +638,13 @@ playtest_tree_namecall :: proc(
 	case .Create:
 		key = vm.ArgString(L, 4)
 		aux = vm.ArgOptionalString(L, 5)
+	case .Profiler:
+		key = vm.ArgString(L, 3)
+		if key == "GetFrameStats" {
+			aux = "false" if !vm.ArgOptionalBoolean(L, 4, false) else "true"
+		} else if key == "GetUnparentedInstances" || key == "GetMeshStats" {
+			aux = fmt.tprintf("%g", vm.ArgOptionalNumber(L, 4, 1024))
+		}
 	case .Reparent:
 		aux = vm.ArgString(L, 4)
 	case .Tree, .Tree_Versioned, .Properties, .Destroy, .Copy:

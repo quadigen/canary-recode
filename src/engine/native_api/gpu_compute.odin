@@ -175,6 +175,7 @@ Kinemium_GPUComputeReadBuffer :: proc "c" (
 	bytes, err := gpu.read_buffer(ctx.gpu_device, id, int(offset), int(size))
 	if !gpu_compute_status(ctx, err) {return false}
 	copy(gpu_compute_slice(out, size), bytes)
+	delete(bytes)
 	return true
 }
 

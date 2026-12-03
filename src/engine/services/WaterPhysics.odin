@@ -49,6 +49,17 @@ Water_Height :: proc(params: k.KineFilamentWaterParams, x, z, time: f32) -> f32 
 	)
 }
 
+WATER_SPLASH_LIFETIME :: f32(2.5)
+WATER_SPLASH_ENTRY_THRESHOLD :: f32(0.08)
+WATER_SPLASH_MIN_IMPACT_SPEED :: f32(1.25)
+WATER_SPLASH_CAPACITY :: 16
+
+Water_Splash_Event :: struct {
+	x, z:     f32,
+	time:     f32,
+	strength: f32,
+}
+
 Water_Box :: struct {
 	inverse: datatypes.CFrame,
 	half:    datatypes.Vector3,
@@ -194,6 +205,18 @@ Water_Prepare_Render :: proc(
 	}
 	k.Kine_Filament_SetWaterCompartments(renderer.Filament, &entries[0], i32(count))
 	k.Kine_Filament_SetWaterTime(renderer.Filament, water.time)
+	splashes: [k.KINE_MAX_WATER_SPLASHES]k.KineFilamentWaterSplash
+	splash_count := 0
+	if physics != nil {
+		for i in 0 ..< physics.water_splash_count {
+			event := physics.water_splashes[i]
+			age := water.time - event.time
+			if age < 0 || age >= WATER_SPLASH_LIFETIME {continue}
+			splashes[splash_count] = {event.x, event.z, age, event.strength}
+			splash_count += 1
+		}
+	}
+	k.Kine_Filament_SetWaterSplashes(renderer.Filament, &splashes[0], i32(splash_count))
 	k.Kine_Filament_SetWaterParams(renderer.Filament, &water.params)
 }
 
@@ -384,17 +407,117 @@ Water_Buoyant_Velocity :: proc(current, water_velocity, fraction, gravity, dt: f
 	)
 }
 
+water_prune_splashes :: proc(physics: ^Physics, time: f32) {
+	if physics == nil {return}
+	write := 0
+	for i in 0 ..< physics.water_splash_count {
+		event := physics.water_splashes[i]
+		age := time - event.time
+		if age >= 0 && age < WATER_SPLASH_LIFETIME {
+			physics.water_splashes[write] = event
+			write += 1
+		}
+	}
+	physics.water_splash_count = write
+}
+
+water_record_splash :: proc(physics: ^Physics, position: datatypes.Vector3, time, impact_speed: f32) {
+	if physics == nil || !physics_finite_f32(impact_speed) ||
+	   impact_speed < WATER_SPLASH_MIN_IMPACT_SPEED {return}
+
+	water_prune_splashes(physics, time)
+	if physics.water_splash_count >= WATER_SPLASH_CAPACITY {
+		for i in 1 ..< physics.water_splash_count {
+			physics.water_splashes[i - 1] = physics.water_splashes[i]
+		}
+		physics.water_splash_count -= 1
+	}
+	strength := clamp(impact_speed / 18.0, 0.2, 1.25)
+	physics.water_splashes[physics.water_splash_count] = {
+		f32(position.x), f32(position.z), time, strength,
+	}
+	physics.water_splash_count += 1
+}
+
+water_update_character_splash :: proc(
+	physics: ^Physics,
+	controller: ^classes.CharacterController,
+	position: datatypes.Vector3,
+	fraction, wave_speed, vertical_speed, horizontal_speed, time: f32,
+) {
+	if controller == nil || controller.destroyed {return}
+	if !controller.water_submersion_initialized {
+		// Characters that spawn already underwater should not produce an
+		// artificial impact on their first controller tick.
+		controller.water_submersion = fraction
+		controller.water_submersion_initialized = true
+		return
+	}
+	previous_fraction := controller.water_submersion
+	controller.water_submersion = fraction
+	if previous_fraction < WATER_SPLASH_ENTRY_THRESHOLD &&
+	   fraction >= WATER_SPLASH_ENTRY_THRESHOLD {
+		downward_speed := max(wave_speed - vertical_speed, 0)
+		impact_speed := math.sqrt(
+			downward_speed * downward_speed + horizontal_speed * horizontal_speed * 0.22,
+		)
+		water_record_splash(physics, position, time, impact_speed)
+	}
+}
+
+Water_Splash_Count :: proc(physics: ^Physics) -> int {
+	if physics == nil {return 0}
+	return physics.water_splash_count
+}
+
+Water_Splash_Last :: proc(physics: ^Physics) -> (event: Water_Splash_Event, ok: bool) {
+	if physics == nil || physics.water_splash_count <= 0 {return}
+	return physics.water_splashes[physics.water_splash_count - 1], true
+}
+
 physics_apply_displacement :: proc(
 	physics: ^Physics, body: ^Physics_Body, water: ^Water_Context, dt, density: f32,
 	shape: Water_Compartment, volume: f32,
 	dry: []Water_Compartment,
 ) {
 	if body.anchored || body.remote || body.body_id == k.JPH_BODY_ID_INVALID ||
-	   body.motion_properties == nil || volume <= 0 || !physics_finite_f32(volume) {return}
+	   body.motion_properties == nil || volume <= 0 || !physics_finite_f32(volume) {
+		body.water_submersion = 0
+		return
+	}
 	inverse_mass := k.JPH_MotionProperties_GetInverseMass(body.motion_properties)
-	if inverse_mass <= 0 || !physics_finite_f32(inverse_mass) {return}
+	if inverse_mass <= 0 || !physics_finite_f32(inverse_mass) {
+		body.water_submersion = 0
+		return
+	}
+
 	fraction, center, wave_speed := water_displacement(water, shape, dry)
+	previous_fraction := body.water_submersion
+	body.water_submersion = fraction
+
+	bi := physics.system.body_interface
+	velocity: k.JPH_Vec3
+	k.JPH_BodyInterface_GetLinearVelocity(bi, body.body_id, &velocity)
+
+	// Detect only a dry-to-wet transition. A part created already underwater
+	// does not emit a splash, and slow floating does not retrigger every frame.
+	if previous_fraction < WATER_SPLASH_ENTRY_THRESHOLD &&
+	   fraction >= WATER_SPLASH_ENTRY_THRESHOLD {
+		// Waking on the entry transition also handles bodies that were asleep
+		// just before they were pushed or teleported into the water.
+		k.JPH_BodyInterface_ActivateBody(bi, body.body_id)
+		downward_speed := max(wave_speed - velocity.y, 0)
+		horizontal_speed := math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
+		impact_speed := math.sqrt(downward_speed * downward_speed +
+			horizontal_speed * horizontal_speed * 0.22)
+		part := cast(^classes.Part)body.object
+		if part != nil {
+			water_record_splash(physics, datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z},
+				water.time, impact_speed)
+		}
+	}
 	if fraction <= 0 {return}
+
 	displaced_mass := density * volume * fraction
 	gravity := physics_part_gravity(cast(^classes.Part)body.object)
 	force := k.JPH_Vec3{
@@ -404,12 +527,9 @@ physics_apply_displacement :: proc(
 	}
 	if !physics_finite_f32(force.x) || !physics_finite_f32(force.y) ||
 	   !physics_finite_f32(force.z) {return}
-	bi := physics.system.body_interface
 	point := k.JPH_RVec3{center.x, center.y, center.z}
 	k.JPH_BodyInterface_AddForce2(bi, body.body_id, &force, &point)
 
-	velocity: k.JPH_Vec3
-	k.JPH_BodyInterface_GetLinearVelocity(bi, body.body_id, &velocity)
 	drag := displaced_mass * inverse_mass
 	velocity.x *= math.exp(-0.8 * drag * dt)
 	velocity.y = wave_speed + (velocity.y - wave_speed) * math.exp(-4 * drag * dt)
@@ -421,7 +541,11 @@ Physics_Apply_Water :: proc(physics: ^Physics, dt: f32, aerodynamics: ^Aerodynam
 	if dt <= 0 {return}
 	water := Water_Context_Create(physics)
 	defer Water_Context_Destroy(&water)
-	if len(water.parts) == 0 && water.terrain == nil {return}
+	water_prune_splashes(physics, water.time)
+	if len(water.parts) == 0 && water.terrain == nil {
+		for &body in physics.bodies {body.water_submersion = 0}
+		return
+	}
 	water_density := jolt.Material_Get_Properties(.Water).density
 	if aerodynamics != nil {water_density = aerodynamics.water_density}
 	if water_density > 0 {
@@ -472,13 +596,17 @@ Physics_Apply_Water :: proc(physics: ^Physics, dt: f32, aerodynamics: ^Aerodynam
 			{cf.x, cf.y, cf.z},
 			collision.half_height + collision.radius,
 		)
-		if fraction <= 0 {continue}
 		velocity: k.JPH_Vec3
 		k.JPH_BodyInterface_GetLinearVelocity(
 			physics.system.body_interface,
 			collision.body_id,
 			&velocity,
 		)
+		water_update_character_splash(
+			physics, cc, {cf.x, cf.y, cf.z}, fraction, wave_speed, velocity.y,
+			math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z), water.time,
+		)
+		if fraction <= 0 {continue}
 		velocity.y = Water_Buoyant_Velocity(velocity.y, wave_speed, fraction, physics.gravity, dt)
 		k.JPH_BodyInterface_ActivateBody(physics.system.body_interface, collision.body_id)
 		k.JPH_BodyInterface_SetLinearVelocity(

@@ -37,15 +37,25 @@ wood.Size = Vector3.new(2,2,2); wood.CFrame = CFrame.new(-5,-1,0)
 metal = Instance.new("Part",workspace); metal.Material = Enum.Material.Metal
 metal.Anchored = false
 metal.Size = Vector3.new(2,2,2); metal.CFrame = CFrame.new(5,-1,0)
+customFloat = Instance.new("Part",workspace); customFloat.Material = Enum.Material.Metal
+customFloat.Anchored = false
+customFloat.Size = Vector3.new(2,2,2); customFloat.CFrame = CFrame.new(8,-1,0)
 dry = Instance.new("Part",workspace)
 dry.Anchored = false
 dry.Size = Vector3.new(2,2,2); dry.CFrame = CFrame.new(100,20,0)
 fixed = Instance.new("Part",workspace); fixed.Anchored = true; fixed.CFrame = CFrame.new(10,-1,0)
+splashing = Instance.new("Part",workspace)
+splashing.Anchored = false
+splashing.Size = Vector3.new(2,2,2); splashing.CFrame = CFrame.new(15,12,0)
 `,
 	)
 	physics := cast(^services.Physics)services.Ensure_Service(&env.services, "Physics")
 	workspace := services.Ensure_Service(&env.services, "Workspace")
 	services.Physics_Synchronize(physics, workspace)
+	run(&v, "customFloat.CustomPhysicalProperties = PhysicalProperties.new(0.25, 0.3, 0.5, 1, 1)")
+	services.Physics_Synchronize(physics, workspace)
+	run(&v, "splashing.Velocity = Vector3.new(0,-25,0)")
+	run(&v, `assert(customFloat.Mass < floating.Mass, "custom density was not applied to body mass")`)
 	water := services.Water_Context_Create(physics)
 	wet, _ := services.Water_Submersion(&water, {0, -1, 0}, 1)
 	assert(wet > 0.99, "submerged object not recognized")
@@ -53,12 +63,18 @@ fixed = Instance.new("Part",workspace); fixed.Anchored = true; fixed.CFrame = CF
 	below, _ := services.Water_Submersion(&water, {0, -30, 0}, 1)
 	assert(outside == 0 && below == 0, "water force escaped its volume")
 	services.Water_Context_Destroy(&water)
-	step(&env, &v, 240)
+	step(&env, &v, 20)
+	assert(services.Water_Splash_Count(physics) > 0, "fast-moving body entering water did not create a splash event")
+	event, has_event := services.Water_Splash_Last(physics)
+	assert(has_event && event.strength > 0 && abs(event.x - 15) < 1 && abs(event.z) < 1,
+		"water splash event did not preserve the impact location/strength")
+	step(&env, &v, 220)
 	run(
 		&v,
 		`
 assert(floating.Position.Y > 1 and floating.Position.Y < 6, "body did not rise and float: "..tostring(floating.Position.Y))
 assert(wood.Position.Y > floating.Position.Y, "wood did not float higher than plastic")
+assert(customFloat.Position.Y > floating.Position.Y, "low-density custom metal did not float higher than plastic")
 assert(metal.Position.Y < -16, "metal did not sink through the water")
 assert(dry.Position.Y < 0,"dry body did not fall normally")
 assert(fixed.CFrame.Position.Y == -1,"anchored body moved")
@@ -104,7 +120,7 @@ assert(pool.CFrame.Position.Y == -6,"water volume moved")
 	run(
 		&v,
 		`
-pool:Destroy(); floating:Destroy(); wood:Destroy(); metal:Destroy(); dry:Destroy(); fixed:Destroy()
+pool:Destroy(); floating:Destroy(); wood:Destroy(); metal:Destroy(); customFloat:Destroy(); dry:Destroy(); fixed:Destroy(); splashing:Destroy()
 local terrain = game:GetService("Terrain")
 terrain:FillBlock(CFrame.new(0,6,8),Vector3.new(24,24,4),Enum.Material.Rock)
 `,
@@ -166,6 +182,7 @@ root.Size = Vector3.new(2,5,2); root.CFrame = CFrame.new(0,-2,0); root.Anchored 
 	classes.CharacterController_Build(&env.classes, v.L, character)
 	cc := classes.CharacterController_From_Model(character)
 	services.Physics_Synchronize(physics, workspace)
+	spawn_splash_count := services.Water_Splash_Count(physics)
 	for _ in 0 ..< 240 {
 		services.CharacterController_Tick(cc, physics, v.L, 1.0 / 60.0)
 		step(&env, &v, 1)
@@ -173,6 +190,33 @@ root.Size = Vector3.new(2,5,2); root.CFrame = CFrame.new(0,-2,0); root.Anchored 
 	root := classes.CharacterModel_Root(character)
 	fmt.println("Floating character height:", root.cframe.y)
 	assert(root.cframe.y > 1 && root.cframe.y < 6, "character did not rise and float")
+	assert(services.Water_Splash_Count(physics) <= spawn_splash_count,
+		"character spawned underwater and incorrectly generated an entry splash")
+
+	run(&v, `
+ splashCharacter = Instance.new("CharacterModel", workspace)
+local splashRoot = Instance.new("Part", splashCharacter)
+splashRoot.Name = "HumanoidRootPart"
+splashRoot.Size = Vector3.new(2, 5, 2)
+splashRoot.CFrame = CFrame.new(12, 12, 0)
+splashRoot.Anchored = true
+`)
+	vm.GetGlobal(v.L, "splashCharacter")
+	splash_character := cast(^classes.CharacterModel)classes.Object_From_Argument(v.L, -1)
+	vm.Pop(v.L)
+	classes.CharacterController_Build(&env.classes, v.L, splash_character)
+	splash_cc := classes.CharacterController_From_Model(splash_character)
+	services.Physics_Synchronize(physics, workspace)
+	before_character_impact := services.Water_Splash_Count(physics)
+	for _ in 0 ..< 60 {
+		services.CharacterController_Tick(splash_cc, physics, v.L, 1.0 / 60.0)
+		step(&env, &v, 1)
+	}
+	assert(services.Water_Splash_Count(physics) > before_character_impact,
+		"falling character entering water did not create a splash event")
+	character_splash, has_character_splash := services.Water_Splash_Last(physics)
+	assert(has_character_splash && abs(character_splash.x - 12) < 1 && abs(character_splash.z) < 1,
+		"character splash event did not preserve the impact position")
 
 	run(&v, `
 local water = Instance.new("Water", workspace)

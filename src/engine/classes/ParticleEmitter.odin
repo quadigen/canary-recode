@@ -22,6 +22,17 @@ ParticleEmitter_Settings :: struct {
 	spread_angle:          datatypes.Vector2,
 	acceleration:          datatypes.Vector3,
 	drag:                  f32,
+	gravity_scale:         f32,
+	buoyancy:              f32,
+	flow_velocity:         datatypes.Vector3,
+	flow_influence:        f32,
+	turbulence:            f32,
+	turbulence_frequency:  f32,
+	fluid_enabled:         bool,
+	fluid_radius:          f32,
+	fluid_pressure:        f32,
+	fluid_viscosity:       f32,
+	fluid_cohesion:        f32,
 	wind_affects_drag:     bool,
 	collision_enabled:     bool,
 	collision_radius:      f32,
@@ -49,6 +60,7 @@ ParticleEmitter :: struct {
 	using settings:  ParticleEmitter_Settings,
 	particles:       [dynamic]Emitter_Particle,
 	emission_credit: f32,
+	simulation_time: f32,
 	draw_items:      [dynamic]kineffi.KineFilamentParticleItem,
 	native_texture:  ^kineffi.KineFilamentTex,
 	texture_context: ^kineffi.KineFilamentContext,
@@ -64,6 +76,8 @@ particle_emitter_construct :: proc(renderer: ^Renderer_Object, data_model: rawpt
 		speed                 = {5, 5},
 		color                 = datatypes.ColorSequence_New({1, 1, 1}),
 		size                  = datatypes.NumberSequence_New(1),
+		turbulence_frequency  = 1,
+		fluid_radius          = 1,
 		transparency          = datatypes.NumberSequence_New(0),
 		brightness            = 1,
 		collision_radius      = 0.1,
@@ -128,6 +142,28 @@ particle_emitter_get :: proc(
 		datatypes.Push_Vector3(L, emitter.acceleration)
 	case "Drag":
 		vm.PushNumber(L, f64(emitter.drag))
+	case "GravityScale":
+		vm.PushNumber(L, f64(emitter.gravity_scale))
+	case "Buoyancy":
+		vm.PushNumber(L, f64(emitter.buoyancy))
+	case "FlowVelocity":
+		datatypes.Push_Vector3(L, emitter.flow_velocity)
+	case "FlowInfluence":
+		vm.PushNumber(L, f64(emitter.flow_influence))
+	case "Turbulence":
+		vm.PushNumber(L, f64(emitter.turbulence))
+	case "TurbulenceFrequency":
+		vm.PushNumber(L, f64(emitter.turbulence_frequency))
+	case "FluidEnabled":
+		vm.PushBoolean(L, emitter.fluid_enabled)
+	case "FluidRadius":
+		vm.PushNumber(L, f64(emitter.fluid_radius))
+	case "FluidPressure":
+		vm.PushNumber(L, f64(emitter.fluid_pressure))
+	case "FluidViscosity":
+		vm.PushNumber(L, f64(emitter.fluid_viscosity))
+	case "FluidCohesion":
+		vm.PushNumber(L, f64(emitter.fluid_cohesion))
 	case "WindAffectsDrag":
 		vm.PushBoolean(L, emitter.wind_affects_drag)
 	case "CollisionEnabled":
@@ -248,6 +284,33 @@ particle_emitter_set :: proc(
 		emitter.acceleration = value
 	case "Drag":
 		emitter.drag = particle_emitter_number(L, index, 0, 1000)
+	case "GravityScale":
+		emitter.gravity_scale = particle_emitter_number(L, index, -10, 10)
+	case "Buoyancy":
+		emitter.buoyancy = particle_emitter_number(L, index, 0, 10)
+	case "FlowVelocity":
+		value := datatypes.Arg_Vector3(L, index)
+		if !particle_emitter_vector3_is_finite(value) {
+			_ = vm.RaiseError(L, "FlowVelocity must be finite")
+			return true
+		}
+		emitter.flow_velocity = value
+	case "FlowInfluence":
+		emitter.flow_influence = particle_emitter_number(L, index, 0, 10)
+	case "Turbulence":
+		emitter.turbulence = particle_emitter_number(L, index, 0, 1000)
+	case "TurbulenceFrequency":
+		emitter.turbulence_frequency = particle_emitter_number(L, index, 0.001, 100)
+	case "FluidEnabled":
+		emitter.fluid_enabled = vm.ArgBoolean(L, index)
+	case "FluidRadius":
+		emitter.fluid_radius = particle_emitter_number(L, index, 0.01, 1000)
+	case "FluidPressure":
+		emitter.fluid_pressure = particle_emitter_number(L, index, 0, 10000)
+	case "FluidViscosity":
+		emitter.fluid_viscosity = particle_emitter_number(L, index, 0, 1000)
+	case "FluidCohesion":
+		emitter.fluid_cohesion = particle_emitter_number(L, index, 0, 10000)
 	case "WindAffectsDrag":
 		emitter.wind_affects_drag = vm.ArgBoolean(L, index)
 	case "CollisionEnabled":
@@ -316,6 +379,15 @@ particle_emitter_set :: proc(
 	return true
 }
 
+particle_emitter_vector3_is_finite :: proc(value: datatypes.Vector3) -> bool {
+	return !math.is_nan(value.x) &&
+	       !math.is_nan(value.y) &&
+	       !math.is_nan(value.z) &&
+	       !math.is_inf(value.x) &&
+	       !math.is_inf(value.y) &&
+	       !math.is_inf(value.z)
+}
+
 particle_emitter_number :: proc(L: ^vm.State, index: int, minimum, maximum: f32) -> f32 {
 	value := f32(vm.ArgNumber(L, index))
 	if math.is_nan(value) {
@@ -372,6 +444,17 @@ Register_ParticleEmitter :: proc(registry: ^Registry) {
 			"SpreadAngle",
 			"Acceleration",
 			"Drag",
+			"GravityScale",
+			"Buoyancy",
+			"FlowVelocity",
+			"FlowInfluence",
+			"Turbulence",
+			"TurbulenceFrequency",
+			"FluidEnabled",
+			"FluidRadius",
+			"FluidPressure",
+			"FluidViscosity",
+			"FluidCohesion",
 			"WindAffectsDrag",
 			"CollisionEnabled",
 			"CollisionRadius",

@@ -202,6 +202,7 @@ GPUCompute_namecall :: proc(
 		data, err := gpu.read_buffer(device, id, offset, size)
 		if err != "" {return gpu_compute_nil_error(L, err)}
 		vm.PushBuffer(L, data)
+		delete(data)
 		return 1, true
 	case "BindBuffer":
 		binding := gpu_compute_integer(L, 2, 0, gpu.MAX_CUSTOM_BINDINGS - 1)

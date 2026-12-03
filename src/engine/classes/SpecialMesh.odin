@@ -134,23 +134,36 @@ SpecialMesh_Geometry :: proc(
 	if m.native_context != ctx {special_mesh_release(m); m.native_context = ctx}
 	if m.mesh_type == .FileMesh && !m.attempted_mesh && m.mesh_id != "" {
 		m.attempted_mesh = true
-		if data, found := assetstore.Resolve_Bytes(m.mesh_id); found && len(data) > 0 {
-			hint := assetstore.Format_Hint(m.mesh_id)
-			defer delete(hint)
-			c_hint := strings.clone_to_cstring("glb" if hint == "" else hint)
-			defer delete(c_hint)
-			m.native_mesh = kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
-				ctx,
-				raw_data(data),
-				uintptr(len(data)),
-				c_hint,
-				0,
-			)
+		hint := assetstore.Format_Hint(m.mesh_id)
+		defer delete(hint)
+		if hint != "gltf" {
+			if data, found := assetstore.Resolve_Bytes(m.mesh_id); found && len(data) > 0 {
+				c_hint := strings.clone_to_cstring("glb" if hint == "" else hint)
+				defer delete(c_hint)
+				m.native_mesh = kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
+					ctx,
+					raw_data(data),
+					uintptr(len(data)),
+					c_hint,
+					0,
+				)
+			} else {
+				path := assetstore.Resolve_C_Path(m.mesh_id)
+				defer delete(path)
+				if path != nil {
+					m.native_mesh = kineffi.Kine_Filament_CreateMeshFromPathIndexed(ctx, path, 0)
+				} else {
+					assetstore.Report_Missing_Asset(m.mesh_id, "SpecialMesh mesh")
+				}
+			}
 		} else {
 			path := assetstore.Resolve_C_Path(m.mesh_id)
 			defer delete(path)
-			if path !=
-			   nil {m.native_mesh = kineffi.Kine_Filament_CreateMeshFromPathIndexed(ctx, path, 0)} else {assetstore.Report_Missing_Asset(m.mesh_id, "SpecialMesh mesh")}
+			if path != nil {
+				m.native_mesh = kineffi.Kine_Filament_CreateMeshFromPathIndexed(ctx, path, 0)
+			} else {
+				assetstore.Report_Missing_Asset(m.mesh_id, "SpecialMesh mesh")
+			}
 		}
 	}
 	when ODIN_OS != .JS {

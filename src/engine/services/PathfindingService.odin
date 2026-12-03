@@ -189,7 +189,9 @@ pathfinding_walk_parts :: proc(
 			part := cast(^classes.Part)child
 
 
-			if part.can_collide && part.can_query && !pathfinding_navigation_excluded(child) {
+			if part.can_collide && part.can_query &&
+			   classes.InstancedModel_Physics_Enabled(child) &&
+			   !pathfinding_navigation_excluded(child) {
 				pathfinding_append_part_geometry(physics, part, input)
 			}
 		}
@@ -312,7 +314,9 @@ pathfinding_fingerprint_geometry :: proc(object: ^classes.Object, hash: ^Pathfin
 
 		if classes.Is_A(child, "Part") || classes.Is_A(child, "MeshPart") {
 			part := cast(^classes.Part)child
-			if part.can_collide && part.can_query && !pathfinding_navigation_excluded(child) {
+			if part.can_collide && part.can_query &&
+			   classes.InstancedModel_Physics_Enabled(child) &&
+			   !pathfinding_navigation_excluded(child) {
 				pathfinding_hash_part(hash, part)
 			}
 		}

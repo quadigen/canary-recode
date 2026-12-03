@@ -489,9 +489,10 @@ CharacterController_Tick :: proc(
 	cc.vertical_speed -= cc.gravity * dt
 	if cc.max_fall_speed > 0 {cc.vertical_speed = max(cc.vertical_speed, -cc.max_fall_speed)}
 	water := Water_Context_Create(physics)
+	defer Water_Context_Destroy(&water)
 	half_height := collision != nil ? collision.half_height + collision.radius : f32(2.5)
 	wet, wave_speed := Water_Submersion(&water, position, half_height)
-	Water_Context_Destroy(&water)
+	impact_vertical_speed := cc.vertical_speed
 	if wet > 0 {
 		cc.vertical_speed = Water_Buoyant_Velocity(
 			cc.vertical_speed,
@@ -623,6 +624,18 @@ CharacterController_Tick :: proc(
 	cf.z = position.z
 	character_set_root_frame(root, cf)
 
+	// Kinematic characters do not have a dynamic Jolt body in the water
+	// displacement pass, so track their capsule transition here instead.
+	if collision == nil || !collision.ragdoll {
+		final_fraction, final_wave_speed := Water_Submersion(&water, position, half_height)
+		horizontal_x := move_dir.x + cc.knockback.x
+		horizontal_z := move_dir.z + cc.knockback.z
+		horizontal_speed := f32(math.sqrt(horizontal_x * horizontal_x + horizontal_z * horizontal_z))
+		water_update_character_splash(
+			physics, cc, position, final_fraction, final_wave_speed,
+			impact_vertical_speed, horizontal_speed, water.time,
+		)
+	}
 
 	CharacterPhysicsSolver_Advance(cc, physics, root, ground_normal, dt)
 

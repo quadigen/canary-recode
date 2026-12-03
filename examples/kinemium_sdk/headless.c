@@ -23,10 +23,19 @@ static bool native_multiply(void *user_data, uint32_t argument_count,
 }
 
 int main(void) {
+#ifdef KINEMIUM_STATIC
+    if (!Kinemium_StaticInitialize()) {
+        fprintf(stderr, "Could not initialize the Kinemium static runtime\n");
+        return 1;
+    }
+#endif
     printf("Kinemium ABI v%u\n", Kinemium_GetABIVersion());
     Kinemium_Context *ctx = Kinemium_CreateWithMode(KINEMIUM_MODE_STANDALONE);
     if (!ctx) {
         fprintf(stderr, "Could not create Kinemium context\n");
+#ifdef KINEMIUM_STATIC
+        Kinemium_StaticShutdown();
+#endif
         return 1;
     }
 
@@ -110,5 +119,8 @@ int main(void) {
 
 finish:
     Kinemium_Destroy(ctx);
+#ifdef KINEMIUM_STATIC
+    Kinemium_StaticShutdown();
+#endif
     return exit_status;
 }

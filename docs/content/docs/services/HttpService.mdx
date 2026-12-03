@@ -5,7 +5,7 @@ description: Make HTTP requests, encode JSON, and work with URLs from Luau.
 
 `HttpService` handles network requests and the JSON conversions that usually come with them. Use it for leaderboards, web APIs, downloading images, or any data that lives outside the game.
 
-Requests are synchronous: the call returns when the response arrives or the request fails. A slow endpoint blocks the calling script, so avoid making requests every frame.
+Calls without a callback are synchronous: they return when the response arrives or the request fails. Callback overloads return immediately and invoke the callback on the engine thread after the request completes, so your script can continue while the request is in flight. The service runs up to eight asynchronous requests concurrently and queues additional requests.
 
 ## Getting started
 
@@ -19,14 +19,14 @@ local decoded = HttpService:JSONDecode(body)
 print(decoded.ok)
 ```
 
-`HttpEnabled` is disabled by default for ordinary scripts. Trusted engine/editor code can enable it or grant the Network capability. Private destinations require a separate `AllowPrivateNetwork` grant. Script responses are limited to 16 MiB. HTTPS verifies certificate trust and hostname.
+HTTP requests are disabled for ordinary scripts by default. Trusted editor code can enable `HttpEnabled`, or the script can run with the `Network` capability. `AllowPrivateNetwork` is a separate trusted setting for requests to non-public destinations. Script responses are limited to 16 MiB. HTTPS verifies certificate trust and hostname.
 
 ## Properties
 
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
-| `HttpEnabled` | `boolean` | Trusted write | `false` | Whether HTTP requests are allowed for the calling script. |
-| `AllowPrivateNetwork` | `boolean` | Trusted write | `false` | Allow non-public network destinations. |
+| `HttpEnabled` | `boolean` | Trusted write | `false` | Whether HTTP requests are enabled for the calling script. |
+| `AllowPrivateNetwork` | `boolean` | Trusted write | `false` | Whether requests may target non-public network destinations. |
 
 ## Methods
 
@@ -34,15 +34,26 @@ print(decoded.ok)
 
 ```lua
 GetAsync(url: string): string
+GetAsync(url: string, callback: (success: boolean, body: string) -> ()): ()
 ```
 
-Sends a GET request and returns the response body as a string. Non-2xx responses raise an error, as do transport failures.
+Without a callback, sends a synchronous GET request and returns the response body as a string. Non-2xx responses raise an error, as do transport failures.
+
+Pass a callback to run the request asynchronously. The callback receives `success` and the response body (or an empty string on a transport failure), and is invoked on the engine thread.
 
 ```lua
-local html = HttpService:GetAsync("https://example.com")
+HttpService:GetAsync("https://example.com/status", function(success, body)
+    if not success then
+        warn("Request failed")
+        return
+    end
+
+    local data = HttpService:JSONDecode(body)
+    print(data.status)
+end)
 ```
 
-The response is returned as text. Decode it with `JSONDecode()` when the endpoint returns JSON.
+Use the callback overload for UI actions and other code that must not wait for the network. The no-callback overload remains synchronous for compatibility.
 
 ### PostAsync
 
@@ -76,9 +87,22 @@ RequestAsync(request: {
     Body: string,
     Headers: {[string]: string},
 }
+RequestAsync(request: {
+    Url: string,
+    Method: string?,
+    Body: string?,
+    Headers: {[string]: string}?,
+}, callback: (response: {
+    Success: boolean,
+    StatusCode: number,
+    StatusMessage: string,
+    Body: string,
+    Headers: {[string]: string},
+}) -> ()): ()
 ```
 
-Sends a request described by a table and returns a response table. `Method` defaults to `"GET"`, and `Body` defaults to an empty string.
+
+Sends a request described by a table. `Method` defaults to `"GET"`, and `Body` defaults to an empty string. Without a callback, it blocks and returns a response table. With a callback, it queues the request on a worker and calls the callback with the response table on the engine thread.
 
 ```lua
 local response = HttpService:RequestAsync({
@@ -95,7 +119,7 @@ else
 end
 ```
 
-`RequestAsync()` doesn't raise for an HTTP error status; check `Success` or `StatusCode`. It still raises for an invalid request table, an unsupported method, or a transport failure. `Headers` is a map of response headers.
+`RequestAsync()` doesn't raise for an HTTP error status; check `Success` or `StatusCode`. It still raises for an invalid request table or an unsupported method. `Headers` is a map of response headers. On transport failure, the callback overload receives a response table with `Success = false`, status code `0`, and an empty body.
 
 ### GetImageBytes
 
@@ -103,13 +127,28 @@ end
 GetImageBytes(url: string, headers: {[string]: string}?): Content
 ```
 
-Downloads an image and returns it as `Content`. The optional headers table is applied to the request.
+Downloads an image synchronously and returns it as `Content`. The optional headers table is applied to the request.
+
+### GetImageBytesAsync
 
 ```lua
-local content = HttpService:GetImageBytes("https://example.com/icon.png")
+GetImageBytesAsync(url: string, callback: (success: boolean, content: Content?) -> ()): ()
+GetImageBytesAsync(
+    url: string,
+    headers: {[string]: string}?,
+    callback: (success: boolean, content: Content?) -> ()
+): ()
 ```
 
-The download must succeed and the response must be a decodable image. Failures raise an error.
+Downloads an image on a background worker. The callback receives `true` and the image `Content` on success, or `false` and `nil` if the request or image registration fails.
+
+```lua
+HttpService:GetImageBytesAsync("https://example.com/icon.png", nil, function(success, content)
+    if success then
+        imageLabel.Image = content
+    end
+end)
+```
 
 ### JSONEncode
 
@@ -129,7 +168,7 @@ local text = HttpService:JSONEncode({
 
 Supported values are booleans, numbers, strings, and tables. Arrays are detected by consecutive integer keys starting at `1`; other tables become objects. Object keys must be strings or numbers. Integers and integer-valued floats encode as integers; other numbers encode as floats.
 
-Encoding raises an error for functions, userdata that isn't handled as a datatype, mixed array/object tables that can't be represented, cyclic tables, tables nested more than 20 levels deep, and `NaN` or infinity.
+Encoding raises an error for functions, userdata that isn't handled as a datatype, mixed array/object tables that can't be represented, cyclic tables, tables nested more than 64 levels deep, and `NaN` or infinity.
 
 ### JSONDecode
 
@@ -179,7 +218,7 @@ local query = "name=" .. HttpService:UrlEncode("Ada Lovelace")
 OpenURL(url: string): ()
 ```
 
-Asks the platform to open a URL in the default browser or handler. It returns no values and raises an error if the platform rejects the request.
+Asks the platform to open an HTTP or HTTPS URL in the default browser or handler. This method requires trusted editor permissions. It returns no values and raises an error if the platform rejects the request.
 
 ```lua
 HttpService:OpenURL("https://example.com/docs")
@@ -196,7 +235,7 @@ CreateWebStreamClient(
 ): WebStreamClient
 ```
 
-Opens a WebSocket client on the native editor target. It is not restricted to internal Studio scripts: the calling thread must pass the normal `HttpService` authorization check (HTTP enabled and either script HTTP access or the `Network` security capability). The method only supports `Enum.WebStreamClientType.WebSocket` with a `ws://` or `wss://` URL.
+Opens a WebSocket client on native targets. The calling script must pass the normal `HttpService` authorization check (HTTP enabled and either script HTTP access or the `Network` security capability). The method only supports `Enum.WebStreamClientType.WebSocket` with a `ws://` or `wss://` URL.
 
 ```lua
 local client = HttpService:CreateWebStreamClient(
@@ -215,9 +254,10 @@ The returned client has `ConnectionState`, `Send()`, `Close()`, and the `Opened`
 
 ## Notes
 
-- Requests are blocking. A request that never completes can stall the script that made it.
-- There's no built-in retry, timeout, or caching layer exposed to Luau.
-- `RequestAsync()` is the only method that gives you the status code and headers without raising on an HTTP error.
+- Calls without callbacks remain blocking for compatibility. Use the callback overloads from UI event handlers and other frame-sensitive code.
+- Async requests are queued with a limit of eight active workers per `HttpService` instance.
+- There's no built-in retry or caching layer exposed to Luau.
+- `RequestAsync()` is the method that gives you the status code and headers without raising on an HTTP error status.
 - JSON depth is limited; very deep or cyclic tables fail to encode.
 - Response bodies are strings, including JSON. Use `JSONDecode()` yourself.
 

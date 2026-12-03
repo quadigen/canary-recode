@@ -5,7 +5,7 @@ description: Package the Kinemium library and compile a native embedding applica
 
 ## Build the SDK
 
-From the repository root, with the Odin compiler and native vendor dependencies already built:
+From the repository root, with the Kinemium build toolchain and native dependencies ready:
 
 ```bash
 python3 tools/build_kinemium_sdk.py
@@ -54,7 +54,7 @@ int main(void) {
 
 Handles are context-owned generation-checked tokens. Use `Kinemium_Handle*` for scene access; a handle becomes invalid when its Instance is destroyed or its context is closed.
 
-To run script code or expose a native callback, use `Kinemium_RunLuau` and `Kinemium_RegisterNativeFunction`. The [full reference](/docs/native-sdk/reference) includes a native callback example, property types, rendering, GUI class registration, and networking setup.
+To run script code or expose a native callback, use `Kinemium_RunLuau` and `Kinemium_RegisterNativeFunction`. The [full reference](/docs/native-sdk/reference) includes a native callback example, property types, rendering, GUI class registration, and networking setup. For shared libraries loaded from the engine, see [Native plugins](/docs/native-sdk/native-plugins).
 
 ## Verify the build
 
@@ -62,6 +62,38 @@ Run the packaged headless example to check the exported SDK without opening a wi
 
 ```bash
 dist/kinemium/bin/kinemium_sdk_headless
+```
+
+To run the custom native GUI example and write a rendered frame to `kinemium-native-gui.ppm`:
+
+```bash
+cmake --build build/sdk-example --target kinemium_sdk_native_gui
+./build/sdk-example/kinemium_sdk_native_gui ./kinemium-native-gui.ppm
+```
+
+The caller-owned framebuffer API supports RGBA/BGRA/ARGB/ABGR, RGB/BGR, X-channel layouts, RGB565, 10:10:10:2, and 16-bit UNORM formats. Use `Kinemium_SetFramebufferEx` to choose opaque, premultiplied, or straight alpha independently of channel order. The format names specify bytes in memory; packed formats specify endianness. See the native SDK README for mappings to SDL, Skia, Cairo, Qt, Ultralight, OpenGL, and Direct3D. This bridge currently copies CPU pixels; it does not share GPU textures.
+
+To run the caller-owned framebuffer example (no GUI Instances or custom GUI classes are created):
+
+```bash
+cmake --build build/sdk-example --target kinemium_sdk_framebuffer
+./build/sdk-example/kinemium_sdk_framebuffer ./framebuffer.ppm
+```
+
+The typed Aerodynamics C API is available through `Kinemium_AerodynamicsGet/SetBoolean`, `Get/SetNumber`, `Get/SetVector3`, and `Get/SetEnum`. It also provides `Kinemium_AerodynamicsResetToDefaults`. See the Aerodynamics service reference for supported property names and enum values.
+
+Run the Aerodynamics C API integration test:
+
+```bash
+cmake --build build/sdk-example --target kinemium_sdk_aerodynamics
+./build/sdk-example/kinemium_sdk_aerodynamics
+```
+
+Run the pixel-format conversion tests against the actual headless renderer:
+
+```bash
+cmake --build build/sdk-example --target kinemium_sdk_framebuffer_formats
+./build/sdk-example/kinemium_sdk_framebuffer_formats
 ```
 
 To check the C header's exported functions against the shared library:

@@ -8,6 +8,9 @@ Sound :: struct {
 	source: miniaudio.sound,
 	loaded: bool,
 	pcm:    ^miniaudio.audio_buffer,
+	// Exact sample payload bytes for PCM buffers owned by this Sound.
+	// File-backed decoder memory is managed internally by miniaudio and is not measured here.
+	pcm_sample_bytes: u64,
 }
 
 Sound_Flags :: miniaudio.sound_flags
@@ -132,10 +135,12 @@ load_sound :: proc(sound: ^Sound, path: string, flags: Sound_Flags = {}) -> bool
 
 	if result != .SUCCESS {
 		sound.loaded = false
+		sound.pcm_sample_bytes = 0
 		return false
 	}
 
 	sound.loaded = true
+	sound.pcm_sample_bytes = 0
 	return true
 }
 
@@ -170,6 +175,7 @@ load_pcm :: proc(sound: ^Sound, samples: []f32, rate, channels: int) -> bool {
 		return false
 	}
 	sound.loaded = true
+	sound.pcm_sample_bytes = u64(len(samples)) * u64(size_of(f32))
 	return true
 }
 
@@ -184,6 +190,7 @@ unload_sound :: proc(sound: ^Sound) {
 		sound.pcm = nil
 	}
 	sound.loaded = false
+	sound.pcm_sample_bytes = 0
 }
 
 play :: proc(sound: ^Sound) -> bool {

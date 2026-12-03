@@ -42,6 +42,7 @@ Device :: struct {
 Storage :: struct {
 	buffer: vk.Buffer,
 	memory: vk.DeviceMemory,
+	size:   int,
 	data:   []u8,
 }
 
@@ -349,7 +350,12 @@ create_pipeline :: proc(device: ^Device) -> string {
 	return ""
 }
 
-create_storage :: proc(device: ^Device, storage: ^Storage, bytes: int) -> bool {
+create_storage :: proc(
+	device: ^Device,
+	storage: ^Storage,
+	bytes: int,
+	device_local: bool = false,
+) -> bool {
 	d := &device.procs
 	handle := device.handle
 	info := vk.BufferCreateInfo {
@@ -362,9 +368,12 @@ create_storage :: proc(device: ^Device, storage: ^Storage, bytes: int) -> bool {
 	d.GetBufferMemoryRequirements(handle, storage.buffer, &requirements)
 	for i in 0 ..< device.memory.memoryTypeCount {
 		flags := device.memory.memoryTypes[i].propertyFlags
-		if requirements.memoryTypeBits & (u32(1) << i) == 0 ||
-		   .HOST_VISIBLE not_in flags ||
-		   .HOST_COHERENT not_in flags {continue}
+		if requirements.memoryTypeBits & (u32(1) << i) == 0 {continue}
+		if device_local {
+			if .DEVICE_LOCAL not_in flags {continue}
+		} else if .HOST_VISIBLE not_in flags || .HOST_COHERENT not_in flags {
+			continue
+		}
 
 		allocation := vk.MemoryAllocateInfo {
 			sType           = .MEMORY_ALLOCATE_INFO,
@@ -373,6 +382,8 @@ create_storage :: proc(device: ^Device, storage: ^Storage, bytes: int) -> bool {
 		}
 		if d.AllocateMemory(handle, &allocation, nil, &storage.memory) != .SUCCESS {continue}
 		if d.BindBufferMemory(handle, storage.buffer, storage.memory, 0) != .SUCCESS {return false}
+		storage.size = bytes
+		if device_local {return true}
 		mapped: rawptr
 		if d.MapMemory(handle, storage.memory, 0, vk.DeviceSize(bytes), {}, &mapped) != .SUCCESS {
 			return false

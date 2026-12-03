@@ -416,6 +416,7 @@ Register_Default_Enums :: proc(registry: ^Registry) {
 	Register_Reflected_Enum(registry, "ParticleEmitterShape", ParticleEmitterShape)
 	Register_Reflected_Enum(registry, "ParticleEmitterShapeInOut", ParticleEmitterShapeInOut)
 	Register_Reflected_Enum(registry, "ParticleEmitterShapeStyle", ParticleEmitterShapeStyle)
+	Register_Reflected_Enum(registry, "ParticleEmitter2DEmissionMode", ParticleEmitter2DEmissionMode)
 	Register_Reflected_Enum(registry, "ParticleFlipbookLayout", ParticleFlipbookLayout)
 	Register_Reflected_Enum(registry, "ParticleFlipbookMode", ParticleFlipbookMode)
 	Register_Reflected_Enum(

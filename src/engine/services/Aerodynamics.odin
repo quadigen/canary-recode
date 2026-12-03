@@ -92,6 +92,10 @@ aerodynamics_apply_defaults :: proc(service: ^Aerodynamics) {
 	service.wake_sleeping = aero.DEFAULT_BODY_OPTIONS.wake_sleeping
 }
 
+Aerodynamics_ResetToDefaults :: proc(service: ^Aerodynamics) {
+	if service != nil {aerodynamics_apply_defaults(service)}
+}
+
 aerodynamics_construct :: proc(
 	renderer: ^classes.Renderer_Object,
 	data_model: rawptr,

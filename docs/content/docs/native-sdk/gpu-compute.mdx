@@ -3,7 +3,7 @@ title: GPUCompute C SDK
 description: GPU-accelerated C and C++ rendering through Vulkan compute shaders, buffers, textures and MaterialVariant output.
 ---
 
-The Kinemium C SDK provides GPUCompute to applications that own an embedded Kinemium context. The interface supports GLSL 450 compute pipelines, storage buffers, texture bindings, asynchronous GPU tasks and **direct compute-generated Filament material textures**.
+The Kinemium C SDK provides GPUCompute to applications that own an embedded Kinemium context. The interface supports GLSL 450 compute pipelines, storage buffers, texture bindings, asynchronous GPU tasks and **direct compute-generated material textures**.
 
 The GPUCompute functions are available through ABI v2, including the runtime loader.
 
@@ -32,7 +32,7 @@ Kinemium_GPUComputeGetCapabilities(ctx, &caps);
 printf("Compute GPU: %s\n", caps.name);
 ~~~
 
-GPUCompute gets its own Vulkan compute device, owned by the SDK context. When the context is destroyed, the GPU device and its resources are released.
+GPUCompute resources belong to the SDK context and are released when the context is destroyed.
 
 ## Allocate buffers and dispatch GLSL
 
@@ -65,6 +65,42 @@ GPU dispatch is asynchronous. Do not read results until Poll reports completion.
 
 Other APIs support WriteBuffer, CopyBuffer, FillBuffer, BeginCommands, SubmitCommands, CancelCommands, Barrier, BeginTask, SubmitTask, SubmitTaskBatch, PollTask, GetTaskInfo, PendingTaskCount and SetPushConstants (at most 128 bytes, four-byte aligned).
 
+## Keep a compute chain on the GPU
+
+Persistent buffers created with `GPUComputeCreateBuffer` or `CreateBuffer` stay on the GPU between operations. Shader dispatches, `CopyGPUBuffer`, and `FillGPUBuffer` can be recorded into one command buffer so intermediate data stays on the GPU:
+
+~~~c
+Kinemium_GPUComputeCreateBuffer(ctx, 4, &source_id);
+Kinemium_GPUComputeCreateBuffer(ctx, 4, &destination_id);
+Kinemium_GPUComputeCreatePipeline(ctx, first_shader, 1, kinds, &first_pipeline);
+Kinemium_GPUComputeCreatePipeline(ctx, second_shader, 1, kinds, &second_pipeline);
+
+Kinemium_GPUComputeUsePipeline(ctx, first_pipeline);
+Kinemium_GPUComputeBindBuffer(ctx, 0, source_id);
+Kinemium_GPUComputeBeginCommands(ctx);
+Kinemium_GPUComputeFillBuffer(ctx, source_id, 2u, 4, 0);
+Kinemium_GPUComputeDispatch(ctx, 1, 1, 1);
+Kinemium_GPUComputeCopyBuffer(ctx, source_id, destination_id, 4, 0, 0);
+Kinemium_GPUComputeUsePipeline(ctx, second_pipeline);
+Kinemium_GPUComputeBindBuffer(ctx, 0, destination_id);
+Kinemium_GPUComputeDispatch(ctx, 1, 1, 1);
+Kinemium_GPUComputeSubmitCommands(ctx);
+
+/* Poll only checks the completion fence; it does not download buffer data. */
+bool complete = false;
+while (!complete)
+    Kinemium_GPUComputePoll(ctx, &complete);
+
+/* Read back only when the result is actually needed by the CPU. */
+uint32_t result = 0;
+Kinemium_GPUComputeReadBuffer(ctx, destination_id, 0, sizeof(result),
+                              &result, sizeof(result));
+~~~
+
+The batch records GPU fill, compute, copy, and a second compute pass without waiting between them. `Poll`/`PollShader` and task polling only check GPU completion. `ReadBuffer`/`GPUComputeReadBuffer` and `DownloadBuffer` are explicit GPU-to-CPU readbacks; `WriteBuffer`/`UploadBuffer` are explicit CPU-to-GPU uploads. `WriteBuffer` ranges must have four-byte-aligned offsets and sizes. Readback may request a byte range that is not four-byte aligned.
+
+The convenience `Dispatch`/`Poll` math API still accepts CPU Luau buffers and returns a CPU buffer, so those calls necessarily upload inputs and read back the result. Use persistent device buffers and shader pipelines when you need an entirely GPU-resident multi-pass workload. `CreateTexture` with initial pixels also performs an explicit upload at texture creation.
+
 ## Storage and sampled textures
 
 ~~~c
@@ -82,9 +118,9 @@ Kinemium_GPUComputeBindTexture(ctx, 0, texture_id);
 
 The shader must declare the corresponding descriptor binding type, such as KINEMIUM_GPU_BIND_STORAGE_TEXTURE for a writable image. GetTextureInfo and DestroyTexture are provided.
 
-GPUCompute texture IDs are private to its Vulkan device and cannot be passed directly to Filament. Generic GPUCompute texture readback is not yet supported. Use a storage buffer for CPU-readable pixels, or the direct MaterialVariant path below to avoid readback entirely.
+GPUCompute texture IDs cannot be passed directly to a `MaterialVariant`, and generic GPUCompute texture readback isn't supported. Use a storage buffer for CPU-readable pixels, or the direct MaterialVariant path below to avoid readback entirely.
 
-## Direct GPU output to a Filament MaterialVariant
+## Direct GPU output to a MaterialVariant
 
 The existing engine supports updating a live MaterialVariant sampler directly from a Vulkan compute shader, without CPU pixel readback or upload. Your material must declare a sampler2d parameter such as computedMap, and its source must finish compiling before dispatch.
 
@@ -103,17 +139,17 @@ bool ok = Kinemium_GPUComputeDispatchMaterialTexture(
 );
 ~~~
 
-This special path uses Filament's **shared Vulkan device**, not the private GPUCompute device. Supported shaders must write exactly one rgba8 image2D at descriptor set 0 binding 0 and use 8 × 8 × 1 local workgroups. Material output width/height are limited to 1–1024 pixels.
+This path writes directly to the material's sampler without copying pixels back to the CPU. Supported shaders must write exactly one rgba8 image2D at descriptor set 0 binding 0 and use 8 × 8 × 1 local workgroups. Material output width/height are limited to 1–1024 pixels.
 
 Kinemium_GPUComputeGetRenderStats exposes direct texture dispatch and CPU readback/upload counters. See the C integration test in tests/sdk/gpu_compute_material.c.
 
 ## Limits and safety
 
-GPUCompute reuses the engine's bounded Vulkan implementation: up to 64 buffers, 64 textures, 32 pipelines, 16 bindings, 64 MiB per buffer and 256 MiB overall persistent resource budget, subject to driver limits. GLSL source is limited to 1 MiB. All resource IDs are scoped to the current context.
+GPUCompute supports up to 64 buffers, 64 textures, 32 pipelines, and 16 bindings. Each buffer is limited to 64 MiB, with a 256 MiB total persistent-resource budget, subject to driver limits. GLSL source is limited to 1 MiB. All resource IDs are scoped to the current context.
 
 Do not close a context or its GPU device while callbacks, threads, or in-flight operations still use it. The APIs are not guaranteed safe for simultaneous calls from multiple threads. Native shaders run trusted in-process code; GPU hangs or driver failures remain possible.
 
-This is not a general-purpose Vulkan graphics pipeline, external-memory sharing API or a replacement for Filament's render graph. It enables procedural render textures, GPU simulations, image processing and compute-generated surfaces.
+This isn't a general-purpose graphics pipeline or an external-memory sharing API. Use it for procedural textures, GPU simulations, image processing, and compute-generated surfaces.
 
 ## Verify a GPUCompute integration
 

@@ -619,8 +619,9 @@ embed_path :: proc(w: ^Writer, authored: string, kind: assetstore.Asset_Kind) ->
 	}
 
 	if id, embedded := assetstore.Parse_Uri(authored); embedded {
-		if _, found := assetstore.Find(id); found {
+		if entry, found := assetstore.Find(id); found {
 			note_asset(w, id)
+			serializer_note_gltf_sidecars(w, id, entry.path, entry.bytes)
 		}
 		return strings.clone(authored)
 	}
@@ -629,6 +630,7 @@ embed_path :: proc(w: ^Writer, authored: string, kind: assetstore.Asset_Kind) ->
 		if file, found := assetstore.Find_Path_File(authored);
 		   found && authored not_in w.project_files {
 			note_asset(w, file.id)
+			serializer_note_gltf_sidecars(w, file.id, file.path, file.bytes)
 		}
 		return strings.clone(authored)
 	}
@@ -646,16 +648,19 @@ embed_path :: proc(w: ^Writer, authored: string, kind: assetstore.Asset_Kind) ->
 	if data == nil {
 		if file, found := assetstore.Find_Path_File(authored); found {
 			note_asset(w, file.id)
+			serializer_note_gltf_sidecars(w, file.id, file.path, file.bytes)
 			return assetstore.Make_Uri(file.id)
 		}
 		return strings.clone(authored)
 	}
 
-
 	id := assetstore.Register(data, authored, kind)
 	defer delete(id)
 	if id == "" {
 		return strings.clone(authored)
+	}
+	if entry, found := assetstore.Find(id); found {
+		serializer_note_gltf_sidecars(w, id, authored, entry.bytes)
 	}
 	note_asset(w, id)
 	return assetstore.Make_Uri(id)

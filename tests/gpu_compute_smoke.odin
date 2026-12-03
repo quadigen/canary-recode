@@ -346,6 +346,47 @@ assert(compute:SubmitCommands())
 	run_script(
 		&script_vm,
 		`
+deviceA = assert(compute:AllocateDeviceBuffer(4))
+deviceB = assert(compute:AllocateDeviceBuffer(4))
+addPipeline = assert(compute:CreatePipeline([[
+#version 450
+layout(local_size_x=1) in;
+layout(set=0,binding=0,std430) buffer Data { uint value; };
+void main() { value += 3u; }
+]], 1))
+multiplyPipeline = assert(compute:CreatePipeline([[
+#version 450
+layout(local_size_x=1) in;
+layout(set=0,binding=0,std430) buffer Data { uint value; };
+void main() { value *= 5u; }
+]], 1))
+assert(compute:UsePipeline(addPipeline))
+assert(compute:BindBuffer(0, deviceA))
+assert(compute:BeginCommands())
+assert(compute:FillGPUBuffer(deviceA, 2))
+assert(compute:DispatchShader(1))
+assert(compute:CopyGPUBuffer(deviceA, deviceB))
+assert(compute:UsePipeline(multiplyPipeline))
+assert(compute:BindBuffer(0, deviceB))
+assert(compute:DispatchShader(1))
+assert(compute:SubmitCommands())
+`,
+	)
+	poll_custom(&script_vm)
+	run_script(
+		&script_vm,
+		`
+local output = assert(compute:ReadBuffer(deviceB))
+assert(buffer.readu32(output, 0) == 25, "batched GPU fill/dispatch/copy/dispatch chain")
+assert(compute:DestroyPipeline(addPipeline))
+assert(compute:DestroyPipeline(multiplyPipeline))
+assert(compute:DestroyBuffer(deviceA))
+assert(compute:DestroyBuffer(deviceB))
+`,
+	)
+	run_script(
+		&script_vm,
+		`
 assert(compute:DownloadBuffer(native))
 assert(buffer.readf32(native,0)==6)
 assert(compute:BeginCommands())

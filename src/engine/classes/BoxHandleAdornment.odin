@@ -206,6 +206,47 @@ BoxHandleAdornment_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	)
 }
 
+Handle_Adornments_Forget_Adornee :: proc(object: ^Object) {
+	if object == nil || object.signal_registry == nil {return}
+	registry := object.signal_registry
+
+	if descriptor := Find_Class(registry, "BoxHandleAdornment"); descriptor != nil {
+		for instance in descriptor.instances {
+			if instance == nil || instance == object {continue}
+			adornment := cast(^BoxHandleAdornment)instance
+			if adornment.adornee == object {adornment.adornee = nil}
+		}
+	}
+	if descriptor := Find_Class(registry, "SphereHandleAdornment"); descriptor != nil {
+		for instance in descriptor.instances {
+			if instance == nil || instance == object {continue}
+			adornment := cast(^SphereHandleAdornment)instance
+			if adornment.adornee == object {adornment.adornee = nil}
+		}
+	}
+	if descriptor := Find_Class(registry, "LineHandleAdornment"); descriptor != nil {
+		for instance in descriptor.instances {
+			if instance == nil || instance == object {continue}
+			adornment := cast(^LineHandleAdornment)instance
+			if adornment.adornee == object {adornment.adornee = nil}
+		}
+	}
+	if descriptor := Find_Class(registry, "ConeHandleAdornment"); descriptor != nil {
+		for instance in descriptor.instances {
+			if instance == nil || instance == object {continue}
+			adornment := cast(^ConeHandleAdornment)instance
+			if adornment.adornee == object {adornment.adornee = nil}
+		}
+	}
+	if descriptor := Find_Class(registry, "CylinderHandleAdornment"); descriptor != nil {
+		for instance in descriptor.instances {
+			if instance == nil || instance == object {continue}
+			adornment := cast(^CylinderHandleAdornment)instance
+			if adornment.adornee == object {adornment.adornee = nil}
+		}
+	}
+}
+
 Register_BoxHandleAdornment :: proc(registry: ^Registry) {
 	Register_Class(
 		registry,

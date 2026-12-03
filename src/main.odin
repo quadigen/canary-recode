@@ -333,6 +333,21 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 			cast(^renderer.RendererObject)uintptr(&renderer_object),
 		)
 	}
+	defer sandbox.shutdown()
+	defer vm.Close(&script_vm)
+	defer engine_runtime.Game_Unload(&environment.game_library)
+
+	extensions_loaded, extension_error := services.NativePluginLoader_Load_Startup(
+		&environment.services,
+		options.native_extension_dir,
+		!target.is_editor(),
+	)
+	if !extensions_loaded {
+		fmt.eprintf("Could not load game native extensions: %s\n", extension_error)
+		delete(extension_error)
+		return false
+	}
+	if extension_error != "" {delete(extension_error)}
 	if options.standalone {
 		engine_runtime.Environment_Set_Mode(&environment, target.Mode.Standalone)
 		vm.AddGlobal_Boolean(&script_vm, "IsServer", true)
@@ -349,10 +364,6 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		vm.AddGlobal_Boolean(&script_vm, "IsServer", true)
 		vm.AddGlobal_Boolean(&script_vm, "IsClient", true)
 	}
-	defer sandbox.shutdown()
-	defer vm.Close(&script_vm)
-	defer engine_runtime.Game_Unload(&environment.game_library)
-
 	_ = services.Playtest_Debugger_Bootstrap(&script_vm, options.playtest_tree_dir)
 	if target.is_server() || options.singleplayer {
 		if !load_game_map(&environment, &script_vm, options) {

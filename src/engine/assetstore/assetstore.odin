@@ -8,6 +8,7 @@ import "core:strings"
 
 
 KINE_ASSET_SCHEME :: "kineasset://"
+GLTF_SIDECAR_SCHEME :: "kinemium-gltf-sidecar://"
 PROJECT_ASSET_SCHEME :: "project://"
 
 

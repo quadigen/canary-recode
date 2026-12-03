@@ -197,6 +197,26 @@ particle_emitter_spawn :: proc(
 	if len(emitter.particles) > 0 {Render_3D_Mark_Dirty()}
 }
 
+particle_emitter_turbulence_acceleration :: proc(
+	emitter: ^ParticleEmitter,
+	position: datatypes.Vector3,
+) -> datatypes.Vector3 {
+	if emitter.turbulence <= 0 {return {}}
+	frequency := f64(emitter.turbulence_frequency)
+	time := f64(emitter.simulation_time) * frequency
+	field := datatypes.Vector3 {
+		math.sin((position.y + position.z * 0.37) * frequency + time) *
+			math.cos((position.z - position.x * 0.19) * frequency - time * 0.5),
+		math.sin((position.z + position.x * 0.31) * frequency + time * 1.3 + 2.1) *
+			math.cos((position.x - position.y * 0.23) * frequency - time * 0.7),
+		math.sin((position.x + position.y * 0.29) * frequency + time * 0.7 + 4.2) *
+			math.cos((position.y - position.z * 0.17) * frequency - time * 1.1),
+	}
+	magnitude := datatypes.Vec3_Magnitude(field)
+	if !(magnitude > 0.000001) {return {}}
+	return datatypes.Vec3_Multiply(field, f64(emitter.turbulence) / magnitude)
+}
+
 ParticleEmitter_Step :: proc(
 	registry: ^Registry,
 	delta_time: f32,
@@ -204,6 +224,7 @@ ParticleEmitter_Step :: proc(
 	system: ^jolt.System = nil,
 	body_ids: []kineffi.JPH_BodyID = nil,
 	exclusions: []kineffi.JPH_BodyID = nil,
+	gravity: f32 = 196.2,
 ) {
 	descriptor := Find_Class(registry, "ParticleEmitter")
 	if descriptor == nil || !(delta_time > 0) {return}
@@ -216,7 +237,16 @@ ParticleEmitter_Step :: proc(
 		emitter := cast(^ParticleEmitter)object
 		if len(emitter.particles) > 0 {
 			Render_3D_Mark_Dirty()
-			target := wind if emitter.wind_affects_drag else datatypes.Vector3{}
+			emitter.simulation_time += dt
+			if emitter.simulation_time >= 3600 {emitter.simulation_time -= 3600}
+			particle_emitter_fluid_step(emitter, dt)
+			target := datatypes.Vec3_Multiply(emitter.flow_velocity, f64(emitter.flow_influence))
+			if emitter.wind_affects_drag {target = datatypes.Vec3_Add(target, wind)}
+			gravity_acceleration := datatypes.Vector3 {
+				0,
+				-f64(gravity) * f64(emitter.gravity_scale - emitter.buoyancy),
+				0,
+			}
 			retention := math.exp(-emitter.drag * dt)
 			sphere: kineffi.JPH_ShapeRef
 			if system != nil && system.handle != nil && emitter.collision_enabled {
@@ -241,9 +271,16 @@ ParticleEmitter_Step :: proc(
 				particle := current
 				particle.age += dt
 				if particle.age >= particle.lifetime {continue}
+				acceleration := datatypes.Vec3_Add(emitter.acceleration, gravity_acceleration)
+				if emitter.turbulence > 0 {
+					acceleration = datatypes.Vec3_Add(
+						acceleration,
+						particle_emitter_turbulence_acceleration(emitter, particle.position),
+					)
+				}
 				particle.velocity = datatypes.Vec3_Add(
 					particle.velocity,
-					datatypes.Vec3_Multiply(emitter.acceleration, f64(dt)),
+					datatypes.Vec3_Multiply(acceleration, f64(dt)),
 				)
 				particle.velocity = datatypes.Vec3_Add(
 					target,

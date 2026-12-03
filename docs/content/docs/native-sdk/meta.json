@@ -5,6 +5,7 @@
   "pages": [
     "index",
     "getting-started",
+    "linking",
     "runtime-loading",
     "classes-and-services",
     "gui-rendering",

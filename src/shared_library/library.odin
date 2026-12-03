@@ -18,7 +18,14 @@ Owned_Context :: struct {
 	script_vm:          vm.VM,
 	environment:        engine_runtime.Environment,
 	sdk_renderer:       renderer.RendererObject,
-	compositor_backend: native_compositor.Backend,
+	headless_surface:       ^kineffi.KineSkiaSurface,
+	framebuffer_pixels:     []u8,
+	framebuffer_width:      i32,
+	framebuffer_height:     i32,
+	framebuffer_row_bytes:  u32,
+	framebuffer_flip_y:     bool,
+	framebuffer_alpha:      u8,
+	compositor_backend:     native_compositor.Backend,
 	owns_renderer:      bool,
 }
 
@@ -67,6 +74,13 @@ Kinemium_Destroy :: proc "c" (ctx: ^Context) {
 	if owned == nil {return}
 	engine_runtime.Environment_Destroy(&owned.environment)
 	vm.Close(&owned.script_vm)
+	if owned.headless_surface != nil {
+		kineffi.Kine_Skia_Surface_Destroy(owned.headless_surface)
+		owned.headless_surface = nil
+		owned.sdk_renderer.SkiaSurface = nil
+	}
+	delete(owned.framebuffer_pixels)
+	owned.framebuffer_pixels = nil
 	native_compositor.detach(&owned.compositor_backend)
 	if owned.owns_renderer && owned.sdk_renderer.Filament != nil {
 		kineffi.Kine_Filament_Destroy(owned.sdk_renderer.Filament)

@@ -77,10 +77,56 @@ set(KINE_ANDROID_JNI_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build/android-jni/arm6
 set(KINE_ANDROID_VENDOR_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build/android-vendor" CACHE PATH "NDK-built Odin vendor archives")
 set(KINE_ANDROID_BOX2D_LIBRARY "${CMAKE_CURRENT_LIST_DIR}/../../build/android-box2d/src/libbox2d.a" CACHE FILEPATH "Android Box2D archive")
 set(KINE_ANDROID_VCPKG_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build/vcpkg-installed/arm64-android" CACHE PATH "vcpkg Android dependency prefix")
+if(NOT IS_DIRECTORY "${KINE_ANDROID_VCPKG_DIR}")
+    message(FATAL_ERROR
+        "Android vcpkg triplet root does not exist: ${KINE_ANDROID_VCPKG_DIR}. "
+        "Run tools/build_android.ps1 -PrepareOnly with the matching vcpkg install root.")
+endif()
 
 list(PREPEND CMAKE_PREFIX_PATH "${KINE_ANDROID_VCPKG_DIR}")
-find_package(GameNetworkingSockets CONFIG REQUIRED
-    PATHS "${KINE_ANDROID_VCPKG_DIR}/share/gamenetworkingsockets")
+
+# vcpkg's GameNetworkingSockets port relocates the upstream config from
+# lib/cmake/GameNetworkingSockets into share/gamenetworkingsockets. Resolve
+# the actual config file instead of relying on one case-sensitive folder path;
+# this also supports an un-fixed upstream install layout.
+set(_KINE_GNS_CONFIG_FILE "")
+set(_KINE_GNS_CONFIG_DIRS
+    "${KINE_ANDROID_VCPKG_DIR}/share/gamenetworkingsockets"
+    "${KINE_ANDROID_VCPKG_DIR}/share/GameNetworkingSockets"
+    "${KINE_ANDROID_VCPKG_DIR}/lib/cmake/GameNetworkingSockets"
+    "${KINE_ANDROID_VCPKG_DIR}/lib/cmake/gamenetworkingsockets")
+foreach(_KINE_GNS_DIR IN LISTS _KINE_GNS_CONFIG_DIRS)
+    foreach(_KINE_GNS_NAME IN ITEMS GameNetworkingSocketsConfig.cmake gamenetworkingsockets-config.cmake)
+        if(EXISTS "${_KINE_GNS_DIR}/${_KINE_GNS_NAME}")
+            set(_KINE_GNS_CONFIG_FILE "${_KINE_GNS_DIR}/${_KINE_GNS_NAME}")
+            break()
+        endif()
+    endforeach()
+    if(_KINE_GNS_CONFIG_FILE)
+        break()
+    endif()
+endforeach()
+
+# Handle package-manager layouts that add an intermediate triplet/port folder.
+if(NOT _KINE_GNS_CONFIG_FILE)
+    file(GLOB_RECURSE _KINE_GNS_CONFIG_CANDIDATES LIST_DIRECTORIES FALSE
+        "${KINE_ANDROID_VCPKG_DIR}/*GameNetworkingSocketsConfig.cmake"
+        "${KINE_ANDROID_VCPKG_DIR}/*gamenetworkingsockets-config.cmake")
+    if(_KINE_GNS_CONFIG_CANDIDATES)
+        list(GET _KINE_GNS_CONFIG_CANDIDATES 0 _KINE_GNS_CONFIG_FILE)
+    endif()
+endif()
+
+if(NOT _KINE_GNS_CONFIG_FILE)
+    message(FATAL_ERROR
+        "GameNetworkingSockets was requested for Android but its CMake config "
+        "was not found under ${KINE_ANDROID_VCPKG_DIR}. Expected "
+        "GameNetworkingSocketsConfig.cmake from the vcpkg gamenetworkingsockets port.")
+endif()
+get_filename_component(GameNetworkingSockets_DIR "${_KINE_GNS_CONFIG_FILE}" DIRECTORY)
+set(GameNetworkingSockets_DIR "${GameNetworkingSockets_DIR}" CACHE PATH "Android GameNetworkingSockets package config" FORCE)
+message(STATUS "Android GameNetworkingSockets config: ${_KINE_GNS_CONFIG_FILE}")
+find_package(GameNetworkingSockets CONFIG REQUIRED)
 add_library(kine_networking STATIC
     "${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_networking/steam_sockets.cpp")
 target_compile_features(kine_networking PRIVATE cxx_std_20)
