@@ -34,6 +34,7 @@
 package aseprite
 
 import "base:runtime"
+import "core:compress"
 import "core:compress/deflate"
 import "core:log"
 import "core:strings"
@@ -853,7 +854,12 @@ inflate_cel :: proc(stream: []u8, expected: int) -> (pixels: []u8, ok: bool) {
 	buf: [dynamic]u8
 	defer delete(buf)
 
-	if err := deflate.inflate_zlib(&buf, stream, expected, expected); err != nil {
+	if err := deflate.decompress_zlib(
+		&buf,
+		stream,
+		expected,
+		options = compress.Options{max_output_size = expected},
+	); err != nil {
 		return nil, false
 	}
 	if len(buf) != expected {
