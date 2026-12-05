@@ -279,7 +279,9 @@ def run_linux_loader_smoke(temp: pathlib.Path, worker: pathlib.Path, plugin: pat
     env["LD_LIBRARY_PATH"] = str(vendor_lib) + os.pathsep + env.get("LD_LIBRARY_PATH", "")
     linker = (
         f"-L{vendor_lib} "
+        f"-L{ROOT / 'vendor/build/_deps/sdl3-build'} "
         f"-Wl,-rpath,$ORIGIN/../vendor/build/lib "
+        f"-Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build "
         f"-Wl,-rpath,$ORIGIN "
         f"-Wl,--export-dynamic-symbol=Kinemium_*"
     )

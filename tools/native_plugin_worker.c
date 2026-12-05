@@ -1089,7 +1089,18 @@ static int setup_macos_ipc(void) {
     close(STDIN_FILENO);
     close(STDOUT_FILENO);
     close(STDERR_FILENO);
-    closefrom(5);
+    struct rlimit inherited_nofile;
+    if (getrlimit(RLIMIT_NOFILE, &inherited_nofile) != 0) return 0;
+    rlim_t max_fd = inherited_nofile.rlim_cur;
+    if (max_fd == RLIM_INFINITY) {
+        long open_max = sysconf(_SC_OPEN_MAX);
+        if (open_max < 0) return 0;
+        max_fd = (rlim_t)open_max;
+    }
+    if (max_fd > (rlim_t)INT_MAX) max_fd = (rlim_t)INT_MAX;
+    for (int fd = 5; (rlim_t)fd < max_fd; ++fd) {
+        (void)close(fd);
+    }
 
     struct rlimit nofile = {5, 5};
     struct rlimit core = {0, 0};
