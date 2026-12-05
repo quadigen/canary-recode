@@ -20,7 +20,7 @@ main :: proc() {
 	ok, script_err := vm.Run(&script_vm, `
 local root = Instance.new("Model")
 root.Name = "LargeRepeatedWorld"
-for i = 1, 750 do
+for i = 1, 10_000 do
     local node = Instance.new("Folder", root)
     node.Name = "IdenticalName"
     node:SetAttribute("Index", i)
@@ -70,7 +70,7 @@ KineStressRoot = root
 		valid, verify_err := vm.Run(&script_vm, `
 assert(LoadedRoot.Name == "LargeRepeatedWorld")
 local children = LoadedRoot:GetChildren()
-assert(#children == 750)
+assert(#children == 10_000)
 for _, child in ipairs(children) do
     assert(child.ClassName == "Folder")
     assert(child.Name == "IdenticalName")

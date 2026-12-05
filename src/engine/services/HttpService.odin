@@ -564,6 +564,53 @@ HttpService_GetAsync :: proc(
 	return "", false
 }
 
+// Worker extensions use this host-side entrypoint instead of opening
+// sockets themselves. Requests inherit HttpService's private-network policy.
+HttpService_Worker_Request :: proc(
+	service: ^HttpService,
+	method_name, url: string,
+	request_body: []u8,
+	allocator := context.allocator,
+) -> (response_body: string, status_code: int, ok: bool) {
+	if service == nil || !service.http_enabled ||
+	   len(url) == 0 || len(url) > 8192 ||
+	   len(request_body) > 256 * 1024 {
+		return "", 0, false
+	}
+	method, method_ok := http.method_parse(method_name)
+	if !method_ok {return "", 0, false}
+
+	req: http_client.Request
+	http_client.request_init(&req, method, allocator)
+	req.public_only = !service.allow_private_network
+	defer http_client.request_destroy(&req)
+	if len(request_body) > 0 {
+		if _, write_err := bytes.buffer_write_string(&req.body, string(request_body)); write_err != nil {
+			return "", 0, false
+		}
+	}
+
+	response, request_err := http_client.request(&req, url, allocator)
+	if request_err != nil {return "", 0, false}
+	defer http_client.response_destroy(&response)
+
+	body, body_allocated, body_err := http_client.response_body(
+		&response,
+		max_length = 1024 * 1024 - 9,
+		allocator = allocator,
+	)
+	if body_err != nil {return "", int(response.status), false}
+	defer http_client.body_destroy(body, body_allocated, allocator)
+
+	status_code = int(response.status)
+	#partial switch value in body {
+	case http_client.Body_Plain:
+		response_body = strings.clone(string(value), allocator)
+		ok = true
+	}
+	return
+}
+
 HttpService_GetJSON :: proc(
 	service: ^HttpService,
 	url: string,

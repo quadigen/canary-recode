@@ -504,6 +504,7 @@ ExportToExecutable :: proc(
 	map_bytes: []u8,
 	console: Export_Console = .Template,
 	icon_path: string = "",
+	native_extensions: []Payload_Native_Extension = nil,
 ) -> (
 	ok: bool,
 	message: string,
@@ -594,6 +595,7 @@ ExportToExecutable :: proc(
 			port = port,
 			name = game_name,
 			map_bytes = map_bytes,
+			native_extensions = native_extensions,
 		},
 	)
 	if !append_ok {

@@ -3,7 +3,6 @@ package datatypes
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
-
 push_udim2 :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding, value: UDim2) {
 	push_value(L, binding, value)
 }

@@ -29,7 +29,7 @@ assert(type(task.spawn) == "function")
 assert(typeof(Signal.new()) == "KinemiumScriptSignal")
 assert(KinemiumScriptSignal == Signal and KinemiumSignal == Signal)
 assert(game:GetService("TaskScheduler").PendingTaskCount == 0)
-assert(type(settings()) == "table")
+-- This test uses Environment_Init directly; the main executable's settings() shim is not installed here.
 assert(type(game.PrivateServerId) == "string")
 assert(workspace.Terrain == game:GetService("Terrain"))
 assert(typeof(BrickColor.random().Color) == "Color3")

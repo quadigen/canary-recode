@@ -29,6 +29,8 @@ Plugin :: struct {
 	deactivation:    ^signals.Signal,
 	unloading:       ^signals.Signal,
 	settings:        map[string]Studio_Setting,
+	setting_definitions: map[string]Plugin_Setting_Definition,
+	setting_changed: map[string]^signals.Signal,
 	buttons:         [dynamic]^PluginButton,
 	toolbars:        [dynamic]^PluginToolbar,
 	menus:           [dynamic]^PluginMenu,
@@ -160,6 +162,8 @@ Plugin_Manifest :: struct {
 	engine:       Plugin_Engine `json:"engine"`,
 	dependencies: map[string]string `json:"dependencies"`,
 	intents:      []string `json:"intents"`,
+	execution:    string `json:"execution"`,
+	capabilities: []string `json:"capabilities"`,
 }
 
 KinemiumPlugin :: struct {
@@ -527,6 +531,8 @@ Plugin_construct :: proc(
 	service^ = Plugin {
 		service  = Service_Init(&Plugin_Class, "Plugin", data_model),
 		settings = make(map[string]Studio_Setting),
+		setting_definitions = make(map[string]Plugin_Setting_Definition),
+		setting_changed = make(map[string]^signals.Signal),
 	}
 
 	if service.data_model != nil &&
@@ -2193,11 +2199,24 @@ plugin_create_dock_widget :: proc(service: ^Plugin, L: ^vm.State, async: bool) -
 }
 
 plugin_get_setting :: proc(service: ^Plugin, L: ^vm.State, key: string) {
-	if setting, ok := service.settings[key]; ok {
+	plugin_id, _ := plugin_setting_scope(service, L)
+	if plugin_setting_migrate_legacy(service, plugin_id, key) {plugin_save_settings(service)}
+	storage_key := plugin_setting_storage_key(plugin_id, key)
+	if setting, ok := service.settings[storage_key]; ok {
 		studio_push_setting(L, setting)
+		delete(storage_key)
 		return
 	}
-	vm.PushNil(L)
+	delete(storage_key)
+	if definition, exists := plugin_setting_definition_get(service, plugin_id, key); exists {
+		studio_push_setting(L, definition.default_value)
+		return
+	}
+	if vm.StackTop(L) >= 3 && !vm.IsNoneOrNil(L, 3) {
+		vm.PushValue(L, 3)
+	} else {
+		vm.PushNil(L)
+	}
 }
 
 plugin_remove_setting :: proc(service: ^Plugin, key: string) {
@@ -2223,46 +2242,15 @@ plugin_remove_setting :: proc(service: ^Plugin, key: string) {
 }
 
 plugin_set_setting :: proc(service: ^Plugin, L: ^vm.State, key: string) {
-	value_index := 3
-	kind := vm.TypeOf(L, value_index)
-
-	if vm.IsNoneOrNil(L, value_index) || (kind != .Boolean && kind != .Number && kind != .String) {
-		plugin_remove_setting(service, key)
-		plugin_save_settings(service)
-		return
-	}
-
-	existing, has_existing := service.settings[key]
-	stored_key := key
-	if has_existing {
-		studio_setting_clear(existing)
+	plugin_id, _ := plugin_setting_scope(service, L)
+	if plugin_setting_migrate_legacy(service, plugin_id, key) {plugin_save_settings(service)}
+	stored, error := plugin_setting_store_value(service, L, plugin_id, key, 3, false)
+	vm.PushBoolean(L, stored)
+	if stored {
+		vm.PushNil(L)
 	} else {
-		stored_key = strings.clone(key)
+		vm.PushString(L, error)
 	}
-
-	#partial switch kind {
-	case .Boolean:
-		service.settings[stored_key] = Studio_Setting {
-			kind    = .Boolean,
-			boolean = vm.ArgBoolean(L, value_index),
-		}
-	case .Number:
-		service.settings[stored_key] = Studio_Setting {
-			kind   = .Number,
-			number = vm.ArgNumber(L, value_index),
-		}
-	case .String:
-		service.settings[stored_key] = Studio_Setting {
-			kind       = .String,
-			string_val = strings.clone(vm.ArgString(L, value_index)),
-		}
-	case:
-		if !has_existing {
-			delete(stored_key)
-		}
-	}
-
-	plugin_save_settings(service)
 }
 
 plugin_open_script :: proc(service: ^Plugin, L: ^vm.State) {
@@ -2339,7 +2327,19 @@ Plugin_get :: proc(
 		} else {
 			vm.PushNil(L)
 		}
+	case "SettingChanged":
+		plugin_id, _ := plugin_setting_scope(service, L)
+		signal := plugin_setting_signal(service, plugin_id, true)
+		if signal != nil {signals.Push(L, signal)} else {vm.PushNil(L)}
 	case "__GetLoadedPluginToolbars":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return false
+		}
+		vm.PushUserdataMethod(L, key)
+	case "GetRegisteredSettings", "GetPluginSetting", "SetPluginSetting":
 		if !vm.ThreadHasSecurityCapability(
 			L,
 			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
@@ -2362,6 +2362,9 @@ Plugin_get :: proc(
 	     "GetMouse",
 	     "GetSetting",
 	     "SetSetting",
+	     "RegisterSetting",
+	     "DefineSetting",
+	     "GetSettings",
 	     "OpenScript",
 	     "NewTheme",
 	     "SelectRibbonTool":
@@ -2406,7 +2409,7 @@ Plugin_namecall :: proc(
 		)
 		return 1, true
 	case "GetService":
-		classes.Push_Object(L, Service_Get_Service(&service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
 		return 1, true
 	case "Activate":
 		service.active = true
@@ -2452,7 +2455,51 @@ Plugin_namecall :: proc(
 		return 1, true
 	case "SetSetting":
 		plugin_set_setting(service, L, vm.ArgString(L, 2))
-		return 0, true
+		return 2, true
+	case "RegisterSetting", "DefineSetting":
+		plugin_id, plugin_name := plugin_setting_scope(service, L)
+		registered, error := plugin_setting_register(
+			service,
+			L,
+			plugin_id,
+			plugin_name,
+			vm.ArgString(L, 2),
+			3,
+		)
+		vm.PushBoolean(L, registered)
+		if registered {vm.PushNil(L)} else {vm.PushString(L, error)}
+		return 2, true
+	case "GetSettings":
+		plugin_id, _ := plugin_setting_scope(service, L)
+		plugin_get_scoped_settings(service, L, plugin_id)
+		return 1, true
+	case "GetPluginSetting":
+		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+			return vm.RaiseError(L, "Reading registered plugin settings from Studio requires Studio capability"), true
+		}
+		plugin_get_registered_setting(service, L, vm.ArgString(L, 2), vm.ArgString(L, 3))
+		return 1, true
+	case "GetRegisteredSettings":
+		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+			return vm.RaiseError(L, "Registered plugin settings require Studio capability"), true
+		}
+		plugin_get_registered_settings(service, L)
+		return 1, true
+	case "SetPluginSetting":
+		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+			return vm.RaiseError(L, "Changing plugin settings from Studio requires Studio capability"), true
+		}
+		stored, error := plugin_setting_store_value(
+			service,
+			L,
+			vm.ArgString(L, 2),
+			vm.ArgString(L, 3),
+			4,
+			true,
+		)
+		vm.PushBoolean(L, stored)
+		if stored {vm.PushNil(L)} else {vm.PushString(L, error)}
+		return 2, true
 	case "OpenScript":
 		plugin_open_script(service, L)
 		return 0, true
@@ -2570,6 +2617,8 @@ Plugin_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 	}
 
 	plugin_free_settings(service)
+	plugin_free_setting_definitions(service)
+	plugin_free_setting_signals(service)
 	for button in service.buttons {
 		if button != nil {
 			button.plugin = nil

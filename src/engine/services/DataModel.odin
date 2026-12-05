@@ -13,10 +13,15 @@ DataModel_Class := classes.Class_Info {
 	parent = &classes.Instance_Class,
 }
 
+Bind_To_Close_Callback :: struct {
+	reference:    i32,
+	capabilities: vm.Thread_Security_Capabilities,
+}
+
 DataModel :: struct {
 	using object:            classes.Object,
 	registry:                ^Registry,
-	bind_to_close_callbacks: [dynamic]i32,
+	bind_to_close_callbacks: [dynamic]Bind_To_Close_Callback,
 }
 
 data_model_construct :: proc(
@@ -30,6 +35,12 @@ data_model_construct :: proc(
 
 data_model_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	model := cast(^DataModel)object
+	if model.registry != nil && model.registry.vm_state != nil && model.registry.vm_state.L != nil {
+		for callback in model.bind_to_close_callbacks {
+			vm.ReleaseValue(model.registry.vm_state.L, callback.reference)
+		}
+	}
+	delete(model.bind_to_close_callbacks)
 	model.registry = nil
 	classes.Object_Destroy(object)
 	free(model)
@@ -96,18 +107,25 @@ service_names :: proc(registry: ^Registry) -> string {
 
 data_model_runclose :: proc(L: ^vm.State, object: ^classes.Object) {
 	model := cast(^DataModel)object
-	for callback_ref in model.bind_to_close_callbacks {
-		vm.PushRegistryReference(L, callback_ref)
+	for callback in model.bind_to_close_callbacks {
+		previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+		vm.SetThreadSecurityCapabilities(L, callback.capabilities)
+		vm.PushRegistryReference(L, callback.reference)
 		ok, err := vm.ProtectedCall(L, 0, 0)
+		vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 
 		if !ok {
 			fmt.println("BindToClose callback failed:", err)
 		}
 
-		vm.ReleaseValue(L, callback_ref)
+		vm.ReleaseValue(L, callback.reference)
 	}
 
 	clear(&model.bind_to_close_callbacks)
+}
+
+DataModel_RunClose :: proc(L: ^vm.State, object: ^classes.Object) {
+	data_model_runclose(L, object)
 }
 
 data_model_namecall :: proc(
@@ -151,7 +169,13 @@ data_model_namecall :: proc(
 		vm.PushValue(L, 2)
 		callback_ref := vm.RetainValue(L)
 
-		append(&model.bind_to_close_callbacks, callback_ref)
+		append(
+			&model.bind_to_close_callbacks,
+			Bind_To_Close_Callback{
+				reference = callback_ref,
+				capabilities = vm.GetThreadSecurityCapabilities(L),
+			},
+		)
 
 		return 0, true
 	case "FindService":

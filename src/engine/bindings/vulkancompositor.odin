@@ -209,6 +209,8 @@ foreign lib {
 
 	Kine_VulkanCompositor_GetSkiaContext :: proc(compositor: ^KineVulkanCompositor) -> rawptr ---
 	Kine_VulkanCompositor_GetCurrentSkiaSurface :: proc(compositor: ^KineVulkanCompositor) -> rawptr ---
+	Kine_VulkanCompositor_SetBackdropFromLastOverlay :: proc(compositor: ^KineVulkanCompositor, destination: ^KineSkiaSurface) ---
+	Kine_VulkanCompositor_SetLastViewportBackdropSource :: proc(compositor: ^KineVulkanCompositor, source: ^KineSkiaSurface) ---
 	Kine_VulkanCompositor_GetSwapchainImages :: proc(compositor: ^KineVulkanCompositor, outImages: ^rawptr, maxImages: u32) -> u32 ---
 	Kine_VulkanCompositor_GetDepthAttachment :: proc(compositor: ^KineVulkanCompositor, outImage: ^rawptr, outFormat: ^u32) -> u32 ---
 

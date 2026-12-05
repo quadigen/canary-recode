@@ -380,6 +380,18 @@ client:Close()`,
 	)
 	delete(direct_body)
 
+	worker_body, worker_status, worker_ok := services.HttpService_Worker_Request(
+		http_service,
+		"GET",
+		hello_url,
+		nil,
+	)
+	expect(
+		worker_ok && worker_status == 200 && worker_body == "Hello, HTTP!",
+		"worker HttpService broker returned an unexpected response",
+	)
+	delete(worker_body)
+
 	json_url := fmt.aprintf("%s/json", base_url)
 	defer delete(json_url)
 	payload: Json_Payload
@@ -424,7 +436,7 @@ client:Close()`,
 
 	sync.mutex_lock(&test_server.mutex)
 	expect(
-		len(test_server.requests) == 12,
+		len(test_server.requests) == 13,
 		fmt.tprintf("unexpected number of captured requests: %d", len(test_server.requests)),
 	)
 	captured := test_server.requests
@@ -455,9 +467,10 @@ client:Close()`,
 	expect(captured[7].path == "/fail", "request 6 path")
 
 	expect(captured[8].path == "/hello?direct=1", "request 7 path")
-	expect(captured[9].path == "/json", "request 8 path")
-	expect(captured[10].path == "/fail", "request 9 path")
-	expect(captured[11].path == "/chunked", "request 10 path")
+	expect(captured[9].path == "/hello?direct=1", "worker broker request path")
+	expect(captured[10].path == "/json", "request 8 path")
+	expect(captured[11].path == "/fail", "request 9 path")
+	expect(captured[12].path == "/chunked", "request 10 path")
 
 	for request in captured {
 		delete(request.method)

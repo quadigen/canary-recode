@@ -603,7 +603,7 @@ profiler_service_namecall :: proc(
 	service := cast(^ProfilerService)object
 	switch method {
 	case "GetService", "FindService":
-		classes.Push_Object(L, Service_Get_Service(&service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
 		return 1, true
 
 	case "GetGCStats":
@@ -1203,6 +1203,10 @@ Register_ProfilerOverlay :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	classes.Set_Can_Replicate(script_object, false)
 	script := cast(^classes.Script)script_object
 	script.run_as_plugin = true
+	script.common.security_capabilities = vm.ThreadSecurityAddCapability(
+		vm.THREAD_SECURITY_NONE,
+		datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+	)
 	script.run_context = .Client
 	classes.Script_Set_Source(script, PROFILER_OVERLAY_SOURCE)
 	classes.Set_Parent(script_object, &registry.data_model.object)

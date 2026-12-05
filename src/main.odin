@@ -212,6 +212,15 @@ runtime_overlay_needs_backdrop :: proc(user_data: rawptr) -> bool {
 	)
 }
 
+runtime_viewport_backdrop_needs_capture :: proc(user_data: rawptr) -> bool {
+	ctx := cast(^Runtime_Render_Context)user_data
+	return(
+		ctx != nil &&
+		ctx.environment != nil &&
+		classes.Gui_Viewport_Needs_Backdrop(&ctx.environment.classes) \
+	)
+}
+
 runtime_input_event :: proc(user_data: rawptr, event: sdl3.Event) {
 	ctx := cast(^Runtime_Render_Context)user_data
 	if ctx == nil {return}
@@ -304,6 +313,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		renderer_object.UnfocusedFPS = runtime_unfocused_fps
 		renderer_object.FocusRecoveryDelayMS = runtime_focus_recovery_delay_ms
 		renderer_object.OverlayNeedsBackdrop = runtime_overlay_needs_backdrop
+		renderer_object.ViewportBackdropNeedsCapture = runtime_viewport_backdrop_needs_capture
 		if !target.is_editor() && os.get_env("KINE_GC_PACING", context.temp_allocator) == "1" {
 			renderer_object.FrameMaintenance = runtime_frame_maintenance
 		}

@@ -418,14 +418,18 @@ script_context_start :: proc(
 
 	common.thread = thread
 	common.thread_ref = thread_ref
+	capabilities := vm.GetThreadSecurityCapabilities(thread)
 	if common.plugin_security {
-		capabilities := vm.ThreadSecurityAddCapability(
-			vm.GetThreadSecurityCapabilities(thread),
+		capabilities = vm.ThreadSecurityAddCapability(
+			capabilities,
 			i64(enums.SecurityCapability.Plugin),
 		)
-		vm.SetThreadSecurityCapabilities(thread, capabilities)
 	}
+	capabilities.bits_low |= common.security_capabilities.bits_low
+	capabilities.bits_high |= common.security_capabilities.bits_high
+	vm.SetThreadSecurityCapabilities(thread, capabilities)
 	vm.SetThreadActorPhase(thread, classes.Actor_Ancestor_ID(object), false)
+	vm.SetThreadPluginContext(thread, common.plugin_id)
 	script_context_remember_thread(script_context, object, thread)
 
 	chunk_name := classes.Get_Full_Name(object)

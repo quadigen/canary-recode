@@ -524,7 +524,14 @@ remote_invoke_loopback :: proc(
 		vm.PushValue(L, first_arg_index + offset)
 	}
 	actual_args := arg_count + (server_side ? 1 : 0)
+	previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+	callback_capabilities := classes.RemoteFunction_Client_Capabilities(remote_function)
+	if server_side {
+		callback_capabilities = classes.RemoteFunction_Server_Capabilities(remote_function)
+	}
+	vm.SetThreadSecurityCapabilities(L, callback_capabilities)
 	ok, err := vm.ProtectedCall(L, actual_args, -1)
+	vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 	if !ok {
 		vm.SetStackTop(L, base)
 		vm.PushNil(L)
@@ -681,7 +688,14 @@ remote_run_invoke :: proc(
 	}
 	actual_args := arg_count + (player_object == nil ? 0 : 1)
 
+	previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+	callback_capabilities := classes.RemoteFunction_Client_Capabilities(remote_function)
+	if service.mode == .Server {
+		callback_capabilities = classes.RemoteFunction_Server_Capabilities(remote_function)
+	}
+	vm.SetThreadSecurityCapabilities(L, callback_capabilities)
 	ok, err := vm.ProtectedCall(L, actual_args, -1)
+	vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 	if !ok {
 		_ = remote_send_invoke_error(service, request_peer, entity_id, invoke_id, err)
 		delete(err)

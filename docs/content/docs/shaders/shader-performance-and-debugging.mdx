@@ -1,0 +1,80 @@
+---
+title: Shader performance and debugging
+description: Optimize shader cost, diagnose rendering issues, and follow a repeatable shader workflow.
+---
+
+## Performance, debugging, and a practical workflow
+
+### Spend pixels deliberately
+
+Shader cost is driven by more than the number of source lines. The number of pixels processed, number of texture samples, size of captured regions, and number of full-screen passes usually matter more.
+
+Use these rules as a starting point:
+
+1. **Keep post-process chains short.** Each additional pass reads and writes a full-resolution image. Combine simple operations when doing so keeps the shader understandable.
+2. **Avoid unnecessary depth.** Declaring `depthTexture` can require an additional scene capture when a compatible capture isn't already available.
+3. **Limit sampling radius.** A UI content filter that reads many neighboring pixels is more expensive than a point sample. Keep `SampleRadius` close to the maximum actual offset.
+4. **Treat resolution scale as a quadratic cost.** Doubling width and height processes about four times as many pixels.
+5. **Avoid per-frame source replacement.** Keep the shader source stable and animate uniforms instead.
+6. **Use built-in effects first.** A built-in blur, bloom, vignette, or material map is usually preferable to recreating the same operation with a custom shader.
+7. **Disable effects you don't need.** Toggle `Enabled` when the player enters a mode that doesn't use the effect.
+
+For UI, remember that `UIShadow`, `UIBackdrop`, `UIShader`, and motion effects are local to GUI elements. A small effect over a large full-screen frame can still process many pixels. For scene effects, test several camera angles and resolutions; a shader that looks cheap in an empty test room may be expensive in a busy scene.
+
+### A repeatable debugging checklist
+
+When an effect doesn't show up, walk through these checks in order:
+
+**For UIShadow**
+- Confirm the `UIShadow` is parented to the intended GUI object.
+- Confirm `Enabled` is true and `Transparency` is below `1`.
+- Temporarily set a visible color, a small blur, and a modest offset.
+- Check whether the parent or an ancestor clips its contents.
+- Check `ShowForText` if you expect a text shadow rather than a panel shadow.
+
+**For UIShader**
+- Confirm it is a direct child of the GUI object and that `Source` is not empty.
+- Make sure the first selected shader is the one you edited; additional enabled siblings do not stack.
+- Check SkSL syntax and the exact types of automatic and custom uniforms.
+- If using `content.eval()`, set a sufficient `SampleRadius`.
+- Read `LastError` and `Compiled` after the element is drawn.
+- Test on a supported native desktop renderer, not the browser build.
+
+**For PostProcess**
+- Confirm the effect is parented, enabled, and has a non-empty `Source`.
+- Check every enabled pass; one unready pass prevents the chain from being installed.
+- Make `Priority` values distinct and only reference earlier pass textures.
+- Check uniform and sampler names against the material declarations.
+- Inspect `LastError` after preparation and confirm the target renderer supports the feature.
+
+**For MaterialVariant**
+- Confirm the object resolves to the intended enabled material variant.
+- If using hook snippets, verify the full source still contains the required hook markers.
+- Confirm custom shader code declares the texture samplers and uniforms it uses.
+- Use `ResetShader()` to return to the built-in material when debugging a broken custom source.
+
+### Build effects in small steps
+
+A reliable shader workflow is incremental:
+
+1. Start with a flat output or an unchanged sample. Confirm that the object is attached to the right rendering layer.
+2. Add one operation, such as a tint or grayscale conversion.
+3. Expose important values as uniforms and test a few representative values.
+4. Add extra texture inputs or neighboring samples only when the effect needs them.
+5. Test transparent content, clipped UI, different resolutions, and scenes with different depth complexity.
+6. Measure the effect in a normal play session and on the target platform.
+7. Keep a simple fallback by disabling the effect or restoring the default material.
+
+Don't debug several rendering stages at once. For example, if a glass panel looks wrong, temporarily remove the shadow and gradient, verify the backdrop by itself, then add the other modifiers back one at a time. If a full-scene effect is wrong, test it as the only enabled `PostProcess` pass before introducing a chain.
+
+### Where to go next
+
+Use the class references for exact property tables and method signatures. This guide is the workflow overview; it does not replace the per-class API contracts.
+
+- `UIShadow`, `UIShader`, `UIGradient`, and `UIBackdrop` for GUI effects.
+- `PostProcess` for custom full-scene shaders, scene uniforms, pass chaining, and editable texture inputs.
+- `MaterialVariant` for custom 3D surface shaders and texture maps.
+- `Lighting` and its effect classes for built-in scene rendering controls.
+- `ViewportFrame` for a separate 3D preview inside the interface.
+
+Choose the stage that owns the pixels you want to change, keep the effect as small as possible, and verify it on the renderer and platform where the game will run.

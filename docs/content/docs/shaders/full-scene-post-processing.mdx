@@ -1,0 +1,131 @@
+---
+title: Full-scene post-processing
+description: Write Filament post-process shaders with scene uniforms, textures, and multi-pass chains.
+---
+
+## Building full-scene effects with PostProcess
+
+### Understand the post-process pass
+
+`PostProcess` changes the rendered 3D scene after it has been drawn. Its `Source` is a Filament material containing an unlit fragment shader. It is different from `UIShader`: the post-process reads scene textures, not a GUI element's local drawing.
+
+The most useful automatic scene inputs are:
+
+| Uniform | Type | Purpose |
+| --- | --- | --- |
+| `inputTexture` | `sampler2d` | Previous pass output, or the scene color for the first pass. |
+| `sceneTexture` | `sampler2d` | Original rendered scene color. |
+| `pass0Texture`–`pass6Texture` | `sampler2d` | Earlier pass outputs when those passes exist. |
+| `depthTexture` | `sampler2d` | Reversed-Z depth from depth-writing scene geometry. |
+| `time`, `deltaTime` | `float` | Elapsed renderer time and frame time step. |
+| `resolution`, `texelSize` | `float2` | Viewport dimensions and reciprocal dimensions. |
+| `cameraPosition` | `float3` | World-space camera position. |
+| `cameraRight`, `cameraUp`, `cameraForward` | `float3` | Camera basis vectors in world space. |
+
+The shader reference also documents camera projection and view matrices, focal scale, near and far planes, viewport origin, and sun and sky inputs. Those uniforms are supplied by the renderer; don't call `SetUniform()` or `SetTexture()` with their reserved names.
+
+### First custom pass: monochrome
+
+This example turns the scene partly grayscale. The `amount` uniform controls the blend, so you can animate the intensity without replacing the shader:
+
+~~~lua
+local monochrome = Instance.new("PostProcess")
+monochrome.Name = "MonochromePass"
+monochrome.Source = [[
+material {
+    name : "MonochromePass",
+    shadingModel : unlit,
+    requires : [uv0],
+    culling : none,
+    depthWrite : false,
+    depthCulling : false,
+    parameters : [
+        {type : sampler2d, name : inputTexture},
+        {type : float, name : amount}
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 uv = getUV0();
+        vec4 source = texture(materialParams_inputTexture, uv);
+        float gray = dot(source.rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec3 result = mix(source.rgb, vec3(gray), materialParams.amount);
+        material.baseColor = vec4(result, source.a);
+    }
+}
+]]
+
+monochrome:SetUniform("amount", 0.7)
+monochrome.Priority = 10
+monochrome.Parent = workspace
+~~~
+
+Keep the source and the uniform declaration in sync. The shader declares `amount` as a `float`, so pass a number. For vectors, pass a matching vector datatype or a numeric array with the right number of components. Matrix uniforms use nine or sixteen values in column-major order.
+
+### Chain multiple passes
+
+Enabled, parented `PostProcess` instances with non-empty sources are sorted by `Priority`, lowest first. Up to eight passes are selected. Use distinct priorities so the order is unambiguous:
+
+~~~lua
+local colorPass = Instance.new("PostProcess")
+colorPass.Name = "ColorPass"
+colorPass.Source = colorPassSource
+colorPass.Priority = 10
+colorPass.Parent = workspace
+
+local vignettePass = Instance.new("PostProcess")
+vignettePass.Name = "VignettePass"
+vignettePass.Source = vignettePassSource
+vignettePass.Priority = 20
+vignettePass.Parent = workspace
+~~~
+
+The first pass receives the scene color through `inputTexture`. Later passes receive the previous pass output through `inputTexture`. They can also sample `sceneTexture` to get the original image, or reference a previous pass by its `passNTexture` input when that pass exists and comes before the current one.
+
+The renderer waits until every selected shader is ready before applying the chain. If one selected shader has not compiled or a chain cannot be installed, don't expect a partial chain to appear. Disable an effect to remove it from the active chain without destroying it. Avoid continuously creating and destroying effects; keep references and toggle `Enabled` when changing modes.
+
+### Use depth and custom textures carefully
+
+Declare `depthTexture` only when the effect needs scene depth. Depth is useful for distance fog, depth-aware blur, outlines, and reconstructing a world-space ray. The buffer uses reversed-Z depth: for the perspective path, the documented positive view depth is derived from `nearPlane / depthSample`. A sample near zero represents sky or very distant geometry. Depth comes from depth-writing geometry, so transparent surfaces may not be present.
+
+To feed a noise map, mask, or lookup texture, create an editable `Image` and call `SetTexture()` using a custom sampler name declared in the material:
+
+~~~lua
+-- The shader source must also declare a sampler2d named noiseTexture.
+local assets = game:GetService("AssetService")
+local noise = assets:CreateImage({Size = Vector2.new(64, 64)})
+local pixels = buffer.create(64 * 64 * 4)
+local random = Random.new(42)
+
+for i = 0, 64 * 64 - 1 do
+    local value = random:NextInteger(0, 255)
+    buffer.writeu8(pixels, i * 4, value)
+    buffer.writeu8(pixels, i * 4 + 1, value)
+    buffer.writeu8(pixels, i * 4 + 2, value)
+    buffer.writeu8(pixels, i * 4 + 3, 255)
+end
+
+noise:WritePixelsBuffer(Vector2.zero, noise.Size, pixels)
+monochrome:SetTexture("noiseTexture", noise, false)
+~~~
+
+The optional third argument controls sRGB interpretation and defaults to `false`. Use `false` for data textures such as noise or masks; use `true` for color images that should be interpreted as sRGB. The effect keeps its own texture snapshot, and custom texture/uniform runtime settings are not saved as project-file settings. Re-upload the image by calling `SetTexture()` again after changing its pixels. Up to sixteen custom sampler names are supported per `PostProcess` instance.
+
+### Check the shader state
+
+Shader compilation is prepared when an effect is selected for rendering. Setting `Source` doesn't mean the GPU shader is ready in the same line of Luau:
+
+~~~lua
+if monochrome.LastError ~= "" then
+    warn(monochrome.LastError)
+elseif monochrome.Compiled then
+    print("Post-process shader compiled")
+end
+~~~
+
+`Compiled` reports compilation state; `LastError` contains the most recent shader or binding issue. A compiled effect can still fail to become the active effect if another part of the chain is invalid. Check all selected passes, not only the one you were editing.
+
+The documented native Filament path supports `PostProcess`. The browser and raytracing paths are not verified for this feature. Test the target you intend to ship rather than assuming that a shader compiling on desktop proves parity everywhere.
+
+---

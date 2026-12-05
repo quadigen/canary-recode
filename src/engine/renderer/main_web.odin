@@ -208,10 +208,12 @@ frame :: proc(delta_time: f64) -> bool {
 	)
 
 	kineffi.Kine_Skia_Surface_Clear(web_state.overlay_surface, 0, 0, 0, 0)
+	kineffi.Kine_Skia_Surface_SetBackdropFromSurface(web_state.overlay_surface, web_state.base_surface)
 	renderer.SkiaSurface = web_state.overlay_surface
 	if renderer.DrawOverlay !=
 	   nil {renderer.DrawOverlay(renderer.UserData, web_state.overlay_surface, width, height, dt)}
 	kineffi.Kine_Skia_Surface_Flush(web_state.overlay_surface)
+	kineffi.Kine_Skia_Surface_ClearBackdrop(web_state.overlay_surface)
 	renderer.SkiaSurface = nil
 	return true
 }

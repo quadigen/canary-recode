@@ -25,6 +25,20 @@ target_compile_definitions(Luau.Common PRIVATE clock=kine_luau_clock)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_luau" kine_luau)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_jolt" kine_jolt)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_recast" kine_recast)
+# Zstandard is used by .kine serialization, EncodingService, and remote
+# replication. The browser build must link its implementation into the WASM
+# module rather than leave Odin's native archive import unresolved.
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../vendor/zstd/build/cmake" zstd)
+set_target_properties(libzstd_static PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+)
 
 set_target_properties(kine_luau JoltWrapper Jolt RecastWrapper Recast Detour PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"

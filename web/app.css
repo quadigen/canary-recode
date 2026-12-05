@@ -17,3 +17,68 @@ canvas { position:absolute; inset:0; width:100%; height:100%; display:block }
 #runtime-badge small { color:#718096 }
 html[data-engine-ready="true"] #startup { opacity:0; pointer-events:none }
 html[data-engine-ready="true"] #runtime-badge { display:flex }
+
+#browser-filesystem-controls {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#browser-folder-button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 9px;
+  background: rgba(22, 24, 30, .94);
+  color: #e8eaf0;
+  box-shadow: 0 6px 22px rgba(0,0,0,.28);
+  font: 12px/1.2 Inter, system-ui, sans-serif;
+  cursor: pointer;
+}
+#browser-folder-button:hover,
+#browser-folder-refresh:hover { background: rgba(42, 46, 56, .98); }
+#browser-folder-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 9px;
+  background: rgba(22, 24, 30, .94);
+  color: #e8eaf0;
+  box-shadow: 0 6px 22px rgba(0,0,0,.28);
+  font: 12px/1.2 Inter, system-ui, sans-serif;
+  cursor: pointer;
+}
+#browser-folder-refresh:disabled { opacity: .45; cursor: not-allowed; }
+#browser-folder-refresh:focus-visible { outline: 2px solid #8fb5ff; outline-offset: 2px; }
+#browser-folder-button:focus-visible { outline: 2px solid #8fb5ff; outline-offset: 2px; }
+#browser-folder-button:disabled { opacity: .55; cursor: not-allowed; }
+#browser-folder-button .folder-icon { font-size: 18px; line-height: 1; }
+#browser-folder-status {
+  position: fixed;
+  left: 16px;
+  bottom: 56px;
+  z-index: 100000;
+  max-width: min(440px, calc(100vw - 32px));
+  color: #d8dbe3;
+  background: rgba(22, 24, 30, .94);
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font: 11px/1.4 Inter, system-ui, sans-serif;
+  box-shadow: 0 4px 18px rgba(0,0,0,.22);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .16s ease;
+}
+#browser-folder-status.visible { opacity: 1; }

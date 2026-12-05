@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 8u
+#define KINEMIUM_ABI_MINOR 9u
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -596,6 +596,14 @@ typedef enum Kinemium_LogLevel {
 KINEMIUM_API uint64_t Kinemium_GetServiceCount(Kinemium_Context *context);
 KINEMIUM_API int64_t Kinemium_CopyServiceName(Kinemium_Context *context, uint64_t index, char *buffer, uint64_t capacity);
 KINEMIUM_API bool Kinemium_ServiceExists(Kinemium_Context *context, const char *name);
+/* Native plugins: get a manifest-declared setting as JSON. required_size excludes NUL;
+   pass output=NULL/capacity=0 to query the required buffer size. */
+KINEMIUM_API bool Kinemium_GetNativePluginSettingJSON(Kinemium_Context *context,
+    const char *extension_id, const char *key, char *output, uint64_t capacity,
+    uint64_t *required_size);
+/* Set a manifest-declared setting using a JSON scalar (for example, "false" or "42"). */
+KINEMIUM_API bool Kinemium_SetNativePluginSettingJSON(Kinemium_Context *context,
+    const char *extension_id, const char *key, const char *json_value);
 KINEMIUM_API bool Kinemium_Log(Kinemium_Context *context, int32_t level, const char *message);
 KINEMIUM_API int64_t Kinemium_CopyEngineVersion(char *buffer, uint64_t capacity);
 KINEMIUM_API bool Kinemium_RegisterLibraryFunction(Kinemium_Context *context, const char *library, const char *name,

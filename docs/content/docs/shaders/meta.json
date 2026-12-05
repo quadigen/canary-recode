@@ -1,0 +1,12 @@
+{
+  "title": "Shaders",
+  "pages": [
+    "index",
+    "rendering-layers",
+    "ui-shadows-and-gui-effects",
+    "custom-ui-shaders",
+    "full-scene-post-processing",
+    "built-in-and-material-effects",
+    "shader-performance-and-debugging"
+  ]
+}

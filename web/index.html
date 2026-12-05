@@ -14,6 +14,17 @@
     <div id="startup"><div class="spinner"></div><strong>Kinemium Studio</strong><span id="startup-status">Loading engine technologies…</span></div>
     <div id="runtime-badge"><span></span><b id="runtime-value">Starting</b><small>Odin · Luau · Jolt · Skia · Babylon.js</small></div>
   </main>
+  <div id="browser-filesystem-controls" aria-label="Project filesystem">
+    <button id="browser-folder-button" type="button" aria-label="Link a local project folder">
+      <span class="folder-icon" aria-hidden="true">▱</span>
+      <span id="browser-folder-label">Link project folder</span>
+    </button>
+    <button id="browser-folder-refresh" type="button" aria-label="Refresh project from disk" disabled>
+      <span aria-hidden="true">↻</span>
+      <span>Sync from disk</span>
+    </button>
+  </div>
+  <div id="browser-folder-status" role="status" aria-live="polite"></div>
   <script src="odin.js"></script>
   <script src="canvaskit/canvaskit.js"></script>
   <script src="babylon/babylon.js"></script>

@@ -27,6 +27,7 @@ UIBackdrop :: struct {
 	zoom:              f64,
 	offset:            datatypes.UDim2,
 	parallax:          datatypes.Vector2,
+	sample_3d_viewport: bool,
 }
 
 UIBackdrop_Samples_Background :: proc(backdrop: ^UIBackdrop) -> bool {
@@ -44,7 +45,8 @@ UIBackdrop_Samples_Background :: proc(backdrop: ^UIBackdrop) -> bool {
 				backdrop.pixelate > 0 ||
 				backdrop.zoom != 1 ||
 				backdrop.offset != (datatypes.UDim2{}) ||
-				backdrop.parallax != (datatypes.Vector2{})) \
+				backdrop.parallax != (datatypes.Vector2{}) ||
+			backdrop.sample_3d_viewport) \
 	)
 }
 
@@ -66,6 +68,7 @@ UIBackdrop_Init :: proc() -> UIBackdrop {
 		zoom = 1,
 		offset = datatypes.UDim2{},
 		parallax = datatypes.Vector2{X = 0, Y = 0},
+		sample_3d_viewport = false,
 	}
 }
 
@@ -126,6 +129,8 @@ UIBackdrop_get :: proc(
 	case "Parallax":
 		if datatype_registry == nil {return false}
 		datatypes.Push_Vector2(L, datatype_registry, backdrop.parallax)
+	case "Sample3DViewport":
+		vm.PushBoolean(L, backdrop.sample_3d_viewport)
 	case:
 		return false
 	}
@@ -178,6 +183,8 @@ UIBackdrop_set :: proc(
 	case "Parallax":
 		if datatype_registry == nil {return false}
 		backdrop.parallax = datatypes.Arg_Vector2(L, value_index, datatype_registry)
+	case "Sample3DViewport":
+		backdrop.sample_3d_viewport = vm.ArgBoolean(L, value_index)
 	case:
 		return false
 	}
@@ -204,6 +211,7 @@ UIBackdrop_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.zoom = src.zoom
 	dst.offset = src.offset
 	dst.parallax = src.parallax
+	dst.sample_3d_viewport = src.sample_3d_viewport
 }
 
 Register_UIBackdrop :: proc(registry: ^Registry) {
@@ -232,6 +240,7 @@ Register_UIBackdrop :: proc(registry: ^Registry) {
 			"Zoom",
 			"Offset",
 			"Parallax",
+			"Sample3DViewport",
 		},
 	)
 }

@@ -35,6 +35,20 @@ backdrop.Parent = panel
 | `Zoom` | `number` | Read/write | `1` | Sample zoom. |
 | `Offset` | `UDim2` | Read/write | `UDim2.new()` | Sample offset. |
 | `Parallax` | `Vector2` | Read/write | `(0, 0)` | Parallax shift. |
+| `Sample3DViewport` | `boolean` | Read/write | `false` | Samples the nearest same-sized region of the 3D viewport, regardless of what UI is underneath the element. |
+
+## Sampling the 3D viewport
+
+Set `Sample3DViewport` when a GUI element should sample the 3D viewport even when ordinary UI is underneath it. The engine maps the element's screen-space rectangle onto the nearest same-sized rectangle inside the viewport, then draws that sample into the element's normal bounds:
+
+```lua
+local backdrop = Instance.new("UIBackdrop")
+backdrop.BlurRadius = 18
+backdrop.Sample3DViewport = true
+backdrop.Parent = panel
+```
+
+The sample is independent of the content directly underneath the GUI element. If the element is to the left of the viewport, its source rectangle is anchored to the nearest left edge; if it is to the right, it is anchored to the nearest right edge. The sampled source has the element's size (or the viewport's size when the element is larger) and is stretched into the element's normal bounds. The element stays in its existing GUI render layer. Sampling uses a snapshot from the last completed 3D frame, so it can be one frame behind while the scene is changing. It is currently supported by the native Vulkan compositor; other render backends keep their existing backdrop behavior.
 
 ## Notes
 
@@ -42,6 +56,10 @@ backdrop.Parent = panel
 - `Brightness` defaults to `0` because it's an additive adjustment, so neutral is zero.
 - `Contrast`, `Saturation`, and `Zoom` default to `1`.
 - The effect applies to the parent GUI object.
+- `Sample3DViewport = true` uses a snapshot from the most recently completed 3D viewport frame. The first frame after enabling it may not have a snapshot yet.
+- The source position is the nearest rectangle inside the 3D viewport, not the GUI element's underlying screen position. The source rectangle is translated to fit inside the viewport and then scaled to the GUI element's bounds.
+- Viewport sampling does not move the GUI into the overlay pass and does not change `ScreenGui.RenderOnTop`. It does not force an overlay `ScreenGui` into the base pass; `StarterGui` and `PlayerGui` screens continue to follow their existing overlay-pass behavior.
+- The 3D pass still draws over normal-pass GUI. A panel overlapping an opaque part of the viewport can be occluded by the current 3D frame; sampling does not make the GUI float above the viewport.
 - Cloning copies every effect setting.
 
 ## See also

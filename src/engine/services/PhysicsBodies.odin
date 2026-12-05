@@ -364,17 +364,22 @@ physics_load_mesh_asset :: proc(uri: string, mesh_index: u32, subject: string) -
 ) {
 	data: ^kineffi.KineFilamentMeshData
 	when ODIN_OS != .JS {
-		if bytes, found := assetstore.Resolve_Bytes(uri); found && len(bytes) > 0 {
-			hint := assetstore.Format_Hint(uri)
-			defer delete(hint)
-			c_hint := strings.clone_to_cstring(hint)
-			defer delete(c_hint)
-			data = kineffi.Kine_Filament_LoadMeshDataFromMemoryIndexed(
-				raw_data(bytes),
-				uintptr(len(bytes)),
-				c_hint,
-				mesh_index,
-			)
+		hint := assetstore.Format_Hint(uri)
+		defer delete(hint)
+		// glTF commonly references sibling .bin and image files. Assimp cannot
+		// resolve those dependencies from an in-memory blob, so load it from the
+		// materialized path below where relative references remain available.
+		if hint != "gltf" {
+			if bytes, found := assetstore.Resolve_Bytes(uri); found && len(bytes) > 0 {
+				c_hint := strings.clone_to_cstring(hint)
+				defer delete(c_hint)
+				data = kineffi.Kine_Filament_LoadMeshDataFromMemoryIndexed(
+					raw_data(bytes),
+					uintptr(len(bytes)),
+					c_hint,
+					mesh_index,
+				)
+			}
 		}
 	}
 	if data == nil {

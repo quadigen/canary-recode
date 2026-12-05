@@ -1,0 +1,165 @@
+---
+title: Custom starter characters
+description: Build a player character from an imported mesh, a root part, and per-character Luau scripts.
+---
+
+A custom starter character is a model that Kinemium clones whenever it creates a player's character. You provide the shape and visual assets; the character system supplies the runtime character model and, when needed, its movement controller and Humanoid.
+
+The template lives under `StarterPlayer`. It does not go in `Workspace`, and it is not the live character players control.
+
+## Build the template
+
+In the Explorer, find the `StarterPlayer` service and create a `Model` directly under it. Name the model exactly `StarterCharacter`.
+
+Inside it, create a `Part` named `HumanoidRootPart`. This part must be a direct child of the model. The name and location matter: the character loader looks for that exact direct child when it decides whether the template is usable.
+
+A simple hierarchy looks like this:
+
+```text
+StarterPlayer
+├─ StarterCharacter (Model)
+│  ├─ HumanoidRootPart (Part)
+│  └─ Visuals (Model)
+│     ├─ Body (MeshPart)
+│     └─ Accessories (Model)
+└─ StarterCharacterScripts
+   ├─ CharacterSetup (Script)
+   └─ CharacterCamera (LocalScript)
+```
+
+Keep both the `StarterCharacter` model and its `HumanoidRootPart` archivable. The loader clones the template when a player spawns. If the model is not directly under `StarterPlayer`, has a different name, or has no archivable direct-child `HumanoidRootPart` part, the custom template is skipped and the engine creates its fallback character instead.
+
+The root part is the character's reference point. Put it near the character's feet, with its position and size matching the proportions you want for movement. Keep visual parts under a separate model such as `Visuals`; don't put the root part inside that model.
+
+The template's root transform is moved to the chosen spawn position. The rest of the model keeps its authored offset from the root, so position the body and accessories relative to `HumanoidRootPart` while you build the template.
+
+## Add an imported mesh
+
+Create your character mesh in your 3D tool and copy the exported file into the Kinemium project. For example:
+
+```text
+MyGame/
+├─ assets/
+│  ├─ models/
+│  │  └─ hero.glb
+│  └─ textures/
+│     └─ hero.png
+└─ MyGame.kine
+```
+
+Add a `MeshPart` under `StarterCharacter.Visuals`, name it `Body`, and set its properties:
+
+| Property | Example value |
+| --- | --- |
+| `MeshId` | `project://assets/models/hero.glb` |
+| `TextureId` | `project://assets/textures/hero.png` |
+| `Size` | Match the intended character dimensions |
+| `CanCollide` | `false` |
+
+Use `project://` for assets that belong to the game. It resolves paths from the project root and keeps the asset available in project and executable exports. Avoid absolute paths from your development machine; those won't be portable to another machine.
+
+The `MeshPart` is visual geometry. Its `Size` still defines its physics box, while `CollisionFidelity` controls how that part collides. For a character whose movement is handled by the character controller, disable collision on visual mesh parts so they don't add unwanted collision surfaces. The controller creates and manages the character collision capsule separately.
+
+Place the mesh relative to the root. For example, if the root is at the model origin and the mesh is four studs tall, position the mesh so its feet line up with the bottom of the root. If the imported asset has an offset origin, correct that in your 3D tool or adjust the mesh part's `CFrame` in the template.
+
+You can use several `MeshPart` instances for separate visual pieces. Keep them under `Visuals` or another child model so the hierarchy stays easy to maintain. Use `MeshIndex` when one asset file contains several meshes.
+
+For a skinned character, the mesh must actually contain bones. A static mesh has no skeleton and cannot play skeletal clips. Check `MeshPart:GetBoneNames()` and `MeshPart:GetAnimationClips()` after the asset has loaded. See [Animation and rigs](/docs/guides/animation-authoring) for setting up an `AnimationController` and playing imported clips.
+
+## Configure movement and health
+
+When the template doesn't contain a `CharacterController`, Kinemium creates one for the spawned character. It also creates the controller's movement, collision, rotation, and state children, along with a `Humanoid` and `CharacterMotor`. You don't need to add those objects just to get a normal controllable character.
+
+Set the defaults on `StarterPlayer` before characters spawn:
+
+```lua
+local StarterPlayer = game:GetService("StarterPlayer")
+
+StarterPlayer.CharacterWalkSpeed = 18
+StarterPlayer.CharacterJumpPower = 58
+StarterPlayer.CharacterMaxSlopeAngle = 65
+```
+
+These values are copied into new character controllers. They don't retroactively change characters that are already alive.
+
+If you put a `CharacterController` in the `StarterCharacter` template, its settings are used instead and the `StarterPlayer` movement defaults are not applied. Do that when the template needs its own controller configuration. Otherwise, let the engine create the controller and configure `StarterPlayer`.
+
+The generated `Humanoid` starts with 100 health and 100 maximum health. Add a `Humanoid` directly to the template when you want to author different health values as part of the model. You can also configure health from a character script.
+
+## Add scripts to every character
+
+Use the `StarterCharacterScripts` container under `StarterPlayer` for code that should be copied into each spawned character. The engine creates this container for you.
+
+A `Script` is suitable for server-side character setup. A `LocalScript` is suitable for client-only behavior such as camera and local effects. A `ModuleScript` is copied too, but it only runs when another script calls `require()`.
+
+For example, add a `Script` named `CharacterSetup` under `StarterCharacterScripts`:
+
+```lua
+local character = script.Parent
+local humanoid = character:WaitForChild("Humanoid")
+local controller = character:WaitForChild("CharacterController")
+
+humanoid.MaxHealth = 150
+humanoid.Health = humanoid.MaxHealth
+
+controller.WalkSpeed = 18
+controller.JumpHeight = 8
+```
+
+The script waits for the character objects before configuring them. This matters because the character controller and the default Humanoid are built as part of character creation.
+
+For client-only work, add a `LocalScript` named `CharacterCamera` to the same container:
+
+```lua
+local camera = workspace.CurrentCamera
+
+if camera then
+    camera.FieldOfView = 75
+end
+```
+
+This runs for each player's character on that player's client. Put code that should run once per player, regardless of respawns, in `StarterPlayerScripts` instead.
+
+You can also put scripts directly inside the `StarterCharacter` model. They are cloned with the template. Use `StarterCharacterScripts` for reusable per-spawn behavior and keep the template focused on the character's objects and appearance.
+
+When a child from `StarterCharacterScripts` has the same name as a direct child already in the custom character, the existing character child is kept and the starter-script copy is skipped. Give your scripts unique names unless you're deliberately supplying your own version of a template child.
+
+## Test a spawn
+
+Add a `SpawnLocation` to `Workspace`, or add a `Part` named `Spawn` directly under `Workspace`. The character service uses a spawn location when one is available; otherwise, it falls back to its default spawn position.
+
+Run a local or multiplayer session and inspect the local character from a client script:
+
+```lua
+local player = game:GetService("Players").LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+
+print("Character:", character)
+print("Root:", character.RootPart)
+print("Humanoid:", character:FindFirstChildOfClass("Humanoid"))
+print("Controller:", character:FindFirstChildOfClass("CharacterController"))
+```
+
+The live character is a `CharacterModel` parented to `Workspace`. Its `RootPart` property resolves to the direct-child `HumanoidRootPart`. The starter template remains under `StarterPlayer`; changes made to the live clone do not edit the template.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| The default character appears instead of the custom one. | The template isn't named `StarterCharacter`, isn't directly under `StarterPlayer`, or the root part is missing, nested, or not archivable. | Check the hierarchy and keep an archivable direct-child `HumanoidRootPart` part. |
+| The mesh is invisible. | The asset path is wrong, the project file is missing, or the mesh hasn't finished loading. | Check the `project://` path and project files. Allow time for asynchronous mesh loading. |
+| The body doesn't line up with the root. | The mesh origin or its template transform is offset. | Adjust the mesh origin in your 3D tool or its `CFrame` relative to the root. |
+| The mesh blocks movement. | A visual mesh part still has collision enabled. | Set `CanCollide = false` on visual-only mesh parts. |
+| A character script doesn't run. | The script is disabled, is the wrong script class for the task, or is parented outside a character script container. | Use `Script` for server logic, `LocalScript` for client logic, and place per-character scripts in `StarterCharacterScripts`. |
+| A starter script doesn't replace a template child. | The custom character already has a direct child with that name. | Rename one of the children; existing template children take precedence. |
+| The mesh never animates. | The asset is static or has no matching skeleton and animation channels. | Check `GetBoneNames()` and `GetAnimationClips()`, then follow the animation guide. |
+
+## Related references
+
+- [StarterPlayer](/docs/services/StarterPlayer) for character movement defaults and starter script containers.
+- [CharacterService](/docs/services/CharacterService) for spawning and respawning.
+- [Humanoid](/docs/Humanoid) and [CharacterController](/docs/CharacterController) for health and movement.
+- [MeshPart](/docs/MeshPart) for mesh assets, bones, and collision fidelity.
+- [Asset paths and references](/docs/guides/asset-paths) for portable project asset references.
+- [Animation and rigs](/docs/guides/animation-authoring) for skinned meshes and animation playback.
+- [Network ownership](/docs/guides/network-ownership) for character simulation in multiplayer.

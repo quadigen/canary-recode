@@ -9,6 +9,12 @@ expect :: proc(ok: bool, description: string) {
 	if !ok {panic(description)}
 }
 
+probe_internal_capability :: proc "c" (L: ^vm.State) -> i32 {
+	context = tracy.DefaultContext()
+	vm.PushBoolean(L, vm.ThreadHasSecurityCapability(L, 122))
+	return 1
+}
+
 probe_resolve :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	registry := cast(^packages.Registry)vm.UpvaluePointer(L)
@@ -99,6 +105,44 @@ main :: proc() {
 assert(probeResolve("@startup/security_startup_probe") == 848)`,
 		"trusted-embedded-modules",
 		true,
+	)
+
+	// Renderer callbacks used to execute with ALL capabilities. A callback
+	// could create a coroutine there; the coroutine inherited those privileges
+	// and retained them after the renderer callback returned.
+	vm.PushFunction(state.L, "hasInternalCapability", probe_internal_capability)
+	vm.SetGlobal(state.L, "hasInternalCapability")
+	run_ok(
+		&state,
+		`security_renderer_callback = function()
+		spawned_security_thread = coroutine.create(function()
+			spawned_has_internal = hasInternalCapability()
+		end)
+	end`,
+		"renderer-callback-coroutine-setup",
+		true,
+	)
+	vm.GetGlobal(state.L, "security_renderer_callback")
+	callback_ref := vm.RetainValue(state.L)
+	vm.Pop(state.L)
+	vm.SetThreadSecurityCapabilities(state.L, vm.THREAD_SECURITY_ALL)
+	packages.invoke_callback(
+		&registry,
+		callback_ref,
+		vm.THREAD_SECURITY_NONE,
+	)
+	expect(
+		vm.ThreadHasSecurityCapability(state.L, 122),
+		"renderer callback did not restore the caller capabilities",
+	)
+	vm.SetThreadSecurityCapabilities(state.L, vm.THREAD_SECURITY_NONE)
+	vm.ReleaseValue(state.L, callback_ref)
+	run_ok(
+		&state,
+		`local ok, err = coroutine.resume(spawned_security_thread)
+assert(ok, tostring(err))
+assert(spawned_has_internal == false, "renderer callback coroutine inherited Internal capability")`,
+		"renderer-callback-cannot-leak-internal-capability",
 	)
 
 	run_ok(

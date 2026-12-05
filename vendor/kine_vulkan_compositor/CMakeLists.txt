@@ -81,7 +81,7 @@ elseif(APPLE)
 elseif(ANDROID)
     target_link_libraries(kine_vulkan_compositor PRIVATE dl)
 else()
-    target_link_libraries(kine_vulkan_compositor PRIVATE dl pthread)
+    target_link_libraries(kine_vulkan_compositor PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
 # Headless correctness test for the terrain mesher. Compiled standalone (the

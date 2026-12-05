@@ -58,7 +58,7 @@ New-Item -ItemType Directory -Force $outputPath, $nativeBuild, $nativeLib | Out-
 # with its implementation so Odin consumes normal relocatable wasm objects.
 & $emcmake cmake -S (Join-Path $repoRoot "cmake/web-native") -B $nativeBuild -G Ninja -DCMAKE_BUILD_TYPE=Release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-cmake --build $nativeBuild --config Release --target kine_luau JoltWrapper RecastWrapper
+cmake --build $nativeBuild --config Release --target kine_luau JoltWrapper RecastWrapper libzstd_static
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $emcc -r "-Wl,--whole-archive" (Join-Path $nativeLib "libkine_luau.a") "-Wl,--no-whole-archive" `
@@ -71,6 +71,12 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $emcc -r "-Wl,--whole-archive" (Join-Path $nativeLib "libRecastWrapper.a") "-Wl,--no-whole-archive" `
     (Join-Path $nativeLib "libRecast.a") (Join-Path $nativeLib "libDetour.a") -o (Join-Path $nativeLib "kine_recast_web.o")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $emcc -O0 -I (Join-Path $repoRoot "vendor/zstd/lib") -c `
+    (Join-Path $repoRoot "cmake/web-native/zstd_link.c") -o (Join-Path $nativeLib "kine_zstd_link.o")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $emcc -r (Join-Path $nativeLib "kine_zstd_link.o") (Join-Path $nativeLib "libzstd.a") `
+    -o (Join-Path $nativeLib "kine_zstd_web.o")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $emcc -c (Join-Path $repoRoot "cmake/web-native/luacode_link.c") -o (Join-Path $nativeLib "kine_luacode_link.o")

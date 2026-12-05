@@ -23,6 +23,7 @@ extern "C" {
 #endif
 
 typedef struct KineVulkanCompositor KineVulkanCompositor;
+typedef struct KineSkiaSurface KineSkiaSurface;
 KINE_VULKAN_COMPOSITOR_API uint32_t Kine_VulkanCompositor_GetSDLWindowId(const KineVulkanCompositor* compositor);
 
 typedef void (*KineVulkanCompositorProfileCallback)(void* user, const char* phase, bool begin);
@@ -304,6 +305,15 @@ Kine_VulkanCompositor_FilamentPresent(
 KINE_VULKAN_COMPOSITOR_API void*
 Kine_VulkanCompositor_BeginFrame(KineVulkanCompositor* compositor);
 
+KINE_VULKAN_COMPOSITOR_API void
+Kine_VulkanCompositor_SetBackdropFromLastOverlay(
+    KineVulkanCompositor* compositor,
+    KineSkiaSurface* destination);
+
+KINE_VULKAN_COMPOSITOR_API void
+Kine_VulkanCompositor_SetLastViewportBackdropSource(
+    KineVulkanCompositor* compositor,
+    KineSkiaSurface* source);
 
 KINE_VULKAN_COMPOSITOR_API void*
 Kine_VulkanCompositor_BeginOverlay(KineVulkanCompositor* compositor);

@@ -371,6 +371,26 @@ native_class_set :: proc(
 	)
 }
 
+native_class_clone :: proc(source, destination: ^classes.Object) {
+	if source == nil || destination == nil || source.class == nil {return}
+	reg := find_native_class(source.class)
+	if reg == nil || reg.owner == nil || !reg.owner.active ||
+	   reg.owner.script_vm == nil || reg.owner.script_vm.L == nil {return}
+
+	L := reg.owner.script_vm.L
+	top := vm.StackTop(L)
+	defer vm.SetStackTop(L, top)
+
+	for property_index in 0 ..< int(reg.description.property_count) {
+		property := &reg.description.properties[property_index]
+		name := string(property.name)
+		if !native_class_get(L, source, reg.owner.datatypes, nil, name) {continue}
+		value_index := vm.StackTop(L)
+		_ = native_class_set(L, destination, reg.owner.datatypes, nil, name, value_index)
+		vm.SetStackTop(L, value_index - 1)
+	}
+}
+
 native_class_namecall :: proc(
 	L: ^vm.State,
 	object: ^classes.Object,
@@ -599,6 +619,7 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 		exports = exported_methods[:],
 		construct_with_ctx = native_class_create,
 		construct_ctx = reg,
+		clone = native_class_clone,
 	)
 	reg.descriptor = classes.Find_Class(ctx.classes, reg.name)
 	if native_class_registrations == nil {

@@ -1,0 +1,264 @@
+name: Test Kinemium Engine
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Full test suite (Linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Set up Odin
+        uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          release: latest
+
+      - name: Set up Just
+        uses: extractions/setup-just@v4
+
+      - name: Install Linux build and test dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            clang \
+            cmake \
+            git \
+            glslc \
+            llvm \
+            libegl1-mesa-dev \
+            libprotobuf-dev \
+            protobuf-compiler \
+            patchelf \
+            libssl-dev \
+            openssl \
+            libfontconfig1-dev \
+            libgl1-mesa-dev \
+            libglu1-mesa-dev \
+            libgtk-3-dev \
+            libibus-1.0-dev \
+            libvulkan-dev \
+            mesa-vulkan-drivers \
+            libc++-dev \
+            libc++abi-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcomposite-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxfixes-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev \
+            libxrender-dev \
+            libxss-dev \
+            libxtst-dev \
+            libxxf86vm-dev \
+            libcurl4-openssl-dev \
+            lld \
+            libwebkit2gtk-4.1-dev \
+            ninja-build \
+            pkg-config \
+            vulkan-tools \
+            xvfb
+
+      - name: Select software Vulkan device
+        shell: bash
+        run: |
+          set -euo pipefail
+          lvp_icd="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          if [[ -z "$lvp_icd" ]]; then
+            echo "Mesa lavapipe Vulkan ICD was not installed" >&2
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$lvp_icd" >> "$GITHUB_ENV"
+          vulkaninfo --summary
+
+      - name: Resolve Linux Skia binary
+        id: skia
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python tools/fetch_skia.py --platform linux --arch x64 --resolve-only
+
+      - name: Download Linux Skia binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/fetch_skia.py --platform linux --arch x64
+          python tools/isolate_skia_symbols.py "${{ steps.skia.outputs.path }}"
+
+      - name: Configure and build native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B vendor/build -G Ninja \
+            -C "${{ steps.skia.outputs.cmake }}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPORTABLE=ON \
+            -DCMAKE_AR=/usr/bin/ar \
+            -DCMAKE_RANLIB=/usr/bin/ranlib \
+            -DINTERPROCEDURAL_OPTIMIZATION=OFF
+          cmake --build vendor/build --config Release --parallel
+
+      - name: Isolate Skia Vulkan allocator symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          skia_lib_dir="$(dirname "${{ steps.skia.outputs.library }}")"
+          bash tools/isolate_skia_vma.sh "$skia_lib_dir/libskia.a"
+          for module in svg skshaper skunicode_core skunicode_icu; do
+            bash tools/isolate_skia_vma.sh "$skia_lib_dir/lib${module}.a" --optional
+          done
+
+      - name: Build Odin vendor libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          odin_root="$(odin root)"
+
+          build_odin_vendor_library() {
+            local source_dir="$1"
+            local script_name="$2"
+            if [[ -f "$source_dir/$script_name" ]]; then
+              bash "$source_dir/$script_name"
+            else
+              make -C "$source_dir"
+            fi
+          }
+
+          build_odin_vendor_library "$odin_root/vendor/miniaudio/src" build_miniaudio.sh
+          build_odin_vendor_library "$odin_root/vendor/stb/src" build_stb.sh
+          CC=clang LD=wasm-ld bash "$odin_root/vendor/box2d/build_box2d.sh"
+
+      - name: Build Linux C++ runtimes
+        run: python3 tools/build_linux_cxx_runtime.py --output-dir vendor/build/lib
+
+      - name: Configure test runtime library paths
+        shell: bash
+        run: |
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/vendor/build/lib:$GITHUB_WORKSPACE/vendor/build/_deps/sdl3-build:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Run all test suites
+        id: full-tests
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p test-results
+          : > test-results/results.tsv
+          overall_status=0
+
+          run_suite() {
+            local name="$1"
+            local log_name="$2"
+            shift 2
+            local log_file="test-results/$log_name.log"
+
+            echo "::group::$name"
+            "$@" 2>&1 | tee "$log_file"
+            local status=${PIPESTATUS[0]}
+            echo "::endgroup::"
+
+            if [[ "$status" -eq 0 ]]; then
+              echo "$name|PASS|$log_name" >> test-results/results.tsv
+              echo "PASS: $name"
+            else
+              echo "$name|FAIL|$log_name" >> test-results/results.tsv
+              echo "FAIL: $name (exit code $status)"
+              overall_status=1
+            fi
+          }
+
+          linker_flags="-extra-linker-flags:-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"
+
+          # Python unit tests and standalone regression checks.
+          run_suite "Python unit tests" python-unit-tests python -m unittest discover -s tests -p 'test_*.py'
+          run_suite "Native plugin worker" native-plugin-worker python tests/native_plugin_worker_smoke.py
+          run_suite "TLS security regression" tls-security python tests/security_tls_smoke.py
+          run_suite "Porter content tests" porter-content just test-porter-content
+
+          # The same core test groups included by the repository's 'just test' target.
+          run_suite "Odin engine tests" odin-engine odin test src "$linker_flags"
+          run_suite "Asset store tests" asset-store odin test src/engine/assetstore "$linker_flags"
+          run_suite "Serializer smoke tests" serializer just test-serializer
+          run_suite "Replication smoke tests" replication just test-replication
+          run_suite "Service smoke tests" services just test-services
+          run_suite "GUI smoke tests" gui just test-gui
+
+          # Additional Linux-only regression and rendering test targets.
+          run_suite "Headless post-process tests" postprocess-headless just test-postprocess-chain-headless
+          run_suite "Imported visual rendering tests" imported-visuals xvfb-run -a just test-imported-visuals
+          run_suite "Lighting effect rendering tests" lighting-effects xvfb-run -a just test-lighting-effects
+          run_suite "Vulkan compositor tests" vulkan-compositor xvfb-run -a just test-odin-compositor
+
+          echo "$overall_status" > test-results/exit-code
+          exit "$overall_status"
+
+      - name: Publish test results
+        if: always()
+        shell: bash
+        env:
+          TEST_STEP_OUTCOME: ${{ steps.full-tests.outcome }}
+        run: |
+          {
+            echo "# Kinemium test results"
+            echo
+            echo "**Overall result:** `$TEST_STEP_OUTCOME`"
+            echo
+            echo "| Test suite | Result | Passed smoke checks | Failed smoke checks |"
+            echo "|---|---:|---:|---:|"
+
+            if [[ -f test-results/results.tsv ]]; then
+              while IFS='|' read -r suite result log_name; do
+                log_file="test-results/$log_name.log"
+                passed=0
+                failed=0
+                if [[ -f "$log_file" ]]; then
+                  passed="$(grep -cE '^PASS[[:space:]]' "$log_file" || true)"
+                  failed="$(grep -cE '^FAIL[[:space:]]' "$log_file" || true)"
+                fi
+                echo "| $suite | **$result** | $passed | $failed |"
+              done < test-results/results.tsv
+            else
+              echo "| Test setup | **Did not reach test execution** | — | — |"
+            fi
+
+            echo
+            echo "Full per-suite logs are attached to this workflow run as an artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-logs-${{ github.run_number }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Fail workflow when any test suite failed
+        if: steps.full-tests.outcome == 'failure'
+        run: exit 1

@@ -55,7 +55,7 @@ WATER_SPLASH_MIN_IMPACT_SPEED :: f32(1.25)
 WATER_SPLASH_CAPACITY :: 16
 
 Water_Splash_Event :: struct {
-	x, z:     f32,
+	x, z, y:  f32,
 	time:     f32,
 	strength: f32,
 }
@@ -434,7 +434,7 @@ water_record_splash :: proc(physics: ^Physics, position: datatypes.Vector3, time
 	}
 	strength := clamp(impact_speed / 18.0, 0.2, 1.25)
 	physics.water_splashes[physics.water_splash_count] = {
-		f32(position.x), f32(position.z), time, strength,
+		f32(position.x), f32(position.z), f32(position.y), time, strength,
 	}
 	physics.water_splash_count += 1
 }

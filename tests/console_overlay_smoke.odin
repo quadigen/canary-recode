@@ -8,7 +8,7 @@ import vm "../src/engine/vm"
 import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source: string) {
-	ok, err := vm.Run(script_vm, source, "console_overlay_smoke")
+	ok, err := vm.RunInternal(script_vm, source, "console_overlay_smoke")
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)

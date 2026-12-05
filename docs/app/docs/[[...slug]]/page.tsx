@@ -45,7 +45,16 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
 }
 
 export async function generateStaticParams() {
-  return source.generateParams();
+  const params = source.generateParams();
+
+  if (!params.some((param) => param.slug.length === 0)) {
+    const defaultLanguage = params[0]?.lang;
+    if (defaultLanguage) {
+      params.unshift({ slug: [], lang: defaultLanguage });
+    }
+  }
+
+  return params;
 }
 
 export async function generateMetadata(props: PageProps<'/docs/[[...slug]]'>): Promise<Metadata> {

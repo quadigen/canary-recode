@@ -10,9 +10,11 @@ RemoteFunction_Class := Class_Info {
 }
 
 RemoteFunction :: struct {
-	using object:     Object,
-	on_server_invoke: i32,
-	on_client_invoke: i32,
+	using object:                  Object,
+	on_server_invoke:              i32,
+	on_client_invoke:              i32,
+	on_server_capabilities:        vm.Thread_Security_Capabilities,
+	on_client_capabilities:        vm.Thread_Security_Capabilities,
 }
 
 REMOTE_FUNCTION_NO_HANDLER :: -1
@@ -91,17 +93,21 @@ RemoteFunction_set :: proc(
 	remote_function := cast(^RemoteFunction)object
 
 	handler: ^i32
+	handler_capabilities: ^vm.Thread_Security_Capabilities
 	switch key {
 	case "OnServerInvoke":
 		handler = &remote_function.on_server_invoke
+		handler_capabilities = &remote_function.on_server_capabilities
 	case "OnClientInvoke":
 		handler = &remote_function.on_client_invoke
+		handler_capabilities = &remote_function.on_client_capabilities
 	case:
 		return false
 	}
 
 	if vm.TypeOf(L, value_index) == .Nil {
 		RemoteFunction_release_handler(remote_function, handler)
+		handler_capabilities^ = vm.THREAD_SECURITY_NONE
 		return true
 	}
 	if !vm.IsFunction(L, value_index) {
@@ -111,6 +117,7 @@ RemoteFunction_set :: proc(
 	RemoteFunction_release_handler(remote_function, handler)
 	vm.PushValue(L, value_index)
 	handler^ = vm.RetainValue(L)
+	handler_capabilities^ = vm.GetThreadSecurityCapabilities(L)
 	vm.Pop(L)
 	return true
 }
@@ -127,6 +134,20 @@ RemoteFunction_Client_Handler :: proc(remote_function: ^RemoteFunction) -> i32 {
 		return REMOTE_FUNCTION_NO_HANDLER
 	}
 	return remote_function.on_client_invoke
+}
+
+RemoteFunction_Server_Capabilities :: proc(
+	remote_function: ^RemoteFunction,
+) -> vm.Thread_Security_Capabilities {
+	if remote_function == nil {return vm.THREAD_SECURITY_NONE}
+	return remote_function.on_server_capabilities
+}
+
+RemoteFunction_Client_Capabilities :: proc(
+	remote_function: ^RemoteFunction,
+) -> vm.Thread_Security_Capabilities {
+	if remote_function == nil {return vm.THREAD_SECURITY_NONE}
+	return remote_function.on_client_capabilities
 }
 
 Register_RemoteFunction :: proc(registry: ^Registry) {

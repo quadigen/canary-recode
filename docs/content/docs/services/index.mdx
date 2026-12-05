@@ -41,6 +41,21 @@ end
 
 Availability depends on where the game runs. Some services are only registered on desktop builds, and a few are reserved for internal editor or scripting contexts; asking for those from a normal script raises an "insufficient security capabilities" error. Builds for the browser register a smaller set of services, with stand-ins for the ones the editor UI needs.
 
+## Service security
+
+Registration does not make a service public. The service descriptor is checked on every DataModel lookup and on Luau-facing service-to-service lookup methods.
+
+| Requirement | Intended callers |
+| --- | --- |
+| `Plugin` | Trusted plugin scripts and internal editor code. |
+| `Internal Studio` | Editor implementation and trusted internal tools; not game scripts or third-party plugins by default. |
+| `Internal Security Admin` | Authentication, package administration, and other privileged engine-management code. |
+| `Internal Terminal` | The editor's terminal integration only (`TerminalService`). |
+
+Plugin-only services include `Plugin`, `Selection`, and `ChangeHistoryService`. Internal Studio services include `PlaytestService`, `ScriptEditorService`, `Project`, `Filesystem`, `DialogService`, `ContentProvider`, export/template/update services, `ProfilerService`, `ReflectionService`, `ConsoleService`, `TaskScheduler`, `Window`, and other editor integration services. Internal Security Admin services include `NativePluginLoader`, `AccountService`, `KinemiumService`, `Packages`, and `PluginMarketplace`.
+
+Some service methods have their own, narrower capability checks. In particular, `ScriptEditorService:GetEditorSource()` and `UpdateSourceAsync()` separately require script-source read and write capabilities, respectively.
+
 ## Closing the game
 
 `BindToClose()` registers a function to run when the game shuts down. Use it to save state or release resources that won't survive process exit.

@@ -804,8 +804,8 @@ else()
         kine_skia
 
         PRIVATE
-            pthread
-            dl
+            Threads::Threads
+            ${CMAKE_DL_LIBS}
             m
     )
 endif()

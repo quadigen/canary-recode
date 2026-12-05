@@ -66,8 +66,8 @@ main :: proc() {
 		delete(missing_zip)
 	}
 
-	manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-smoke","name":"Native Loader Smoke","version":"1.0.0","description":"Native plugin loader integration test","author":"Kinemium Tests","type":"native-plugin","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"capabilities":["native-test"],"classes":["NativeLoaderSmokeClass"]}`
-	missing_manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-missing","name":"Native Loader Missing Platform","version":"1.0.0","description":"Missing platform binary test","author":"Kinemium Tests","type":"native-plugin","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/missing.so"}}`
+	manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-smoke","name":"Native Loader Smoke","version":"1.0.0","description":"Native plugin loader integration test","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"capabilities":["native-test"],"settings":[{"key":"smoke_enabled","label":"Smoke enabled","type":"boolean","default":true}],"classes":["NativeLoaderSmokeClass"]}`
+	missing_manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-missing","name":"Native Loader Missing Platform","version":"1.0.0","description":"Missing platform binary test","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/missing.so"}}`
 	expect(
 		write_extension_zip(extension_zip, plugin_source, manifest),
 		"could not create the native plugin ZIP fixture",
@@ -107,7 +107,7 @@ main :: proc() {
 	)
 	expect(marketplace_archive_ok == nil, "could not construct Marketplace archive path")
 	defer delete(marketplace_archive)
-	marketplace_manifest := `{"schemaVersion":1,"id":"quadigen.marketplace-native-smoke","name":"Marketplace Native Smoke","version":"1.0.0","description":"Marketplace native archive install test","author":"Kinemium Tests","type":"native-plugin","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"}}`
+	marketplace_manifest := `{"schemaVersion":1,"id":"quadigen.marketplace-native-smoke","name":"Marketplace Native Smoke","version":"1.0.0","description":"Marketplace native archive install test","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"}}`
 	expect(
 		write_extension_zip(marketplace_archive, plugin_source, marketplace_manifest),
 		"could not create Marketplace native extension archive",
@@ -285,7 +285,8 @@ assert(installed.Classes[1] == "NativeLoaderSmokeClass", "discovery did not expo
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	update_check, update_check_error := vm.RunInternal(
 		&script_vm,
-		`assert(native_plugin_update_count > 0, "plugin update callback did not run")`,
+		`assert(native_plugin_update_count > 0, "plugin update callback did not run")
+assert(native_plugin_setting_update_success == 1, "native plugin settings API failed during update")`,
 		"NativePluginLoaderUpdateCallback",
 	)
 	expect(update_check, update_check_error)
@@ -302,7 +303,8 @@ assert(#loader:GetLoadedPlugins() == 0, "plugin list did not clear after unload"
 	delete(unload_error)
 	stop_check, stop_check_error := vm.RunInternal(
 		&script_vm,
-		`assert(native_plugin_stop_count == 1, "plugin stop callback did not run")`,
+		`assert(native_plugin_stop_count == 1, "plugin stop callback did not run")
+assert(native_plugin_setting_stop_success == 1, "native plugin settings API failed during stop")`,
 		"NativePluginLoaderStopCallback",
 	)
 	expect(stop_check, stop_check_error)
@@ -384,5 +386,64 @@ assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "bundled class metadata
 	delete(bundle_unload_error)
 	expect(os.is_file(bundle_library_path), "unloading an unpacked extension deleted its bundled shared library")
 
-	fmt.println("NATIVE_PLUGIN_LOADER_UNPACKED_SMOKE_PASSED")
+	// Embedded exports keep extension.json in the executable payload and only
+	// place the selected platform library beside the executable.
+	embedded_bundle_dir, embedded_bundle_err := os.make_directory_temp(
+		"",
+		"kinemium-native-embedded-smoke-*",
+		context.allocator,
+	)
+	expect(embedded_bundle_err == nil, "could not create the embedded extension directory fixture")
+	defer {
+		_ = os.remove_all(embedded_bundle_dir)
+		delete(embedded_bundle_dir)
+	}
+	embedded_library_name := "libquadigen.native-loader-smoke.so"
+	embedded_library_path, embedded_library_err := filepath.join(
+		[]string{embedded_bundle_dir, embedded_library_name},
+		context.allocator,
+	)
+	expect(embedded_library_err == nil, "could not create the embedded sibling library path")
+	defer delete(embedded_library_path)
+	expect(
+		os.copy_file(embedded_library_path, plugin_source) == nil,
+		"could not place the embedded extension library beside the executable fixture",
+	)
+	embedded_load_ok, embedded_load_error := services.NativePluginLoader_Load_Embedded(
+		&environment.services,
+		embedded_bundle_dir,
+		manifest,
+		embedded_library_name,
+	)
+	expect(embedded_load_ok, embedded_load_error)
+	delete(embedded_load_error)
+	embedded_check_source := fmt.aprintf(
+		`local loaded = game:GetService("NativePluginLoader"):GetLoadedPlugins()
+assert(#loaded == 1, "embedded loader did not load exactly one extension")
+assert(loaded[1].Id == "quadigen.native-loader-smoke", "embedded loader loaded the wrong extension")
+assert(loaded[1].Path == %q, "embedded extension path did not resolve to the executable directory")
+assert(loaded[1].Library == %q, "embedded extension did not retain its flat sibling library filename")
+assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "embedded manifest class metadata was lost")`,
+		embedded_bundle_dir,
+		embedded_library_name,
+		allocator = context.allocator,
+	)
+	embedded_check_ok, embedded_check_error := vm.RunInternal(
+		&script_vm,
+		embedded_check_source,
+		"NativePluginLoaderEmbedded",
+	)
+	delete(embedded_check_source)
+	expect(embedded_check_ok, embedded_check_error)
+	delete(embedded_check_error)
+	embedded_unload_ok, embedded_unload_error := vm.RunInternal(
+		&script_vm,
+		`assert(game:GetService("NativePluginLoader"):UnloadAll(), "embedded extension did not unload")`,
+		"NativePluginLoaderEmbeddedUnload",
+	)
+	expect(embedded_unload_ok, embedded_unload_error)
+	delete(embedded_unload_error)
+	expect(os.is_file(embedded_library_path), "unloading an embedded extension deleted its sibling library")
+
+	fmt.println("NATIVE_PLUGIN_LOADER_PACKAGE_AND_EMBEDDED_SMOKE_PASSED")
 }

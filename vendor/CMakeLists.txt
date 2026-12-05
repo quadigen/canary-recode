@@ -13,6 +13,22 @@ endif()
 
 include(FetchContent)
 
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(Threads REQUIRED)
+endif()
+
+if(WIN32)
+    include("${CMAKE_CURRENT_LIST_DIR}/../cmake/kine_windows_arch.cmake")
+    kine_detect_windows_target_arch(KINE_WINDOWS_TARGET_ARCH)
+    if(NOT DEFINED FILAMENT_LIB_ARCH)
+        if(KINE_WINDOWS_TARGET_ARCH STREQUAL "arm64")
+            set(FILAMENT_LIB_ARCH "arm64")
+        else()
+            set(FILAMENT_LIB_ARCH "x86_64")
+        endif()
+    endif()
+endif()
+
 # Build external projects as static inputs, then bundle them into one
 # static library (KinemiumLibs.lib / KinemiumLibs.a) at the end of this file.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -165,7 +181,8 @@ add_subdirectory(webview)
 add_subdirectory(libyaml)
 
 # Reuse the compiler already present in Filament, not Shaderc.
-if(NOT ANDROID AND NOT EMSCRIPTEN AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+if(NOT ANDROID AND NOT EMSCRIPTEN AND
+   (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"))
     add_subdirectory(kine_shader_compiler)
 endif()
 
@@ -177,19 +194,29 @@ target_compile_features(KinemiumLibs PRIVATE cxx_std_20)
 if(MSVC)
     get_filename_component(KINE_MSVC_COMPILER_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
     get_filename_component(KINE_MSVC_INCLUDE_DIR "${KINE_MSVC_COMPILER_DIR}/../../../include" ABSOLUTE)
-    get_filename_component(KINE_MSVC_LIBRARY_DIR "${KINE_MSVC_COMPILER_DIR}/../../../lib/x64" ABSOLUTE)
+    get_filename_component(KINE_MSVC_LIBRARY_DIR "${KINE_MSVC_COMPILER_DIR}/../../../lib/${KINE_WINDOWS_TARGET_ARCH}" ABSOLUTE)
     target_include_directories(KinemiumLibs PRIVATE "${KINE_MSVC_INCLUDE_DIR}")
+
     file(GLOB KINE_WINDOWS_UCRT_DIRS "C:/Program Files (x86)/Windows Kits/10/Include/*/ucrt")
     list(SORT KINE_WINDOWS_UCRT_DIRS ORDER DESCENDING)
+    list(LENGTH KINE_WINDOWS_UCRT_DIRS KINE_WINDOWS_UCRT_DIR_COUNT)
+    if(KINE_WINDOWS_UCRT_DIR_COUNT EQUAL 0)
+        message(FATAL_ERROR "Windows SDK UCRT headers were not found")
+    endif()
     list(GET KINE_WINDOWS_UCRT_DIRS 0 KINE_WINDOWS_UCRT_DIR)
     target_include_directories(KinemiumLibs PRIVATE "${KINE_WINDOWS_UCRT_DIR}")
+
     file(GLOB KINE_WINDOWS_LIBRARY_ROOTS "C:/Program Files (x86)/Windows Kits/10/Lib/*")
     list(SORT KINE_WINDOWS_LIBRARY_ROOTS ORDER DESCENDING)
+    list(LENGTH KINE_WINDOWS_LIBRARY_ROOTS KINE_WINDOWS_LIBRARY_ROOT_COUNT)
+    if(KINE_WINDOWS_LIBRARY_ROOT_COUNT EQUAL 0)
+        message(FATAL_ERROR "Windows SDK library directory was not found")
+    endif()
     list(GET KINE_WINDOWS_LIBRARY_ROOTS 0 KINE_WINDOWS_LIBRARY_ROOT)
     target_link_directories(KinemiumLibs PRIVATE
         "${KINE_MSVC_LIBRARY_DIR}"
-        "${KINE_WINDOWS_LIBRARY_ROOT}/ucrt/x64"
-        "${KINE_WINDOWS_LIBRARY_ROOT}/um/x64"
+        "${KINE_WINDOWS_LIBRARY_ROOT}/ucrt/${KINE_WINDOWS_TARGET_ARCH}"
+        "${KINE_WINDOWS_LIBRARY_ROOT}/um/${KINE_WINDOWS_TARGET_ARCH}"
     )
 endif()
 
@@ -457,8 +484,8 @@ else()
     target_link_libraries(KinemiumLibs PRIVATE
         GL
         X11
-        dl
-        pthread
+        ${CMAKE_DL_LIBS}
+        Threads::Threads
         m
     )
 endif()

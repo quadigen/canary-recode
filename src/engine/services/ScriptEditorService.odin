@@ -33,6 +33,14 @@ script_editor_service_get :: proc(L: ^vm.State, object: ^classes.Object, dt: ^da
 script_editor_service_namecall :: proc(L: ^vm.State, object: ^classes.Object, dt: ^datatypes.Registry, en: ^enums.Registry, method: string) -> (i32, bool) {
 	if method != "GetEditorSource" && method != "UpdateSourceAsync" {return 0, false}
 	if object.signal_registry.mode != .Editor {return vm.RaiseError(L, "ScriptEditorService is available in the editor"), true}
+	if method == "GetEditorSource" &&
+	   !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_SOURCE_READ) {
+		return vm.RaiseError(L, "ScriptEditorService:GetEditorSource requires internal script-source read access"), true
+	}
+	if method == "UpdateSourceAsync" &&
+	   !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_SOURCE_WRITE) {
+		return vm.RaiseError(L, "ScriptEditorService:UpdateSourceAsync requires internal script-source write access"), true
+	}
 	script := classes.Object_From_Argument(L, 2)
 	common := classes.Script_Common_Of(script)
 	if common == nil || script.destroyed {return vm.RaiseError(L, "expected a LuaSourceContainer"), true}

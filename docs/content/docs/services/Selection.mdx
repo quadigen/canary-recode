@@ -5,6 +5,8 @@ description: Read and modify the local editor selection.
 
 Selection maintains a list of selected instances. Editor tools can use it to act on the same objects as the explorer or inspector.
 
+**Security:** This service requires the `Plugin` capability. It is available to plugin scripts and trusted internal editor code, not ordinary game scripts.
+
 ```lua
 local selection = game:GetService("Selection")
 local target = workspace:WaitForChild("Target")

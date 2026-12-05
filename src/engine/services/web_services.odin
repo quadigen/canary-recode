@@ -6,7 +6,10 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
+import serializer "../serializer"
+import "core:crypto/sha2"
 import "core:encoding/json"
+import "core:fmt"
 import "core:strings"
 
 foreign import "kinemium_storage"
@@ -17,6 +20,11 @@ foreign kinemium_storage {
 	host_storage_set :: proc(key: cstring, value: [^]u8, len: i32) -> i32 ---
 	host_storage_remove :: proc(key: cstring) -> i32 ---
 	host_random_guid :: proc(out: [^]u8, cap: i32) -> i32 ---
+	host_project_read_file :: proc(path: cstring, out: [^]u8, cap: i32) -> i32 ---
+	host_project_write_file :: proc(path: cstring, data: [^]u8, len: i32) -> i32 ---
+	host_project_move_file :: proc(source, destination: cstring) -> i32 ---
+	host_project_copy_file :: proc(source, destination: cstring) -> i32 ---
+	host_download_file :: proc(name: cstring, data: [^]u8, len: i32) -> i32 ---
 }
 
 web_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
@@ -38,9 +46,10 @@ Web_Project :: struct {
 }
 
 Web_File_Record :: struct {
-	path:    string,
-	type:    string,
-	content: string,
+	path:     string,
+	type:     string,
+	content:  string,
+	preserve: bool,
 }
 
 Web_Project_Class := classes.Class_Info {
@@ -141,6 +150,7 @@ web_project_set_file :: proc(service: ^Web_Project_Service, path, content: strin
 			delete(file.content)
 			file.type = "File"
 			file.content = strings.clone(content)
+			file.preserve = false
 			return
 		}
 	}
@@ -151,6 +161,7 @@ web_project_set_file :: proc(service: ^Web_Project_Service, path, content: strin
 			path = strings.clone(path),
 			type = "File",
 			content = strings.clone(content),
+			preserve = false,
 		},
 	)
 }
@@ -159,7 +170,7 @@ web_project_read_file :: proc(service: ^Web_Project_Service, path: string) -> (s
 	normalized := web_path_normalize(path)
 
 	for &file in service.files {
-		if file.path == normalized && file.type == "File" {
+		if file.path == normalized && file.type == "File" && !file.preserve {
 			return file.content, true
 		}
 	}
@@ -256,28 +267,267 @@ web_project_create :: proc(
 	return true
 }
 
-web_project_write_file :: proc(service: ^Web_Project_Service, path, content: string) -> bool {
-	normalized := web_path_normalize(path)
-	if len(normalized) == 0 {
+web_project_path_is_safe :: proc(path: string) -> bool {
+	if len(path) == 0 || strings.contains(path, "\\") || strings.contains(path, "\x00") {
 		return false
 	}
-
-	for &project in service.projects {
-		if !web_path_is_child_of(normalized, project.path) {
-			continue
-		}
-
-		parent := web_path_parent(normalized)
-		for len(parent) > len(project.path) && web_path_is_child_of(parent, project.path) {
-			web_project_add_dir(service, parent)
-			parent = web_path_parent(parent)
-		}
-		break
+	if strings.contains(path, "/../") || strings.has_prefix(path, "../") ||
+	   strings.has_suffix(path, "/..") || path == ".." ||
+	   strings.contains(path, "/./") || strings.has_prefix(path, "./") ||
+	   strings.has_suffix(path, "/.") || path == "." {
+		return false
 	}
+	return true
+}
 
+web_project_path_within_project :: proc(service: ^Web_Project_Service, path: string) -> bool {
+	if service == nil || !web_project_path_is_safe(path) {return false}
+	normalized := web_path_normalize(path)
+	for &project in service.projects {
+		if normalized == project.path || web_path_is_child_of(normalized, project.path) {
+			return true
+		}
+	}
+	return false
+}
+
+web_project_path_exists :: proc(service: ^Web_Project_Service, path: string) -> bool {
+	if service == nil {return false}
+	normalized := web_path_normalize(path)
+	if !web_project_path_within_project(service, normalized) {return false}
+	for &file in service.files {
+		if file.path == normalized || web_path_is_child_of(file.path, normalized) {
+			return true
+		}
+	}
+	return false
+}
+
+web_project_is_directory :: proc(service: ^Web_Project_Service, path: string) -> bool {
+	if service == nil {return false}
+	normalized := web_path_normalize(path)
+	if !web_project_path_within_project(service, normalized) {return false}
+	for &project in service.projects {
+		if project.path == normalized {return true}
+	}
+	for &file in service.files {
+		if file.path == normalized && file.type == "Directory" {
+			return true
+		}
+		if web_path_is_child_of(file.path, normalized) {return true}
+	}
+	return false
+}
+
+web_project_name_is_valid :: proc(name: string) -> bool {
+	if len(name) == 0 || name == "." || name == ".." {return false}
+	if strings.contains(name, "/") || strings.contains(name, "\\") ||
+	   strings.contains(name, ":") || strings.contains(name, "\x00") ||
+	   strings.contains(name, "*") || strings.contains(name, "?") ||
+	   strings.contains(name, "\"") || strings.contains(name, "<") ||
+	   strings.contains(name, ">") || strings.contains(name, "|") {
+		return false
+	}
+	return true
+}
+
+web_project_create_entry :: proc(
+	service: ^Web_Project_Service,
+	parent, name: string,
+	directory: bool,
+) -> (string, bool) {
+	base := web_path_normalize(parent)
+	if !web_project_is_directory(service, base) || !web_project_name_is_valid(name) {
+		return "", false
+	}
+	path := strings.concatenate({base, "/", name})
+	if !web_project_path_is_safe(path) || web_project_path_exists(service, path) {
+		delete(path)
+		return "", false
+	}
+	if directory {
+		web_project_add_dir(service, path)
+	} else {
+		web_project_set_file(service, path, "")
+	}
+	web_project_save(service)
+	return path, true
+}
+
+web_project_delete_path :: proc(service: ^Web_Project_Service, path: string) -> bool {
+	normalized := web_path_normalize(path)
+	if !web_project_path_within_project(service, normalized) {
+		return false
+	}
+	for &project in service.projects {
+		if project.path == normalized {return false}
+	}
+	remaining: [dynamic]Web_File_Record
+	removed := false
+	for &file in service.files {
+		if file.path == normalized || web_path_is_child_of(file.path, normalized) {
+			delete(file.path)
+			delete(file.type)
+			delete(file.content)
+			removed = true
+		} else {
+			append(&remaining, file)
+		}
+	}
+	if !removed {
+		delete(remaining)
+		return false
+	}
+	delete(service.files)
+	service.files = remaining
+	web_project_save(service)
+	return true
+}
+
+web_project_has_preserved_entries :: proc(service: ^Web_Project_Service, path: string) -> bool {
+	for &file in service.files {
+		if file.type == "File" && file.preserve &&
+		   (file.path == path || web_path_is_child_of(file.path, path)) {
+			return true
+		}
+	}
+	return false
+}
+
+web_project_relocate_path :: proc(service: ^Web_Project_Service, source, destination: string) -> bool {
+	from := web_path_normalize(source)
+	to := web_path_normalize(destination)
+	if !web_project_path_within_project(service, from) ||
+	   !web_project_path_within_project(service, to) ||
+	   from == to || web_path_is_child_of(to, from) ||
+	   web_project_path_exists(service, to) {
+		return false
+	}
+	for &project in service.projects {
+		if project.path == from {return false}
+	}
+	if web_project_has_preserved_entries(service, from) {
+		source_c := strings.clone_to_cstring(from)
+		destination_c := strings.clone_to_cstring(to)
+		moved := host_project_move_file(source_c, destination_c) == 1
+		delete(source_c)
+		delete(destination_c)
+		if !moved {return false}
+	}
+	found := false
+	for &file in service.files {
+		if file.path == from || web_path_is_child_of(file.path, from) {
+			suffix := file.path[len(from):]
+			new_path := strings.concatenate({to, suffix})
+			delete(file.path)
+			file.path = new_path
+			found = true
+		}
+	}
+	if !found {return false}
+	web_project_save(service)
+	return true
+}
+
+web_project_copy_path :: proc(service: ^Web_Project_Service, source, destination_parent: string) -> (string, bool) {
+	from := web_path_normalize(source)
+	parent := web_path_normalize(destination_parent)
+	if !web_project_path_within_project(service, from) ||
+	   !web_project_is_directory(service, parent) ||
+	   parent == from || web_path_is_child_of(parent, from) {
+		return "", false
+	}
+	name := web_path_name(from)
+	to := strings.concatenate({parent, "/", name})
+	if web_project_path_exists(service, to) {
+		delete(to)
+		to = strings.concatenate({parent, "/", name, " Copy"})
+		index := 2
+		for web_project_path_exists(service, to) {
+			delete(to)
+			to = fmt.tprintf("%s/%s Copy (%d)", parent, name, index)
+			index += 1
+		}
+	}
+	if web_project_has_preserved_entries(service, from) {
+		source_c := strings.clone_to_cstring(from)
+		destination_c := strings.clone_to_cstring(to)
+		copied := host_project_copy_file(source_c, destination_c) == 1
+		delete(source_c)
+		delete(destination_c)
+		if !copied {delete(to); return "", false}
+	}
+	copies: [dynamic]Web_File_Record
+	for &file in service.files {
+		if file.path == from || web_path_is_child_of(file.path, from) {
+			suffix := file.path[len(from):]
+			append(&copies, Web_File_Record {
+				path = strings.concatenate({to, suffix}),
+				type = strings.clone(file.type),
+				content = strings.clone(file.content),
+				preserve = file.preserve,
+			})
+		}
+	}
+	if len(copies) == 0 {delete(copies); delete(to); return "", false}
+	for copy in copies {append(&service.files, copy)}
+	delete(copies)
+	web_project_save(service)
+	return to, true
+}
+
+web_project_set_binary_file :: proc(service: ^Web_Project_Service, path: string) -> bool {
+	normalized := web_path_normalize(path)
+	if !web_project_path_within_project(service, normalized) ||
+	   web_project_is_directory(service, normalized) {return false}
+	parent := web_path_parent(normalized)
+	for &project in service.projects {
+		if web_path_is_child_of(normalized, project.path) {
+			for len(parent) > len(project.path) && web_path_is_child_of(parent, project.path) {
+				web_project_add_dir(service, parent)
+				parent = web_path_parent(parent)
+			}
+			break
+		}
+	}
+	for &file in service.files {
+		if file.path == normalized {
+			delete(file.content)
+			file.content = ""
+			file.type = "File"
+			file.preserve = true
+			web_project_save(service)
+			return true
+		}
+	}
+	append(&service.files, Web_File_Record{
+		path = strings.clone(normalized),
+		type = "File",
+		content = "",
+		preserve = true,
+	})
+	web_project_save(service)
+	return true
+}
+
+web_project_write_file :: proc(service: ^Web_Project_Service, path, content: string) -> bool {
+	normalized := web_path_normalize(path)
+	if !web_project_path_within_project(service, normalized) ||
+	   web_project_is_directory(service, normalized) {
+		return false
+	}
+	parent := web_path_parent(normalized)
+	for &project in service.projects {
+		if web_path_is_child_of(normalized, project.path) {
+			for len(parent) > len(project.path) && web_path_is_child_of(parent, project.path) {
+				web_project_add_dir(service, parent)
+				parent = web_path_parent(parent)
+			}
+			break
+		}
+	}
 	web_project_set_file(service, normalized, content)
 	web_project_save(service)
-
 	return true
 }
 
@@ -348,6 +598,8 @@ web_project_get :: proc(
 	case "GetProjects",
 	     "GetActiveProject",
 	     "SetActiveProject",
+	     "OpenProject",
+	     "OpenProjectWindow",
 	     "CreateProject",
 	     "GetProjectEntries",
 	     "PathExists",
@@ -394,7 +646,7 @@ web_project_namecall :: proc(
 
 		return 1, true
 
-	case "SetActiveProject":
+	case "SetActiveProject", "OpenProject", "OpenProjectWindow":
 		path := vm.ArgString(L, 2)
 
 		index, ok := web_project_find(service, path)
@@ -452,53 +704,11 @@ web_project_namecall :: proc(
 		return 1, true
 
 	case "PathExists":
-		path := web_path_normalize(vm.ArgString(L, 2))
-
-		exists := false
-
-		if _, ok := web_project_read_file(service, path); ok {
-			exists = true
-		} else {
-			for &file in service.files {
-				if web_path_is_child_of(file.path, path) {
-					exists = true
-					break
-				}
-			}
-
-			if !exists {
-				if _, ok := web_project_find(service, path); ok {
-					exists = true
-				}
-			}
-		}
-
-		vm.PushBoolean(L, exists)
+		vm.PushBoolean(L, web_project_path_exists(service, vm.ArgString(L, 2)))
 		return 1, true
 
 	case "IsDirectory":
-		path := web_path_normalize(vm.ArgString(L, 2))
-
-		is_directory := false
-
-		for &file in service.files {
-			if file.path == path && file.type == "Directory" {
-				is_directory = true
-				break
-			}
-			if web_path_is_child_of(file.path, path) {
-				is_directory = true
-				break
-			}
-		}
-
-		if !is_directory {
-			if _, ok := web_project_find(service, path); ok {
-				is_directory = true
-			}
-		}
-
-		vm.PushBoolean(L, is_directory)
+		vm.PushBoolean(L, web_project_is_directory(service, vm.ArgString(L, 2)))
 		return 1, true
 
 	case "ReadFile":
@@ -662,6 +872,7 @@ web_filesystem_get :: proc(
 	switch key {
 	case "MovePath",
 	     "DeletePath",
+	     "DeleteFile",
 	     "CopyPath",
 	     "RenamePath",
 	     "CreateFolder",
@@ -669,7 +880,13 @@ web_filesystem_get :: proc(
 	     "PathExists",
 	     "IsDirectory",
 	     "ReadFile",
-	     "WriteFile":
+	     "GetFileVersion",
+	     "HashSource",
+	     "WriteFile",
+	     "WriteFileAtomic":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			return false
+		}
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -687,20 +904,143 @@ web_filesystem_namecall :: proc(
 	i32,
 	bool,
 ) {
+	if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+		return vm.RaiseError(L, "Filesystem operations require Internals capability"), true
+	}
+	filesystem := cast(^Web_Filesystem)object
+	project_object := Service_Get_Service(&filesystem.service, "Project")
+	if project_object == nil {
+		return vm.RaiseError(L, "Filesystem project store is unavailable"), true
+	}
+	project := cast(^Web_Project_Service)project_object
 	switch method {
-	case "MovePath",
-	     "DeletePath",
-	     "CopyPath",
-	     "RenamePath",
-	     "CreateFolder",
-	     "CreateFile",
-	     "PathExists",
-	     "IsDirectory",
-	     "WriteFile":
-		vm.PushBoolean(L, false)
+	case "PathExists":
+		vm.PushBoolean(L, web_project_path_exists(project, vm.ArgString(L, 2)))
+		return 1, true
+	case "IsDirectory":
+		vm.PushBoolean(L, web_project_is_directory(project, vm.ArgString(L, 2)))
 		return 1, true
 	case "ReadFile":
-		vm.PushNil(L)
+		path := vm.ArgString(L, 2)
+		if content, ok := web_project_read_file(project, path); ok {
+			vm.PushBytes(L, transmute([]u8)content)
+			return 1, true
+		}
+		cpath := strings.clone_to_cstring(path)
+		defer delete(cpath)
+		size := host_project_read_file(cpath, nil, 0)
+		if size < 0 {
+			vm.PushNil(L)
+			return 1, true
+		}
+		data := make([]u8, int(size), context.allocator)
+		defer delete(data, context.allocator)
+		got := host_project_read_file(cpath, raw_data(data), size)
+		if got < 0 {
+			vm.PushNil(L)
+		} else {
+			vm.PushBytes(L, data[:got])
+		}
+		return 1, true
+	case "WriteFile", "WriteFileAtomic":
+		path := vm.ArgString(L, 2)
+		content := vm.ArgString(L, 3)
+		cpath := strings.clone_to_cstring(path)
+		defer delete(cpath)
+		bytes := transmute([]u8)content
+		result := i32(0)
+		if web_project_path_within_project(project, path) {
+			result = host_project_write_file(cpath, raw_data(bytes), i32(len(bytes)))
+		}
+		ok := false
+		if result == 2 {
+			ok = web_project_write_file(project, path, content)
+		} else if result == 1 {
+			ok = web_project_set_binary_file(project, path)
+		}
+		vm.PushBoolean(L, ok)
+		return 1, true
+	case "GetFileVersion":
+		if content, ok := web_project_read_file(project, vm.ArgString(L, 2)); ok {
+			ctx: sha2.Context_256
+			sha2.init_256(&ctx)
+			sha2.update(&ctx, transmute([]u8)content)
+			digest: [32]u8
+			sha2.final(&ctx, digest[:])
+			hex := "0123456789abcdef"
+			encoded: [64]u8
+			for byte, index in digest {
+				encoded[index * 2] = hex[byte >> 4]
+				encoded[index * 2 + 1] = hex[byte & 15]
+			}
+			vm.PushString(L, fmt.tprintf("%d:%s", len(content), string(encoded[:])))
+		} else {
+			vm.PushNil(L)
+		}
+		return 1, true
+	case "HashSource":
+		content := vm.ArgString(L, 2)
+		ctx: sha2.Context_256
+		sha2.init_256(&ctx)
+		sha2.update(&ctx, transmute([]u8)content)
+		digest: [32]u8
+		sha2.final(&ctx, digest[:])
+		hex := "0123456789abcdef"
+		encoded: [64]u8
+		for byte, index in digest {
+			encoded[index * 2] = hex[byte >> 4]
+			encoded[index * 2 + 1] = hex[byte & 15]
+		}
+		vm.PushString(L, string(encoded[:]))
+		return 1, true
+	case "CreateFolder", "CreateFile":
+		path, ok := web_project_create_entry(
+			project,
+			vm.ArgString(L, 2),
+			vm.ArgString(L, 3),
+			method == "CreateFolder",
+		)
+		if ok {
+			vm.PushString(L, path)
+			delete(path)
+		} else {
+			vm.PushString(L, "")
+		}
+		return 1, true
+	case "DeletePath":
+		vm.PushBoolean(L, web_project_delete_path(project, vm.ArgString(L, 2)))
+		return 1, true
+	case "DeleteFile":
+		path := vm.ArgString(L, 2)
+		vm.PushBoolean(L, !web_project_is_directory(project, path) && web_project_delete_path(project, path))
+		return 1, true
+	case "RenamePath":
+		path := web_path_normalize(vm.ArgString(L, 2))
+		new_name := vm.ArgString(L, 3)
+		if !web_project_name_is_valid(new_name) {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		parent := web_path_parent(path)
+		destination := strings.concatenate({parent, "/", new_name})
+		vm.PushBoolean(L, web_project_relocate_path(project, path, destination))
+		delete(destination)
+		return 1, true
+	case "MovePath":
+		path := web_path_normalize(vm.ArgString(L, 2))
+		new_parent := web_path_normalize(vm.ArgString(L, 3))
+		if !web_project_is_directory(project, new_parent) {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		destination := strings.concatenate({new_parent, "/", web_path_name(path)})
+		vm.PushBoolean(L, web_project_relocate_path(project, path, destination))
+		delete(destination)
+		return 1, true
+	case "CopyPath":
+		path, ok := web_project_copy_path(project, vm.ArgString(L, 2), vm.ArgString(L, 3))
+		vm.PushString(L, path)
+		delete(path)
 		return 1, true
 	}
 	return 0, false
@@ -839,6 +1179,87 @@ Web_ExportService_Class := classes.Class_Info {
 
 Web_ExportService :: struct {
 	using service: Service,
+}
+
+web_export_content_service_filter :: proc(parent: ^classes.Object, object: ^classes.Object) -> bool {
+	if object == nil || object.class == nil {return true}
+	if parent == nil || !classes.Is_A(parent, "DataModel") {return false}
+	if !classes.Is_A(object, "Service") {return false}
+	return !Map_Content_Service(object.name)
+}
+
+web_export_get :: proc(
+	L: ^vm.State,
+	object: ^classes.Object,
+	datatypes: ^datatypes.Registry,
+	enums: ^enums.Registry,
+	key: string,
+) -> bool {
+	switch key {
+	case "ExportToDownload":
+		vm.PushUserdataMethod(L, key)
+	case:
+		return false
+	}
+	return true
+}
+
+web_export_namecall :: proc(
+	L: ^vm.State,
+	object: ^classes.Object,
+	datatypes: ^datatypes.Registry,
+	enums: ^enums.Registry,
+	method: string,
+) -> (i32, bool) {
+	if method != "ExportToDownload" {return 0, false}
+	if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+		return vm.RaiseError(L, "ExportService:ExportToDownload requires Internals capability"), true
+	}
+	service := cast(^Web_ExportService)object
+	model := cast(^DataModel)service.data_model
+	if model == nil || model.registry == nil || model.registry.classes == nil {
+		return vm.RaiseError(L, "ExportService has no DataModel registry"), true
+	}
+	name := vm.ArgOptionalString(L, 2, "KinemiumProject.kine")
+	if name == "" || strings.contains(name, "/") || strings.contains(name, "\\") ||
+	   strings.contains(name, "\\x00") {
+		return vm.RaiseError(L, "ExportService:ExportToDownload expects a file name"), true
+	}
+	terrain_table: serializer.Kine_Terrain
+	defer serializer.Kine_Terrain_Destroy(&terrain_table)
+	if terrain_object := DataModel_Get_Service(model, "Terrain"); terrain_object != nil {
+		Terrain_Write_Kine_Table(cast(^Terrain)terrain_object, &terrain_table)
+	}
+	project_path := ""
+	if project_object := DataModel_Get_Service(model, "Project"); project_object != nil {
+		if project := cast(^Web_Project_Service)project_object; project != nil {
+			project_path = project.active
+		}
+	}
+	data, err := serializer.Serialize(
+		model.registry.classes,
+		L,
+		&model.object,
+		web_export_content_service_filter,
+		&terrain_table,
+		project_path,
+		name,
+		"",
+	)
+	if !serializer.Error_Is_None(err) {
+		message := serializer.Error_String(err)
+		serializer.Error_Delete(&err)
+		result := vm.RaiseOwnedError(L, &message)
+		return result, true
+	}
+	serializer.Error_Delete(&err)
+	defer delete(data)
+	cname := strings.clone_to_cstring(name)
+	defer delete(cname)
+	ok := host_download_file(cname, raw_data(data), i32(len(data))) == 1
+	if !ok {return vm.RaiseError(L, "Browser could not start the KINE file download"), true}
+	vm.PushBoolean(L, true)
+	return 1, true
 }
 
 web_export_construct :: proc(
@@ -1123,6 +1544,8 @@ Register_Web_Service_Classes :: proc(registry: ^classes.Registry) {
 		web_export_construct,
 		web_service_destroy,
 		creatable = false,
+		get = web_export_get,
+		namecall = web_export_namecall,
 	)
 	classes.Register_Class(
 		registry,

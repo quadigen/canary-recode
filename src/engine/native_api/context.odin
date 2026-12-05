@@ -119,7 +119,7 @@ Kinemium_GetABIVersion :: proc "c" () -> u32 {
 Kinemium_GetABIMajor :: proc "c" () -> u32 {return 2}
 
 @(export)
-Kinemium_GetABIMinor :: proc "c" () -> u32 {return 8}
+Kinemium_GetABIMinor :: proc "c" () -> u32 {return 9}
 
 @(export)
 Kinemium_RunLuau :: proc "c" (ctx: ^Context, source: cstring) -> bool {

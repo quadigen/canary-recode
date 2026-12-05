@@ -126,6 +126,12 @@ if(KINE_WITH_FILAMENT)
             set(FILAMENT_OS "windows")
         elseif(APPLE)
             set(FILAMENT_OS "mac")
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+            message(FATAL_ERROR
+                "Kinemium does not have an official FreeBSD Filament SDK. "
+                "Build Filament for FreeBSD separately and pass -DFILAMENT_DIR=<sdk-root>; "
+                "refusing to download the incompatible Linux SDK."
+            )
         else()
             if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
                 set(FILAMENT_OS "arm-linux")
@@ -170,11 +176,27 @@ if(KINE_WITH_FILAMENT)
     endif()
 
     if(NOT DEFINED FILAMENT_LIB_ARCH)
-        if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
+        if(WIN32)
+            include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/kine_windows_arch.cmake")
+            kine_detect_windows_target_arch(KINE_WINDOWS_TARGET_ARCH)
+            if(KINE_WINDOWS_TARGET_ARCH STREQUAL "arm64")
+                set(FILAMENT_LIB_ARCH "arm64")
+            else()
+                set(FILAMENT_LIB_ARCH "x86_64")
+            endif()
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
             set(FILAMENT_LIB_ARCH "arm64")
         else()
             set(FILAMENT_LIB_ARCH "x86_64")
         endif()
+    endif()
+
+    if(WIN32 AND NOT IS_DIRECTORY "${FILAMENT_DIR}/lib/${FILAMENT_LIB_ARCH}")
+        message(FATAL_ERROR
+            "The selected Windows Filament SDK does not contain libraries for '${FILAMENT_LIB_ARCH}': "
+            "${FILAMENT_DIR}/lib/${FILAMENT_LIB_ARCH}. "
+            "Provide or build a Filament SDK matching the Windows target architecture."
+        )
     endif()
 
     # ------------------------------------------------------------------
@@ -549,7 +571,7 @@ if(KINE_WITH_FILAMENT)
             PRIVATE
                 ${KINE_SDL3_TARGET}
                 ${KINE_ASSIMP_TARGET}
-                GL X11 dl pthread
+                GL X11 ${CMAKE_DL_LIBS} Threads::Threads
         )
     endif()
 

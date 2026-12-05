@@ -1,6 +1,7 @@
 package services
 
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -9,6 +10,7 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import signals "../signals"
+import luauh "../vm/luauh"
 import vm "../vm"
 
 TweenService_Class := classes.Class_Info {
@@ -30,9 +32,10 @@ Tween_Value :: struct {
 }
 
 Tween_Property :: struct {
-	name:  string,
-	start: Tween_Value,
-	goal:  Tween_Value,
+	name:   string,
+	start:  Tween_Value,
+	goal:   Tween_Value,
+	failed: bool,
 }
 
 TweenService :: struct {
@@ -55,6 +58,7 @@ Tween :: struct {
 	duration:             f64,
 	total_cycles:         i64,
 	completed_signal_ref: i32,
+	security_capabilities: vm.Thread_Security_Capabilities,
 }
 
 tween_read_value :: proc(L: ^vm.State, index: int) -> (Tween_Value, bool) {
@@ -241,6 +245,17 @@ tween_cancel :: proc(tween: ^Tween, L: ^vm.State) {
 	tween_fire_completed(tween, L)
 }
 
+tween_set_property_protected :: proc "c" (L: ^vm.State) -> i32 {
+	context = runtime.default_context()
+	property_name, name_ok := vm.ToString(L, 2)
+	if !name_ok {
+		return vm.RaiseError(L, "TweenService internal property name is invalid")
+	}
+	vm.PushValue(L, 3)
+	vm.SetField(L, 1, property_name)
+	return 0
+}
+
 apply_goal :: proc(tween: ^Tween, L: ^vm.State, eased: f64) {
 	base := vm.StackTop(L)
 	defer vm.SetStackTop(L, base)
@@ -251,11 +266,16 @@ apply_goal :: proc(tween: ^Tween, L: ^vm.State, eased: f64) {
 		return
 	}
 
+	// Tween callbacks run on the scheduler's VM thread, not necessarily the
+	// thread that created the tween. Preserve the creator's access grants so
+	// an otherwise-authorized tween can continue writing to its target.
+	previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+	vm.SetThreadSecurityCapabilities(L, tween.security_capabilities)
+	defer vm.SetThreadSecurityCapabilities(L, previous_capabilities)
+
 	datatype_registry := class_registry.datatypes
 
 	vm.PushRegistryReference(L, tween.instance_ref)
-
-
 	if vm.TypeOf(L, -1) == .Nil {
 		return
 	}
@@ -271,15 +291,31 @@ apply_goal :: proc(tween: ^Tween, L: ^vm.State, eased: f64) {
 	}
 
 	instance_index := vm.StackTop(L)
+	debug_name := strings.clone_to_cstring("TweenService property assignment")
+	defer delete(debug_name)
 
-	for prop in tween.properties {
+	for &prop in tween.properties {
+		if prop.failed {continue}
 		vm.SetStackTop(L, instance_index)
-
+		luauh.lua_pushcclosurek(L, tween_set_property_protected, debug_name, 0, nil)
+		vm.PushValue(L, instance_index)
+		vm.PushString(L, prop.name)
 		if !tween_push_interpolated_value(L, datatype_registry, prop.start, prop.goal, eased) {
+			vm.SetStackTop(L, instance_index)
 			continue
 		}
 
-		vm.SetField(L, instance_index, prop.name)
+		ok, err := vm.ProtectedCall(L, 3)
+		if !ok {
+			prop.failed = true
+			fmt.eprintf(
+				"[TweenService] disabled tween property %q on %s: %s\n",
+				prop.name,
+				target.class.name,
+				err,
+			)
+			delete(err)
+		}
 	}
 }
 
@@ -706,6 +742,7 @@ tween_create :: proc(
 	vm.PushValue(L, 2)
 	tween.instance_ref = vm.RetainValue(L)
 	vm.Pop(L)
+	tween.security_capabilities = vm.GetThreadSecurityCapabilities(L)
 
 	property_count := 0
 

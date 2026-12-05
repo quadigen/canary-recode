@@ -1,0 +1,60 @@
+---
+title: UIShadow and GUI effects
+description: Add drop shadows, gradients, backdrops, and other built-in GUI effects.
+---
+
+## UIShadow and shader-like GUI modifiers
+
+### Add depth with UIShadow
+
+`UIShadow` adds a soft drop shadow to its parent GUI object. It is useful for cards, menus, floating tooltips, buttons, and modal panels. Create it as a child of the element that should cast the shadow:
+
+~~~lua
+local card = Instance.new("Frame")
+card.Name = "ProfileCard"
+card.Size = UDim2.fromOffset(320, 180)
+card.BackgroundColor3 = Color3.fromRGB(28, 32, 44)
+card.Parent = screenGui
+
+local shadow = Instance.new("UIShadow")
+shadow.BlurRadius = UDim.new(0, 18)
+shadow.Offset = UDim2.fromOffset(0, 7)
+shadow.Spread = UDim2.fromOffset(2, 2)
+shadow.Color3 = Color3.fromRGB(0, 0, 0)
+shadow.Transparency = 0.38
+shadow.Exponent = 2
+shadow.Parent = card
+~~~
+
+The important properties are:
+
+| Property | What it controls |
+| --- | --- |
+| `Enabled` | Turns the shadow on or off. |
+| `BlurRadius` | How soft the shadow edge is. This is a `UDim`, so it can use scale or pixel offset. |
+| `Offset` | Moves the shadow relative to the parent. This is a `UDim2`. |
+| `Spread` | Expands the shadow beyond the parent's bounds. |
+| `Color3` | Shadow color. |
+| `Transparency` | Opacity control from `0` (opaque) to `1` (invisible). |
+| `Exponent` | Changes the shadow falloff. Values below `1` are raised to `1`. |
+| `ZIndex` | Shadow drawing order. |
+| `ShowForText` | Controls whether the modifier also draws a shadow for text. |
+
+Use `UDim.new(0, pixels)` for a fixed blur radius, and `UDim.new(scale, offset)` when you want it to respond to the parent size. The X and Y components of `Offset` and `Spread` can be tuned independently. A small downward offset usually reads as elevation; a large offset can make a panel look detached from the interface.
+
+Don't use a huge blur to compensate for a shadow that is too dark. Start with a restrained offset and spread, then raise the blur only until the edge looks soft at the actual UI scale. If the shadow clips, check the surrounding layout and clipping behavior before increasing its size again.
+
+`UIShadow` is not a general shader editor. It has no `Source`, shader uniforms, or shader compilation step. You configure its properties and the engine draws the shadow for you. Use `UIShader` when you need to calculate custom colors or distort pixels.
+
+### Combine it with other GUI effects
+
+Kinemium has several GUI modifiers that cover common effects without a custom shader:
+
+- `UIGradient` fills the parent with a color and transparency sequence. Its `Color` and `Transparency` sequences each need at least two keypoints to render. Use `Rotation` and `Offset` to position the gradient.
+- `UIBackdrop` blurs and adjusts the image behind the parent. Use it for frosted-glass panels; its `BlurRadius`, tint, brightness, contrast, saturation, hue shift, displacement, pixelation, and zoom controls are more direct than writing a custom filter.
+- `UIMotionBlur` applies directional blur to the parent. Set `Angle` and a `UDim` `Length` for speed lines or transitions.
+- `UIMagnifier` magnifies the content behind the parent. Its `Zoom` value is at least `1`.
+
+For a glass card, a common combination is a `UIBackdrop` for the surface treatment, `UIShadow` for separation from the background, and a normal `UICorner` or `UISquircle` for the shape. Keep each modifier responsible for one job; stacking several strong blur or distortion passes makes text harder to read and increases rendering work.
+
+---

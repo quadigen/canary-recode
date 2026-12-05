@@ -209,22 +209,583 @@
     host_pcm_seek: (id,v) => {const a=pcmSounds.get(id)?.element; if(a) {try {a.currentTime=v;} catch {}}},
   };
 
-  // Browser-backed key/value store for services that would otherwise touch a
-  // real filesystem. Backed by localStorage so project data survives reloads;
-  // the engine only ever sees opaque string keys and byte buffers.
+  // Web project data is cached in memory for the synchronous Odin ABI and
+  // persisted in IndexedDB. A linked File System Access directory is the
+  // authoritative copy of project files; IndexedDB remains the offline cache.
+  const WEB_PROJECTS_KEY = "kinemium.web.projects";
+  const WEB_PROJECTS_PREFIX = "kinemium://projects";
+  const WEB_STORAGE_DB = "kinemium-web-filesystem";
+  const WEB_TEXT_FILE_LIMIT = 16 * 1024 * 1024;
+  const WEB_IMPORT_ENTRY_LIMIT = 30000;
+  const WEB_IMPORT_TEXT_LIMIT = 128 * 1024 * 1024;
+  const WEB_BINARY_FILE_LIMIT = 64 * 1024 * 1024;
+  const WEB_IMPORT_BINARY_LIMIT = 256 * 1024 * 1024;
+  const storageCache = new Map();
+  let storageDb = null;
+  let binaryFiles = new Map();
+  let syncedBinaryFiles = new Map();
+  let linkedProjectDirectory = null;
+  let linkedProjectPath = "";
+  let linkedManagedEntries = new Set();
+  let syncedTextFiles = new Map();
+  let mirrorTimer = null;
+  let pendingMirrorStore = null;
+  let mirrorQueue = Promise.resolve();
+  const folderButton = document.getElementById("browser-folder-button");
+  const folderButtonLabel = document.getElementById("browser-folder-label");
+  const folderRefreshButton = document.getElementById("browser-folder-refresh");
+  const folderStatus = document.getElementById("browser-folder-status");
+  const storageRequest = request => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || Error("IndexedDB request failed"));
+  });
+  const openWebStorage = () => new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) return reject(Error("IndexedDB is unavailable"));
+    const request = indexedDB.open(WEB_STORAGE_DB, 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("values")) db.createObjectStore("values");
+      if (!db.objectStoreNames.contains("handles")) db.createObjectStore("handles");
+      if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || Error("Could not open browser storage"));
+  });
+  const dbGet = async (store, key) => {
+    if (!storageDb) return undefined;
+    return storageRequest(storageDb.transaction(store, "readonly").objectStore(store).get(key));
+  };
+  const dbSet = async (store, key, value) => {
+    if (!storageDb) throw Error("IndexedDB is unavailable");
+    const tx = storageDb.transaction(store, "readwrite");
+    tx.objectStore(store).put(value, key);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || Error("IndexedDB write failed"));
+      tx.onabort = () => reject(tx.error || Error("IndexedDB write aborted"));
+    });
+  };
+  const dbDelete = async (store, key) => {
+    if (!storageDb) return;
+    const tx = storageDb.transaction(store, "readwrite");
+    tx.objectStore(store).delete(key);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || Error("IndexedDB delete failed"));
+      tx.onabort = () => reject(tx.error || Error("IndexedDB delete aborted"));
+    });
+  };
+  const showFolderStatus = message => {
+    if (!folderStatus) return;
+    folderStatus.textContent = message || "";
+    folderStatus.classList.toggle("visible", !!message);
+  };
+  const setFolderButton = (label, disabled = false) => {
+    if (folderButtonLabel) folderButtonLabel.textContent = label;
+    if (folderButton) folderButton.disabled = disabled;
+    if (folderRefreshButton) folderRefreshButton.disabled = disabled || !linkedProjectDirectory;
+  };
+  const web_projectPathIsActive = path => {
+    if (!linkedProjectPath) return path.startsWith(WEB_PROJECTS_PREFIX + "/");
+    return path === linkedProjectPath || path.startsWith(linkedProjectPath + "/");
+  };
+  const readCachedProjectStore = () => {
+    const value = storageCache.get(WEB_PROJECTS_KEY);
+    if (!value) return { active: "", projects: [], files: [] };
+    try {
+      const parsed = JSON.parse(value);
+      if (!parsed || typeof parsed !== "object") throw Error("Invalid project store");
+      parsed.projects = Array.isArray(parsed.projects) ? parsed.projects : [];
+      parsed.files = Array.isArray(parsed.files) ? parsed.files : [];
+      parsed.active = typeof parsed.active === "string" ? parsed.active : "";
+      return parsed;
+    } catch {
+      return { active: "", projects: [], files: [] };
+    }
+  };
+  const persistProjectStore = async store => {
+    const serialized = JSON.stringify(store);
+    storageCache.set(WEB_PROJECTS_KEY, serialized);
+    try { await dbSet("values", WEB_PROJECTS_KEY, serialized); }
+    catch (error) {
+      try { localStorage.setItem(WEB_PROJECTS_KEY, serialized); }
+      catch (fallbackError) {
+        showFolderStatus("Browser storage is full. Link a project folder and retry.");
+        console.warn("Project storage", error, fallbackError);
+        return false;
+      }
+    }
+    return true;
+  };
+  const safeRelativePath = path => {
+    if (typeof path !== "string" || !path || path.includes("\\") || path.startsWith("/")) return false;
+    const parts = path.split("/");
+    return parts.every(part => part && part !== "." && part !== ".." && !part.includes(":"));
+  };
+  const directoryAtPath = async (root, relativePath, create = true) => {
+    let directory = root;
+    if (!relativePath) return directory;
+    for (const part of relativePath.split("/")) {
+      if (!part || part === "." || part === "..") throw Error("Unsafe project path");
+      directory = await directory.getDirectoryHandle(part, { create });
+    }
+    return directory;
+  };
+  const scanProjectDirectory = async (root, projectPath) => {
+    const entries = [];
+    const managed = new Set([projectPath]);
+    const textContents = new Map();
+    const binaryContents = new Map();
+    let count = 0, totalTextBytes = 0, totalBinaryBytes = 0;
+    const visit = async (directory, relative = "") => {
+      for await (const [name, handle] of directory.entries()) {
+        if (!safeRelativePath(name)) continue;
+        const relativePath = relative ? relative + "/" + name : name;
+        const virtualPath = projectPath + "/" + relativePath;
+        if (++count > WEB_IMPORT_ENTRY_LIMIT) throw Error("This folder contains too many entries to import safely.");
+        managed.add(virtualPath);
+        if (handle.kind === "directory") {
+          entries.push({ path: virtualPath, type: "Directory", content: "", preserve: false });
+          await visit(handle, relativePath);
+          continue;
+        }
+        if (handle.kind !== "file") continue;
+        const file = await handle.getFile();
+        let content = "", preserve = true;
+        if (file.size <= WEB_BINARY_FILE_LIMIT) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          try {
+            content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            if (!content.includes("\0") && totalTextBytes + file.size <= WEB_IMPORT_TEXT_LIMIT) {
+              preserve = false;
+              totalTextBytes += file.size;
+              textContents.set(virtualPath, content);
+            } else {
+              content = "";
+              if (totalBinaryBytes + file.size <= WEB_IMPORT_BINARY_LIMIT) {
+                binaryContents.set(virtualPath, bytes);
+                totalBinaryBytes += file.size;
+              }
+            }
+          } catch {
+            content = "";
+            if (totalBinaryBytes + file.size <= WEB_IMPORT_BINARY_LIMIT) {
+              binaryContents.set(virtualPath, bytes);
+              totalBinaryBytes += file.size;
+            }
+          }
+        }
+        entries.push({ path: virtualPath, type: "File", content, preserve });
+      }
+    };
+    await visit(root);
+    return { entries, managed, textContents, binaryContents };
+  };
+  const importLinkedDirectory = async (directory, requestedPath = "") => {
+    const name = directory.name || "Project";
+    const projectPath = requestedPath || WEB_PROJECTS_PREFIX + "/" + name;
+    const imported = await scanProjectDirectory(directory, projectPath);
+    const store = readCachedProjectStore();
+    store.projects = store.projects.filter(project => project.path !== projectPath);
+    store.projects.push({
+      name,
+      engine_version: "1.19.0-dev",
+      icon: "builtin://global-icons/project.png",
+      path: projectPath,
+      description: "Linked local project folder"
+    });
+    store.files = store.files.filter(file =>
+      file.path !== projectPath && !file.path.startsWith(projectPath + "/")
+    );
+    store.files.push({ path: projectPath, type: "Directory", content: "", preserve: false }, ...imported.entries);
+    store.active = projectPath;
+    await persistProjectStore(store);
+    linkedProjectDirectory = directory;
+    linkedProjectPath = projectPath;
+    linkedManagedEntries = imported.managed;
+    syncedTextFiles = imported.textContents;
+    binaryFiles = imported.binaryContents;
+    syncedBinaryFiles = new Map([...binaryFiles].map(([path, bytes]) => [path, bytes.slice()]));
+    for (const [path, bytes] of binaryFiles) await dbSet("blobs", path, bytes);
+    return projectPath;
+  };
+  const mirrorLinkedProject = async serialized => {
+    if (!linkedProjectDirectory || !linkedProjectPath) return;
+    const permission = await linkedProjectDirectory.queryPermission({ mode: "readwrite" });
+    if (permission !== "granted") {
+      setFolderButton("Reconnect project folder");
+      showFolderStatus("The folder permission expired. Reconnect it to resume disk syncing.");
+      return;
+    }
+    const store = JSON.parse(serialized);
+    const files = (Array.isArray(store.files) ? store.files : []).filter(file =>
+      file.path === linkedProjectPath || file.path.startsWith(linkedProjectPath + "/")
+    );
+    const desired = new Set(files.map(file => file.path));
+    const directories = files.filter(file => file.type === "Directory")
+      .sort((a, b) => a.path.length - b.path.length);
+    for (const entry of directories) {
+      const relative = entry.path === linkedProjectPath ? "" : entry.path.slice(linkedProjectPath.length + 1);
+      if (relative && safeRelativePath(relative)) await directoryAtPath(linkedProjectDirectory, relative, true);
+    }
+    for (const entry of files) {
+      if (entry.type !== "File") continue;
+      if (entry.preserve === true) {
+        const bytes = binaryFiles.get(entry.path);
+        if (!bytes) continue;
+        const previousBytes = syncedBinaryFiles.get(entry.path);
+        if (previousBytes && previousBytes.length === bytes.length &&
+            previousBytes.every((value, index) => value === bytes[index])) continue;
+        const binaryRelative = entry.path.slice(linkedProjectPath.length + 1);
+        if (!safeRelativePath(binaryRelative)) continue;
+        const binaryParts = binaryRelative.split("/");
+        const binaryName = binaryParts.pop();
+        const binaryParent = await directoryAtPath(linkedProjectDirectory, binaryParts.join("/"), true);
+        const binaryHandle = await binaryParent.getFileHandle(binaryName, { create: true });
+        const binaryWritable = await binaryHandle.createWritable();
+        try { await binaryWritable.write(bytes); }
+        finally { await binaryWritable.close(); }
+        syncedBinaryFiles.set(entry.path, bytes.slice());
+        await dbSet("blobs", entry.path, bytes);
+        continue;
+      }
+      const relative = entry.path.slice(linkedProjectPath.length + 1);
+      if (!safeRelativePath(relative)) continue;
+      const previous = syncedTextFiles.get(entry.path);
+      const content = typeof entry.content === "string" ? entry.content : "";
+      if (previous === content) continue;
+      const parts = relative.split("/");
+      const filename = parts.pop();
+      const parent = await directoryAtPath(linkedProjectDirectory, parts.join("/"), true);
+      const fileHandle = await parent.getFileHandle(filename, { create: true });
+      const writable = await fileHandle.createWritable();
+      try { await writable.write(content); }
+      finally { await writable.close(); }
+      syncedTextFiles.set(entry.path, content);
+    }
+    const removed = [...linkedManagedEntries].filter(path => !desired.has(path))
+      .sort((a, b) => b.length - a.length);
+    for (const path of removed) {
+      if (path === linkedProjectPath) continue;
+      const relative = path.slice(linkedProjectPath.length + 1);
+      if (!safeRelativePath(relative)) continue;
+      const parts = relative.split("/");
+      const name = parts.pop();
+      try {
+        const parent = await directoryAtPath(linkedProjectDirectory, parts.join("/"), false);
+        await parent.removeEntry(name, { recursive: false });
+      } catch { /* Missing or non-empty directories are left untouched. */ }
+      syncedTextFiles.delete(path);
+      syncedBinaryFiles.delete(path);
+      binaryFiles.delete(path);
+      void dbDelete("blobs", path).catch(() => {});
+    }
+    linkedManagedEntries = desired;
+    setFolderButton("Folder linked · change");
+    showFolderStatus("Project files synced to " + linkedProjectDirectory.name + ".");
+  };
+  const scheduleFolderMirror = serialized => {
+    if (!linkedProjectDirectory) return;
+    pendingMirrorStore = serialized;
+    if (mirrorTimer !== null) clearTimeout(mirrorTimer);
+    mirrorTimer = setTimeout(() => {
+      mirrorTimer = null;
+      const latest = pendingMirrorStore;
+      mirrorQueue = mirrorQueue.then(() => mirrorLinkedProject(latest))
+        .catch(error => {
+          console.warn("Project folder sync failed", error);
+          setFolderButton("Reconnect project folder");
+          showFolderStatus("Could not sync project files: " + error.message);
+        });
+    }, 180);
+  };
+  const initializeBrowserFilesystem = async () => {
+    try {
+      storageDb = await openWebStorage();
+      const saved = await dbGet("values", WEB_PROJECTS_KEY);
+      if (typeof saved === "string") {
+        storageCache.set(WEB_PROJECTS_KEY, saved);
+      } else {
+        try {
+          const legacy = localStorage.getItem(WEB_PROJECTS_KEY);
+          if (legacy !== null) {
+            storageCache.set(WEB_PROJECTS_KEY, legacy);
+            await dbSet("values", WEB_PROJECTS_KEY, legacy);
+          }
+        } catch { }
+      }
+      const record = await dbGet("handles", "linked-project");
+      const cachedStore = readCachedProjectStore();
+      for (const file of cachedStore.files) {
+        if (file.type !== "File" || file.preserve !== true) continue;
+        const cachedBytes = await dbGet("blobs", file.path);
+        if (cachedBytes instanceof Uint8Array) binaryFiles.set(file.path, cachedBytes);
+        else if (cachedBytes instanceof ArrayBuffer) binaryFiles.set(file.path, new Uint8Array(cachedBytes));
+      }
+      if (record?.directory && record?.projectPath) {
+        linkedProjectDirectory = record.directory;
+        linkedProjectPath = record.projectPath;
+        const permission = await linkedProjectDirectory.queryPermission({ mode: "readwrite" });
+        if (permission === "granted") {
+          await importLinkedDirectory(linkedProjectDirectory, linkedProjectPath);
+          setFolderButton("Folder linked · change");
+          showFolderStatus("Linked to " + linkedProjectDirectory.name + ".");
+        } else {
+          setFolderButton("Reconnect project folder");
+          showFolderStatus("Reconnect " + linkedProjectDirectory.name + " to sync project files.");
+        }
+      } else {
+        setFolderButton("Link project folder");
+      }
+    } catch (error) {
+      console.warn("IndexedDB project storage unavailable; using localStorage", error);
+      try {
+        const saved = localStorage.getItem(WEB_PROJECTS_KEY);
+        if (saved !== null) storageCache.set(WEB_PROJECTS_KEY, saved);
+      } catch { }
+      setFolderButton("Link project folder");
+    }
+    if (!storageDb) {
+      setFolderButton("Folder access unavailable", true);
+      showFolderStatus("IndexedDB is required to persist a folder permission and project cache.");
+    } else if (typeof window.showDirectoryPicker !== "function" || !window.isSecureContext) {
+      setFolderButton("Folder access unavailable", true);
+      showFolderStatus("Direct folder access requires a supported browser on HTTPS or localhost.");
+    }
+  };
+  const connectProjectFolder = async () => {
+    if (typeof window.showDirectoryPicker !== "function" || !window.isSecureContext) {
+      showFolderStatus("Use a Chromium-based browser on HTTPS or localhost to link a project folder.");
+      return;
+    }
+    try {
+      let directory = null;
+      let reconnecting = false;
+      if (linkedProjectDirectory) {
+        const permission = await linkedProjectDirectory.queryPermission({ mode: "readwrite" });
+        if (permission !== "granted" && permission !== "denied") {
+          const requested = await linkedProjectDirectory.requestPermission({ mode: "readwrite" });
+          if (requested === "granted") {
+            directory = linkedProjectDirectory;
+            reconnecting = true;
+          }
+        }
+      }
+      if (!directory) directory = await window.showDirectoryPicker({ mode: "readwrite" });
+      const permission = await directory.requestPermission({ mode: "readwrite" });
+      if (permission !== "granted") throw Error("Write permission was not granted for this folder.");
+      setFolderButton("Syncing folder…", true);
+      if (reconnecting && linkedProjectPath) {
+        showFolderStatus("Restoring cached project edits to " + directory.name + "…");
+        const scanned = await scanProjectDirectory(directory, linkedProjectPath);
+        linkedManagedEntries = scanned.managed;
+        syncedTextFiles = scanned.textContents;
+        binaryFiles = scanned.binaryContents;
+        syncedBinaryFiles = new Map([...binaryFiles].map(([path, bytes]) => [path, bytes.slice()]));
+        for (const [path, bytes] of binaryFiles) await dbSet("blobs", path, bytes);
+        await dbSet("handles", "linked-project", { directory, projectPath: linkedProjectPath });
+        const cached = storageCache.get(WEB_PROJECTS_KEY);
+        if (cached) await mirrorLinkedProject(cached);
+        setFolderButton("Folder linked · refresh/change");
+        showFolderStatus("Project folder reconnected. Cached edits were synced to " + directory.name + ".");
+        return;
+      }
+      showFolderStatus("Reading project files from " + directory.name + "…");
+      const path = WEB_PROJECTS_PREFIX + "/" + directory.name;
+      await importLinkedDirectory(directory, path);
+      await dbSet("handles", "linked-project", { directory, projectPath: path });
+      setFolderButton("Folder linked · reloading", true);
+      showFolderStatus("Project imported. Reloading the editor with disk-backed files…");
+      location.reload();
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      console.error("Link project folder", error);
+      setFolderButton(linkedProjectDirectory ? "Reconnect project folder" : "Link project folder");
+      showFolderStatus("Could not link folder: " + (error?.message || String(error)));
+    } finally {
+      if (folderButton && folderButton.disabled && !document.documentElement.dataset.engineReady) {
+        setFolderButton(linkedProjectDirectory ? "Reconnect project folder" : "Link project folder");
+      }
+    }
+  };
+  const refreshLinkedProjectFromDisk = async () => {
+    if (!linkedProjectDirectory || !linkedProjectPath) {
+      showFolderStatus("Link a project folder before syncing from disk.");
+      return;
+    }
+    try {
+      folderRefreshButton.disabled = true;
+      const permission = await linkedProjectDirectory.queryPermission({ mode: "readwrite" });
+      if (permission !== "granted") {
+        const requested = await linkedProjectDirectory.requestPermission({ mode: "readwrite" });
+        if (requested !== "granted") throw Error("Folder write permission is required to sync safely.");
+      }
+      if (mirrorTimer !== null) {
+        clearTimeout(mirrorTimer);
+        mirrorTimer = null;
+        const latest = pendingMirrorStore;
+        pendingMirrorStore = null;
+        if (latest) mirrorQueue = mirrorQueue.then(() => mirrorLinkedProject(latest));
+      }
+      await mirrorQueue;
+      const current = readCachedProjectStore();
+      const currentFiles = current.files.filter(file =>
+        file.path === linkedProjectPath || file.path.startsWith(linkedProjectPath + "/")
+      );
+      const dirtyText = currentFiles.filter(file => {
+        if (file.type !== "File" || file.preserve === true) return false;
+        return !syncedTextFiles.has(file.path) || syncedTextFiles.get(file.path) !== file.content;
+      });
+      const dirtyBinary = currentFiles.filter(file => {
+        if (file.type !== "File" || file.preserve !== true || !binaryFiles.has(file.path)) return false;
+        const bytes = binaryFiles.get(file.path), previous = syncedBinaryFiles.get(file.path);
+        return !previous || previous.length !== bytes.length ||
+          !previous.every((value, index) => value === bytes[index]);
+      });
+      if (dirtyText.length || dirtyBinary.length) {
+        throw Error("There are editor changes not yet mirrored to disk. Wait for the folder sync to finish, then retry.");
+      }
+      showFolderStatus("Checking disk changes in " + linkedProjectDirectory.name + "…");
+      const importedPath = await importLinkedDirectory(linkedProjectDirectory, linkedProjectPath);
+      await dbSet("handles", "linked-project", { directory: linkedProjectDirectory, projectPath: importedPath });
+      setFolderButton("Folder linked · change");
+      showFolderStatus("Disk changes imported. Reloading the editor…");
+      location.reload();
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        console.error("Refresh project from disk", error);
+        showFolderStatus("Could not sync from disk: " + (error?.message || String(error)));
+      }
+    } finally {
+      if (folderRefreshButton) folderRefreshButton.disabled = !linkedProjectDirectory;
+    }
+  };
+  folderButton?.addEventListener("click", () => { void connectProjectFolder(); });
+  folderRefreshButton?.addEventListener("click", () => { void refreshLinkedProjectFromDisk(); });
+  window.addEventListener("pagehide", () => {
+    if (pendingMirrorStore) void mirrorLinkedProject(pendingMirrorStore).catch(() => {});
+  });
+
   const storage = {
     host_random_guid: (ptr, cap) => copyString(crypto.randomUUID(), ptr, cap),
+    host_project_read_file: (pathPtr, outPtr, cap) => {
+      const path = cstr(pathPtr), bytes = binaryFiles.get(path);
+      if (!bytes) return -1;
+      if (outPtr && cap > 0) heap8().set(bytes.subarray(0, Math.min(bytes.length, cap)), outPtr);
+      return bytes.length;
+    },
+    host_project_write_file: (pathPtr, dataPtr, length) => {
+      const path = cstr(pathPtr);
+      if (!path || !safeRelativePath(path.replace(WEB_PROJECTS_PREFIX + "/", "")) ||
+          length < 0 || length > WEB_BINARY_FILE_LIMIT || !web_projectPathIsActive(path)) return 0;
+      const bytes = heap8().slice(dataPtr, dataPtr + length);
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (!text.includes("\0")) {
+          binaryFiles.delete(path);
+          syncedBinaryFiles.delete(path);
+          void dbDelete("blobs", path).catch(() => {});
+          return 2;
+        }
+      } catch { }
+      binaryFiles.set(path, bytes);
+      void dbSet("blobs", path, bytes).catch(error => {
+        console.warn("Project binary cache", error);
+        showFolderStatus("Could not persist binary file in browser storage: " + error.message);
+      });
+      return 1;
+    },
+    host_project_move_file: (sourcePtr, destinationPtr) => {
+      const source = cstr(sourcePtr), destination = cstr(destinationPtr);
+      const matches = [...binaryFiles].filter(([path]) => path === source || path.startsWith(source + "/"));
+      const expected = readCachedProjectStore().files.filter(file =>
+        file.type === "File" && file.preserve === true &&
+        (file.path === source || file.path.startsWith(source + "/"))
+      ).length;
+      if (!matches.length || matches.length !== expected) return 0;
+      for (const [path, bytes] of matches) {
+        const next = destination + path.slice(source.length);
+        binaryFiles.set(next, bytes);
+        syncedBinaryFiles.delete(next);
+        void dbSet("blobs", next, bytes).catch(error => console.warn("Moved project file cache", error));
+        binaryFiles.delete(path);
+        syncedBinaryFiles.delete(path);
+        void dbDelete("blobs", path).catch(() => {});
+      }
+      return 1;
+    },
+    host_project_copy_file: (sourcePtr, destinationPtr) => {
+      const source = cstr(sourcePtr), destination = cstr(destinationPtr);
+      const matches = [...binaryFiles].filter(([path]) => path === source || path.startsWith(source + "/"));
+      const expected = readCachedProjectStore().files.filter(file =>
+        file.type === "File" && file.preserve === true &&
+        (file.path === source || file.path.startsWith(source + "/"))
+      ).length;
+      if (!matches.length || matches.length !== expected) return 0;
+      for (const [path, bytes] of matches) {
+        const next = destination + path.slice(source.length);
+        const copy = bytes.slice();
+        binaryFiles.set(next, copy);
+        syncedBinaryFiles.delete(next);
+        void dbSet("blobs", next, copy).catch(error => console.warn("Copied project file cache", error));
+      }
+      return 1;
+    },
+    host_download_file: (namePtr, dataPtr, length) => {
+      try {
+        const name = cstr(namePtr) || "KinemiumExport.kine";
+        if (length < 0 || length > 512 * 1024 * 1024) return 0;
+        const bytes = heap8().slice(dataPtr, dataPtr + length);
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name.replace(/[\\/\\0]/g, "_");
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        stats.fileDownloads = (stats.fileDownloads || 0) + 1;
+        return 1;
+      } catch (error) {
+        console.error("Browser file download", error);
+        return 0;
+      }
+    },
     host_storage_get: (keyPtr, outPtr, cap) => {
-      let value = null; try { value = localStorage.getItem(cstr(keyPtr)); } catch { value = null; }
-      if (value === null) return -1;
+      const key = cstr(keyPtr);
+      let value = storageCache.get(key);
+      if (value === undefined) {
+        try { value = localStorage.getItem(key); } catch { value = null; }
+      }
+      if (value === null || value === undefined) return -1;
       const bytes = encoder.encode(value);
       if (outPtr && cap > 0) heap8().set(bytes.subarray(0, Math.min(bytes.length, cap)), outPtr);
       return bytes.length;
     },
     host_storage_set: (keyPtr, valPtr, len) => {
-      try { localStorage.setItem(cstr(keyPtr), decoder.decode(heap8().subarray(valPtr, valPtr + len))); return 1; } catch { return 0; }
+      try {
+        const key = cstr(keyPtr);
+        const value = decoder.decode(heap8().subarray(valPtr, valPtr + len));
+        storageCache.set(key, value);
+        if (storageDb) void dbSet("values", key, value).catch(error => {
+          console.warn("IndexedDB project persistence", error);
+          try { localStorage.setItem(key, value); } catch { }
+        });
+        else {
+          try { localStorage.setItem(key, value); } catch { return 0; }
+        }
+        if (key === WEB_PROJECTS_KEY) scheduleFolderMirror(value);
+        return 1;
+      } catch { return 0; }
     },
-    host_storage_remove: keyPtr => { try { localStorage.removeItem(cstr(keyPtr)); return 1; } catch { return 0; } }
+    host_storage_remove: keyPtr => {
+      const key = cstr(keyPtr);
+      storageCache.delete(key);
+      void dbDelete("values", key).catch(() => {});
+      try { localStorage.removeItem(key); } catch { }
+      return 1;
+    }
   };
 
   // Browser WebSocket transport. Browsers cannot open the raw UDP socket ENet
@@ -404,14 +965,119 @@
     stats.rasterFailed = (stats.rasterFailed || 0) + 1;
     return 0;
   };
+  const imageFromSourceAsync = (source, id) => {
+    const settle = image => {
+      if (!images.has(id)) { image?.delete?.(); return; }
+      if (image) {
+        images.set(id, image);
+        stats.remoteImagesLoaded = (stats.remoteImagesLoaded || 0) + 1;
+      } else {
+        stats.remoteImageErrors = (stats.remoteImageErrors || 0) + 1;
+      }
+    };
+    const toImage = source => {
+      try { return CanvasKit.MakeImageFromCanvasImageSource(source); }
+      catch (error) { console.warn("Image decode", error); return null; }
+    };
+    const loadUrl = url => {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.onload = () => { settle(toImage(image)); };
+      image.onerror = () => { settle(null); };
+      image.src = url;
+    };
+    if (/^rbxassetid:\/\//i.test(source)) {
+      const assetId = source.slice(source.indexOf("://") + 3).match(/^\d+/)?.[0];
+      if (!assetId) { settle(null); return; }
+      const endpoint = "https://thumbnails.roblox.com/v1/assets?assetIds=" +
+        encodeURIComponent(assetId) + "&size=420x420&format=Png&isCircular=false";
+      fetch(endpoint).then(response => {
+        if (!response.ok) throw Error("Roblox thumbnail lookup: " + response.status);
+        return response.json();
+      }).then(result => {
+        const url = result?.data?.[0]?.imageUrl;
+        if (!url) throw Error("Roblox did not return a thumbnail for asset " + assetId);
+        loadUrl(url);
+      }).catch(error => { stats.remoteImageErrors = (stats.remoteImageErrors || 0) + 1; console.warn("Roblox image", source, error); settle(null); });
+      return;
+    }
+    if (/^https?:\/\//i.test(source) || /^data:image\//i.test(source) || source.startsWith("blob:")) {
+      loadUrl(source);
+      return;
+    }
+    const url = new URL(source, location.href).href;
+    fetch(url).then(response => {
+      if (!response.ok) throw Error("Image request: " + response.status);
+      return response.blob();
+    }).then(blob => {
+      if (typeof createImageBitmap === "function") return createImageBitmap(blob);
+      return new Promise((resolve, reject) => {
+        const image = new Image(), objectUrl = URL.createObjectURL(blob);
+        image.onload = () => { URL.revokeObjectURL(objectUrl); resolve(image); };
+        image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(Error("Image decode failed")); };
+        image.src = objectUrl;
+      });
+    }).then(sourceImage => settle(toImage(sourceImage))).catch(error => {
+      const url = new URL(source, location.href).href;
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.onload = () => settle(toImage(image));
+      image.onerror = () => {
+        stats.remoteImageErrors = (stats.remoteImageErrors || 0) + 1;
+        console.warn("Image file", source, error);
+        settle(null);
+      };
+      image.src = url;
+    });
+  };
+  const loadImageFromFile = ptr => {
+    const source = cstr(ptr);
+    if (!source) return 0;
+    const id = handle(images, null);
+    imageFromSourceAsync(source, id);
+    return id;
+  };
 
   const skia = {
     // Prefer a GPU-backed surface: the software raster surface re-rasterizes
     // every panel/border/label on the CPU each frame, which dominated the 2D
     // frame budget. Fall back to software only when WebGL is unavailable.
     Kine_Skia_Surface_Create: (w, h) => { const el = (surfaceSerial++ % 2 === 0) ? baseEl : overlayEl; el.width = w; el.height = h; const s = CanvasKit.MakeWebGLCanvasSurface(el) || CanvasKit.MakeSWCanvasSurface(el); stats.surfaces++; return handle(surfaces, { surface: s, canvas: s.getCanvas(), el, w, h }); },
-    Kine_Skia_Surface_Destroy: id => { const s = surf(id); if (s) { s.surface.delete(); surfaces.delete(id); } },
+    Kine_Skia_Surface_Destroy: id => { const s = surf(id); if (s) { s.backdrop?.delete?.(); s.surface.delete(); surfaces.delete(id); } },
     Kine_Skia_Surface_GetWidth: id => surf(id)?.w || 0, Kine_Skia_Surface_GetHeight: id => surf(id)?.h || 0,
+    Kine_Skia_Surface_SetBackdropFromSurface: (id, sourceId) => {
+      const s = surf(id), source = surf(sourceId);
+      if (!s || !source) return;
+      s.backdrop?.delete?.();
+      s.backdrop = null;
+      let temporarySurface = null, worldImage = null, sourceImage = null;
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = s.w; canvas.height = s.h;
+        temporarySurface = CanvasKit.MakeSWCanvasSurface(canvas);
+        if (!temporarySurface) return;
+        const c = temporarySurface.getCanvas();
+        c.clear(CanvasKit.Color(0, 0, 0, 0));
+        try { worldImage = CanvasKit.MakeImageFromCanvasImageSource(worldEl); } catch (error) { console.warn("Backdrop world snapshot", error); }
+        if (worldImage) {
+          c.drawImageRectOptions(worldImage, rect(0, 0, worldImage.width(), worldImage.height()), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None);
+        }
+        sourceImage = source.surface.makeImageSnapshot();
+        if (sourceImage) c.drawImageRectOptions(sourceImage, rect(0, 0, source.w, source.h), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None);
+        temporarySurface.flush();
+        s.backdrop = temporarySurface.makeImageSnapshot();
+      } catch (error) {
+        console.warn("Backdrop capture", error);
+      } finally {
+        worldImage?.delete?.();
+        sourceImage?.delete?.();
+        temporarySurface?.delete?.();
+      }
+    },
+    Kine_Skia_Surface_ClearBackdrop: id => {
+      const s = surf(id);
+      if (s) { s.backdrop?.delete?.(); s.backdrop = null; }
+    },
     Kine_Skia_Surface_GetRowBytes: id => (surf(id)?.w || 0) * 4, Kine_Skia_Surface_GetPixels: () => 0,
     Kine_Skia_Surface_Flush: id => { const t = performance.now(); surf(id)?.surface.flush(); stats.flushMs = performance.now() - t; },
     Kine_Skia_Surface_Clear: (id, r, g, b, a) => { const t = performance.now(); surf(id)?.canvas.clear(CanvasKit.Color(r, g, b, a)); stats.clearMs = performance.now() - t; },
@@ -430,10 +1096,87 @@
     Kine_Skia_Surface_ClipSquircle: (id, x, y, w, h, rad) => surf(id)?.canvas.clipRRect(roundRect(x, y, w, h, rad, rad), CanvasKit.ClipOp.Intersect, true),
     Kine_Skia_Surface_DrawSquircle: (id, x, y, w, h, rad, exp, r, g, b, a, sw) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rad, rad, r, g, b, a, sw),
     Kine_Skia_Surface_DrawUIShadow: (id, x, y, w, h, rad, exp, ox, oy, blur, spread, r, g, b, a) => { const p = paint(r, g, b, a / 255); p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); surf(id)?.canvas.drawRRect(roundRect(x + ox - spread, y + oy - spread, w + spread * 2, h + spread * 2, rad, rad), p); p.delete(); },
-    Kine_Skia_Surface_DrawBackdropBlurRect: (id, x, y, w, h, rx, ry, blur, alpha, r, g, b, a) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rx, ry, r, g, b, Math.round(a * alpha / 255), 0),
-    Kine_Skia_Surface_DrawBackdropBlurSquircle: (id, x, y, w, h, rad, exp, blur, alpha, r, g, b, a) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rad, rad, r, g, b, Math.round(a * alpha / 255), 0),
+    Kine_Skia_Surface_DrawBackdropBlurRect: (id, x, y, w, h, rx, ry, blur, alpha, r, g, b, a) => {
+      const s = surf(id), c = s?.canvas;
+      if (!s || !c) return;
+      let ownedSnapshot = false;
+      try {
+        const snapshot = s.backdrop || (ownedSnapshot = true, s.surface.makeImageSnapshot());
+        if (!snapshot) throw Error("Backdrop snapshot unavailable");
+        const filter = CanvasKit.ImageFilter.MakeBlur(Math.max(0, blur), Math.max(0, blur), CanvasKit.TileMode.Decal, null);
+        const p = new CanvasKit.Paint();
+        p.setImageFilter(filter);
+        c.save();
+        c.clipRRect(roundRect(x, y, w, h, rx, ry), CanvasKit.ClipOp.Intersect, true);
+        c.drawImageRectOptions(snapshot, rect(0, 0, snapshot.width(), snapshot.height()), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+        c.restore();
+        p.delete(); filter.delete();
+        if (ownedSnapshot) snapshot.delete();
+      } catch (error) {
+        console.warn("Backdrop blur fallback", error);
+      }
+      skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rx, ry, r, g, b, Math.round(a * alpha / 255), 0);
+    },
+    Kine_Skia_Surface_DrawBackdropBlurSquircle: (id, x, y, w, h, rad, exp, blur, alpha, r, g, b, a) => {
+      skia.Kine_Skia_Surface_DrawBackdropBlurRect(id, x, y, w, h, rad, rad, blur, alpha, r, g, b, a);
+    },
+    Kine_Skia_Surface_DrawBackdropRect: (id, x, y, w, h, rx, ry, exponent, ox, oy, blur, brightness, contrast, saturation, hue, morphology, displacement, pixelate, zoom, alpha, r, g, b, a) => {
+      const s = surf(id), c = s?.canvas;
+      if (!s || !c) return;
+      const z = Math.max(1, Number.isFinite(zoom) && zoom > 0 ? zoom : 1);
+      let ownedSnapshot = false;
+      try {
+        const snapshot = s.backdrop || (ownedSnapshot = true, s.surface.makeImageSnapshot());
+        if (snapshot) {
+          const filter = blur > 0 ? CanvasKit.ImageFilter.MakeBlur(blur, blur, CanvasKit.TileMode.Decal, null) : null;
+          const p = new CanvasKit.Paint();
+          if (filter) p.setImageFilter(filter);
+          const source = rect((s.w - s.w / z) / 2 - ox, (s.h - s.h / z) / 2 - oy, s.w / z, s.h / z);
+          c.save();
+          c.clipRRect(roundRect(x, y, w, h, rx, ry), CanvasKit.ClipOp.Intersect, true);
+          c.drawImageRectOptions(snapshot, source, rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+          c.restore();
+          p.delete(); filter?.delete();
+          if (ownedSnapshot) snapshot.delete();
+        }
+      } catch (error) { console.warn("Backdrop effect", error); }
+      skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rx, ry, r, g, b, Math.round(a * alpha / 255), 0);
+    },
+    Kine_Skia_Surface_DrawMagnifierRect: (id, x, y, w, h, zoom, inset, alpha) => {
+      const s = surf(id), c = s?.canvas;
+      if (!s || !c) return;
+      let ownedSnapshot = false;
+      try {
+        const snapshot = s.backdrop || (ownedSnapshot = true, s.surface.makeImageSnapshot());
+        if (!snapshot) return;
+        const z = Math.max(1, Number.isFinite(zoom) ? zoom : 1);
+        const sourceW = w / z, sourceH = h / z;
+        const source = rect((s.w - sourceW) / 2 + inset, (s.h - sourceH) / 2 + inset, Math.max(1, sourceW - inset * 2), Math.max(1, sourceH - inset * 2));
+        const p = new CanvasKit.Paint();
+        p.setAlphaf(Math.max(0, Math.min(255, alpha)) / 255);
+        c.save();
+        c.clipRRect(roundRect(x, y, w, h, 8, 8), CanvasKit.ClipOp.Intersect, true);
+        c.drawImageRectOptions(snapshot, source, rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+        c.restore();
+        p.delete();
+        if (ownedSnapshot) snapshot.delete();
+      } catch (error) { console.warn("Magnifier", error); }
+    },
     Kine_Skia_Surface_DrawText: (id, text, x, y, size, font, r, g, b, a) => { const c = surf(id)?.canvas; if (!c || !defaultTypeface) return; const f = fontFor(defaultTypeface, 0, size); withPaint(color(r, g, b, a), 0, p => c.drawText(cstr(text), x, y, p, f)); },
-    Kine_Skia_Surface_DrawTextShadow: (id, text, x, y, size, font, ox, oy, blur, spread, r, g, b, a) => skia.Kine_Skia_Surface_DrawText(id, text, x + ox, y + oy, size, font, r, g, b, a),
+    Kine_Skia_Surface_DrawTextShadow: (id, text, x, y, size, font, ox, oy, blur, spread, r, g, b, a) => {
+      const c = surf(id)?.canvas;
+      if (!c || !defaultTypeface) return;
+      const f = fontFor(defaultTypeface, 0, size), p = paint(r, g, b, a);
+      if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
+      c.drawText(cstr(text), x + ox, y + oy, p, f); p.delete();
+    },
+    Kine_Skia_Surface_DrawTextBlurred: (id, text, x, y, size, font, blur, r, g, b, a) => {
+      const c = surf(id)?.canvas;
+      if (!c || !defaultTypeface) return;
+      const f = fontFor(defaultTypeface, 0, size), p = paint(r, g, b, a);
+      if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
+      c.drawText(cstr(text), x, y, p, f); p.delete();
+    },
     Kine_Skia_Surface_MeasureText: (text, size) => measureCached(defaultTypeface, 0, size, cstr(text)),
     Kine_Skia_Surface_GetFontAscent: size => -size * .8, Kine_Skia_Surface_GetFontLineHeight: size => size * 1.2,
     Kine_Skia_Typeface_LoadFromMemory: (ptr, size) => { const bytes = heap8().slice(ptr, ptr + size); const tf = CanvasKit.Typeface.MakeFreeTypeFaceFromData(bytes.buffer); return tf ? handle(typefaces, tf) : 0; },
@@ -442,15 +1185,34 @@
     Kine_Skia_Typeface_MeasureText: (tf, text, size) => { const face = typefaces.get(tf) || defaultTypeface; if (!face) return 0; return measureCached(face, tf, size, cstr(text)); },
     Kine_Skia_Typeface_GetLineHeight: (tf, size) => size * 1.2, Kine_Skia_Typeface_GetAscent: (tf, size) => -size * .8,
     Kine_Skia_Surface_DrawTextTypeface: (id, text, x, y, size, tf, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; const f = fontFor(face, tf, size); stats.draws2d++; withPaint(color(r, g, b, a), 0, p => c.drawText(cstr(text), x, y, p, f)); },
-    Kine_Skia_Surface_DrawTextShadowTypeface: (id, text, x, y, size, tf, ox, oy, blur, spread, r, g, b, a) => skia.Kine_Skia_Surface_DrawTextTypeface(id, text, x + ox, y + oy, size, tf, r, g, b, a),
+    Kine_Skia_Surface_DrawTextShadowTypeface: (id, text, x, y, size, tf, ox, oy, blur, spread, r, g, b, a) => {
+      const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface;
+      if (!c || !face) return;
+      const f = fontFor(face, tf, size), p = paint(r, g, b, a);
+      if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
+      c.drawText(cstr(text), x + ox, y + oy, p, f); p.delete();
+    },
     Kine_Skia_Surface_DrawTextBlurredTypeface: (id, text, x, y, size, tf, blur, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; const f = fontFor(face, tf, size), p = paint(r, g, b, a); if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); c.drawText(cstr(text), x, y, p, f); p.delete(); },
-    Kine_Skia_Image_LoadFromFile: () => 0,
+    Kine_Skia_Image_LoadFromFile: loadImageFromFile,
     Kine_Skia_Image_LoadFromMemory: loadImageFromMemory,
     Kine_Skia_Image_Destroy: id => { images.get(id)?.delete(); images.delete(id); }, Kine_Skia_Image_GetWidth: id => images.get(id)?.width() || 0, Kine_Skia_Image_GetHeight: id => images.get(id)?.height() || 0,
     Kine_Skia_Surface_DrawImage: (id, img, x, y) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImage(i, x, y); },
     Kine_Skia_Surface_DrawImageSized: (id, img, x, y, w, h) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
+    Kine_Skia_Surface_DrawImageBlurredSized: (id, img, x, y, w, h, blur, alpha) => {
+      const c = surf(id)?.canvas, i = images.get(img);
+      if (!c || !i || w <= 0 || h <= 0) return;
+      const p = new CanvasKit.Paint();
+      p.setAlphaf(Math.max(0, Math.min(255, alpha)) / 255);
+      let filter = null;
+      if (blur > 0) {
+        filter = CanvasKit.ImageFilter.MakeBlur(blur, blur, CanvasKit.TileMode.Decal, null);
+        p.setImageFilter(filter);
+      }
+      c.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+      filter?.delete(); p.delete();
+    },
     Kine_Skia_Surface_DrawImageRect: (id, img, sx, sy, sw, sh, dx, dy, dw, dh) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(sx, sy, sw, sh), rect(dx, dy, dw, dh), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
-    Kine_Skia_Surface_DrawImageScaled: (id, img, srcX, srcY, srcWidth, srcHeight, dstX, dstY, dstWidth, dstHeight, tileSizeX, tileSizeY, scaleType, resample, r, g, b, colorA, alpha) => {
+    Kine_Skia_Surface_DrawImageScaled: (id, img, srcX, srcY, srcWidth, srcHeight, dstX, dstY, dstWidth, dstHeight, tileSizeX, tileSizeY, scaleType, resample, r, g, b, colorA, alpha, blendMode = 3, brightness = 1) => {
       const i = images.get(img), c = surf(id)?.canvas; if (!i || !c) return;
       stats.draws2d++;
       const sw = srcWidth > 0 ? srcWidth : i.width(), sh = srcHeight > 0 ? srcHeight : i.height();
@@ -458,6 +1220,10 @@
       const p = new CanvasKit.Paint();
       if (alpha != null && alpha < 255) p.setAlphaf(alpha / 255);
       if (colorA > 0) p.setColorFilter(CanvasKit.ColorFilter.MakeBlend(CanvasKit.Color(r, g, b, colorA), CanvasKit.BlendMode.SrcIn));
+      if (blendMode !== 3 && CanvasKit.BlendMode) {
+        const modes = [CanvasKit.BlendMode.Clear, CanvasKit.BlendMode.Src, CanvasKit.BlendMode.Dst, CanvasKit.BlendMode.SrcOver, CanvasKit.BlendMode.DstOver, CanvasKit.BlendMode.SrcIn, CanvasKit.BlendMode.DstIn, CanvasKit.BlendMode.SrcOut, CanvasKit.BlendMode.DstOut, CanvasKit.BlendMode.SrcATop, CanvasKit.BlendMode.DstATop, CanvasKit.BlendMode.Xor, CanvasKit.BlendMode.Plus, CanvasKit.BlendMode.Modulate, CanvasKit.BlendMode.Screen, CanvasKit.BlendMode.Overlay, CanvasKit.BlendMode.Darken, CanvasKit.BlendMode.Lighten, CanvasKit.BlendMode.ColorDodge, CanvasKit.BlendMode.ColorBurn, CanvasKit.BlendMode.HardLight, CanvasKit.BlendMode.SoftLight, CanvasKit.BlendMode.Difference, CanvasKit.BlendMode.Exclusion, CanvasKit.BlendMode.Multiply, CanvasKit.BlendMode.Hue, CanvasKit.BlendMode.Saturation, CanvasKit.BlendMode.Color, CanvasKit.BlendMode.Luminosity];
+        if (modes[blendMode] != null) p.setBlendMode(modes[blendMode]);
+      }
       const blit = (sx, sy, ssw, ssh, dx, dy, ddw, ddh) => c.drawImageRectOptions(i, rect(sx, sy, ssw, ssh), rect(dx, dy, ddw, ddh), filter, mip, p);
       if (scaleType === 1 && (tileSizeX > 0 || tileSizeY > 0)) {
         const bx = Math.min(tileSizeX > 0 ? tileSizeX : sw, sw), by = Math.min(tileSizeY > 0 ? tileSizeY : sh, sh);
@@ -481,7 +1247,33 @@
       }
       p.delete();
     },
+    Kine_Skia_Surface_DrawImageScaledEx: (...args) => skia.Kine_Skia_Surface_DrawImageScaled(...args),
     Kine_Skia_Surface_DrawImageOutlineSized: (id, img, x, y, w, h, t, r, g, b, a) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, 0, 0, r, g, b, a, t),
+    Kine_Skia_Image_CreateFromRGBA: (pixels, w, h) => {
+      if (!pixels || w <= 0 || h <= 0 || pixels.length !== w * h * 4) return 0;
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const context = canvas.getContext("2d");
+      if (!context) return 0;
+      const flipped = new Uint8ClampedArray(pixels.length);
+      const rowBytes = w * 4;
+      for (let y = 0; y < h; y++) {
+        flipped.set(pixels.subarray((h - 1 - y) * rowBytes, (h - y) * rowBytes), y * rowBytes);
+      }
+      context.putImageData(new ImageData(flipped, w, h), 0, 0);
+      const image = CanvasKit.MakeImageFromCanvasImageSource(canvas);
+      return image ? handle(images, image) : 0;
+    },
+    Kine_Skia_Surface_DrawImageHandle: (id, imageId, x, y, w, h, r = 1, g = 1, b = 1, opacity = 1) => {
+      const s = surf(id), image = images.get(imageId);
+      if (!s || !image || w <= 0 || h <= 0) return;
+      const p = paint(r, g, b, Math.max(0, Math.min(1, opacity)));
+      if (r !== 1 || g !== 1 || b !== 1) {
+        p.setColorFilter(CanvasKit.ColorFilter.MakeBlend(CanvasKit.Color(r, g, b, 1), CanvasKit.BlendMode.Modulate));
+      }
+      s.canvas.drawImageRectOptions(image, rect(0, 0, image.width(), image.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+      p.delete();
+    },
     Kine_Skia_Surface_DrawImageShadow: (id, img, x, y, w, h, ox, oy, blur, spread, r, g, b, a) => {
       const i = images.get(img), c = surf(id)?.canvas; if (!i || !c) return;
       const dx = x + ox - spread, dy = y + oy - spread, dw = w + spread * 2, dh = h + spread * 2;
@@ -501,7 +1293,26 @@
       c.restore();
       layer.delete(); mp.delete(); tp.delete();
     },
-    Kine_Skia_Surface_DrawPixels: () => { }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const data = surf(id)?.surface.readPixels(x, y, { width: 1, height: 1 }); if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
+    Kine_Skia_Surface_DrawPixels: (id, ptr, w, h, rowBytes, x, y, dstW, dstH, flipY, alpha) => {
+      const s = surf(id);
+      if (!s || ptr <= 0 || w <= 0 || h <= 0 || rowBytes < w * 4 || ptr + rowBytes * h > heap8().length) return;
+      const src = heap8(), data = new Uint8ClampedArray(w * h * 4);
+      for (let row = 0; row < h; row++) {
+        const sourceRow = flipY ? h - 1 - row : row;
+        data.set(src.subarray(ptr + sourceRow * rowBytes, ptr + sourceRow * rowBytes + w * 4), row * w * 4);
+      }
+      const bitmapCanvas = document.createElement("canvas");
+      bitmapCanvas.width = w; bitmapCanvas.height = h;
+      const context = bitmapCanvas.getContext("2d");
+      context.putImageData(new ImageData(data, w, h), 0, 0);
+      const image = CanvasKit.MakeImageFromCanvasImageSource(bitmapCanvas);
+      if (image) {
+        const p = new CanvasKit.Paint();
+        p.setAlphaf(Math.max(0, Math.min(255, alpha)) / 255);
+        s.canvas.drawImageRectOptions(image, rect(0, 0, w, h), rect(x, y, dstW, dstH), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+        p.delete(); image.delete(); stats.pixelUploads = (stats.pixelUploads || 0) + 1;
+      }
+    }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const data = surf(id)?.surface.readPixels(x, y, { width: 1, height: 1 }); if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
     Kine_Skia_RuntimeShader_Create: src => handle(shaders, { source: cstr(src) }), Kine_Skia_RuntimeShader_Destroy: id => shaders.delete(id), Kine_Skia_RuntimeShader_SetUniform: () => 1,
     Kine_Skia_RuntimeShader_GetLastError: () => 0, Kine_Skia_Surface_DrawRuntimeShaderRect: () => { }
   };
@@ -613,6 +1424,7 @@
   const wasi = { fd_close: () => 0, fd_seek: () => 0, fd_write: (fd, iovs, count, written) => { let total = 0, out = ""; const dv = heap32(); for (let i = 0; i < count; i++) { const p = dv.getUint32(iovs + i * 8, true), n = dv.getUint32(iovs + i * 8 + 4, true); out += decoder.decode(heap8().subarray(p, p + n)); total += n; } if (written) dv.setUint32(written, total, true); if (out.trim()) console.log(out.trimEnd()); return 0; } };
 
   async function start() {
+    await initializeBrowserFilesystem();
     await phase("Loading CanvasKit");
     const engineFetch = fetch("kinemium_engine.wasm");
     // Begin compiling as soon as bytes arrive, in parallel with UI setup.
@@ -625,7 +1437,13 @@
     await Promise.all(["Montserrat-Regular.ttf","JetBrainsMono-Regular.ttf","RobotoMono-Regular.ttf"].map(name=>preloadFont(name).catch(error=>console.warn(error))));
     await phase("Loading Babylon.js renderer");
     if (!globalThis.BABYLON || !globalThis.createKinemiumBabylonBackend) throw new Error("Babylon.js renderer bundle is missing");
-    renderer3D = createKinemiumBabylonBackend({ B: BABYLON, canvas: worldEl, heap8, heap32, stats, materialManifest: await manifestFetch });
+    renderer3D = createKinemiumBabylonBackend({
+      B: BABYLON, canvas: worldEl, heap8, heap32, stats, materialManifest: await manifestFetch,
+      createViewportImage: (pixels, width, height) => skia.Kine_Skia_Image_CreateFromRGBA(pixels, width, height),
+      destroyViewportImage: image => skia.Kine_Skia_Image_Destroy(image),
+      drawViewportImage: (surface, image, x, y, width, height, r, g, b, opacity) =>
+        skia.Kine_Skia_Surface_DrawImageHandle(surface, image, x, y, width, height, r, g, b, opacity),
+    });
     await phase("starting-odin-luau-jolt");
     const memoryInterface = new odin.WasmMemoryInterface();
     let imports = odin.setupDefaultImports(memoryInterface, null, memoryInterface.memory);
@@ -659,7 +1477,7 @@
     await phase("engine-ready");
     runtimeEl.textContent = stats.renderer || "Running in browser"; document.documentElement.dataset.engineReady = "true";
     let then = performance.now();
-    const frame = now => { try { stats.frameCalls = (stats.frameCalls || 0) + 1; const t0 = performance.now(); for(const id of pendingFontNotifications){wasm.web_font_ready?.(id,context);} pendingFontNotifications.clear(); const keep = wasm.step(Math.min((now - then) / 1000, .1), context); stats.stepMs = performance.now() - t0; if (now - then > 0) stats.fps = Math.round(1000 / (now - then)); then = now; if (keep) requestAnimationFrame(frame); else wasm._end(); } catch (error) { console.error(error); document.documentElement.dataset.engineError = "true"; runtimeEl.textContent = "Frame failed"; statusEl.textContent = error.message; } };
+    const frame = now => { try { stats.frameCalls = (stats.frameCalls || 0) + 1; const t0 = performance.now(); for(const id of pendingFontNotifications){wasm.web_font_ready?.(id,context);} pendingFontNotifications.clear(); const keep = wasm.step(Math.min((now - then) / 1000, .1), context); stats.stepMs = performance.now() - t0; if (now - then > 0) stats.fps = Math.round(1000 / (now - then)); then = now; if (keep) requestAnimationFrame(frame); else wasm._end(); } catch (error) { console.error("Kinemium frame trap", error?.stack || error); document.documentElement.dataset.engineError = "true"; runtimeEl.textContent = "Frame failed"; statusEl.textContent = error.message; } };
     requestAnimationFrame(frame);
   }
   start().catch(error => { console.error(error); runtimeEl.textContent = "Startup failed"; statusEl.textContent = error.message; statusEl.style.color = "#ff7088"; document.documentElement.dataset.engineError = "true"; });

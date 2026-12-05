@@ -26,11 +26,12 @@ Pool_Phase :: enum {
 	Gizmo,
 }
 Draw_Callback :: struct {
-	id:        f64,
-	reference: i32,
-	priority:  i32,
-	phase:     Pool_Phase,
-	source:    cstring,
+	id:          f64,
+	reference:   i32,
+	priority:    i32,
+	phase:       Pool_Phase,
+	source:      cstring,
+	capabilities: vm.Thread_Security_Capabilities,
 }
 Hook_Kind :: enum {
 	Before3D,
@@ -42,8 +43,9 @@ Hook_Kind :: enum {
 	Shutdown,
 }
 Hook_Callback :: struct {
-	reference: i32,
-	kind:      Hook_Kind,
+	reference:    i32,
+	kind:         Hook_Kind,
+	capabilities: vm.Thread_Security_Capabilities,
 }
 Pending_Click :: struct {
 	button: u8,
@@ -120,6 +122,13 @@ function_offset :: proc(L: ^vm.State) -> int {
 	return vm.IsTable(L, 1) ? 1 : 0
 }
 registry_from_upvalue :: proc(L: ^vm.State) -> ^Registry {
+	if !vm.ThreadHasSecurityCapability(
+		L,
+		datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+	) {
+		_ = vm.RaiseError(L, "renderer APIs require internal Studio access")
+		return nil
+	}
 	return cast(^Registry)vm.UpvaluePointer(L)
 }
 set_registry_function :: proc(
@@ -135,7 +144,11 @@ set_registry_function :: proc(
 point_in_rect :: proc(x, y: f32, rect_x, rect_y, rect_width, rect_height: f32) -> bool {
 	return x >= rect_x && x <= rect_x + rect_width && y >= rect_y && y <= rect_y + rect_height
 }
-invoke_callback :: proc(registry: ^Registry, reference: i32) {
+invoke_callback :: proc(
+	registry: ^Registry,
+	reference: i32,
+	capabilities: vm.Thread_Security_Capabilities,
+) {
 	if registry == nil ||
 	   registry.vm_state == nil ||
 	   registry.vm_state.L == nil ||
@@ -144,9 +157,11 @@ invoke_callback :: proc(registry: ^Registry, reference: i32) {
 	}
 	L := registry.vm_state.L
 
-
+	// A callback must run with the privileges of the script that registered it.
+	// Elevating to ALL here lets ordinary code create a coroutine that inherits
+	// internal capabilities and keeps them after this callback returns.
 	previous_caps := vm.GetThreadSecurityCapabilities(L)
-	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+	vm.SetThreadSecurityCapabilities(L, capabilities)
 	defer vm.SetThreadSecurityCapabilities(L, previous_caps)
 
 	vm.PushRegistryReference(L, reference)
@@ -164,7 +179,7 @@ invoke_callback :: proc(registry: ^Registry, reference: i32) {
 invoke_hook_kind :: proc(registry: ^Registry, kind: Hook_Kind) {
 	for hook in registry.hooks {
 		if hook.kind == kind {
-			invoke_callback(registry, hook.reference)
+			invoke_callback(registry, hook.reference, hook.capabilities)
 		}
 	}
 }
@@ -173,7 +188,7 @@ invoke_pool_phase :: proc(registry: ^Registry, phase: Pool_Phase) {
 		if callback.phase == phase {
 			zone := tracy.ZoneNC("Renderer Pool Callback", 0x61AFEF)
 			if callback.source != nil {tracy.ZoneText(zone, string(callback.source))}
-			invoke_callback(registry, callback.reference)
+			invoke_callback(registry, callback.reference, callback.capabilities)
 		}
 	}
 }
@@ -511,10 +526,11 @@ pool_new :: proc "c" (L: ^vm.State) -> i32 {
 	reference := vm.RetainValue(L, callback_index)
 	registry.next_callback_id += 1
 	entry := Draw_Callback {
-		id        = registry.next_callback_id,
-		reference = reference,
-		priority  = priority,
-		phase     = phase,
+		id           = registry.next_callback_id,
+		reference    = reference,
+		priority     = priority,
+		phase        = phase,
+		capabilities = vm.GetThreadSecurityCapabilities(L),
 	}
 	when tracy.TRACY_ENABLE {
 		info: luauh.lua_Debug
@@ -573,7 +589,11 @@ hook_new :: proc "c" (L: ^vm.State) -> i32 {
 		return vm.RaiseError(L, "renderer.Hook.new expects a callback")
 	}
 	reference := vm.RetainValue(L, callback_index)
-	append(&registry.hooks, Hook_Callback{reference = reference, kind = kind})
+	append(&registry.hooks, Hook_Callback{
+		reference = reference,
+		kind = kind,
+		capabilities = vm.GetThreadSecurityCapabilities(L),
+	})
 	vm.PushNumber(L, f64(reference))
 	return 1
 }
@@ -1185,6 +1205,7 @@ Init :: proc(registry: ^Registry, vm_state: ^vm.VM, renderer_object: ^renderer.R
 	vm.AddGlobal_Boolean(vm_state, "IsServer", target.is_server())
 	vm.AddGlobal_Boolean(vm_state, "IsClient", target.is_client())
 	vm.AddGlobal_Boolean(vm_state, "IsEditor", target.is_editor())
+	vm.AddGlobal_Boolean(vm_state, "IsWeb", ODIN_OS == .JS)
 	vm.AddGlobal_String(vm_state, "BuildTarget", target.name())
 	vm.NewTable(vm_state.L, 0, 8)
 	vm.SetGlobalFromStack(vm_state, "ishared")

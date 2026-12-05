@@ -14,7 +14,7 @@ import enums "../enum"
 import sdl3 "../platform"
 import vm "../vm"
 
-DIALOG_INTERNALS_CAPABILITY :: i64(2)
+DIALOG_INTERNALS_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS
 
 DialogService_Class := classes.Class_Info {
 	name   = "DialogService",

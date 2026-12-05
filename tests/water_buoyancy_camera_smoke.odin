@@ -69,6 +69,8 @@ splashing.Size = Vector3.new(2,2,2); splashing.CFrame = CFrame.new(15,12,0)
 	assert(has_event && event.strength > 0 && abs(event.x - 15) < 1 && abs(event.z) < 1,
 		"water splash event did not preserve the impact location/strength")
 	step(&env, &v, 220)
+	assert(services.Water_Splash_Count(physics) == 0,
+		"expired water splash events were not removed after their lifetime")
 	run(
 		&v,
 		`

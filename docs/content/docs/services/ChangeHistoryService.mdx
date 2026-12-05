@@ -5,6 +5,8 @@ description: Organize editor actions into undo and redo waypoints and recordings
 
 ChangeHistoryService stores named undo and redo waypoints and emits events when they are traversed. Use it in editor tools to coordinate history with the editor's change tracking.
 
+**Security:** This service requires the `Plugin` capability. It is available to plugin scripts and trusted internal editor code, not ordinary game scripts.
+
 ```lua
 local history = game:GetService("ChangeHistoryService")
 local recording = history:TryBeginRecording("MovePart", "Move part")

@@ -228,7 +228,10 @@ fragment {
             float strength = splash.w;
             float expansion = age * (7.0 + strength * 3.0);
             float width = 0.22 + age * 0.20;
-            float envelope = exp(-age * 1.05) * strength;
+            // Keep the impact subtle as it ages, then fade it smoothly to zero
+            // before the physics event reaches its 2.5-second lifetime limit.
+            float lifetimeFade = 1.0 - smoothstep(1.5, 2.5, age);
+            float envelope = exp(-age * 1.05) * lifetimeFade * strength;
             float ringDistance = distanceToImpact - expansion;
             float ring = exp(-ringDistance * ringDistance / max(width * width, 0.025));
             float innerRingDistance = distanceToImpact - expansion * 0.68;

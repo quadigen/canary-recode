@@ -126,7 +126,51 @@ endif()
 get_filename_component(GameNetworkingSockets_DIR "${_KINE_GNS_CONFIG_FILE}" DIRECTORY)
 set(GameNetworkingSockets_DIR "${GameNetworkingSockets_DIR}" CACHE PATH "Android GameNetworkingSockets package config" FORCE)
 message(STATUS "Android GameNetworkingSockets config: ${_KINE_GNS_CONFIG_FILE}")
+
+# GameNetworkingSocketsConfig.cmake calls find_dependency(Protobuf) without
+# CONFIG. In an Android NDK cross-build CMake therefore selects its built-in
+# FindProtobuf.cmake module, which searches the host/NDK environment instead of
+# the vcpkg target triplet. Prime the vcpkg config package and prefer config
+# mode while GameNetworkingSockets resolves its transitive dependencies.
+set(Protobuf_DIR "${KINE_ANDROID_VCPKG_DIR}/share/protobuf" CACHE PATH
+    "Protobuf CMake package for the current Android vcpkg triplet" FORCE)
+if(NOT EXISTS "${Protobuf_DIR}/protobuf-config.cmake"
+   AND NOT EXISTS "${Protobuf_DIR}/ProtobufConfig.cmake")
+    message(FATAL_ERROR
+        "The Android vcpkg Protobuf CMake package was not found under ${Protobuf_DIR}. "
+        "Ensure the protobuf port was installed for the current Android ABI."
+    )
+endif()
+
+# The Android vcpkg triplet also contains static OpenSSL archives. Since
+# this build uses the NDK toolchain directly (rather than the vcpkg toolchain),
+# provide the target paths explicitly for CMake's built-in FindOpenSSL module.
+set(OPENSSL_ROOT_DIR "${KINE_ANDROID_VCPKG_DIR}" CACHE PATH
+    "OpenSSL root for the current Android vcpkg triplet" FORCE)
+set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL
+    "Use the Android vcpkg static OpenSSL libraries" FORCE)
+set(OPENSSL_INCLUDE_DIR "${KINE_ANDROID_VCPKG_DIR}/include" CACHE PATH
+    "Android vcpkg OpenSSL headers" FORCE)
+set(OPENSSL_CRYPTO_LIBRARY "${KINE_ANDROID_VCPKG_DIR}/lib/libcrypto.a" CACHE FILEPATH
+    "Android vcpkg libcrypto archive" FORCE)
+set(OPENSSL_SSL_LIBRARY "${KINE_ANDROID_VCPKG_DIR}/lib/libssl.a" CACHE FILEPATH
+    "Android vcpkg libssl archive" FORCE)
+if(NOT EXISTS "${OPENSSL_INCLUDE_DIR}/openssl/ssl.h"
+   OR NOT EXISTS "${OPENSSL_CRYPTO_LIBRARY}"
+   OR NOT EXISTS "${OPENSSL_SSL_LIBRARY}")
+    message(FATAL_ERROR
+        "The Android vcpkg OpenSSL headers/libraries are incomplete under ${KINE_ANDROID_VCPKG_DIR}. "
+        "Ensure openssl was installed for the current Android ABI."
+    )
+endif()
+
+set(_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG "${CMAKE_FIND_PACKAGE_PREFER_CONFIG}")
+set(CMAKE_FIND_PACKAGE_PREFER_CONFIG TRUE)
+find_package(Protobuf CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(GameNetworkingSockets CONFIG REQUIRED)
+set(CMAKE_FIND_PACKAGE_PREFER_CONFIG "${_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG}")
+unset(_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG)
 add_library(kine_networking STATIC
     "${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_networking/steam_sockets.cpp")
 target_compile_features(kine_networking PRIVATE cxx_std_20)

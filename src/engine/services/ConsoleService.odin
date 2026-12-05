@@ -398,6 +398,10 @@ Register_ConsoleOverlay :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	classes.Set_Can_Replicate(script_object, false)
 	script := cast(^classes.Script)script_object
 	script.run_as_plugin = true
+	script.common.security_capabilities = vm.ThreadSecurityAddCapability(
+		vm.THREAD_SECURITY_NONE,
+		datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+	)
 	script.run_context = .Client
 	classes.Script_Set_Source(script, CONSOLE_OVERLAY_SOURCE)
 	classes.Set_Parent(script_object, &registry.data_model.object)

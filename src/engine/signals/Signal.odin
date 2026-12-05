@@ -5,6 +5,7 @@ import profiling "../profiling"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
+import "core:strings"
 
 SIGNAL_TAG :: 49
 CONNECTION_TAG :: 50
@@ -20,6 +21,7 @@ Listener :: struct {
 	capabilities:    vm.Thread_Security_Capabilities,
 	actor_id:        u64,
 	parallel:        bool,
+	plugin_context_id: string,
 	native:          Native_Listener_Fn,
 	native_ctx:      rawptr,
 	connection:      ^KinemiumConnection,
@@ -31,6 +33,7 @@ Waiter :: struct {
 	capabilities: vm.Thread_Security_Capabilities,
 	actor_id:     u64,
 	parallel:     bool,
+	plugin_context_id: string,
 }
 
 Pending_Callback :: struct {
@@ -39,6 +42,7 @@ Pending_Callback :: struct {
 	capabilities:    vm.Thread_Security_Capabilities,
 	actor_id:        u64,
 	parallel:        bool,
+	plugin_context_id: string,
 }
 
 Signal :: struct {
@@ -91,6 +95,7 @@ detach_listener :: proc(signal: ^Signal, listener: Listener) {
 	if listener.connection != nil {
 		listener.connection.signal = nil
 	}
+	delete(listener.plugin_context_id)
 }
 
 disconnect_matching_listeners :: proc(signal: ^Signal, once_only: bool) {
@@ -199,6 +204,7 @@ Connect_Lua :: proc(
 	vm.PushValue(L, callback_index)
 	callback_ref := vm.RetainValue(L)
 	vm.Pop(L)
+	callback_capabilities := vm.GetThreadSecurityCapabilities(L)
 	signal.next_id += 1
 	append(
 		&signal.listeners,
@@ -208,9 +214,10 @@ Connect_Lua :: proc(
 			callback_source = profiling.callback_source(L, callback_index),
 			connected = true,
 			once = once,
-			capabilities = vm.GetThreadSecurityCapabilities(L),
+			capabilities = callback_capabilities,
 			actor_id = vm.ThreadActor(L),
 			parallel = parallel,
+			plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
 		},
 	)
 
@@ -237,6 +244,7 @@ fire_callback :: proc(
 	argument_count: int,
 	actor_id: u64,
 	parallel, deferred: bool,
+	plugin_context_id: string,
 ) {
 	top := vm.StackTop(L)
 	if !vm.CheckStack(L, 8) {return}
@@ -246,6 +254,7 @@ fire_callback :: proc(
 	profiling.set_callback_source(thread, callback_source)
 	vm.SetThreadSecurityCapabilities(thread, capabilities)
 	vm.SetThreadActorPhase(thread, actor_id, parallel)
+	vm.SetThreadPluginContext(thread, plugin_context_id)
 	vm.CopyValueToThread(L, thread, callback_index)
 	for offset := 0; offset < argument_count; offset += 1 {
 		vm.CopyValueToThread(L, thread, first_argument + offset)
@@ -335,6 +344,7 @@ signal_fire_arguments :: proc(
 			capabilities    = listener.capabilities,
 			actor_id        = listener.actor_id,
 			parallel        = listener.parallel,
+			plugin_context_id = strings.clone(listener.plugin_context_id),
 		}
 		ci += 1
 	}
@@ -350,6 +360,8 @@ signal_fire_arguments :: proc(
 		}
 		vm.SetThreadSecurityCapabilities(waiter.thread, waiter.capabilities)
 		vm.SetThreadActorPhase(waiter.thread, waiter.actor_id, waiter.parallel)
+		vm.SetThreadPluginContext(waiter.thread, waiter.plugin_context_id)
+		delete(waiter.plugin_context_id)
 		if (waiter.parallel || deferred) && registry.schedule_callback != nil {
 			registry.schedule_callback(
 				registry.schedule_ctx,
@@ -386,7 +398,9 @@ signal_fire_arguments :: proc(
 			callback.actor_id,
 			callback.parallel,
 			deferred,
+			callback.plugin_context_id,
 		)
+		delete(callback.plugin_context_id)
 		if !stack_snapshot {
 			vm.Pop(L)
 			vm.ReleaseValue(registry.L, callback.callback_ref)
@@ -479,6 +493,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 				capabilities = vm.GetThreadSecurityCapabilities(L),
 				actor_id = vm.ThreadActor(L),
 				parallel = vm.ThreadIsParallel(L),
+			plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
 			},
 		)
 		return vm.YieldThread(L), true
@@ -513,6 +528,7 @@ signal_destroy :: proc(value, ctx: rawptr) {
 	if signal.registry != nil && signal.registry.L != nil {
 		for waiter in signal.waiters {vm.ReleaseValue(signal.registry.L, waiter.thread_ref)}
 	}
+	for waiter in signal.waiters {delete(waiter.plugin_context_id)}
 	delete(signal.listeners)
 	delete(signal.waiters)
 	free(signal)
@@ -528,6 +544,7 @@ Destroy :: proc(signal: ^Signal) {
 	if signal.registry != nil && signal.registry.L != nil {
 		for waiter in signal.waiters {vm.ReleaseValue(signal.registry.L, waiter.thread_ref)}
 	}
+	for waiter in signal.waiters {delete(waiter.plugin_context_id)}
 	delete(signal.listeners)
 	delete(signal.waiters)
 	if signal.external_owner && signal.registry != nil {

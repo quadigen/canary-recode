@@ -106,6 +106,7 @@ ModuleScript_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	require_invalidate_object(&module.common, object)
 	Script_Release_Module(L, &module.common)
 	Script_Release_Thread(L, &module.common)
+	Script_Common_Clear_Plugin_Context(&module.common)
 	delete(module.source)
 	module.source = ""
 	Object_Destroy(object)
@@ -122,6 +123,7 @@ ModuleScript_clone :: proc(source: ^Object, destination: ^Object) {
 
 	delete(dst.source)
 	dst.source = strings.clone(src.source)
+	Script_Common_Copy_Plugin_Context(&dst.common, &src.common)
 	dst.module_state = .Unloaded
 	dst.module_ref = -1
 	dst.thread = nil

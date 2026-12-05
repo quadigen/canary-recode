@@ -44,9 +44,10 @@ library. They are not "stable"; their definitions or signatures may change in
 the future. Only static linking is allowed.
 *******************************************************************************/
 
+when ODIN_OS == .JS do foreign import lib "../../../build/web-native/lib/kine_zstd_web.o"
 when ODIN_OS == .Windows do foreign import lib "../../../vendor/build/lib/KinemiumLibs.lib"
 when #config(KINE_ANDROID, false) do foreign import lib "../../../build/android-native/lib/libKinemiumLibs.a"
-when ODIN_OS != .Windows && !#config(KINE_ANDROID, false) do foreign import lib "../../../vendor/build/lib/KinemiumLibs.a"
+when ODIN_OS != .Windows && ODIN_OS != .JS && !#config(KINE_ANDROID, false) do foreign import lib "../../../vendor/build/lib/KinemiumLibs.a"
 
 /*------   Version   ------*/
 ZSTD_VERSION_MAJOR    :: 1

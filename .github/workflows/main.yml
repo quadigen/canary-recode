@@ -321,6 +321,8 @@ jobs:
             fi
             sleep $((30 * attempt))
           done
+      - name: Smoke test isolated native plugin worker
+        run: python tests/native_plugin_worker_smoke.py --protocol-only
       - name: Verify native libraries (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

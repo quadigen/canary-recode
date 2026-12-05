@@ -5,6 +5,8 @@ description: Write structured log messages and read them back, including output 
 
 `LogService` collects the game's log output. Everything written through `print()`, `warn()`, or the service's own methods is stored in a bounded history and broadcast to `MessageOut` listeners.
 
+**Security:** Writing log messages is available to game code. `MessageOut`, runtime-wide counters, log-history reads, and history clearing require `Internal Studio` access so one script cannot inspect or erase another script's logs.
+
 Use it for studio-style diagnostics: an in-game console, an error overlay, or a test harness that asserts on log output.
 
 ## Getting started
@@ -12,6 +14,7 @@ Use it for studio-style diagnostics: an in-game console, an error overlay, or a 
 ```lua
 local LogService = game:GetService("LogService")
 
+-- Internal Studio only.
 LogService.MessageOut:Connect(function(message, messageType)
     print("[" .. messageType .. "]", message)
 end)
@@ -25,12 +28,12 @@ LogService:Info("Scene loaded")
 
 | Property | Type | Access | Description |
 | --- | --- | --- | --- |
-| `MessageCount` | `number` | Read-only | Total messages written since the last `Clear()`. |
-| `InfoCount` | `number` | Read-only | Messages written with the `Info` type. |
-| `WarningCount` | `number` | Read-only | Messages written with the `Warn` type. |
-| `ErrorCount` | `number` | Read-only | Messages written with the `Error` type. |
-| `HistoryGeneration` | `number` | Read-only | Incremented each time the history is cleared. |
-| `MessageOut` | signal | Read-only | Fires with `(message: string, messageType: string)` for each message. |
+| `MessageCount` | `number` | Read-only; Internal Studio | Total messages written since the last `Clear()`. |
+| `InfoCount` | `number` | Read-only; Internal Studio | Messages written with the `Info` type. |
+| `WarningCount` | `number` | Read-only; Internal Studio | Messages written with the `Warn` type. |
+| `ErrorCount` | `number` | Read-only; Internal Studio | Messages written with the `Error` type. |
+| `HistoryGeneration` | `number` | Read-only; Internal Studio | Incremented each time the history is cleared. |
+| `MessageOut` | signal | Read-only; Internal Studio | Fires with `(message: string, messageType: string)` for each message. |
 
 The type string is one of `"Log"`, `"Info"`, `"Warn"`, or `"Error"`. Messages from `print()` are typed `"Log"` and messages from `warn()` are typed `"Warn"`.
 
@@ -59,7 +62,7 @@ The counters are per write, not per unique message. Calling `Info()` twice with 
 Clear(): ()
 ```
 
-Empties the history, resets the counters to `0`, and increments `HistoryGeneration`. `MessageOut` listeners stay connected.
+Requires `Internal Studio` access. Empties the history, resets the counters to `0`, and increments `HistoryGeneration`. `MessageOut` listeners stay connected.
 
 ```lua
 LogService:Clear()
@@ -72,7 +75,7 @@ assert(LogService.MessageCount == 0)
 GetLogHistory(): {{ message: string, type: string, timestamp: number }}
 ```
 
-Returns a new array of every stored entry, oldest first. Each entry has the message text, its type string, and a Unix timestamp in seconds.
+Requires `Internal Studio` access. Returns a new array of every stored entry, oldest first. Each entry has the message text, its type string, and a Unix timestamp in seconds.
 
 ```lua
 for _, entry in ipairs(LogService:GetLogHistory()) do

@@ -517,7 +517,6 @@ descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_index: int) -> bool {
 	descriptor := cast(^Class_Descriptor)ctx
 	object := cast(^Object)value
-
 	if object == nil {
 		_ = vm.RaiseError(L, "attempt to access a destroyed Instance")
 		return true
@@ -534,7 +533,6 @@ descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_inde
 	}
 
 	if vm.ThreadIsParallel(L) {
-
 
 		if descriptor != nil &&
 		   descriptor.parallel_set != nil &&
@@ -582,8 +580,7 @@ descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_inde
 		   descriptor.registry.enums,
 		   key,
 		   value_index,
-	   ) {
-
+		   ) {
 		if (key == "Text" && Is_A_Class(object, &TextBox_Class)) ||
 		   (key == "CanvasPosition" && Is_A_Class(object, &ScrollingFrame_Class)) {
 			return true

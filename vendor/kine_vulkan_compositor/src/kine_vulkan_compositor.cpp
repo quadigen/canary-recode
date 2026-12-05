@@ -128,6 +128,7 @@ struct KineVulkanCompositor {
     uint32_t currentImageIndex = UINT32_MAX;
     KineSkiaSurface* currentSkiaSurface = nullptr;
     KineSkiaSurface* overlaySkiaSurface = nullptr;
+    KineSkiaSurface* lastViewportBackdropSurface = nullptr;
     void* nativeProvider = nullptr;
     bool needsResize = false;
     bool device_lost = false;
@@ -1516,6 +1517,8 @@ static void kine_vk_destroy_swapchain_attachments(KineVulkanCompositor* composit
         return;
     }
 
+    compositor->lastViewportBackdropSurface = nullptr;
+
     auto vkDestroyFence = kine_vk_device_proc<PFN_vkDestroyFence>(compositor, "vkDestroyFence");
     auto vkFreeCommandBuffers = kine_vk_device_proc<PFN_vkFreeCommandBuffers>(
         compositor, "vkFreeCommandBuffers");
@@ -2082,6 +2085,7 @@ Kine_VulkanCompositor_Destroy(KineVulkanCompositor* compositor)
 
     compositor->currentSkiaSurface = nullptr;
     compositor->overlaySkiaSurface = nullptr;
+    compositor->lastViewportBackdropSurface = nullptr;
 
     if (compositor->device) {
         if (compositor->terrainMc) {
@@ -2790,6 +2794,26 @@ Kine_VulkanCompositor_BeginFrame(KineVulkanCompositor* compositor)
         return nullptr;
     }
     return compositor->currentSkiaSurface;
+}
+
+KINE_VULKAN_COMPOSITOR_API void
+Kine_VulkanCompositor_SetBackdropFromLastOverlay(
+    KineVulkanCompositor* compositor,
+    KineSkiaSurface* destination)
+{
+    if (!destination) return;
+    Kine_Skia_Surface_SetBackdropFromViewportSnapshot(
+        destination,
+        compositor ? compositor->lastViewportBackdropSurface : nullptr);
+}
+
+KINE_VULKAN_COMPOSITOR_API void
+Kine_VulkanCompositor_SetLastViewportBackdropSource(
+    KineVulkanCompositor* compositor,
+    KineSkiaSurface* source)
+{
+    if (!compositor || !source) return;
+    compositor->lastViewportBackdropSurface = source;
 }
 
 KINE_VULKAN_COMPOSITOR_API void*

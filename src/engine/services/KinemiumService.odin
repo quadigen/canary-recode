@@ -108,7 +108,7 @@ kinemium_service_namecall :: proc(
 			return 3, true
 		}
 	case "GetService":
-		classes.Push_Object(L, Service_Get_Service(&service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
 		return 1, true
 	}
 	return 0, false

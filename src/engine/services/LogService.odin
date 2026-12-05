@@ -261,25 +261,33 @@ log_service_get :: proc(
 	service := cast(^LogService)object
 
 	switch key {
-	case "MessageCount":
-		vm.PushNumber(L, f64(service.message_count))
-
-	case "HistoryGeneration":
-		vm.PushNumber(L, f64(service.history_generation))
-
-	case "InfoCount":
-		vm.PushNumber(L, f64(service.info_count))
-
-	case "WarningCount":
-		vm.PushNumber(L, f64(service.warning_count))
-
-	case "ErrorCount":
-		vm.PushNumber(L, f64(service.error_count))
+	case "MessageCount", "HistoryGeneration", "InfoCount", "WarningCount", "ErrorCount":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			_ = vm.RaiseError(L, "LogService counters require internal Studio access")
+			return true
+		}
+		switch key {
+		case "MessageCount": vm.PushNumber(L, f64(service.message_count))
+		case "HistoryGeneration": vm.PushNumber(L, f64(service.history_generation))
+		case "InfoCount": vm.PushNumber(L, f64(service.info_count))
+		case "WarningCount": vm.PushNumber(L, f64(service.warning_count))
+		case "ErrorCount": vm.PushNumber(L, f64(service.error_count))
+		}
 
 	case "MessageOut":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			_ = vm.RaiseError(L, "LogService.MessageOut requires internal Studio access")
+			return true
+		}
 		signals.Push(L, service.message_out)
 
-	case "Log", "Info", "Warn", "Error", "Clear", "ClearOutput", "GetLogHistory":
+	case "Clear", "ClearOutput", "GetLogHistory":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			_ = vm.RaiseError(L, "LogService history APIs require internal Studio access")
+			return true
+		}
+		vm.PushUserdataMethod(L, key)
+	case "Log", "Info", "Warn", "Error":
 		vm.PushUserdataMethod(L, key)
 
 	case:
@@ -326,6 +334,9 @@ log_service_namecall :: proc(
 		return 0, true
 
 	case "Clear", "ClearOutput":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			return vm.RaiseError(L, "LogService history APIs require internal Studio access"), true
+		}
 		service.history_generation += 1
 		service.message_count = 0
 		service.info_count = 0
@@ -335,6 +346,9 @@ log_service_namecall :: proc(
 
 		return 0, true
 	case "GetLogHistory":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			return vm.RaiseError(L, "LogService history APIs require internal Studio access"), true
+		}
 		vm.NewTable(L, len(service.history), 0)
 
 		for entry, i in service.history {
@@ -394,6 +408,48 @@ Register_LogService_Class :: proc(registry: ^classes.Registry) {
 			"Clear",
 			"ClearOutput",
 			"GetLogHistory",
+		},
+		member_security = []classes.Member_Security {
+			classes.Property_Read_Security(
+				"MessageCount",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Property_Read_Security(
+				"HistoryGeneration",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Property_Read_Security(
+				"InfoCount",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Property_Read_Security(
+				"WarningCount",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Property_Read_Security(
+				"ErrorCount",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Property_Read_Security(
+				"MessageOut",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"MessageOut",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"Clear",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"ClearOutput",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"GetLogHistory",
+				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+			),
 		},
 		events = []string{"MessageOut"},
 	)

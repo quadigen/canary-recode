@@ -26,7 +26,7 @@ main :: proc() {
 
 	archive, archive_ok := kineffi.Zip_Create(extension_zip)
 	assert(archive_ok, "could not create the native extension fixture ZIP")
-	manifest := `{"schemaVersion":1,"id":"com.example.export-smoke","name":"Export Smoke Extension","version":"1.0.0","description":"Native extension export fixture","author":"Kinemium Tests","type":"native-plugin","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"classes":["ExportSmokeClass"]}`
+	manifest := `{"schemaVersion":1,"id":"com.example.export-smoke","name":"Export Smoke Extension","version":"1.0.0","description":"Native extension export fixture","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"classes":["ExportSmokeClass"]}`
 	zip_ok := kineffi.Zip_Add_String(archive, "extension.json", manifest)
 	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "native/plugin.dll", "windows fixture")
 	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "native/plugin.dylib", "macOS fixture")
@@ -76,39 +76,54 @@ main :: proc() {
 	defer delete(export_error)
 	assert(export_ok, fmt.tprintf("singleplayer export with native extensions failed: %s", export_error))
 
-	packaged_extension_dir, packaged_dir_err := filepath.join(
-		[]string{extensions_dir, "com.example.export-smoke"},
+	linux_library_name := "libcom.example.export-smoke.so"
+	linux_library_path, linux_library_path_err := filepath.join(
+		[]string{output_dir, linux_library_name},
 		context.allocator,
 	)
-	assert(packaged_dir_err == nil)
-	defer delete(packaged_extension_dir)
-	assert(os.is_directory(packaged_extension_dir), "the export did not create an unpacked extension package directory")
+	assert(linux_library_path_err == nil)
+	defer delete(linux_library_path)
+	assert(os.is_file(linux_library_path), "the export did not place the Linux native library beside the executable")
+	linux_library_bytes, linux_library_read_err := os.read_entire_file(linux_library_path, context.allocator)
+	assert(linux_library_read_err == nil && string(linux_library_bytes) == "Linux fixture")
+	delete(linux_library_bytes)
 
-	manifest_path, manifest_path_err := filepath.join(
-		[]string{packaged_extension_dir, "extension.json"},
-		context.allocator,
-	)
-	assert(manifest_path_err == nil)
-	defer delete(manifest_path)
-	assert(os.is_file(manifest_path), "the export did not include extension.json")
-
-	for library_name in ([]string{"plugin.dll", "plugin.dylib", "plugin.so"}) {
-		library_path, library_path_err := filepath.join(
-			[]string{packaged_extension_dir, "native", library_name},
+	for library_name in ([]string{
+		"com.example.export-smoke.dll",
+		"libcom.example.export-smoke.dylib",
+	}) {
+		other_library_path, other_library_path_err := filepath.join(
+			[]string{output_dir, library_name},
 			context.allocator,
 		)
-		assert(library_path_err == nil)
-		assert(os.is_file(library_path), fmt.tprintf("the export is missing the %s platform library", library_name))
-		delete(library_path)
+		assert(other_library_path_err == nil)
+		assert(!os.exists(other_library_path), fmt.tprintf("the Linux export incorrectly includes %s", library_name))
+		delete(other_library_path)
 	}
-	packaged_archive, packaged_path_err := filepath.join(
-		[]string{extensions_dir, "com.example.export-smoke.zip"},
+	assert(!os.is_directory(extensions_dir), "the export should not create the legacy extensions directory")
+	assert(!os.is_file(stale_archive), "the legacy extensions directory was not cleaned up")
+
+	executable_path, executable_path_err := filepath.join(
+		[]string{output_dir, "ExtensionExportSmoke"},
 		context.allocator,
 	)
-	assert(packaged_path_err == nil)
-	defer delete(packaged_archive)
-	assert(!os.exists(packaged_archive), "the export should contain native libraries, not an extension ZIP")
-	assert(!os.is_file(stale_archive), "stale extension ZIPs were not removed from the export")
+	assert(executable_path_err == nil)
+	defer delete(executable_path)
+	executable_bytes, executable_read_err := os.read_entire_file(executable_path, context.allocator)
+	assert(executable_read_err == nil, "could not read the exported executable")
+	defer delete(executable_bytes)
+	embedded_payload, embedded_ok := services.Payload_Read_Back(executable_bytes)
+	assert(embedded_ok, "the exported executable does not contain a readable payload")
+	assert(len(embedded_payload.native_extensions) == 1, "the executable payload should contain one native extension")
+	assert(
+		embedded_payload.native_extensions[0].manifest_json == manifest,
+		"the executable payload did not embed the original extension.json",
+	)
+	assert(
+		embedded_payload.native_extensions[0].library_name == linux_library_name,
+		"the executable payload did not record the sibling native library path",
+	)
+	delete(embedded_payload.native_extensions)
 
 	fmt.println("EXPORT_NATIVE_EXTENSION_BUNDLE_SMOKE_PASSED")
 }

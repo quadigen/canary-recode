@@ -145,7 +145,54 @@ main :: proc() {
 			"plugin.kine",
 			`assert(SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.Plugin), "plugin thread lacks Plugin capability")
 assert(not SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.CapabilityControl), "plugin thread gained elevated capabilities")
-plugin:CreateToolbar("MarketplaceSmoke")`,
+local plugin = game:GetService("Plugin")
+local ok, err = plugin:RegisterSetting("enabled", {
+    Label = "Enabled",
+    Description = "Whether the plugin feature is active.",
+    Type = "boolean",
+    Default = true,
+})
+assert(ok, err)
+ok, err = plugin:RegisterSetting("eventSeen", {
+    Label = "Event Seen",
+    Type = "boolean",
+    Default = false,
+})
+assert(ok, err)
+ok, err = plugin:RegisterSetting("distance", {
+    Label = "Distance",
+    Type = "number",
+    Default = 30,
+    Min = 0,
+    Max = 100,
+    Step = 10,
+})
+assert(ok, err)
+local bad, badError = plugin:RegisterSetting("badSelect", {
+    Label = "Bad Select",
+    Type = "select",
+    Default = "missing",
+    Options = {"low", "high"},
+})
+assert(not bad and badError ~= nil, "invalid setting definition was accepted")
+local settings = plugin:GetSettings()
+assert(settings.enabled == true and settings.eventSeen == false and settings.distance == 30,
+       "plugin settings defaults were not returned")
+local changedCount = 0
+plugin.SettingChanged:Connect(function(key, value)
+    changedCount += 1
+    if key == "enabled" then
+        plugin:SetSetting("eventSeen", value)
+    end
+end)
+local stored, storeError = plugin:SetSetting("enabled", false)
+assert(stored, storeError)
+assert(plugin:GetSetting("enabled") == false and plugin:GetSetting("eventSeen") == false,
+       "plugin settings were not stored in the caller's scope")
+assert(changedCount == 2, "SettingChanged did not fire for both setting writes")
+stored, storeError = plugin:SetSetting("distance", 25)
+assert(not stored and storeError ~= nil, "numeric step validation was bypassed")
+game:GetService("Plugin"):CreateToolbar("MarketplaceSmoke")`,
 			`"Plugin"`,
 		),
 		"could not build the plugin package",
@@ -167,7 +214,7 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 			"pluginpkg",
 			"1.0.1",
 			"plugin.kine",
-			`plugin:CreateToolbar("CaseFoldPlugin")`,
+			`game:GetService("Plugin"):CreateToolbar("CaseFoldPlugin")`,
 			`"plugin"`,
 		),
 		"could not build the case-fold plugin package",
@@ -189,7 +236,7 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 			"pluginpkg",
 			"1.0.2",
 			"plugin.kine",
-			`plugin:CreateToolbar("ShouldNotRun")`,
+			`game:GetService("Plugin"):CreateToolbar("ShouldNotRun")`,
 			`"ui"`,
 		),
 		"could not build the ordinary package",
@@ -211,7 +258,7 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 			"typeplugin",
 			"1.0.0",
 			"plugin.kine",
-			`plugin:CreateToolbar("TypePlugin")`,
+			`game:GetService("Plugin"):CreateToolbar("TypePlugin")`,
 			"",
 			1,
 			"plugin",
@@ -230,6 +277,9 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 	packages_object := services.Ensure_Service(&environment.services, "Packages")
 	expect(packages_object != nil, "the Packages service is unavailable")
 	packages := cast(^services.Packages)packages_object
+	plugin_object := services.Ensure_Service(&environment.services, "Plugin")
+	expect(plugin_object != nil, "the Plugin service is unavailable")
+	plugin := cast(^services.Plugin)plugin_object
 
 	expect(
 		services.Packages_Run_Plugin_Directory(packages, version_dir),
@@ -238,9 +288,24 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 
-	plugin_object := services.Ensure_Service(&environment.services, "Plugin")
-	expect(plugin_object != nil, "the Plugin service is unavailable")
-	plugin := cast(^services.Plugin)plugin_object
+	settings_check, settings_check_error := vm.RunInternal(
+		&script_vm,
+		`local plugin = game:GetService("Plugin")
+local settings = plugin:GetRegisteredSettings()
+assert(#settings == 3, "Luau plugin setting definitions were not registered")
+assert(plugin:GetPluginSetting("smoke/pluginpkg", "enabled") == false,
+       "the plugin setting value was not persisted")
+assert(plugin:GetPluginSetting("smoke/pluginpkg", "eventSeen") == false,
+       "SettingChanged callback did not keep the plugin identity")
+local stored, err = plugin:SetPluginSetting("smoke/pluginpkg", "enabled", true)
+assert(stored, err)
+assert(plugin:GetPluginSetting("smoke/pluginpkg", "eventSeen") == true,
+       "Settings UI changes did not fire SettingChanged in the owning plugin context")`,
+		"MarketplacePluginSettings",
+	)
+	expect(settings_check, settings_check_error)
+	delete(settings_check_error)
+
 	expect(len(plugin.toolbars) == 1, "the plugin script did not run")
 	expect(
 		plugin.toolbars[0].title == "MarketplaceSmoke",
@@ -316,7 +381,7 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 			"pluginpkg",
 			"1.0.0",
 			"plugin.kine",
-			`plugin:CreateToolbar("ScanOldVersion")`,
+			`game:GetService("Plugin"):CreateToolbar("ScanOldVersion")`,
 			`"Plugin"`,
 			1,
 		),
@@ -328,7 +393,7 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 			"pluginpkg",
 			"2.0.0",
 			"plugin.kine",
-			`plugin:CreateToolbar("ScanNewVersion")`,
+			`game:GetService("Plugin"):CreateToolbar("ScanNewVersion")`,
 			`"Plugin"`,
 			2,
 		),
@@ -340,7 +405,7 @@ plugin:CreateToolbar("MarketplaceSmoke")`,
 			"otherpkg",
 			"1.0.0",
 			"plugin.kine",
-			`plugin:CreateToolbar("ScanShouldNotRun")`,
+			`game:GetService("Plugin"):CreateToolbar("ScanShouldNotRun")`,
 			`"ui"`,
 			3,
 		),

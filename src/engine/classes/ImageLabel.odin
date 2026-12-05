@@ -189,6 +189,16 @@ ImageLabel_Load_Image :: proc(image_label: ^ImageLabel, path: string) {
 		)
 		if image_label.stored_image != nil {return}
 	}
+	when ODIN_OS == .JS {
+		if strings.has_prefix(path, "rbxassetid://") ||
+		   strings.has_prefix(path, "http://") ||
+		   strings.has_prefix(path, "https://") {
+			cpath := strings.clone_to_cstring(path)
+			image_label.stored_image = kineffi.Kine_Skia_Image_LoadFromFile(cpath)
+			delete(cpath)
+			return
+		}
+	}
 	if assetstore.Is_Uri(path) {
 		assetstore.Report_Missing_Asset(path, "ImageLabel image")
 		return

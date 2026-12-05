@@ -5,7 +5,7 @@ import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)

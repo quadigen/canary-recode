@@ -28,6 +28,9 @@ Script_Common :: struct {
 	enabled:             bool,
 	run_as_plugin:       bool,
 	plugin_security:     bool,
+	plugin_id:           string,
+	plugin_name:         string,
+	security_capabilities: vm.Thread_Security_Capabilities,
 	restart_requested:   bool,
 	thread:              ^vm.State,
 	thread_ref:          i32,
@@ -136,6 +139,32 @@ Script_Common_Set_Source :: proc(L: ^vm.State, common: ^Script_Common, source: s
 	common.source_revision += 1
 }
 
+Script_Common_Set_Plugin_Context :: proc(common: ^Script_Common, plugin_id, plugin_name: string) {
+	if common == nil {return}
+	delete(common.plugin_id)
+	delete(common.plugin_name)
+	common.plugin_id = strings.clone(plugin_id)
+	common.plugin_name = strings.clone(plugin_name)
+	common.run_as_plugin = plugin_id != ""
+	common.plugin_security = plugin_id != ""
+}
+
+Script_Common_Copy_Plugin_Context :: proc(destination, source: ^Script_Common) {
+	if destination == nil || source == nil {return}
+	Script_Common_Set_Plugin_Context(destination, source.plugin_id, source.plugin_name)
+	destination.run_as_plugin = source.run_as_plugin
+	destination.plugin_security = source.plugin_security
+	destination.security_capabilities = source.security_capabilities
+}
+
+Script_Common_Clear_Plugin_Context :: proc(common: ^Script_Common) {
+	if common == nil {return}
+	delete(common.plugin_id)
+	delete(common.plugin_name)
+	common.plugin_id = ""
+	common.plugin_name = ""
+}
+
 Script_Common_Set_Enabled :: proc(common: ^Script_Common, enabled: bool) -> bool {
 	if common == nil {
 		return false
@@ -158,14 +187,20 @@ Script_Apply_Environment :: proc(L: ^vm.State, object: ^Object) -> bool {
 	Push_Object(L, object)
 	vm.SetField(L, -2, "script")
 
-	vm.NewTable(L, 0, 1)
+	vm.NewTable(L, 0, 2)
 	vm.PushGlobals(L)
 	vm.SetField(L, -2, "__index")
+	vm.PushBoolean(L, false)
+	vm.SetField(L, -2, "__metatable")
+	vm.SetReadonly(L, -1, true)
 
 	if !vm.SetMetatable(L, -2) {
 		vm.Pop(L)
 		return false
 	}
 
+	// The script environment inherits the explicit shared user _G from
+	// its protected parent thread environment. It must not expose the thread
+	// environment itself through the _G key.
 	return vm.SetFunctionEnvironment(L, -2)
 }

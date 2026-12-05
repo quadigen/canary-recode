@@ -5,6 +5,8 @@ description: Measure frame timing, rendering workload, Luau execution and garbag
 
 ProfilerService provides measurements from the local engine runtime. Use it to diagnose frame-time spikes and script workload rather than guessing which subsystem is slow.
 
+**Security:** ProfilerService requires `Internal Studio` access. It exposes process-wide engine, memory, thread, script, and renderer telemetry; it is not a gameplay API.
+
 ```lua
 local profiler = game:GetService("ProfilerService")
 local stats = profiler:GetFrameStats(false)

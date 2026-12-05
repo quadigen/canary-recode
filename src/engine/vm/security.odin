@@ -2,6 +2,7 @@ package luau
 
 import tracy "../util/odin-tracy"
 import luauh "luauh"
+import "core:strings"
 
 Thread_Security_Capabilities :: struct {
 	bits_low:  u64,
@@ -73,6 +74,7 @@ Thread_Execution_Context :: struct {
 	capabilities: Thread_Security_Capabilities,
 	actor_id:     u64,
 	parallel:     bool,
+	plugin_id:    string,
 }
 
 thread_security_context :: proc(L: ^State) -> ^Thread_Execution_Context {
@@ -123,6 +125,23 @@ ThreadHasSecurityCapability :: proc(L: ^State, capability: i64) -> bool {
 	return capabilities.bits_high & (u64(1) << u64(capability - 64)) != 0
 }
 
+ThreadPluginContext :: proc(L: ^State) -> string {
+	if ctx := thread_security_context(L); ctx != nil {return ctx.plugin_id}
+	return ""
+}
+
+SetThreadPluginContext :: proc(L: ^State, plugin_id: string) {
+	if L == nil {return}
+	ctx := thread_security_context(L)
+	if ctx == nil {
+		if plugin_id == "" {return}
+		ctx = new(Thread_Execution_Context, tracy.DefaultContext().allocator)
+		luauh.lua_setthreaddata(L, ctx)
+	}
+	delete(ctx.plugin_id)
+	ctx.plugin_id = strings.clone(plugin_id)
+}
+
 ThreadActor :: proc(L: ^State) -> u64 {
 	if ctx := thread_security_context(L); ctx != nil {return ctx.actor_id}
 	return 0
@@ -155,6 +174,7 @@ thread_security_userthread :: proc "c" (parent, thread: ^State) {
 		security := thread_security_context(thread)
 		if security != nil {
 			luauh.lua_setthreaddata(thread, nil)
+			delete(security.plugin_id)
 			free(security, tracy.DefaultContext().allocator)
 		}
 		return
@@ -162,6 +182,7 @@ thread_security_userthread :: proc "c" (parent, thread: ^State) {
 
 	SetThreadSecurityCapabilities(thread, GetThreadSecurityCapabilities(parent))
 	SetThreadActorPhase(thread, ThreadActor(parent), ThreadIsParallel(parent))
+	SetThreadPluginContext(thread, ThreadPluginContext(parent))
 }
 
 InitializeThreadSecurity :: proc(L: ^State) {
@@ -179,8 +200,7 @@ ShutdownThreadSecurity :: proc(L: ^State) {
 	security := thread_security_context(L)
 	if security != nil {
 		luauh.lua_setthreaddata(L, nil)
-
-
+		delete(security.plugin_id)
 		free(security, tracy.DefaultContext().allocator)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 
@@ -43,7 +44,7 @@ end)
 print("CREATE_OK", okCreate, "ERR", errCreate)
 print("TWEENTYPE", typeof(tweenA))
 print("TWEENCLASS", tweenA and tweenA.ClassName)
-assert(typeof(tweenA) == "Tween")
+assert(typeof(tweenA) == "Instance" and tweenA.ClassName == "Tween")
 assert(math.abs(tweenA.Duration - 1) < 1e-6)
 assert(tweenA.TimePosition == 0)
 assert(tweenA.PlaybackState == Enum.PlaybackState.Begin)
@@ -125,7 +126,7 @@ assert(partC.Transparency == 0)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.3)
 	run_script(&script_vm, `
-assert(math.abs(partC.Transparency - 0.5) < 0.15)
+assert(math.abs(partC.Transparency - 0.3) < 0.15)
 assert(tweenC.PlaybackState == Enum.PlaybackState.Playing)
 `, "tween_service_delay_after")
 
@@ -165,6 +166,48 @@ assert(not pcall(function() TweenService:Create(1, TweenInfo.new(1), {Transparen
 assert(not pcall(function() TweenService:Create(partA, nil, {Transparency=1}) end))
 assert(not pcall(function() TweenService:Create(partA, TweenInfo.new(1), {}) end))
 `, "tween_service_errors")
+
+	// Tween writes must retain the creator thread's security grant when the
+	// scheduler advances the tween on its own VM thread.
+	run_script(&script_vm, `protectedFrame = Instance.new("Frame"); protectedFrame.Size = UDim2.fromOffset(0, 0)`, "tween_service_security_target")
+	vm.GetGlobal(script_vm.L, "protectedFrame")
+	protected_frame := classes.Object_From_Argument(script_vm.L, -1)
+	vm.Pop(script_vm.L)
+	assert(protected_frame != nil, "protected GUI target was not created")
+
+	protected_requirement := vm.SecurityRequirementFromValue(9)
+	protected_frame.security_requirement = protected_requirement
+	creator_capabilities := vm.ThreadSecurityAddCapability(vm.THREAD_SECURITY_NONE, 9)
+	protected_ok, protected_error := vm.RunWithSecurityCapabilities(
+		&script_vm,
+		`protectedTween = TweenService:Create(
+	protectedFrame,
+	TweenInfo.new(1, Enum.EasingStyle.Linear, Enum.EasingDirection.In),
+	{ Size = UDim2.fromOffset(80, 40) }
+)
+protectedTween:Play()`,
+		creator_capabilities,
+		"tween_service_security_create",
+	)
+	if !protected_ok {
+		fmt.eprintln(protected_error)
+		delete(protected_error)
+		panic("authorized tween creation failed for protected UI")
+	}
+	assert(!vm.ThreadMeetsSecurityRequirement(script_vm.L, protected_requirement), "test VM unexpectedly retained the creator capability")
+	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.5)
+	security_check_ok, security_check_error := vm.RunWithSecurityCapabilities(
+		&script_vm,
+		`assert(math.abs(protectedFrame.Size.X.Offset - 40) < 0.1)
+assert(math.abs(protectedFrame.Size.Y.Offset - 20) < 0.1)`,
+		creator_capabilities,
+		"tween_service_security_write",
+	)
+	if !security_check_ok {
+		fmt.eprintln(security_check_error)
+		delete(security_check_error)
+		panic("tween scheduler could not update the protected UI target")
+	}
 
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)

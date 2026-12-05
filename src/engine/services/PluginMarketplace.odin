@@ -136,7 +136,7 @@ PluginMarketplace_push_plugin :: proc(
 	vm.SetField(L, -2, "UpdatedAt")
 
 	// Manifest
-	vm.NewTable(L, 0, 15)
+	vm.NewTable(L, 0, 17)
 
 	vm.PushString(L, plugin.manifest.name)
 	vm.SetField(L, -2, "Name")
@@ -176,6 +176,12 @@ PluginMarketplace_push_plugin :: proc(
 
 	PluginMarketplace_push_string_array(L, plugin.manifest.intents)
 	vm.SetField(L, -2, "Intents")
+
+	vm.PushString(L, plugin.manifest.execution)
+	vm.SetField(L, -2, "Execution")
+
+	PluginMarketplace_push_string_array(L, plugin.manifest.capabilities)
+	vm.SetField(L, -2, "Capabilities")
 
 	PluginMarketplace_push_dependencies(L, plugin.manifest.dependencies)
 	vm.SetField(L, -2, "Dependencies")

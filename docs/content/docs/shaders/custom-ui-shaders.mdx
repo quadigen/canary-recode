@@ -1,0 +1,124 @@
+---
+title: Custom UI shaders
+description: Create SkSL backgrounds, content filters, backdrop shaders, and animated UI effects.
+---
+
+## Writing custom UI effects with UIShader
+
+### Create a shader background
+
+`UIShader` lets you write a SkSL program that draws or filters one GUI object's pixels. Put it directly under the GUI object that it should affect. The example below draws a blue-to-purple background:
+
+~~~lua
+local panelShader = Instance.new("UIShader")
+panelShader.Source = [[
+    uniform float2 size;
+
+    half4 main(float2 p) {
+        float t = clamp(p.x / max(size.x, 1.0), 0.0, 1.0);
+        half3 startColor = half3(0.08, 0.28, 0.72);
+        half3 endColor = half3(0.48, 0.12, 0.62);
+        return half4(mix(startColor, endColor, t), 1.0);
+    }
+]]
+
+panelShader.Parent = panel
+~~~
+
+The shader's `main(float2 p)` function runs for the output pixels. `p` is in the element's local UI coordinate system. The automatic `size` uniform gives you its width and height. The return value is RGBA. For translucent output, return premultiplied color: multiply the RGB components by alpha before returning them.
+
+Only the first enabled direct `UIShader` child with a non-empty `Source` is selected for a GUI object. Multiple `UIShader` children do not form a stack. If you need several visual operations, combine them in one shader or use a purpose-built modifier for one of the operations.
+
+### Filter existing content
+
+Declare `content` when the shader should process the GUI content that would otherwise be drawn inside the element. This example converts the captured content to grayscale:
+
+~~~lua
+local filter = Instance.new("UIShader")
+filter.Source = [[
+    uniform shader content;
+
+    half4 main(float2 p) {
+        half4 color = content.eval(p);
+        half gray = dot(color.rgb, half3(0.2126, 0.7152, 0.0722));
+        return half4(gray, gray, gray, color.a);
+    }
+]]
+filter.Parent = panel
+~~~
+
+Without the `content` input, the shader draws its own output in the GUI rectangle. With `content`, it becomes a filter over the captured UI drawing. That is the difference between creating a shader background and processing text, images, or child content already rendered by the element.
+
+When you sample at positions other than `p`, configure `SampleRadius` to cover the largest offset. It is a sampling allowance, not a blur amount: the shader source still has to perform the blur or distortion. For example, a horizontal blur can average several calls to `content.eval()` at nearby coordinates. Keep the radius as small as the effect allows.
+
+Set `FullContentSampling` only for effects that genuinely need to sample far outside the normal local neighborhood, such as a large warp. It can expand the captured sampling region and cost additional memory and drawing work.
+
+### Sample the backdrop
+
+Declare `backdrop` when you want to sample the available image behind the GUI element. For example, this shader blends the backdrop with a dark tint:
+
+~~~lua
+local glassShader = Instance.new("UIShader")
+glassShader.Source = [[
+    uniform shader backdrop;
+
+    half4 main(float2 p) {
+        half4 behind = backdrop.eval(p);
+        half4 tint = half4(0.06, 0.09, 0.16, 1.0);
+        return mix(behind, tint, 0.28);
+    }
+]]
+glassShader.Parent = panel
+~~~
+
+The backdrop is a captured image of what is available behind the effect, not a live reference to each GUI object under the panel. If no usable backdrop is available, the sample can be transparent. For ordinary frosted glass, start with `UIBackdrop`; use a `UIShader` backdrop input when the tint or sampling behavior needs custom math.
+
+The supported shader child inputs are `content` and `backdrop`. The automatic uniforms `size` and `backgroundColor` must use `float2` and `float4` respectively. Those two names are reserved and cannot be set with `SetUniform()`.
+
+### Animate and tune a UI shader
+
+Use uniforms for changing values instead of rebuilding `Source` every frame. A shader can declare a regular numeric uniform and receive its value from Luau:
+
+~~~lua
+panelShader.Source = [[
+    uniform float2 size;
+    uniform float phase;
+
+    half4 main(float2 p) {
+        float wave = 0.5 + 0.5 * sin(p.x * 0.025 + phase);
+        half3 a = half3(0.05, 0.2, 0.5);
+        half3 b = half3(0.6, 0.15, 0.35);
+        return half4(mix(a, b, wave), 1.0);
+    }
+]]
+
+panelShader:SetUniform("phase", 0)
+
+-- Update this value from your existing animation or render loop.
+panelShader:SetUniform("phase", elapsedTime)
+~~~
+
+The special `guiTransform` uniform accepts four finite numbers in this order: scale X, scale Y, offset X, offset Y. It changes the rendered transform, not the element's layout size or input hitbox:
+
+~~~lua
+panelShader:SetUniform("guiTransform", {1.04, 1.04, 0, -3})
+
+-- Reset the transform to its identity value.
+panelShader:SetUniform("guiTransform", nil)
+~~~
+
+`ResolutionScale` controls the requested render resolution, not the GUI layout dimensions. A value of `2` requests twice the width and height, which is about four times the pixel count. Start at `1`; raise it only when resampling artifacts are visible and the extra cost is justified.
+
+Check compilation after the element has had a chance to draw:
+
+~~~lua
+if panelShader.LastError ~= "" then
+    warn(panelShader.LastError)
+elseif panelShader.Compiled then
+    print("UI shader compiled")
+end
+~~~
+
+A compiled shader can still report an incompatible uniform. Verify the spelling and type of each declared uniform. `UIShader` currently requires a supported native desktop Skia renderer and is not supported in the browser build. The same shader should not be assumed to work across every target.
+
+---

@@ -532,6 +532,16 @@ packages_find_plugin_script :: proc(object: ^classes.Object) -> ^classes.Object 
 	return nil
 }
 
+packages_assign_plugin_context :: proc(root: ^classes.Object, plugin_id, plugin_name: string) {
+	if root == nil {return}
+	if common := classes.Script_Common_Of(root); common != nil {
+		classes.Script_Common_Set_Plugin_Context(common, plugin_id, plugin_name)
+	}
+	for child in classes.Get_Children(root) {
+		packages_assign_plugin_context(child, plugin_id, plugin_name)
+	}
+}
+
 packages_run_plugin_dir :: proc(service: ^Packages, version_dir: string) -> bool {
 	if service == nil || version_dir == "" {
 		return false
@@ -655,6 +665,10 @@ packages_run_plugin_dir :: proc(service: ^Packages, version_dir: string) -> bool
 		serializer.Error_Delete(&deserialize_err)
 		return false
 	}
+
+	plugin_id := packages_luau_plugin_id(info.namespace, info.name)
+	defer delete(plugin_id)
+	packages_assign_plugin_context(root, plugin_id, info.name)
 
 	script := packages_find_plugin_script(root)
 	common := classes.Script_Common_Of(script)
@@ -1958,7 +1972,7 @@ Packages_namecall :: proc(
 			true
 
 	case "GetService":
-		classes.Push_Object(L, Service_Get_Service(&service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
 		return 1, true
 	}
 	return 0, false

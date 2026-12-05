@@ -30,8 +30,36 @@ if(MSVC)
 	endif()
 endif()
 
-# The application is written in Odin. CMake owns only the native wrappers and
-# their third-party dependencies; there is no C++ executable target here.
+# The application is written in Odin. CMake owns the native wrappers,
+# third-party dependencies, and the isolated native-extension worker.
+
+add_executable(kinemium-native-plugin-worker tools/native_plugin_worker.c)
+target_include_directories(kinemium-native-plugin-worker PRIVATE include)
+set_target_properties(kinemium-native-plugin-worker PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/build"
+)
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set_target_properties(kinemium-native-plugin-worker PROPERTIES
+        "RUNTIME_OUTPUT_DIRECTORY_${config}" "${PROJECT_SOURCE_DIR}/build"
+    )
+endforeach()
+if(WIN32)
+    target_link_libraries(kinemium-native-plugin-worker PRIVATE advapi32)
+endif()
+if(MSVC)
+    target_compile_definitions(kinemium-native-plugin-worker PRIVATE _WIN32_WINNT=0x0A00)
+    target_compile_options(kinemium-native-plugin-worker PRIVATE /W4 /WX)
+elseif(APPLE)
+    target_link_libraries(kinemium-native-plugin-worker PRIVATE sandbox)
+    target_compile_options(kinemium-native-plugin-worker PRIVATE -Wall -Wextra -Werror)
+elseif(UNIX)
+    target_link_libraries(kinemium-native-plugin-worker PRIVATE dl)
+    target_compile_options(kinemium-native-plugin-worker PRIVATE -Wall -Wextra -Werror)
+else()
+    target_compile_options(kinemium-native-plugin-worker PRIVATE -Wall -Wextra -Werror)
+endif()
 
 add_subdirectory(vendor)
 add_subdirectory(vendor/kine_luau)

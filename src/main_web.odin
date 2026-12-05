@@ -25,8 +25,7 @@ renderer_object: renderer.RendererObject
 
 runtime_update_step :: proc(user_data: rawptr, delta_time: f32) {
 	ctx := cast(^Runtime_Render_Context)user_data
-	if ctx !=
-	   nil {engine_runtime.Environment_Update_Step(ctx.environment, ctx.vm_state, delta_time)}
+	if ctx != nil {engine_runtime.Environment_Update_Step(ctx.environment, ctx.vm_state, delta_time)}
 }
 runtime_render_3d :: proc(
 	user_data: rawptr,
@@ -43,8 +42,7 @@ runtime_render_2d :: proc(
 	delta_time: f32,
 ) {
 	ctx := cast(^Runtime_Render_Context)user_data
-	if ctx !=
-	   nil {engine_runtime.Environment_Render_2D(ctx.environment, ctx.vm_state, surface, width, height, delta_time)}
+	if ctx != nil {engine_runtime.Environment_Render_2D(ctx.environment, ctx.vm_state, surface, width, height, delta_time)}
 }
 runtime_render_overlay :: proc(
 	user_data: rawptr,
@@ -53,8 +51,7 @@ runtime_render_overlay :: proc(
 	delta_time: f32,
 ) {
 	ctx := cast(^Runtime_Render_Context)user_data
-	if ctx !=
-	   nil {engine_runtime.Environment_Render_Overlay(ctx.environment, ctx.vm_state, surface, width, height, delta_time)}
+	if ctx != nil {engine_runtime.Environment_Render_Overlay(ctx.environment, ctx.vm_state, surface, width, height, delta_time)}
 }
 runtime_input_event :: proc(user_data: rawptr, event: sdl3.Event) {
 	ctx := cast(^Runtime_Render_Context)user_data

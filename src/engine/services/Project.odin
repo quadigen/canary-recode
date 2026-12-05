@@ -12,6 +12,7 @@ import git "../util/git"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:bytes"
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
@@ -113,6 +114,295 @@ Project_Name_Is_Valid :: proc(name: string) -> bool {
 		return false
 	}
 	return true
+}
+
+Project_Game_Settings :: struct {
+	name:        string,
+	description: string,
+	version:     string,
+	icon:        string,
+	creator:     string,
+	genre:       string,
+	website:     string,
+	tags:        string,
+}
+
+project_game_settings_destroy :: proc(settings: ^Project_Game_Settings) {
+	if settings == nil {return}
+	delete(settings.name)
+	delete(settings.description)
+	delete(settings.version)
+	delete(settings.icon)
+	delete(settings.creator)
+	delete(settings.genre)
+	delete(settings.website)
+	delete(settings.tags)
+	settings^ = {}
+}
+
+project_game_settings_path :: proc(project_path: string, create_directory: bool = false) -> (string, bool) {
+	if project_path == "" {return "", false}
+	directory, directory_err := filepath.join(
+		[]string{project_path, ".kinemium"},
+		context.allocator,
+	)
+	if directory_err != nil {return "", false}
+	defer delete(directory)
+	if create_directory && !os.is_directory(directory) {
+		if err := fsutil.Make_Directory_All(directory); err != nil && !os.is_directory(directory) {
+			return "", false
+		}
+	}
+	path, path_err := filepath.join(
+		[]string{directory, "game-settings.json"},
+		context.allocator,
+	)
+	return path, path_err == nil
+}
+
+project_game_settings_defaults :: proc(project: ^KinemiumProject) -> Project_Game_Settings {
+	if project == nil {return {}}
+	name := project.name
+	if name == "" {name = "Untitled Game"}
+	return Project_Game_Settings {
+		name        = strings.clone(name),
+		description = strings.clone(project.description),
+		version     = strings.clone("1.0.0"),
+		icon        = "",
+		creator     = "",
+		genre       = strings.clone("All"),
+		website     = "",
+		tags        = "",
+	}
+}
+
+project_game_settings_read :: proc(service: ^ProjectService) -> (Project_Game_Settings, bool) {
+	project := Project_Get_Active(service)
+	if project == nil {return {}, false}
+	settings := project_game_settings_defaults(project)
+	path, path_ok := project_game_settings_path(project.path)
+	if !path_ok {return settings, true}
+	defer delete(path)
+	if !os.is_file(path) || !project_file_size_bounded(path, 64 * 1024) {
+		return settings, true
+	}
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {return settings, true}
+	defer delete(data)
+	value, parse_err := json.parse_string(
+		string(data),
+		parse_integers = false,
+		allocator = context.allocator,
+	)
+	if parse_err != nil {return settings, true}
+	defer json.destroy_value(value)
+	object, object_ok := value.(json.Object)
+	if !object_ok {return settings, true}
+	if raw, found := object["name"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_name_valid(string(typed)) {
+			delete(settings.name)
+			settings.name = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["description"]; found {
+		if typed, ok := raw.(json.String); ok && len(typed) <= 2048 {
+			delete(settings.description)
+			settings.description = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["version"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_version_valid(string(typed)) {
+			delete(settings.version)
+			settings.version = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["icon"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_icon_valid(project.path, string(typed)) {
+			delete(settings.icon)
+			settings.icon = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["creator"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_creator_valid(string(typed)) {
+			delete(settings.creator)
+			settings.creator = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["genre"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_genre_valid(string(typed)) {
+			delete(settings.genre)
+			settings.genre = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["website"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_website_valid(string(typed)) {
+			delete(settings.website)
+			settings.website = strings.clone(string(typed))
+		}
+	}
+	if raw, found := object["tags"]; found {
+		if typed, ok := raw.(json.String); ok && project_game_tags_valid(string(typed)) {
+			delete(settings.tags)
+			settings.tags = strings.clone(string(typed))
+		}
+	}
+	return settings, true
+}
+
+project_game_version_valid :: proc(version: string) -> bool {
+	if len(version) == 0 || len(version) > 32 {return false}
+	components := 1
+	component_digits := 0
+	for c in version {
+		if c == '.' {
+			if component_digits == 0 || components >= 3 {return false}
+			components += 1
+			component_digits = 0
+		} else if c >= '0' && c <= '9' {
+			component_digits += 1
+		} else {
+			return false
+		}
+	}
+	return components == 3 && component_digits > 0
+}
+
+project_game_name_valid :: proc(name: string) -> bool {
+	if len(name) == 0 || len(name) > 128 {return false}
+	has_non_whitespace := false
+	for c in name {
+		if c < 32 || c == 127 {return false}
+		if c != ' ' && c != '\t' {
+			has_non_whitespace = true
+		}
+	}
+	return has_non_whitespace
+}
+
+project_game_creator_valid :: proc(creator: string) -> bool {
+	if len(creator) > 128 {return false}
+	for c in creator {
+		if c < 32 || c == 127 {return false}
+	}
+	return true
+}
+
+project_game_genre_valid :: proc(genre: string) -> bool {
+	switch genre {
+	case "", "All", "TownAndCity", "Fantasy", "SciFi", "Ninja", "Scary",
+	     "Pirate", "Adventure", "Sports", "Funny", "WildWest", "War",
+	     "SkatePark", "Tutorial":
+		return true
+	}
+	return false
+}
+
+project_game_website_valid :: proc(website: string) -> bool {
+	if website == "" {return true}
+	if len(website) <= len("https://") || len(website) > 512 ||
+	   !strings.has_prefix(website, "https://") {return false}
+	for c in website {
+		if c <= 32 || c == 127 {return false}
+	}
+	return true
+}
+
+project_game_tags_valid :: proc(tags: string) -> bool {
+	if len(tags) > 512 {return false}
+	for c in tags {
+		if c < 32 || c == 127 {return false}
+	}
+	return true
+}
+
+project_game_icon_valid :: proc(project_path, icon: string) -> bool {
+	if icon == "" {return true}
+	if len(icon) > 512 ||
+	   !strings.has_prefix(icon, "assets/") ||
+	   strings.contains(icon, "..") ||
+	   strings.contains(icon, "\\") ||
+	   strings.contains(icon, ":") ||
+	   !strings.equal_fold(filepath.ext(icon), ".ico") {
+		return false
+	}
+	absolute, err := filepath.join(
+		[]string{project_path, icon},
+		context.allocator,
+	)
+	if err != nil {return false}
+	defer delete(absolute)
+	info, stat_err := os.lstat(absolute, context.allocator)
+	if stat_err != nil {return false}
+	defer os.file_info_delete(info, context.allocator)
+	return info.type == .Regular && info.size <= 16 * 1024 * 1024
+}
+
+Project_Get_Game_Settings :: proc(service: ^ProjectService) -> (Project_Game_Settings, bool) {
+	return project_game_settings_read(service)
+}
+
+Project_Set_Game_Settings :: proc(
+	service: ^ProjectService,
+	name, description, version, icon, creator, genre, website, tags: string,
+) -> bool {
+	project := Project_Get_Active(service)
+	if project == nil ||
+	   !project_game_name_valid(name) ||
+	   len(description) > 2048 ||
+	   !project_game_version_valid(version) ||
+	   !project_game_icon_valid(project.path, icon) ||
+	   !project_game_creator_valid(creator) ||
+	   !project_game_genre_valid(genre) ||
+	   !project_game_website_valid(website) ||
+	   !project_game_tags_valid(tags) {
+		return false
+	}
+	path, path_ok := project_game_settings_path(project.path, true)
+	if !path_ok {return false}
+	defer delete(path)
+	object := make(json.Object, context.temp_allocator)
+	object["schemaVersion"] = json.Integer(1)
+	object["name"] = json.String(name)
+	object["description"] = json.String(description)
+	object["version"] = json.String(version)
+	object["icon"] = json.String(icon)
+	object["creator"] = json.String(creator)
+	object["genre"] = json.String(genre)
+	object["website"] = json.String(website)
+	object["tags"] = json.String(tags)
+	data, marshal_err := json.marshal(
+		json.Value(object),
+		{spec = .JSON},
+		context.temp_allocator,
+	)
+	if marshal_err != nil {return false}
+	return project_write_atomic(path, string(data))
+}
+
+Project_push_game_settings :: proc(L: ^vm.State, service: ^ProjectService) {
+	settings, ok := Project_Get_Game_Settings(service)
+	if !ok {
+		vm.PushNil(L)
+		return
+	}
+	defer project_game_settings_destroy(&settings)
+	vm.NewTable(L, 0, 8)
+	vm.PushString(L, settings.name)
+	vm.SetField(L, -2, "Name")
+	vm.PushString(L, settings.description)
+	vm.SetField(L, -2, "Description")
+	vm.PushString(L, settings.version)
+	vm.SetField(L, -2, "Version")
+	vm.PushString(L, settings.icon)
+	vm.SetField(L, -2, "Icon")
+	vm.PushString(L, settings.creator)
+	vm.SetField(L, -2, "Creator")
+	vm.PushString(L, settings.genre)
+	vm.SetField(L, -2, "Genre")
+	vm.PushString(L, settings.website)
+	vm.SetField(L, -2, "Website")
+	vm.PushString(L, settings.tags)
+	vm.SetField(L, -2, "Tags")
 }
 
 Project_CreateFolders :: proc(project: KinemiumProject) -> bool {
@@ -902,6 +1192,8 @@ project_is_method :: proc(method: string) -> bool {
 	     "ExitEditor",
 	     "KeepEditorSceneHelper",
 	     "GetProjectEntries",
+	     "GetGameSettings",
+	     "SetGameSettings",
 	     "PathExists",
 	     "IsDirectory",
 	     "CopyPathWindow":
@@ -1028,7 +1320,8 @@ Project_namecall :: proc(
 	     "GetProject",
 	     "OpenProjectWindow",
 	     "ExitEditor",
-	     "KeepEditorSceneHelper":
+	     "KeepEditorSceneHelper",
+	     "SetGameSettings":
 		ok: bool
 		switch method {
 		case "UpdateProject":
@@ -1067,6 +1360,18 @@ Project_namecall :: proc(
 			ok = Project_Keep_Editor_Scene_Helper(service, helper)
 		case "ExitEditor":
 			ok = Project_Exit_Editor(service, vm.ArgOptionalBoolean(L, 2, false))
+		case "SetGameSettings":
+			ok = Project_Set_Game_Settings(
+				service,
+				vm.ArgString(L, 2),
+				vm.ArgOptionalString(L, 3, ""),
+				vm.ArgString(L, 4),
+				vm.ArgOptionalString(L, 5, ""),
+				vm.ArgOptionalString(L, 6, ""),
+				vm.ArgOptionalString(L, 7, "All"),
+				vm.ArgOptionalString(L, 8, ""),
+				vm.ArgOptionalString(L, 9, ""),
+			)
 		}
 		vm.PushBoolean(L, ok)
 		return 1, true
@@ -1075,6 +1380,9 @@ Project_namecall :: proc(
 		return 1, true
 	case "GetActiveProject":
 		Project_push_project(L, Project_Get_Active(service))
+		return 1, true
+	case "GetGameSettings":
+		Project_push_game_settings(L, service)
 		return 1, true
 	case "CreateProject":
 		name := vm.ArgString(L, 2)
@@ -1244,6 +1552,41 @@ project_open_impl :: proc(service: ^ProjectService, L: ^vm.State, path: string) 
 			_ = project_finish_autosave(service, true)
 		}
 	}
+
+	previous_project_path := strings.clone(service.active_project_path)
+	plugins_applied := false
+	project_opened := false
+	if descriptor := Find_Service(service.data_model.registry, "NativePluginLoader");
+	   descriptor != nil && descriptor.object != nil {
+		applied, apply_error := NativePluginLoader_Apply_Project(
+			service.data_model.registry,
+			target,
+		)
+		if !applied {
+			fmt.eprintf("[Project] native extensions could not be applied for %q: %s\\n", target, apply_error)
+			delete(apply_error)
+			_, rollback_error := NativePluginLoader_Apply_Project(
+				service.data_model.registry,
+				previous_project_path,
+			)
+			if rollback_error != "" {delete(rollback_error)}
+			delete(previous_project_path)
+			return false
+		}
+		if apply_error != "" {delete(apply_error)}
+		plugins_applied = true
+	}
+	defer {
+		if plugins_applied && !project_opened {
+			_, rollback_error := NativePluginLoader_Apply_Project(
+				service.data_model.registry,
+				previous_project_path,
+			)
+			if rollback_error != "" {delete(rollback_error)}
+		}
+		delete(previous_project_path)
+	}
+
 	snapshot := fmt.tprintf("%s/autosave.kine", normalized)
 	if os.exists(snapshot) {
 		if !project_file_size_bounded(snapshot, serializer.KINE_MAX_STREAM_BYTES) {
@@ -1267,7 +1610,9 @@ project_open_impl :: proc(service: ^ProjectService, L: ^vm.State, path: string) 
 	} else {
 		project_clear_map_impl(service, L)
 	}
-	return Project_Activate(service, index)
+	opened := Project_Activate(service, index)
+	project_opened = opened
+	return opened
 }
 
 

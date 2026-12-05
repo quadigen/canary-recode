@@ -117,6 +117,7 @@ when !KINE_RENDERER_GL {
 		UnfocusedFPS:        proc(user_data: rawptr) -> int,
 		FocusRecoveryDelayMS: proc(user_data: rawptr) -> int,
 		OverlayNeedsBackdrop: proc(user_data: rawptr) -> bool,
+		ViewportBackdropNeedsCapture: proc(user_data: rawptr) -> bool,
 		FrameMaintenance:     proc(user_data: rawptr, budget_ns: u64),
 		MouseScale:           [2]f32,
 		CurrentEvent:         ^sdl3.Event,
@@ -579,6 +580,15 @@ when !KINE_RENDERER_GL {
 			}
 
 			renderer.SkiaSurface = cast(^kineffi.KineSkiaSurface)base_surface
+			if renderer.ViewportBackdropNeedsCapture != nil &&
+				renderer.ViewportBackdropNeedsCapture(renderer.UserData) {
+				kineffi.Kine_VulkanCompositor_SetBackdropFromLastOverlay(
+					compositor,
+					renderer.SkiaSurface,
+				)
+			} else {
+				kineffi.Kine_Skia_Surface_ClearBackdrop(renderer.SkiaSurface)
+			}
 
 			{
 				tracy.ZoneNC("Draw2D", 0x61AFEF)
@@ -593,6 +603,7 @@ when !KINE_RENDERER_GL {
 					)
 				}
 			}
+			kineffi.Kine_Skia_Surface_ClearBackdrop(renderer.SkiaSurface)
 
 			{
 				tracy.ZoneNC("Draw3D", 0x98C379)
@@ -654,6 +665,7 @@ when !KINE_RENDERER_GL {
 				}
 			}
 
+			viewport_backdrop_source: ^kineffi.KineSkiaSurface = nil
 			if renderer.DrawOverlay != nil {
 				tracy.ZoneNC("Overlay", 0xE06C75)
 				z := profiling.Begin("Overlay", 0xE06C75)
@@ -674,6 +686,9 @@ when !KINE_RENDERER_GL {
 							skia_overlay,
 							skia_overlay if rendered_3d else cast(^kineffi.KineSkiaSurface)base_surface,
 						)
+						if rendered_3d {
+							viewport_backdrop_source = skia_overlay
+						}
 					}
 
 					renderer.SkiaSurface = skia_overlay
@@ -741,6 +756,9 @@ when !KINE_RENDERER_GL {
 				previous_ticks = sdl3.GetTicksNS()
 				sdl3.Delay(10)
 				continue
+			}
+			if viewport_backdrop_source != nil {
+				kineffi.Kine_VulkanCompositor_SetLastViewportBackdropSource(compositor, viewport_backdrop_source)
 			}
 			if rendered_3d && world_3d && !xr_active {
 				finished := sdl3.GetTicksNS()

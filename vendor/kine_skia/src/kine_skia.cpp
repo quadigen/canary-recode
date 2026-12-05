@@ -136,6 +136,7 @@ static SkCanvas *kine_skia_canvas(KineSkiaSurface *surface);
 struct KineSkiaSurface {
 	sk_sp<SkSurface> surface;
 	sk_sp<SkImage> backdrop;
+	sk_sp<SkImage> viewportBackdrop;
 
 	sk_sp<SkSurface> gpuBackdropScratch;
 
@@ -1312,6 +1313,9 @@ KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromSurface(
 	}
 
 	surface->backdrop.reset();
+	if (surface == backdrop) {
+		surface->viewportBackdrop.reset();
+	}
 	if (!backdrop || !backdrop->surface) {
 		return;
 	}
@@ -1335,7 +1339,10 @@ KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromSurface(
 				canvas->drawImage(source, 0, 0);
 				source.reset();
 				surface->backdrop = surface->gpuBackdropScratch->makeImageSnapshot();
-				if (surface->backdrop) return;
+				if (surface->backdrop) {
+					surface->viewportBackdrop = surface->backdrop;
+					return;
+				}
 			}
 		}
 
@@ -1345,10 +1352,23 @@ KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromSurface(
 			return;
 		}
 		surface->backdrop = SkImages::RasterFromPixmapCopy(pixels.pixmap());
+		surface->viewportBackdrop = surface->backdrop;
 		return;
 	}
 #endif
 	surface->backdrop = backdrop->surface->makeImageSnapshot();
+	if (surface == backdrop) {
+		surface->viewportBackdrop = surface->backdrop;
+	}
+}
+
+KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromViewportSnapshot(
+	KineSkiaSurface *surface,
+	KineSkiaSurface *source) {
+	if (!surface) {
+		return;
+	}
+	surface->backdrop = source ? source->viewportBackdrop : nullptr;
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_ClearBackdrop(KineSkiaSurface *surface) {
@@ -1730,7 +1750,8 @@ static void kine_skia_draw_liquid_glass(
 	float brightness, float contrast, float saturation, float hueShift,
 	float distortion,
 	uint8_t alpha,
-	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA);
+	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA,
+	const SkRect &sourceRect);
 
 }
 
@@ -1747,26 +1768,18 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 	float pixelate,
 	float zoom,
 	uint8_t alpha,
-	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA) {
+	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA,
+	float viewportX, float viewportY, float viewportWidth, float viewportHeight) {
 	if (!surface || !surface->surface ||
 		width <= 0.0f || height <= 0.0f || (alpha == 0 && tintA == 0)) {
 		return;
 	}
 
+	const bool sampleViewport = viewportWidth > 0.0f && viewportHeight > 0.0f;
 	const bool unmagnified = zoom <= 0.0f || std::fabs(zoom - 1.0f) < 1e-4f;
-	if (blurSigma > 0.0f && pixelate <= 0.0f && morphology == 0.0f &&
-		offsetX == 0.0f && offsetY == 0.0f && unmagnified) {
-		kine_skia_draw_liquid_glass(
-			surface, x, y, width, height, radiusX, radiusY,
-			exponent, exponent > 2.0f, blurSigma,
-			brightness, contrast, saturation, hueShift, displacement,
-			alpha, tintR, tintG, tintB, tintA);
-		return;
-	}
 
 	SkCanvas *canvas = kine_skia_canvas(surface);
 	const SkRect rect = SkRect::MakeXYWH(x, y, width, height);
-
 	SkRect src = rect;
 	src.offset(offsetX, offsetY);
 	if (zoom > 0.0f && std::fabs(zoom - 1.0f) > 1e-4f) {
@@ -1777,6 +1790,41 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 		src = SkRect::MakeLTRB(
 			centerX - nw * 0.5f, centerY - nh * 0.5f,
 			centerX + nw * 0.5f, centerY + nh * 0.5f);
+	}
+
+	SkRect sourceRect = src;
+	bool hasSourceRect = true;
+	if (sampleViewport) {
+		SkRect requested = src;
+		canvas->getTotalMatrix().mapRect(&requested, src);
+		SkRect viewport = SkRect::MakeXYWH(
+			viewportX, viewportY, viewportWidth, viewportHeight);
+		if (!surface->backdrop) {
+			hasSourceRect = false;
+		} else if (!viewport.intersect(SkRect::Make(surface->backdrop->bounds())) ||
+			!std::isfinite(requested.left()) || !std::isfinite(requested.top()) ||
+			!std::isfinite(requested.right()) || !std::isfinite(requested.bottom()) ||
+			requested.width() <= 0.0f || requested.height() <= 0.0f) {
+			hasSourceRect = false;
+		} else {
+			const float sampleWidth = std::min(requested.width(), viewport.width());
+			const float sampleHeight = std::min(requested.height(), viewport.height());
+			const float sampleX = std::clamp(
+				requested.left(), viewport.left(), viewport.right() - sampleWidth);
+			const float sampleY = std::clamp(
+				requested.top(), viewport.top(), viewport.bottom() - sampleHeight);
+			sourceRect = SkRect::MakeXYWH(sampleX, sampleY, sampleWidth, sampleHeight);
+		}
+	}
+
+	if (hasSourceRect && blurSigma > 0.0f && pixelate <= 0.0f && morphology == 0.0f &&
+		offsetX == 0.0f && offsetY == 0.0f && unmagnified) {
+		kine_skia_draw_liquid_glass(
+			surface, x, y, width, height, radiusX, radiusY,
+			exponent, exponent > 2.0f, blurSigma,
+			brightness, contrast, saturation, hueShift, displacement,
+			alpha, tintR, tintG, tintB, tintA, sourceRect);
+		return;
 	}
 
 	canvas->save();
@@ -1801,7 +1849,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 			kine_skia_color_matrix(brightness, contrast, saturation, hueShift));
 	}
 
-	if (alpha > 0 && surface->backdrop && pixelate > 0.0f) {
+	if (alpha > 0 && surface->backdrop && hasSourceRect && pixelate > 0.0f) {
 		const int pw = std::max(1, static_cast<int>(std::ceil(width / pixelate)));
 		const int ph = std::max(1, static_cast<int>(std::ceil(height / pixelate)));
 
@@ -1820,7 +1868,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 
 			small->getCanvas()->drawImageRect(
 				surface->backdrop,
-				src,
+				sourceRect,
 				smallRect,
 				SkSamplingOptions(SkFilterMode::kLinear),
 				&downPaint,
@@ -1838,7 +1886,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 				&upPaint,
 				SkCanvas::kFast_SrcRectConstraint);
 		}
-	} else if (alpha > 0 && surface->backdrop) {
+	} else if (alpha > 0 && surface->backdrop && hasSourceRect) {
 		sk_sp<SkImageFilter> filter;
 
 		if (morphology > 0.0f) {
@@ -1886,7 +1934,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 
 		canvas->drawImageRect(
 			surface->backdrop,
-			src,
+			sourceRect,
 			rect,
 			SkSamplingOptions(SkFilterMode::kLinear),
 			&paint,
@@ -2049,6 +2097,7 @@ static sk_sp<SkShader> kine_skia_glass_gradient(
 static sk_sp<SkShader> kine_skia_liquid_refraction_shader(
 	const sk_sp<SkImage> &backdrop,
 	const SkRect &rect,
+	const SkRect &sourceRect,
 	float radiusX,
 	float radiusY,
 	float exponent,
@@ -2118,9 +2167,11 @@ half4 main(float2 xy) {
 	}
 
 	SkRuntimeShaderBuilder builder(effect);
+	SkMatrix imageToLocal;
+	imageToLocal.setRectToRect(sourceRect, rect, SkMatrix::kFill_ScaleToFit);
 	builder.child("backdrop") = backdrop->makeShader(
 		SkTileMode::kClamp, SkTileMode::kClamp,
-		SkSamplingOptions(SkFilterMode::kLinear));
+		SkSamplingOptions(SkFilterMode::kLinear), imageToLocal);
 	const float origin[2] = {rect.left(), rect.top()};
 	const float dimensions[2] = {rect.width(), rect.height()};
 	const float radii[2] = {radiusX, radiusY};
@@ -2142,7 +2193,8 @@ static void kine_skia_draw_liquid_glass(
 	float brightness, float contrast, float saturation, float hueShift,
 	float distortion,
 	uint8_t alpha,
-	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA) {
+	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA,
+	const SkRect &sourceRect) {
 	if (!surface || !surface->surface || !surface->backdrop ||
 		width <= 0.0f || height <= 0.0f || (alpha == 0 && tintA == 0)) {
 		return;
@@ -2176,9 +2228,11 @@ static void kine_skia_draw_liquid_glass(
 		SkPaint blurredPaint;
 		blurredPaint.setAntiAlias(true);
 		blurredPaint.setAlphaf(opacity);
+		SkMatrix imageToLocal;
+		imageToLocal.setRectToRect(sourceRect, rect, SkMatrix::kFill_ScaleToFit);
 		blurredPaint.setShader(surface->backdrop->makeShader(
 			SkTileMode::kClamp, SkTileMode::kClamp,
-			SkSamplingOptions(SkFilterMode::kLinear)));
+			SkSamplingOptions(SkFilterMode::kLinear), imageToLocal));
 
 		blurredPaint.setColorFilter(SkColorFilters::Matrix(
 			kine_skia_color_matrix(
@@ -2201,7 +2255,7 @@ static void kine_skia_draw_liquid_glass(
 		SkPaint refractionPaint;
 		refractionPaint.setAntiAlias(true);
 		refractionPaint.setShader(kine_skia_liquid_refraction_shader(
-			surface->backdrop, rect, refractionRadiusX, refractionRadiusY,
+			surface->backdrop, rect, sourceRect, refractionRadiusX, refractionRadiusY,
 			curve, displacement, opacity));
 		if (refractionPaint.getShader()) {
 			canvas->drawRect(rect, refractionPaint);
@@ -2266,7 +2320,8 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropBlurRect(
 	kine_skia_draw_liquid_glass(
 		surface, x, y, width, height, radiusX, radiusY, 2.0f, false,
 		blurSigma, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f,
-		alpha, tintR, tintG, tintB, tintA);
+		alpha, tintR, tintG, tintB, tintA,
+		SkRect::MakeXYWH(x, y, width, height));
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropBlurSquircle(
@@ -2279,7 +2334,8 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropBlurSquircle(
 	kine_skia_draw_liquid_glass(
 		surface, x, y, width, height, radius, radius, exponent, true,
 		blurSigma, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f,
-		alpha, tintR, tintG, tintB, tintA);
+		alpha, tintR, tintG, tintB, tintA,
+		SkRect::MakeXYWH(x, y, width, height));
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_DrawCircle(

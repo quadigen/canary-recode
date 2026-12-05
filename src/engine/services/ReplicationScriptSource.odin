@@ -33,11 +33,28 @@ replication_clear_script_receive :: proc(transfer: ^Replication_Script_Receive) 
 	transfer^ = {}
 }
 
+// Only send source that the client is permitted to execute or require.
+// Server and legacy Scripts can live under Workspace, which is replicated,
+// but their source must never cross the server/client boundary.
+Replication_Script_Source_Is_Client_Visible :: proc(object: ^classes.Object) -> bool {
+	kind, ok := classes.Script_Kind_Of(object)
+	if !ok {return false}
+	switch kind {
+	case .LocalScript, .ModuleScript:
+		return true
+	case .Script:
+		script := cast(^classes.Script)object
+		return script.run_context == .Client
+	}
+	return false
+}
+
 replication_peer_script :: proc(
 	service: ^ReplicatorService,
 	connection: ^Replication_Peer,
 	object: ^classes.Object,
 ) -> ^classes.Script_Common {
+	if !Replication_Script_Source_Is_Client_Visible(object) {return nil}
 	if (connection.client_capabilities &
 		   service.server_capabilities &
 		   Replication_Capability_Script_Source) ==

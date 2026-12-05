@@ -436,6 +436,77 @@ Register_Default_Services :: proc(registry: ^Registry) {
 				),
 			),
 		)
+		for name in ([8]string{
+			"CollaborationService",
+			"ContentProvider",
+			"DialogService",
+			"ExporterService",
+			"Filesystem",
+			"Project",
+			"TemplateService",
+			"ZipService",
+		}) {
+			assert(Set_Service_Security(
+				registry,
+				name,
+				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
+			))
+		}
+		assert(Set_Service_Security(
+			registry,
+			"UpdateService",
+			vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
+		))
+		for name in ([3]string{"EditorService", "DiscordRPC", "WebviewService"}) {
+			assert(Set_Service_Security(
+				registry,
+				name,
+				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
+			))
+		}
+		for name in ([4]string{
+			"AccountService", "KinemiumService", "Packages", "PluginMarketplace",
+		}) {
+			assert(Set_Service_Security(
+				registry,
+				name,
+				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN),
+			))
+		}
+		assert(Set_Service_Security(
+			registry,
+			"Plugin",
+			vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
+		))
+	}
+	for name in ([12]string{
+		"TaskScheduler",
+		"CoreGui",
+		"ScriptEditorService",
+		"Studio",
+		"StudioService",
+		"StudioThemeService",
+		"Window",
+		"IconService",
+		"ProfilerService",
+		"ConsoleService",
+		"ReflectionService",
+		"WebviewService",
+	}) {
+		assert(Set_Service_Security(
+			registry,
+			name,
+			vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
+		))
+	}
+	// These are editor extension APIs. The Plugin capability is deliberately
+	// narrower than Internal Studio access and is granted to plugin scripts only.
+	for name in ([2]string{"Selection", "ChangeHistoryService"}) {
+		assert(Set_Service_Security(
+			registry,
+			name,
+			vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
+		))
 	}
 }
 
@@ -718,8 +789,12 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 
 
 	profiling.install_thread_hooks(vm_state.L)
-	Register_ProfilerOverlay(registry, vm_state)
-	Register_ConsoleOverlay(registry, vm_state)
+	// The browser editor provides these tools in its own UI. The native-style
+	// overlays run in plugin contexts without InternalStudioAccess in the Web sandbox.
+	when ODIN_OS != .JS {
+		Register_ProfilerOverlay(registry, vm_state)
+		Register_ConsoleOverlay(registry, vm_state)
+	}
 }
 
 Registry_Destroy :: proc(registry: ^Registry) {

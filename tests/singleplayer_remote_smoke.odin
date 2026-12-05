@@ -1,9 +1,23 @@
 package main
 
+import datatypes "../src/engine/datatypes"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
+import tracy "../src/engine/util/odin-tracy"
 import vm "../src/engine/vm"
 import "core:fmt"
+
+probe_internal_studio_capability :: proc "c" (L: ^vm.State) -> i32 {
+	context = tracy.DefaultContext()
+	vm.PushBoolean(
+		L,
+		vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		),
+	)
+	return 1
+}
 
 run :: proc(script_vm: ^vm.VM, source: string) {
     ok, err := vm.Run(script_vm, source, "singleplayer_remote_smoke")
@@ -19,6 +33,8 @@ main :: proc() {
     environment: engine_runtime.Environment
     engine_runtime.Environment_Init(&environment, &script_vm)
     engine_runtime.Environment_Set_Mode(&environment, .Singleplayer)
+    vm.PushFunction(script_vm.L, "hasInternalStudioCapability", probe_internal_studio_capability)
+    vm.SetGlobal(script_vm.L, "hasInternalStudioCapability")
     defer {
         vm.Close(&script_vm)
         engine_runtime.Environment_Destroy(&environment)
@@ -93,6 +109,39 @@ rf:Destroy()
 u:Destroy()
 print("SINGLEPLAYER_REMOTE_ROUNDTRIP_PASSED")
 `)
+
+    ok, err := vm.RunWithSecurityCapabilities(
+        &script_vm,
+        `local remote = Instance.new("RemoteFunction", game:GetService("ReplicatedStorage"))
+remote.OnServerInvoke = function()
+    _G.remote_handler_internal = hasInternalStudioCapability()
+    _G.remote_handler_child = coroutine.create(function()
+        _G.remote_child_internal = hasInternalStudioCapability()
+    end)
+    return "ok"
+end
+_G.__security_remote_function = remote`,
+        vm.THREAD_SECURITY_NONE,
+        "remote-function-unprivileged-handler",
+    )
+    if !ok {
+        fmt.eprintln(err)
+        delete(err)
+        panic("could not register unprivileged RemoteFunction handler")
+    }
+    ok, err = vm.RunInternal(
+        &script_vm,
+        `assert(_G.__security_remote_function:InvokeServer() == "ok")
+assert(_G.remote_handler_internal == false, "RemoteFunction handler inherited caller capabilities")
+assert(coroutine.resume(_G.remote_handler_child))
+assert(_G.remote_child_internal == false, "RemoteFunction child coroutine inherited caller capabilities")`,
+        "remote-function-handler-capability-regression",
+    )
+    if !ok {
+        fmt.eprintln(err)
+        delete(err)
+        panic("RemoteFunction handler capability regression")
+    }
 
     engine_runtime.Environment_Set_Mode(&environment, .Standalone)
     run(&script_vm, `

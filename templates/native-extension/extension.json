@@ -6,6 +6,7 @@
   "description": "A minimal native Kinemium extension template.",
   "author": "Your Name",
   "type": "native-plugin",
+  "execution": "trusted-in-process",
   "libraries": {
     "windows": "native/kinemium_extension_template.dll",
     "macos": "native/libkinemium_extension_template.dylib",

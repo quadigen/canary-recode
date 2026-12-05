@@ -16,7 +16,7 @@ resolve := if os() == "windows" { "Resolve-Path" } else { "realpath" }
 # MSVC-only linker flags; not applicable on Linux
 debug_linker := if os() == "windows" { '-extra-linker-flags:"/LTCG /IGNORE:4099"' } else { "" }
 
-gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path"' } else { "" }
+gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { "" }
 
 default:
     @just --list
@@ -439,3 +439,10 @@ deps-rebuild:
     cmake --build vendor/build
 
 all: deps build
+
+# Cross-platform isolated native extension worker (Linux, macOS, Windows).
+native-plugin-worker:
+    cmake --build vendor/build --target kinemium-native-plugin-worker --config Release
+
+test-native-plugin-worker:
+    python3 tests/native_plugin_worker_smoke.py

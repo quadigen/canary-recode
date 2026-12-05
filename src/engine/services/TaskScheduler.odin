@@ -20,6 +20,7 @@ TaskScheduler_Class := classes.Class_Info {
 Scheduled_Task :: struct {
 	thread:              ^vm.State,
 	thread_ref:          i32,
+	capabilities:        vm.Thread_Security_Capabilities,
 	argument_count:      i32,
 	wake_time:           f64,
 	wake_frame:          u64,
@@ -210,6 +211,9 @@ queue_function :: proc(
 
 	if is_function {
 		thread = vm.NewThread(L)
+		thread_capabilities := vm.GetThreadSecurityCapabilities(L)
+		vm.SetThreadSecurityCapabilities(thread, thread_capabilities)
+		vm.SetThreadActorPhase(thread, vm.ThreadActor(L), vm.ThreadIsParallel(L))
 
 		thread_name := label
 		describe := task_scheduler_describe_thread(scheduler, L)
@@ -251,6 +255,7 @@ queue_function :: proc(
 	task := Scheduled_Task {
 		thread         = thread,
 		thread_ref     = thread_ref,
+		capabilities   = vm.GetThreadSecurityCapabilities(thread),
 		argument_count = i32(argument_count),
 		wake_time      = scheduler.elapsed + max(delay, 0),
 		wake_frame     = wake_frame,
@@ -317,6 +322,7 @@ task_wait :: proc "c" (L: ^vm.State) -> i32 {
 		Scheduled_Task {
 			thread = L,
 			thread_ref = thread_ref,
+			capabilities = vm.GetThreadSecurityCapabilities(L),
 			wake_time = scheduler.elapsed + delay,
 			wake_frame = scheduler.frame,
 			wait_started_at = scheduler.elapsed,
@@ -346,6 +352,7 @@ schedule_require_retry :: proc(ctx: rawptr, L: ^vm.State) {
 		Scheduled_Task {
 			thread = L,
 			thread_ref = thread_ref,
+			capabilities = vm.GetThreadSecurityCapabilities(L),
 			wake_frame = scheduler.frame,
 			parallel = vm.ThreadIsParallel(L),
 		},
@@ -371,6 +378,7 @@ task_change_phase :: proc(L: ^vm.State, parallel: bool) -> i32 {
 		Scheduled_Task {
 			thread = L,
 			thread_ref = ref,
+			capabilities = vm.GetThreadSecurityCapabilities(L),
 			wake_frame = scheduler.frame,
 			parallel = parallel,
 		},
@@ -398,6 +406,7 @@ schedule_signal_callback :: proc(
 		Scheduled_Task {
 			thread = thread,
 			thread_ref = ref,
+			capabilities = vm.GetThreadSecurityCapabilities(thread),
 			argument_count = i32(arguments),
 			wake_frame = scheduler.frame,
 			parallel = parallel,
@@ -529,6 +538,7 @@ task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.S
 		vm.ReleaseValue(scheduler.L, task.thread_ref)
 		return
 	}
+	vm.SetThreadSecurityCapabilities(task.thread, task.capabilities)
 	vm.SetThreadActorPhase(task.thread, actor, task.parallel)
 	argument_count := int(task.argument_count)
 	if task.resume_with_elapsed {

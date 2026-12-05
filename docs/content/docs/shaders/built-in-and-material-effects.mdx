@@ -1,0 +1,88 @@
+---
+title: Built-in and material effects
+description: Use Lighting effects, ViewportFrame processing, and custom MaterialVariant shaders.
+---
+
+## Built-in effects, ViewportFrame, and material shaders
+
+### Prefer a built-in scene effect when it fits
+
+Most built-in visual effects are children of `Lighting`. Find the existing effect before creating another one:
+
+~~~lua
+local Lighting = game:GetService("Lighting")
+
+local function getLightingEffect(className)
+    local existing = Lighting:FindFirstChildOfClass(className)
+    if existing then
+        return existing
+    end
+
+    local effect = Instance.new(className)
+    effect.Parent = Lighting
+    return effect
+end
+
+local bloom = getLightingEffect("BloomEffect")
+bloom.Enabled = true
+bloom.Intensity = 0.3
+bloom.Size = 32
+bloom.Threshold = 1.1
+~~~
+
+Several effect classes are exclusive: only the last child of a given effect class is applied. Adding a second `BloomEffect`, `ColorCorrectionEffect`, `DepthOfFieldEffect`, or `VignetteEffect` can silently make the earlier one stop contributing. Keep one reference per effect class and configure that instance.
+
+There is also a special interaction between `BloomEffect` and `BlurEffect`: if `Lighting` has a `BloomEffect` child, the `BlurEffect` path is ignored. The default `Lighting` setup already creates a bloom effect, so a new blur may appear to do nothing. Remove or disable the conflicting bloom child if you specifically need the blur behavior.
+
+Useful built-in effects include:
+
+| Effect | Use it for | Notes |
+| --- | --- | --- |
+| `BloomEffect` | Glow around bright pixels | Tune `Intensity`, `Size`, and `Threshold`. |
+| `BlurEffect` | Soft-focus scene treatment | It is not a separate local blur and loses to a BloomEffect child. |
+| `ColorCorrectionEffect` | Brightness, contrast, saturation | `TintColor` is stored but the current color pass does not apply it. |
+| `DepthOfFieldEffect` | Focus band around a subject | Uses camera distance, in-focus radius, and near/far blur strengths. |
+| `VignetteEffect` | Darken the view edges | Tune midpoint, roundness, feather, color, and transparency. |
+| `FilmGrainEffect` | Animated film-like noise | Noise affects the rendered scene, not UI. |
+| `AntiAliasingEffect` | Smooth geometry edges | Choose FXAA, TAA, and/or MSAA based on quality and cost. |
+| `FogEffect` and `VolumetricFogEffect` | Distance and atmospheric depth | Prefer these built-ins over a custom raymarch when their controls are enough. |
+| `SSAOEffect`, `SSGIEffect`, and reflection effects | Contact shading and indirect-light detail | These can be significantly more expensive than simple color adjustments. |
+
+A `ColorCorrectionEffect` is a useful starting point for art direction, but keep its adjustments subtle. Brightness is additive and combines with scene exposure. Contrast and saturation are applied as multipliers derived from their configured values. The reference page for each class lists its exact property defaults, ranges, and limitations.
+
+### Use ViewportFrame for a separate 3D preview
+
+A `ViewportFrame` renders its own 3D scene inside a GUI rectangle. It has its own camera and lighting settings, plus `Shadows` and `PostProcessing` toggles. This is the right place for an item viewer or character preview that needs scene effects without changing the main world.
+
+~~~lua
+viewport.Shadows = true
+viewport.PostProcessing = true
+viewport.ResolutionScale = 0.75
+viewport.AdaptiveQuality = true
+~~~
+
+Only the effect types supported by the viewport renderer are collected for that preview. Don't assume every `Lighting` effect or the main scene's custom `PostProcess` chain is automatically reproduced inside it. Lower `ResolutionScale` when the preview is too expensive, and keep `AdaptiveQuality` enabled unless the preview needs a consistent fixed resolution.
+
+### Change a 3D object's surface with MaterialVariant
+
+Use `MaterialVariant` when the effect belongs to an object's surface rather than the final image. The built-in material already supports base color, roughness, metalness, and texture maps. You can also provide custom shader code:
+
+- `Source` replaces the complete material shader.
+- `VertexSource` inserts code at the vertex hook in the active source.
+- `FragmentSource` inserts code at the fragment hook in the active source.
+
+The default shader includes the markers `MATERIAL_VARIANT_VERTEX_HOOK` and `MATERIAL_VARIANT_FRAGMENT_HOOK`. If you replace the full source but still want to use the snippet properties, retain the corresponding markers. Inspect `variant.Source` to see the current template and hook context before writing code for those insertion points.
+
+~~~lua
+local function setMaterialHooks(variant, vertexCode, fragmentCode)
+    variant.VertexSource = vertexCode
+    variant.FragmentSource = fragmentCode
+end
+
+-- Restore the built-in shader if a custom edit is no longer needed.
+variant:ResetShader()
+~~~
+
+A custom material may not use every built-in material property in the same way as the default shader. If you replace the full source, verify which uniforms and texture samplers it still declares. Check `Compiled` and `LastError` after the material has been used for rendering. See the `MaterialVariant` reference for the supported texture maps, surface controls, uniform methods, and hook rules.
+
+---

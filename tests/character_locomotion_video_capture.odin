@@ -137,6 +137,10 @@ main :: proc() {
 				0,
 				0,
 				0,
+				0,
+				0,
+				0,
+				0,
 			)
 			picture := k.Kine_Skia_Surface_EndPicture(overlay); assert(picture != nil)
 			k.Kine_Skia_Surface_DrawPicture(raster, picture)

@@ -462,22 +462,32 @@ Playtest_Tree_Pump :: proc(dir: string, registry: ^Registry, L: ^vm.State) {
 	defer delete(payload)
 	err := ""
 	if Playtest_Tree_Op(raw_op) == .Profiler {
-		profiler := Find_Service(registry, "ProfilerService")
-		if profiler == nil || profiler.object == nil {
-			err = "ProfilerService is unavailable in this playtest"
+		// Resolve the profiler in this playtest's service registry rather than
+		// relying on the editor process's separate ProfilerService instance.
+		profiler_object := Ensure_Service(registry, "ProfilerService")
+		if profiler_object == nil {
+			err = "ProfilerService could not be initialized in this playtest"
+		} else if top != 0 {
+			err = "playtest profiler request requires an idle Luau VM stack"
 		} else {
-			vm.PushNil(L)
+			vm.PushNil(L) // namecall self; explicit arguments start at stack index 2
 			if key == "GetFrameStats" {
 				vm.PushBoolean(L, aux == "true")
 			} else if key == "GetUnparentedInstances" || key == "GetMeshStats" {
 				limit, valid := strconv.parse_f64(aux)
-				if valid {vm.PushNumber(L, limit)}
+				if valid {
+					vm.PushNumber(L, limit)
+				} else {
+					err = "invalid profiler result limit"
+				}
 			}
-			count, handled := profiler_service_namecall(L, profiler.object, nil, nil, key)
-			if !handled || count != 1 {
-				err = fmt.tprintf("Profiler method is unavailable: %s", key)
-			} else if !serializer.Append_Replicated_Value(&payload, L, registry.classes) {
-				err = "Profiler result could not be serialized"
+			if err == "" {
+				count, handled := profiler_service_namecall(L, profiler_object, nil, nil, key)
+				if !handled || count != 1 {
+					err = fmt.tprintf("Profiler method is unavailable: %s", key)
+				} else if !serializer.Append_Replicated_Value(&payload, L, registry.classes) {
+					err = "Profiler result could not be serialized"
+				}
 			}
 			vm.SetStackTop(L, top)
 		}

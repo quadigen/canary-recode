@@ -71,12 +71,8 @@ assert(#ranges == 3 and ranges[1][1] == 1 and ranges[1][2] == 3)
 assert(ranges[2][1] == 4 and ranges[2][2] == 11)
 assert(ranges[3][1] == 12 and ranges[3][2] == 12)
 assert(not pcall(function() utf8.graphemes(string.char(255)) end))
-local log = game:GetService("LogService")
 print("A", "B", 1)
 warn("A", "B", 1)
-local history = log:GetLogHistory()
-assert(history[#history - 1].message == "A	B	1")
-assert(history[#history].message == "A	B	1")
 local mesh = Instance.new("MeshPart")
 mesh.MeshId = "example"
 assert(not pcall(function() mesh.MeshId = nil end))
@@ -88,6 +84,18 @@ assert(mesh.MeshId == "replacement")
 		fmt.eprintln(err)
 		delete(err)
 		panic("Luau regression failed")
+	}
+
+	// Log-history inspection is reserved for trusted internal diagnostics.
+	ok, err = vm.RunInternal(&state, `
+local history = game:GetService("LogService"):GetLogHistory()
+assert(history[#history - 1].message == "A	B	1")
+assert(history[#history].message == "A	B	1")
+`, "reported_regressions_log_history")
+	if !ok {
+		fmt.eprintln(err)
+		delete(err)
+		panic("LogService internal history regression failed")
 	}
 
 	ctx := &environment.native_context

@@ -61,9 +61,12 @@
     return { positions: new Float32Array(positions), uvs: new Float32Array(uvs), normals: new Float32Array(normals), indices: positions.length / 3 > 65535 ? new Uint32Array(indices) : new Uint16Array(indices) };
   };
 
-  global.createKinemiumBabylonBackend = function ({ B, canvas, heap8, heap32, stats, materialManifest = {} }) {
+  global.createKinemiumBabylonBackend = function ({
+    B, canvas, heap8, heap32, stats, materialManifest = {},
+    createViewportImage = null, destroyViewportImage = null, drawViewportImage = null
+  }) {
     let next = 1;
-    const contexts = new Map(), meshes = new Map(), textures = new Map(), lights = new Map();
+    const contexts = new Map(), meshes = new Map(), textures = new Map(), lights = new Map(), viewports = new Map();
     const put = (map, value) => { const id = next++; map.set(id, value); return id; };
     const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
     const color = (r, g, b) => new B.Color3(Math.max(0, r), Math.max(0, g), Math.max(0, b));
@@ -192,6 +195,218 @@
       if (world) c.scene.render(false);
       stats.frames++; stats.renderMs = performance.now() - start;
     };
+    const disposeViewportNode = n => {
+      if (!n) return;
+      setCaster(n.c, n, false);
+      releaseViews(n);
+      n.mesh.dispose(false, false);
+      n.mat.dispose();
+    };
+    const createViewportNode = (view, source) => {
+      const mesh = source.source.clone("viewport-draw", null, true);
+      if (!mesh) return null;
+      const mat = new B.PBRMaterial("viewport-material", view.c.scene);
+      mat.metallic = 0;
+      mat.roughness = .5;
+      mat.maxSimultaneousLights = 8;
+      mesh.material = mat;
+      mesh.isPickable = false;
+      mesh.rotationQuaternion = B.Quaternion.Identity();
+      mesh.setEnabled(false);
+      return { c: view.c, mesh, mat, cast: false, views: [], textureKey: "", textureId: 0, textureUV: 1 };
+    };
+    const viewportApplyItem = (view, node, item) => {
+      const { mesh, mat } = node;
+      mat.albedoColor.copyFromFloats(Math.max(0, item.r), Math.max(0, item.g), Math.max(0, item.b));
+      mat.emissiveColor.copyFromFloats(0, 0, 0);
+      mat.roughness = item.kind === 0 || item.kind === 14 ? clamp(item.p1, .04, 1) : .35;
+      mat.metallic = item.kind === 0 || item.kind === 14 ? clamp(item.p2) : 0;
+      mat.alpha = 1;
+      if (item.kind === 1) { mat.roughness = clamp(item.p1, .04, 1); mat.alpha = clamp(1 - item.trans, .05, 1); }
+      if (item.kind === 3) { mat.roughness = .12; mat.alpha = item.reserved > 0 ? clamp(item.reserved) : .65; }
+      if (item.kind === 13) mat.alpha = item.reserved > 0 ? clamp(item.reserved) : .45;
+      if (item.kind === 14 || item.kind === 15) mat.alpha = clamp(1 - item.trans);
+      if (item.kind === 2 || item.kind === 15) mat.emissiveColor.copyFromFloats(item.r * Math.max(1, item.p1), item.g * Math.max(1, item.p1), item.b * Math.max(1, item.p1));
+      mat.transparencyMode = mat.alpha < 1 ? B.Material.MATERIAL_ALPHABLEND : B.Material.MATERIAL_OPAQUE;
+      mat.backFaceCulling = !node.source?.doubleSided;
+      mesh.receiveShadows = !!(item.flags & 2);
+      setCaster(view.c, node, !!(item.flags & 1));
+      node.mesh.setEnabled(true);
+      node.textureId = item.texture;
+      node.textureUV = Number.isFinite(item.p3) && item.p3 > .0001 ? item.p3 : 1;
+      setTexture(node, node.textureId, node.textureUV);
+    };
+    const viewportRender = view => {
+      if (!view || !view.dirty) return true;
+      const c = view.c, gl = c.engine._gl, target = view.target._renderTarget;
+      if (!gl || !target?._framebuffer || !createViewportImage) {
+        for (const node of view.nodes) node?.mesh?.setEnabled(false);
+        return false;
+      }
+      const oldFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+      const oldViewport = gl.getParameter(gl.VIEWPORT);
+      try {
+        view.camera.viewport = new B.Viewport(0, 0, 1, 1);
+        view.target.render(true, false);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target._framebuffer);
+        const pixels = new Uint8Array(view.width * view.height * 4);
+        gl.readPixels(0, 0, view.width, view.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const image = createViewportImage(pixels, view.width, view.height);
+        if (!image) return false;
+        if (view.image && destroyViewportImage) destroyViewportImage(view.image);
+        view.image = image;
+        view.dirty = false;
+        view.renders++;
+        stats.viewportRenders = (stats.viewportRenders || 0) + 1;
+        return true;
+      } catch (error) {
+        stats.viewportErrors = (stats.viewportErrors || 0) + 1;
+        console.warn("ViewportFrame render", error);
+        return false;
+      } finally {
+        for (const node of view.nodes) node?.mesh?.setEnabled(false);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, oldFramebuffer);
+        if (oldViewport) gl.viewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+      }
+    };
+    const createViewport = id => {
+      const c = get(id);
+      if (!c) return 0;
+      try {
+        const camera = new B.FreeCamera("ViewportFrameCamera", vec(0, 4, 10), c.scene);
+        camera.setTarget(vec(0, 0, 0));
+        camera.fov = Math.PI / 3;
+        camera.minZ = .1;
+        camera.maxZ = 1000;
+        camera.viewport = new B.Viewport(0, 0, 1, 1);
+        const target = new B.RenderTargetTexture("ViewportFrameTarget", { width: 1, height: 1 }, c.scene, false, true, B.Constants.TEXTURETYPE_UNSIGNED_BYTE);
+        target.activeCamera = camera;
+        target.renderList = [];
+        target.clearColor = new B.Color4(0, 0, 0, 0);
+        target.ignoreCameraViewport = true;
+        const view = {
+          c, camera, target, width: 1, height: 1, nodes: [], renderList: [],
+          image: 0, dirty: true, touched: false, renders: 0, version: 0,
+          ambient: null, lightColor: null, lightDirection: null, fov: 60,
+          postProcessing: 0, shadows: 0, effectMask: 0, bloom: null, ao: null,
+          dof: null, color: null, vignette: null, reflections: null, antialiasing: null
+        };
+        return put(viewports, view);
+      } catch (error) {
+        console.warn("ViewportFrame create", error);
+        return 0;
+      }
+    };
+    const destroyViewport = id => {
+      const view = viewports.get(id);
+      if (!view) return 0;
+      if (view.image && destroyViewportImage) destroyViewportImage(view.image);
+      for (const node of view.nodes) disposeViewportNode(node);
+      view.nodes.length = 0;
+      view.target.dispose();
+      view.camera.dispose();
+      viewports.delete(id);
+      return 1;
+    };
+    const updateViewport = (viewportId, settingsPtr, itemsPtr, count, version) => {
+      const view = viewports.get(viewportId);
+      if (!view || !valid(settingsPtr, 300) || count < 0 || (count > 0 && !valid(itemsPtr, count * 144))) return 0;
+      const d = heap32();
+      const f = offset => d.getFloat32(settingsPtr + offset, true);
+      const i = offset => d.getInt32(settingsPtr + offset, true);
+      const u = offset => d.getUint32(settingsPtr + offset, true);
+      const camera = Array.from({ length: 16 }, (_, index) => f(index * 4));
+      view.width = clamp(i(104), 1, 2048) | 0;
+      view.height = clamp(i(108), 1, 2048) | 0;
+      view.camera.position.copyFromFloats(camera[3], camera[7], camera[11]);
+      view.camera.upVector.copyFromFloats(camera[1], camera[5], camera[9]);
+      view.camera.setTarget(vec(
+        camera[3] - camera[2],
+        camera[7] - camera[6],
+        camera[11] - camera[10]
+      ));
+      view.fov = f(100);
+      view.camera.fov = clamp(view.fov, 1, 179) * Math.PI / 180;
+      view.camera.minZ = .1;
+      view.camera.maxZ = 1000;
+      view.ambient = [f(64), f(68), f(72)];
+      view.lightColor = [f(76), f(80), f(84)];
+      view.lightDirection = [f(88), f(92), f(96)];
+      view.shadows = i(112);
+      view.postProcessing = i(116);
+      view.effectMask = u(120);
+      view.bloom = Array.from({ length: 5 }, (_, index) => f(124 + index * 4));
+      view.ao = Array.from({ length: 7 }, (_, index) => f(144 + index * 4));
+      view.dof = Array.from({ length: 6 }, (_, index) => f(172 + index * 4));
+      view.color = Array.from({ length: 7 }, (_, index) => f(196 + index * 4));
+      view.vignette = Array.from({ length: 8 }, (_, index) => f(224 + index * 4));
+      view.reflections = Array.from({ length: 5 }, (_, index) => f(256 + index * 4));
+      view.antialiasing = Array.from({ length: 4 }, (_, index) => f(276 + index * 4));
+      view.settingsHash = version;
+      view.version = version;
+      view.renderList.length = 0;
+      for (let index = 0; index < count; index++) {
+        const offset = itemsPtr + index * 144;
+        const meshId = d.getUint32(offset, true);
+        const mesh = meshes.get(meshId);
+        if (!mesh || mesh.c !== view.c) continue;
+        const values = Array.from({ length: 16 }, (_, col) => d.getFloat32(offset + 8 + col * 4, true));
+        const flags = d.getUint32(offset + 104, true);
+        if (flags & 8) {
+          values[3] = d.getFloat64(offset + 120, true);
+          values[7] = d.getFloat64(offset + 128, true);
+          values[11] = d.getFloat64(offset + 136, true);
+        }
+        const item = {
+          transform: values,
+          texture: d.getUint32(offset + 4, true),
+          r: d.getFloat32(offset + 72, true),
+          g: d.getFloat32(offset + 76, true),
+          b: d.getFloat32(offset + 80, true),
+          p1: d.getFloat32(offset + 84, true),
+          p2: d.getFloat32(offset + 88, true),
+          p3: d.getFloat32(offset + 92, true),
+          trans: d.getFloat32(offset + 96, true),
+          kind: d.getInt32(offset + 100, true),
+          flags,
+          reserved: d.getFloat32(offset + 108, true)
+        };
+        let node = view.nodes[index];
+        if (!node || node.source !== mesh) {
+          if (node) disposeViewportNode(node);
+          node = createViewportNode(view, mesh);
+          if (!node) continue;
+          node.source = mesh;
+          view.nodes[index] = node;
+        }
+        node.mesh.unfreezeWorldMatrix();
+        viewportApplyItem(view, node, item);
+        node.mesh.freezeWorldMatrix(B.Matrix.FromArray([
+          values[0], values[4], values[8], values[3],
+          values[1], values[5], values[9], values[7],
+          values[2], values[6], values[10], values[11],
+          values[12], values[13], values[14], values[15]
+        ]));
+        view.renderList.push(node.mesh);
+      }
+      for (let index = count; index < view.nodes.length; index++) {
+        if (view.nodes[index]) view.nodes[index].mesh.setEnabled(false);
+      }
+      view.target.renderList = view.renderList;
+      if (view.target.getRenderWidth() !== view.width || view.target.getRenderHeight() !== view.height) {
+        view.target.resize({ width: view.width, height: view.height });
+      }
+      view.dirty = true;
+      stats.viewportUpdates = (stats.viewportUpdates || 0) + 1;
+      return 1;
+    };
+    const drawViewport = (viewportId, surface, x, y, width, height, r, g, b, opacity) => {
+      const view = viewports.get(viewportId);
+      if (!view || !drawViewportImage || width <= 0 || height <= 0) return;
+      if (!viewportRender(view)) return;
+      drawViewportImage(surface, view.image, x, y, width, height, r, g, b, opacity);
+      stats.viewportDraws = (stats.viewportDraws || 0) + 1;
+    };
     const pixels = (ptr, w, h, stride) => {
       if (w <= 0 || h <= 0 || stride < w * 4 || !valid(ptr, h * stride)) throw new RangeError("Invalid RGBA texture");
       const src = heap8(), out = new Uint8Array(w * h * 4);
@@ -270,6 +485,43 @@
       Kine_Filament_DrawMeshEx: (id, m, k, r, g, b, p1, p2, p3, tr, ptr, cast, recv, _cull, t) => { const c = get(id); if (!c || !valid(ptr, 64)) return 0; draw(c, m, t, floats(ptr, 16), r, g, b, p1, p2, p3, tr, k, (cast ? 1 : 0) | (recv ? 2 : 0)); return 1; },
       Kine_Filament_RenderFrame: render,
       Kine_Filament_Viewport_RenderFrame: render,
+      Kine_Filament_Viewport_RenderFrameWithCpuWork: render,
+      Kine_Filament_Viewport_Create: createViewport,
+      Kine_Filament_Viewport_Destroy: destroyViewport,
+      Kine_Filament_Viewport_Begin: id => {
+        const c = get(id);
+        if (!c) return;
+        for (const view of viewports.values()) if (view.c === c) view.touched = false;
+      },
+      Kine_Filament_Viewport_IsValid: (viewport, id) => {
+        const view = viewports.get(viewport);
+        return !!view && view.c === get(id);
+      },
+      Kine_Filament_Viewport_Touch: viewport => {
+        const view = viewports.get(viewport);
+        if (view) view.touched = true;
+      },
+      Kine_Filament_Viewport_Update: updateViewport,
+      Kine_Filament_Viewport_Draw: drawViewport,
+      Kine_Filament_Viewport_HasWork: id => {
+        const c = get(id);
+        if (!c) return false;
+        for (const view of viewports.values()) if (view.c === c && (view.dirty || view.touched)) return true;
+        return false;
+      },
+      Kine_Filament_Viewport_Primitive: (id, shape) => api.Kine_Filament_CreateMesh(id, shape),
+      Kine_Filament_Viewport_Mesh: (id, key, data, size, hint) => api.Kine_Filament_CreateMeshFromMemory(id, data, size, hint),
+      Kine_Filament_Viewport_PersistentReuses: () => 0,
+      Kine_Filament_Viewport_ReusedRenders: () => 0,
+      Kine_Filament_Viewport_Stats: (id, handles, pages, renders) => {
+        if (!get(id)) return;
+        let count = 0, renderCount = 0;
+        for (const view of viewports.values()) if (view.c === get(id)) { count += 1; renderCount += view.renders; }
+        const d = heap32();
+        if (valid(handles, 4)) d.setUint32(handles, count, true);
+        if (valid(pages, 4)) d.setUint32(pages, count ? 1 : 0, true);
+        if (valid(renders, 8)) d.setBigUint64(renders, BigInt(renderCount), true);
+      },
       Kine_Filament_Resize: withContext((c, w, h) => { c.w = w; c.h = h; c.engine.setSize(w, h, true); c.camera.viewport = new B.Viewport(0, 0, 1, 1); }),
       Kine_Filament_SetViewport: withContext((c, x, y, w, h) => { c.camera.viewport = new B.Viewport(x / c.w, 1 - (y + h) / c.h, w / c.w, h / c.h); }),
       Kine_Filament_SetCameraPerspective: withContext((c, fov, _aspect, near, far) => { c.camera.fov = fov * Math.PI / 180; c.camera.minZ = Math.max(.001, near); c.camera.maxZ = Math.max(c.camera.minZ + .001, far); }),

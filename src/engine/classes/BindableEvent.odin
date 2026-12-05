@@ -95,8 +95,9 @@ BindableFunction :: struct {
 	using object:  Object,
 	function:      ^signals.Signal,
 	event_name:    string,
-	returns_event: bool,
-	on_invoke:     i32,
+	returns_event:       bool,
+	on_invoke:           i32,
+	on_invoke_capabilities: vm.Thread_Security_Capabilities,
 }
 
 BINDABLE_FUNCTION_NO_HANDLER :: -1
@@ -161,10 +162,12 @@ bindable_function_set :: proc(
 			vm.ReleaseValue(L, function.on_invoke)
 			function.on_invoke = BINDABLE_FUNCTION_NO_HANDLER
 		}
+		function.on_invoke_capabilities = vm.THREAD_SECURITY_NONE
 		if vm.IsNoneOrNil(L, value_index) {return true}
 		if !vm.IsFunction(L, value_index) {return false}
 		vm.PushValue(L, value_index)
 		function.on_invoke = vm.RetainValue(L)
+		function.on_invoke_capabilities = vm.GetThreadSecurityCapabilities(L)
 		vm.Pop(L)
 		return true
 	}
@@ -192,7 +195,10 @@ bindable_function_namecall :: proc(
 		for index in 2 ..< base + 1 {
 			vm.PushValue(L, index)
 		}
+		previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+		vm.SetThreadSecurityCapabilities(L, function.on_invoke_capabilities)
 		ok, err := vm.ProtectedCall(L, base - 1, -1)
+		vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 		if !ok {
 			vm.SetStackTop(L, base)
 			return vm.RaiseError(L, err), true

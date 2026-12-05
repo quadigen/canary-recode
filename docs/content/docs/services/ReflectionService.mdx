@@ -5,6 +5,8 @@ description: Discover registered classes, properties, methods, events and enums.
 
 ReflectionService gives tools access to the engine's class and member metadata. Use it to populate an object browser, inspect inheritance, or discover which members a class declares.
 
+**Security:** ReflectionService requires `Internal Studio` access. Its metadata can describe privileged editor and engine APIs, so it is not available to ordinary game scripts.
+
 ```lua
 local reflection = game:GetService("ReflectionService")
 local info = reflection:GetClass("Part")

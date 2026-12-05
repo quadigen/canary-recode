@@ -155,6 +155,7 @@ New :: proc(open_libraries := true) -> VM {
 		luauh.lua_settop(L, -2)
 	}
 
+	install_shared_script_globals(L)
 	Debugger_Init(L)
 
 	return VM {
@@ -165,6 +166,21 @@ New :: proc(open_libraries := true) -> VM {
 			vector_precision = 1,
 		},
 	}
+}
+
+install_shared_script_globals :: proc(L: ^State) {
+	// Keep _G as a shared, writable data table without making the VM's actual
+	// global environment writable from script threads. Missing keys fall back
+	// to the engine globals, while assignments stay in this shared table.
+	luauh.lua_createtable(L, 0, 0)
+	luauh.lua_createtable(L, 0, 2)
+	luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
+	luauh.lua_setfield(L, -2, "__index")
+	luauh.lua_pushboolean(L, 0)
+	luauh.lua_setfield(L, -2, "__metatable")
+	luauh.lua_setreadonly(L, -1, 1)
+	_ = luauh.lua_setmetatable(L, -2)
+	luauh.lua_setfield(L, luauh.LUA_GLOBALSINDEX, "_G")
 }
 
 install_utf8_compatibility :: proc(L: ^State) {
@@ -642,14 +658,19 @@ NewThread :: proc(L: ^State) -> ^State {
 
 
 		luauh.lua_createtable(L, 0, 1)
-		luauh.lua_createtable(L, 0, 1)
+		luauh.lua_createtable(L, 0, 2)
 		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
 		luauh.lua_setfield(L, -2, "__index")
+		luauh.lua_pushboolean(L, 0)
+		luauh.lua_setfield(L, -2, "__metatable")
 		luauh.lua_setreadonly(L, -1, 1)
 		_ = luauh.lua_setmetatable(L, -2)
 
-		luauh.lua_pushvalue(L, -1)
+		// All threads share the explicit user _G table; never make the
+		// thread environment itself reachable through that public variable.
+		_ = luauh.lua_getfield(L, luauh.LUA_GLOBALSINDEX, "_G")
 		luauh.lua_setfield(L, -2, "_G")
+		luauh.lua_setreadonly(L, -1, 1)
 		_ = luauh.lua_setfenv(L, -2)
 	}
 	return thread
@@ -734,6 +755,10 @@ PushGlobals :: proc(L: ^State) {
 
 SetMetatable :: proc(L: ^State, index: int) -> bool {
 	return luauh.lua_setmetatable(L, i32(index)) != 0
+}
+
+SetReadonly :: proc(L: ^State, index: int, readonly: bool) {
+	luauh.lua_setreadonly(L, i32(index), 1 if readonly else 0)
 }
 
 SetFunctionEnvironment :: proc(L: ^State, function_index: int) -> bool {

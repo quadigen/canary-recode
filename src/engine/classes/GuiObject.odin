@@ -24,6 +24,8 @@ GuiObject :: struct {
 	active:                      bool,
 	auto_localize:               bool,
 	localize:                    bool,
+	accessibility_label:         string,
+	accessibility_hint:          string,
 	interactable:                bool,
 	mouse_cursor:                sdl3.SystemCursor,
 	border_mode:                 enums.BorderMode,
@@ -95,7 +97,17 @@ gui_native_input_focus: ^GuiObject
 
 gui_object_dispatch_native_input :: proc(gui: ^GuiObject, event: Gui_Input_Event) {
 	if gui == nil || gui.destroyed || gui.object.class == nil || gui.object.class.gui_input == nil {return}
-	gui.object.class.gui_input(rawptr(&gui.object), event)
+
+	// Native GUI renderers (RmlUi, Ultralight, etc.) receive pointer coordinates
+	// in their own canvas space, not absolute window coordinates.
+	native_event := event
+	#partial switch event.type {
+	case .Mouse_Move, .Mouse_Button_Down, .Mouse_Button_Up, .Mouse_Wheel:
+		local_x, local_y := GuiObject_screen_to_local(gui, event.x, event.y)
+		native_event.x = local_x - gui.absolute_position.X
+		native_event.y = local_y - gui.absolute_position.Y
+	}
+	gui.object.class.gui_input(rawptr(&gui.object), native_event)
 }
 
 gui_object_set_native_input_focus :: proc(gui: ^GuiObject) {
@@ -105,8 +117,16 @@ gui_object_set_native_input_focus :: proc(gui: ^GuiObject) {
 	if previous != nil && !previous.destroyed {
 		gui_object_dispatch_native_input(previous, Gui_Input_Event{type = .Focus_Lost})
 	}
+	if previous != nil {
+		if window := sdl3.GetKeyboardFocus(); window != nil {
+			_ = sdl3.StopTextInput(window)
+		}
+	}
 	if gui != nil && !gui.destroyed && gui.object.class != nil && gui.object.class.gui_input != nil {
 		gui_native_input_focus = gui
+		if window := sdl3.GetKeyboardFocus(); window != nil {
+			_ = sdl3.StartTextInput(window)
+		}
 		gui_object_dispatch_native_input(gui, Gui_Input_Event{type = .Focus_Gained})
 	}
 }
@@ -237,9 +257,12 @@ GuiObject_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	if gui_native_input_focus == cast(^GuiObject)object {
 		gui_object_set_native_input_focus(nil)
 	}
-	GuiObject_Free_Signals(cast(^GuiObject)object)
+	gui := cast(^GuiObject)object
+	GuiObject_Free_Signals(gui)
+	delete(gui.accessibility_label)
+	delete(gui.accessibility_hint)
 	Object_Destroy(object)
-	free(cast(^GuiObject)object)
+	free(gui)
 }
 
 GuiObject_Free_Signals :: proc(gui: ^GuiObject) {
@@ -342,6 +365,10 @@ GuiObject_get :: proc(
 		vm.PushBoolean(L, gui.auto_localize)
 	case "Localize":
 		vm.PushBoolean(L, gui.localize)
+	case "AccessibilityLabel":
+		vm.PushString(L, gui.accessibility_label)
+	case "AccessibilityHint":
+		vm.PushString(L, gui.accessibility_hint)
 	case "Interactable":
 		vm.PushBoolean(L, gui.interactable)
 	case "MouseCursor":
@@ -358,6 +385,8 @@ GuiObject_get :: proc(
 
 	case "InputSink":
 		vm.PushBoolean(L, gui.input_sink)
+	case "HasNativeInput":
+		vm.PushBoolean(L, gui.object.class != nil && gui.object.class.gui_input != nil)
 
 	case "SelectionOrder":
 		vm.PushNumber(L, f64(gui.selection_order))
@@ -694,6 +723,7 @@ GuiObject_accepts_pointer :: proc(gui: ^GuiObject) -> bool {
 	if !gui.interactable {return false}
 	if gui.input_sink ||
 	   gui.active ||
+	   (gui.object.class != nil && gui.object.class.gui_input != nil) ||
 	   Is_A_Class(&gui.object, &TextBox_Class) ||
 	   Is_A_Class(&gui.object, &GuiButton_Class) {return true}
 	for child in gui.object.children {
@@ -869,9 +899,39 @@ Gui_Overlay_Needs_Backdrop :: proc(registry: ^Registry) -> bool {
 			if !GuiObject_effectively_visible(gui) {continue}
 			for parent := gui.object.parent; parent != nil; parent = parent.parent {
 				if Is_A_Class(parent, &ScreenGui_Class) {
-					if gui_object_is_overlay_pass(cast(^ScreenGui)parent) {return true}
+					viewport_sample := false
+					if Is_A_Class(object, &UIBackdrop_Class) {
+						viewport_sample = (cast(^UIBackdrop)object).sample_3d_viewport
+					}
+					if gui_object_is_overlay_pass(cast(^ScreenGui)parent) || viewport_sample {
+						return true
+					}
 					break
 				}
+			}
+		}
+	}
+	return false
+}
+
+Gui_Viewport_Needs_Backdrop :: proc(registry: ^Registry) -> bool {
+	if registry == nil {return false}
+	descriptor := Find_Class(registry, "UIBackdrop")
+	if descriptor == nil {return false}
+	for object in descriptor.instances {
+		if object == nil || object.destroyed ||
+				!Is_A_Class(object, &UIBackdrop_Class) ||
+				!(cast(^UIBackdrop)object).sample_3d_viewport ||
+				!UIBackdrop_Samples_Background(cast(^UIBackdrop)object) {
+			continue
+		}
+		if !Is_A_Class(object.parent, &GuiObject_Class) {continue}
+		gui := cast(^GuiObject)object.parent
+		if !GuiObject_effectively_visible(gui) {continue}
+		for parent := gui.object.parent; parent != nil; parent = parent.parent {
+			if Is_A_Class(parent, &ScreenGui_Class) {
+				if !gui_object_is_overlay_pass(cast(^ScreenGui)parent) {return true}
+				break
 			}
 		}
 	}
@@ -1647,7 +1707,12 @@ GuiObject_Handle_Event :: proc(
 		}
 
 	case .MOUSE_WHEEL:
-		hit := GuiObject_hit_test(registry, f32(event.wheel.mouse_x), f32(event.wheel.mouse_y))
+		// SDL's wheel-event coordinates can be stale or reported in a different
+		// coordinate space by some Wayland compositors. Query the current pointer
+		// position, which is also what mouse-motion and button hit-testing use.
+		mouse_x, mouse_y: f32
+		_ = sdl3.GetMouseState(&mouse_x, &mouse_y)
+		hit := GuiObject_hit_test(registry, mouse_x, mouse_y)
 		if hit.target == nil {return}
 		gui := hit.target
 		wheel_x := f32(event.wheel.x)
@@ -2812,6 +2877,10 @@ GuiObject_render :: proc(object: ^Object, ctx: ^Class_Step_Context, skip_shadow:
 				displacement  = f32(backdrop.displacement),
 				pixelate      = f32(backdrop.pixelate),
 				zoom          = f32(backdrop.zoom),
+				viewportX     = f32(ctx.renderer.ViewportRect[0]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				viewportY     = f32(ctx.renderer.ViewportRect[1]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				viewportWidth = f32(ctx.renderer.ViewportRect[2]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				viewportHeight= f32(ctx.renderer.ViewportRect[3]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
 			}
 
 			zone := profiling.Begin("GUI Backdrop Draw", 0x56B6C2)
@@ -2973,6 +3042,18 @@ GuiObject_set :: proc(
 		gui.auto_localize = vm.ArgBoolean(L, value_index)
 	case "Localize":
 		gui.localize = vm.ArgBoolean(L, value_index)
+	case "AccessibilityLabel":
+		if !vm.IsString(L, value_index) {return false}
+		value := vm.ArgString(L, value_index)
+		if gui.accessibility_label == value {return true}
+		delete(gui.accessibility_label)
+		gui.accessibility_label = strings.clone(value)
+	case "AccessibilityHint":
+		if !vm.IsString(L, value_index) {return false}
+		value := vm.ArgString(L, value_index)
+		if gui.accessibility_hint == value {return true}
+		delete(gui.accessibility_hint)
+		gui.accessibility_hint = strings.clone(value)
 	case "Interactable":
 		value := vm.ArgBoolean(L, value_index)
 		if gui.interactable == value {return true}
@@ -3124,6 +3205,10 @@ GuiObject_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.active = src.active
 	dst.auto_localize = src.auto_localize
 	dst.localize = src.localize
+	delete(dst.accessibility_label)
+	delete(dst.accessibility_hint)
+	dst.accessibility_label = strings.clone(src.accessibility_label)
+	dst.accessibility_hint = strings.clone(src.accessibility_hint)
 	dst.interactable = src.interactable
 	dst.mouse_cursor = src.mouse_cursor
 	dst.border_mode = src.border_mode
@@ -3186,6 +3271,8 @@ Register_GuiObject :: proc(registry: ^Registry) {
 			"Active",
 			"AutoLocalize",
 			"Localize",
+			"AccessibilityLabel",
+			"AccessibilityHint",
 			"Interactable",
 			"MouseCursor",
 			"GuiState",
@@ -3201,6 +3288,7 @@ Register_GuiObject :: proc(registry: ^Registry) {
 			"ZIndex",
 			"LayoutOrder",
 			"InputSink",
+			"HasNativeInput",
 			"AbsoluteSize",
 			"Visible",
 			"BackgroundTransparency",

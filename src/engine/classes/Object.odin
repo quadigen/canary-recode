@@ -989,14 +989,35 @@ Object_Get_Property :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bo
 		   descriptor.registry.datatypes == nil {return false}
 		datatypes.Push_UniqueId(L, descriptor.registry.datatypes, object.unique_id)
 	case "Capabilities":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			_ = vm.RaiseError(L, "Capabilities is restricted to internal scripts")
+			return true
+		}
 		descriptor := cast(^Class_Descriptor)ctx
 		if descriptor == nil ||
 		   descriptor.registry == nil ||
 		   descriptor.registry.datatypes == nil {return false}
 		datatypes.Push_SecurityCapabilities(L, descriptor.registry.datatypes, object.capabilities)
 	case "Sandboxed":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			_ = vm.RaiseError(L, "Sandboxed is restricted to internal scripts")
+			return true
+		}
 		vm.PushBoolean(L, object.sandboxed)
 	case "IsInSandbox":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			_ = vm.RaiseError(L, "IsInSandbox is restricted to internal scripts")
+			return true
+		}
 		current := object
 		is_sandboxed := false
 		for current != nil {

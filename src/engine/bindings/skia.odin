@@ -93,6 +93,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_GetPixels :: proc(surface: ^KineSkiaSurface) -> rawptr ---
 	Kine_Skia_Surface_Flush :: proc(surface: ^KineSkiaSurface) ---
 	Kine_Skia_Surface_SetBackdropFromSurface :: proc(surface: ^KineSkiaSurface, backdrop: ^KineSkiaSurface) ---
+	Kine_Skia_Surface_SetBackdropFromViewportSnapshot :: proc(surface: ^KineSkiaSurface, source: ^KineSkiaSurface) ---
 	Kine_Skia_Surface_ClearBackdrop :: proc(surface: ^KineSkiaSurface) ---
 	Kine_Skia_Surface_BeginEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32) ---
 	Kine_Skia_Surface_EndEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, fadeTop: f32, fadeBottom: f32, fadeLeft: f32, fadeRight: f32) ---
@@ -143,7 +144,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_DrawUIShadow :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, radius: f32, exponent: f32, offsetX: f32, offsetY: f32, blurSigma: f32, spread: f32, r: u8, g: u8, b: u8, a: u8) ---
 	Kine_Skia_Surface_DrawBackdropBlurRect :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, radiusX: f32, radiusY: f32, blurSigma: f32, alpha: u8, tintR: u8, tintG: u8, tintB: u8, tintA: u8) ---
 	Kine_Skia_Surface_DrawBackdropBlurSquircle :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, radius: f32, exponent: f32, blurSigma: f32, alpha: u8, tintR: u8, tintG: u8, tintB: u8, tintA: u8) ---
-	Kine_Skia_Surface_DrawBackdropRect :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, radiusX: f32, radiusY: f32, exponent: f32, offsetX: f32, offsetY: f32, blurSigma: f32, brightness: f32, contrast: f32, saturation: f32, hueShift: f32, morphology: f32, displacement: f32, pixelate: f32, zoom: f32, alpha: u8, tintR: u8, tintG: u8, tintB: u8, tintA: u8) ---
+	Kine_Skia_Surface_DrawBackdropRect :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, radiusX: f32, radiusY: f32, exponent: f32, offsetX: f32, offsetY: f32, blurSigma: f32, brightness: f32, contrast: f32, saturation: f32, hueShift: f32, morphology: f32, displacement: f32, pixelate: f32, zoom: f32, alpha: u8, tintR: u8, tintG: u8, tintB: u8, tintA: u8, viewportX, viewportY, viewportWidth, viewportHeight: f32) ---
 	Kine_Skia_Surface_DrawMagnifierRect :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, zoomAmount: f32, inset: f32, alpha: u8) ---
 	Kine_Skia_Surface_BeginMotionBlur :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, angleDegrees: f32, lengthPixels: f32) ---
 	Kine_Skia_Surface_EndMotionBlur :: proc(surface: ^KineSkiaSurface) ---

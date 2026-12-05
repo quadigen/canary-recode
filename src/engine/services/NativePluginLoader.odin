@@ -7,13 +7,16 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import fsutil "../fsutil"
+import assetstore "../assetstore"
 import vm "../vm"
 import "core:dynlib"
+import "core:sync"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "core:time"
 
 NATIVE_PLUGIN_ABI_MAJOR :: u32(1)
 NATIVE_PLUGIN_ABI_MINOR :: u32(0)
@@ -23,6 +26,11 @@ NATIVE_PLUGIN_CACHE_DIR :: "native-plugin-cache"
 NATIVE_PLUGIN_MANIFEST_MAX_BYTES :: u64(1024 * 1024)
 NATIVE_PLUGIN_LIBRARY_MAX_BYTES :: u64(256 * 1024 * 1024)
 NATIVE_PLUGIN_MARKETPLACE_INFO_FILE :: "marketplace-package.txt"
+NATIVE_PLUGIN_USER_SETTINGS_FILE :: "native-plugin-settings.json"
+NATIVE_PLUGIN_PROJECT_SETTINGS_DIR :: ".kinemium"
+NATIVE_PLUGIN_PROJECT_SETTINGS_FILE :: "native-extensions.json"
+NATIVE_PLUGIN_MAX_SETTINGS :: 64
+NATIVE_PLUGIN_MAX_SETTING_OPTIONS :: 32
 
 native_plugin_owned_error :: proc(message: string) -> string {
 	return strings.clone(message)
@@ -40,17 +48,35 @@ Native_Plugin_Desc :: struct {
 
 Native_Plugin_Entry :: proc "c" () -> ^Native_Plugin_Desc
 
+Native_Plugin_Setting :: struct {
+	key: string,
+	label: string,
+	description: string,
+	kind: string,
+	default_string: string,
+	default_number: f64,
+	default_boolean: bool,
+	minimum: f64,
+	maximum: f64,
+	step: f64,
+	options: [dynamic]string,
+}
+
 Native_Plugin_Manifest :: struct {
 	id: string,
 	name: string,
 	version: string,
 	description: string,
 	author: string,
+	icon: string,
 	windows_library: string,
 	macos_library: string,
 	linux_library: string,
+	linux_deepbind: bool,
+	execution: string,
 	capabilities: [dynamic]string,
 	classes: [dynamic]string,
+	settings: [dynamic]Native_Plugin_Setting,
 }
 
 Native_Plugin :: struct {
@@ -64,10 +90,19 @@ Native_Plugin :: struct {
 	library_path: string,
 	library_name: string,
 	library_is_temporary: bool,
+	execution: string,
 	capabilities: [dynamic]string,
 	classes: [dynamic]string,
+	service_registry: ^Registry,
+	http_service: ^HttpService,
 	library: dynlib.Library,
 	desc: ^Native_Plugin_Desc,
+	worker_process: os.Process,
+	worker_stdin: ^os.File,
+	worker_stdout: ^os.File,
+	worker_in_flight: bool,
+	worker_last_tick: time.Tick,
+	settings: [dynamic]Native_Plugin_Setting,
 	stopped: bool,
 }
 
@@ -80,6 +115,8 @@ NativePluginLoader :: struct {
 	using service: Service,
 	native_context: rawptr,
 	callback_active: bool,
+	active_plugin_id: string,
+	active_plugin_settings: []Native_Plugin_Setting,
 	plugins: [dynamic]Native_Plugin,
 }
 
@@ -91,6 +128,79 @@ native_plugin_json_string :: proc(value: json.Value) -> string {
 	return ""
 }
 
+native_plugin_json_number :: proc(value: json.Value) -> (f64, bool) {
+	#partial switch v in value {
+	case json.Integer:
+		return f64(i64(v)), true
+	case json.Float:
+		return f64(v), true
+	}
+	return 0, false
+}
+
+native_plugin_has_capability :: proc(capabilities: []string, requested: string) -> bool {
+	for capability in capabilities {
+		if capability == requested {return true}
+	}
+	return false
+}
+
+native_plugin_safe_capability :: proc(capability: string) -> bool {
+	if len(capability) == 0 || len(capability) > 64 {return false}
+	for character in capability {
+		if !((character >= 'a' && character <= 'z') ||
+		     (character >= '0' && character <= '9') ||
+		     character == '-' || character == '.' || character == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+native_plugin_safe_setting_key :: proc(key: string) -> bool {
+	if len(key) == 0 || len(key) > 64 {return false}
+	for character in key {
+		if !((character >= 'a' && character <= 'z') ||
+		     (character >= 'A' && character <= 'Z') ||
+		     (character >= '0' && character <= '9') ||
+		     character == '_' || character == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+native_plugin_setting_destroy :: proc(setting: ^Native_Plugin_Setting) {
+	if setting == nil {return}
+	delete(setting.key)
+	delete(setting.label)
+	delete(setting.description)
+	delete(setting.kind)
+	delete(setting.default_string)
+	for option in setting.options {delete(option)}
+	delete(setting.options)
+	setting^ = {}
+}
+
+native_plugin_setting_clone :: proc(source: Native_Plugin_Setting) -> Native_Plugin_Setting {
+	clone := Native_Plugin_Setting{
+		key = strings.clone(source.key),
+		label = strings.clone(source.label),
+		description = strings.clone(source.description),
+		kind = strings.clone(source.kind),
+		default_string = strings.clone(source.default_string),
+		default_number = source.default_number,
+		default_boolean = source.default_boolean,
+		minimum = source.minimum,
+		maximum = source.maximum,
+		step = source.step,
+	}
+	for option in source.options {
+		append(&clone.options, strings.clone(option))
+	}
+	return clone
+}
+
 native_plugin_manifest_destroy :: proc(manifest: ^Native_Plugin_Manifest) {
 	if manifest == nil {return}
 	delete(manifest.id)
@@ -98,13 +208,25 @@ native_plugin_manifest_destroy :: proc(manifest: ^Native_Plugin_Manifest) {
 	delete(manifest.version)
 	delete(manifest.description)
 	delete(manifest.author)
+	delete(manifest.icon)
 	delete(manifest.windows_library)
 	delete(manifest.macos_library)
 	delete(manifest.linux_library)
+	delete(manifest.execution)
 	for capability in manifest.capabilities {delete(capability)}
 	delete(manifest.capabilities)
 	for class_name in manifest.classes {delete(class_name)}
 	delete(manifest.classes)
+	for &setting in manifest.settings {
+		delete(setting.key)
+		delete(setting.label)
+		delete(setting.description)
+		delete(setting.kind)
+		delete(setting.default_string)
+		for option in setting.options {delete(option)}
+		delete(setting.options)
+	}
+	delete(manifest.settings)
 	manifest^ = {}
 }
 
@@ -177,24 +299,63 @@ native_plugin_parse_manifest :: proc(data: []u8) -> (Native_Plugin_Manifest, boo
 		return {}, false, native_plugin_owned_error("libraries.linux must be a safe relative .so path")
 	}
 
+	linux_deepbind := false
+	if deepbind_value, exists := object["linuxDeepBind"]; exists {
+		deepbind_flag, is_boolean := deepbind_value.(json.Boolean)
+		if !is_boolean {
+			return {}, false, native_plugin_owned_error("linuxDeepBind must be true or false")
+		}
+		linux_deepbind = bool(deepbind_flag)
+	}
+
 	manifest := Native_Plugin_Manifest {
 		id = strings.clone(id),
 		name = strings.clone(name),
 		version = strings.clone(version),
 		description = strings.clone(native_plugin_json_string(object["description"])),
 		author = strings.clone(native_plugin_json_string(object["author"])),
+		icon = strings.clone(native_plugin_json_string(object["icon"])),
 		windows_library = strings.clone(windows_library),
 		macos_library = strings.clone(macos_library),
 		linux_library = strings.clone(linux_library),
+		linux_deepbind = linux_deepbind,
+		execution = strings.clone(native_plugin_json_string(object["execution"])),
+	}
+
+	if manifest.execution == "" {
+		manifest.execution = strings.clone("worker")
+	} else if manifest.execution != "worker" && manifest.execution != "trusted-in-process" {
+		native_plugin_manifest_destroy(&manifest)
+		return {}, false, native_plugin_owned_error("execution must be worker or trusted-in-process")
+	}
+	if manifest.linux_deepbind && manifest.execution != "trusted-in-process" {
+		native_plugin_manifest_destroy(&manifest)
+		return {}, false, native_plugin_owned_error("linuxDeepBind is only valid for trusted-in-process extensions")
 	}
 
 	if capabilities, ok := object["capabilities"].(json.Array); ok {
+		if len(capabilities) > 64 {
+			native_plugin_manifest_destroy(&manifest)
+			return {}, false, native_plugin_owned_error("capabilities may contain at most 64 entries")
+		}
 		for capability_value in capabilities {
 			capability := native_plugin_json_string(capability_value)
-			if capability != "" && len(manifest.capabilities) < 64 {
+			if !native_plugin_safe_capability(capability) {
+				native_plugin_manifest_destroy(&manifest)
+				return {}, false, native_plugin_owned_error("capabilities must be lowercase service identifiers")
+			}
+			if !native_plugin_has_capability(manifest.capabilities[:], capability) {
 				append(&manifest.capabilities, strings.clone(capability))
 			}
 		}
+	}
+	if manifest.icon != "" &&
+	   (len(manifest.icon) > 2048 ||
+	    !(strings.has_prefix(manifest.icon, "https://") ||
+	      strings.has_prefix(manifest.icon, "http://") ||
+	      strings.has_prefix(manifest.icon, "builtin://"))) {
+		native_plugin_manifest_destroy(&manifest)
+		return {}, false, native_plugin_owned_error("icon must be an HTTP(S) or builtin:// URL no longer than 2048 bytes")
 	}
 	if class_values, ok := object["classes"].(json.Array); ok {
 		for class_value in class_values {
@@ -205,9 +366,147 @@ native_plugin_parse_manifest :: proc(data: []u8) -> (Native_Plugin_Manifest, boo
 			duplicate := false
 			for existing in manifest.classes {
 				if existing == class_name {duplicate = true; break}
-			}
+				}
 			if !duplicate {append(&manifest.classes, strings.clone(class_name))}
 		}
+	}
+	if setting_values, settings_present := object["settings"].(json.Array); settings_present {
+		if len(setting_values) > NATIVE_PLUGIN_MAX_SETTINGS {
+			native_plugin_manifest_destroy(&manifest)
+			return {}, false, native_plugin_owned_error("settings may contain at most 64 entries")
+		}
+		for setting_value in setting_values {
+			setting_object, setting_is_object := setting_value.(json.Object)
+			if !setting_is_object {
+				native_plugin_manifest_destroy(&manifest)
+				return {}, false, native_plugin_owned_error("every settings entry must be an object")
+			}
+			key := native_plugin_json_string(setting_object["key"])
+			label := native_plugin_json_string(setting_object["label"])
+			if label == "" {label = native_plugin_json_string(setting_object["name"])}
+			kind := native_plugin_json_string(setting_object["type"])
+			if !native_plugin_safe_setting_key(key) || label == "" || len(label) > 128 {
+				native_plugin_manifest_destroy(&manifest)
+				return {}, false, native_plugin_owned_error("settings entries require a safe key and a label no longer than 128 bytes")
+			}
+			for existing in manifest.settings {
+				if existing.key == key {
+					native_plugin_manifest_destroy(&manifest)
+					return {}, false, native_plugin_owned_error("setting keys must be unique within an extension")
+				}
+			}
+			if kind == "enum" {kind = "select"}
+			if kind != "boolean" && kind != "number" && kind != "string" && kind != "select" {
+				native_plugin_manifest_destroy(&manifest)
+				return {}, false, native_plugin_owned_error("setting type must be boolean, number, string, or select")
+			}
+			setting := Native_Plugin_Setting{
+				key = strings.clone(key),
+				label = strings.clone(label),
+				description = strings.clone(native_plugin_json_string(setting_object["description"])),
+				kind = strings.clone(kind),
+				minimum = -1000000,
+				maximum = 1000000,
+				step = 1,
+			}
+			if len(setting.description) > 512 {
+				native_plugin_setting_destroy(&setting)
+				native_plugin_manifest_destroy(&manifest)
+				return {}, false, native_plugin_owned_error("setting descriptions cannot exceed 512 bytes")
+			}
+			switch kind {
+			case "boolean":
+				setting.default_boolean = false
+				if default_value, exists := setting_object["default"]; exists {
+					if boolean_value, is_boolean := default_value.(json.Boolean); is_boolean {
+						setting.default_boolean = bool(boolean_value)
+					} else {
+						native_plugin_setting_destroy(&setting)
+						native_plugin_manifest_destroy(&manifest)
+						return {}, false, native_plugin_owned_error("boolean setting defaults must be true or false")
+					}
+				}
+			case "number":
+				setting.default_number = 0
+				if minimum, valid := native_plugin_json_number(setting_object["min"]); valid {setting.minimum = minimum}
+				if maximum, valid := native_plugin_json_number(setting_object["max"]); valid {setting.maximum = maximum}
+				if step, valid := native_plugin_json_number(setting_object["step"]); valid {setting.step = step}
+				if setting.minimum > setting.maximum || setting.step <= 0 {
+					native_plugin_setting_destroy(&setting)
+					native_plugin_manifest_destroy(&manifest)
+					return {}, false, native_plugin_owned_error("number setting min/max/step values are invalid")
+				}
+				if default_value, exists := setting_object["default"]; exists {
+					default_number, valid := native_plugin_json_number(default_value)
+					if !valid || default_number < setting.minimum || default_number > setting.maximum {
+						native_plugin_setting_destroy(&setting)
+						native_plugin_manifest_destroy(&manifest)
+						return {}, false, native_plugin_owned_error("number setting default must be within its min/max bounds")
+					}
+					step_index := (default_number - setting.minimum) / setting.step
+					nearest_step := f64(i64(step_index + 0.5))
+					step_error := step_index - nearest_step
+					if step_error < 0 {step_error = -step_error}
+					if step_error > 0.000001 {
+						native_plugin_setting_destroy(&setting)
+						native_plugin_manifest_destroy(&manifest)
+						return {}, false, native_plugin_owned_error("number setting default must align with its declared step")
+					}
+					setting.default_number = default_number
+				} else {
+					if setting.default_number < setting.minimum {setting.default_number = setting.minimum}
+					if setting.default_number > setting.maximum {setting.default_number = setting.maximum}
+				}
+			case "string":
+				setting.default_string = strings.clone(native_plugin_json_string(setting_object["default"]))
+				if len(setting.default_string) > 4096 {
+					native_plugin_setting_destroy(&setting)
+					native_plugin_manifest_destroy(&manifest)
+					return {}, false, native_plugin_owned_error("string setting defaults cannot exceed 4096 bytes")
+				}
+			case "select":
+				options, has_options := setting_object["options"].(json.Array)
+				if !has_options || len(options) == 0 || len(options) > NATIVE_PLUGIN_MAX_SETTING_OPTIONS {
+					native_plugin_setting_destroy(&setting)
+					native_plugin_manifest_destroy(&manifest)
+					return {}, false, native_plugin_owned_error("select settings require 1 to 32 options")
+				}
+				for option_value in options {
+					option := native_plugin_json_string(option_value)
+					if option == "" || len(option) > 128 {
+						native_plugin_setting_destroy(&setting)
+						native_plugin_manifest_destroy(&manifest)
+						return {}, false, native_plugin_owned_error("select setting options must be non-empty strings up to 128 bytes")
+					}
+					duplicate := false
+					for existing in setting.options {if existing == option {duplicate = true; break}}
+					if !duplicate {append(&setting.options, strings.clone(option))}
+				}
+				if len(setting.options) == 0 {
+					native_plugin_setting_destroy(&setting)
+					native_plugin_manifest_destroy(&manifest)
+					return {}, false, native_plugin_owned_error("select settings contain no valid options")
+				}
+				default_value := native_plugin_json_string(setting_object["default"])
+				if default_value == "" {default_value = setting.options[0]}
+				valid_default := false
+				for option in setting.options {if option == default_value {valid_default = true; break}}
+				if !valid_default {
+					native_plugin_setting_destroy(&setting)
+					native_plugin_manifest_destroy(&manifest)
+					return {}, false, native_plugin_owned_error("select setting default must be one of its declared options")
+				}
+				setting.default_string = strings.clone(default_value)
+			}
+			append(&manifest.settings, setting)
+		}
+	}
+	if len(manifest.settings) > 0 && !native_plugin_has_capability(manifest.capabilities[:], "settings") {
+		if len(manifest.capabilities) >= 64 {
+			native_plugin_manifest_destroy(&manifest)
+			return {}, false, native_plugin_owned_error("settings capability would exceed the 64-capability limit")
+		}
+		append(&manifest.capabilities, strings.clone("settings"))
 	}
 	return manifest, true, ""
 }
@@ -238,6 +537,23 @@ native_plugin_platform_library :: proc(manifest: Native_Plugin_Manifest) -> stri
 		return manifest.linux_library
 	}
 	return ""
+}
+
+native_plugin_embedded_library_name_valid :: proc(name: string) -> bool {
+	extension := ".so"
+	platform := native_plugin_current_platform()
+	if platform == "windows" {
+		extension = ".dll"
+	} else if platform == "macos" {
+		extension = ".dylib"
+	} else if platform != "linux" {
+		return false
+	}
+	return native_plugin_safe_library_path(name, extension) &&
+	       !strings.contains(name, "/") &&
+	       !strings.contains(name, "\\") &&
+	       !strings.contains(name, "..") &&
+	       len(name) <= PAYLOAD_MAX_NATIVE_EXTENSION_NAME_BYTES
 }
 
 native_plugin_extensions_directory :: proc() -> (string, bool) {
@@ -611,6 +927,550 @@ native_plugin_loader_resolve_archive :: proc(input: string) -> (string, bool, st
 	return "", false, fmt.aprintf("no installed native plugin with id %q was found", input)
 }
 
+native_plugin_user_settings_path :: proc() -> (string, bool) {
+	data_dir, data_err := os.user_data_dir(context.allocator)
+	if data_err != nil {return "", false}
+	defer delete(data_dir)
+	root, root_err := filepath.join([]string{data_dir, "Kinemium"}, context.allocator)
+	if root_err != nil {return "", false}
+	if !os.is_directory(root) {
+		if err := fsutil.Make_Directory_All(root); err != nil && !os.is_directory(root) {
+			delete(root)
+			return "", false
+		}
+	}
+	path, path_err := filepath.join([]string{root, NATIVE_PLUGIN_USER_SETTINGS_FILE}, context.allocator)
+	delete(root)
+	return path, path_err == nil
+}
+
+native_plugin_setting_push_default :: proc(L: ^vm.State, setting: Native_Plugin_Setting) {
+	switch setting.kind {
+	case "boolean":
+		vm.PushBoolean(L, setting.default_boolean)
+	case "number":
+		vm.PushNumber(L, setting.default_number)
+	case "string", "select":
+		vm.PushString(L, setting.default_string)
+	}
+}
+
+native_plugin_setting_push_current :: proc(
+	L: ^vm.State,
+	plugin_id: string,
+	setting: Native_Plugin_Setting,
+) {
+	path, path_ok := native_plugin_user_settings_path()
+	if !path_ok {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	defer delete(path)
+	if !os.is_file(path) {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	defer delete(data)
+	value, parse_err := json.parse_string(string(data), parse_integers = true, allocator = context.allocator)
+	if parse_err != nil {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	defer json.destroy_value(value)
+	root, is_root := value.(json.Object)
+	if !is_root {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	plugin_values, has_plugin_values := root[plugin_id].(json.Object)
+	if !has_plugin_values {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	stored, exists := plugin_values[setting.key]
+	if !exists {
+		native_plugin_setting_push_default(L, setting)
+		return
+	}
+	valid := false
+	switch setting.kind {
+	case "boolean":
+		if boolean_value, ok := stored.(json.Boolean); ok {
+			vm.PushBoolean(L, bool(boolean_value))
+			valid = true
+		}
+	case "number":
+		if number_value, ok := native_plugin_json_number(stored); ok &&
+		   number_value >= setting.minimum && number_value <= setting.maximum {
+			vm.PushNumber(L, number_value)
+			valid = true
+		}
+	case "string":
+		if string_value, ok := stored.(json.String); ok && len(string(string_value)) <= 4096 {
+			vm.PushString(L, string(string_value))
+			valid = true
+		}
+	case "select":
+		if string_value, ok := stored.(json.String); ok {
+			for option in setting.options {
+				if option == string(string_value) {
+					vm.PushString(L, string(string_value))
+					valid = true
+					break
+				}
+			}
+		}
+	}
+	if !valid {native_plugin_setting_push_default(L, setting)}
+}
+
+native_plugin_setting_json_text :: proc(
+	plugin_id: string,
+	setting: Native_Plugin_Setting,
+) -> (string, bool) {
+	value: json.Value
+	switch setting.kind {
+	case "boolean":
+		value = json.Boolean(setting.default_boolean)
+	case "number":
+		value = json.Float(setting.default_number)
+	case "string", "select":
+		value = json.String(setting.default_string)
+	case:
+		return "", false
+	}
+
+	path, path_ok := native_plugin_user_settings_path()
+	if !path_ok {return "", false}
+	defer delete(path)
+	if os.is_file(path) {
+		data, read_err := os.read_entire_file(path, context.allocator)
+		if read_err != nil {return "", false}
+		defer delete(data)
+		stored_root, parse_err := json.parse_string(
+			string(data),
+			parse_integers = true,
+			allocator = context.allocator,
+		)
+		if parse_err == nil {
+			defer json.destroy_value(stored_root)
+			if root, root_ok := stored_root.(json.Object); root_ok {
+				if plugin_values, plugin_ok := root[plugin_id].(json.Object); plugin_ok {
+					if stored, exists := plugin_values[setting.key]; exists {
+						valid := false
+						switch setting.kind {
+						case "boolean":
+							if _, ok := stored.(json.Boolean); ok {valid = true}
+						case "number":
+							if number, ok := native_plugin_json_number(stored); ok &&
+							   number >= setting.minimum && number <= setting.maximum {
+								valid = true
+							}
+						case "string":
+							if text, ok := stored.(json.String); ok && len(string(text)) <= 4096 {
+								valid = true
+							}
+						case "select":
+							if text, ok := stored.(json.String); ok {
+								for option in setting.options {
+									if option == string(text) {valid = true; break}
+								}
+							}
+						}
+						if valid {value = stored}
+					}
+				}
+			}
+		}
+	}
+
+	encoded, marshal_err := json.marshal(value, {spec = .JSON}, context.allocator)
+	if marshal_err != nil {return "", false}
+	return strings.clone(string(encoded)), true
+}
+
+native_plugin_settings_write_value :: proc(plugin_id, key: string, value: json.Value) -> bool {
+	path, path_ok := native_plugin_user_settings_path()
+	if !path_ok {return false}
+	defer delete(path)
+
+	root: json.Object
+	parsed: json.Value
+	parsed_ok := false
+	if os.is_file(path) {
+		data, read_err := os.read_entire_file(path, context.allocator)
+		if read_err != nil {return false}
+		defer delete(data)
+		candidate, parse_err := json.parse_string(
+			string(data),
+			parse_integers = true,
+			allocator = context.allocator,
+		)
+		if parse_err == nil {
+			parsed = candidate
+			if object, is_object := parsed.(json.Object); is_object {
+				root = object
+				parsed_ok = true
+			} else {
+				json.destroy_value(parsed)
+			}
+		}
+	}
+	defer if parsed_ok {json.destroy_value(parsed)}
+	if !parsed_ok {root = make(json.Object, context.temp_allocator)}
+
+	plugin_values: json.Object
+	if existing, ok := root[plugin_id].(json.Object); ok {
+		plugin_values = existing
+	} else {
+		plugin_values = make(json.Object, context.temp_allocator)
+	}
+	plugin_values[key] = value
+	root[plugin_id] = plugin_values
+	encoded, marshal_err := json.marshal(json.Value(root), {spec = .JSON}, context.temp_allocator)
+	if marshal_err != nil {return false}
+	return os.write_entire_file(path, encoded) == nil
+}
+
+native_plugin_setting_store_from_lua :: proc(
+	L: ^vm.State,
+	plugin_id: string,
+	setting: Native_Plugin_Setting,
+	value_index: int,
+) -> (bool, string) {
+	value: json.Value
+	switch setting.kind {
+	case "boolean":
+		if !vm.IsBoolean(L, value_index) {
+			return false, native_plugin_owned_error("setting value must be a boolean")
+		}
+		value = json.Boolean(vm.ArgBoolean(L, value_index))
+	case "number":
+		if !vm.IsNumber(L, value_index) {
+			return false, native_plugin_owned_error("setting value must be a number")
+		}
+		number := vm.ArgNumber(L, value_index)
+		if number < setting.minimum || number > setting.maximum {
+			return false, fmt.aprintf(
+				"setting value must be between %v and %v",
+				setting.minimum,
+				setting.maximum,
+			)
+		}
+		step_index := (number - setting.minimum) / setting.step
+		nearest_step := f64(i64(step_index + 0.5))
+		step_error := step_index - nearest_step
+		if step_error < 0 {step_error = -step_error}
+		if step_error > 0.000001 {
+			return false, fmt.aprintf("setting value must use increments of %v", setting.step)
+		}
+		value = json.Float(number)
+	case "string":
+		if !vm.IsString(L, value_index) {
+			return false, native_plugin_owned_error("setting value must be a string")
+		}
+		string_value := vm.ArgString(L, value_index)
+		if len(string_value) > 4096 {return false, native_plugin_owned_error("setting string cannot exceed 4096 bytes")}
+		value = json.String(string_value)
+	case "select":
+		if !vm.IsString(L, value_index) {
+			return false, native_plugin_owned_error("setting value must be one of the declared options")
+		}
+		string_value := vm.ArgString(L, value_index)
+		matched := false
+		for option in setting.options {if option == string_value {matched = true; break}}
+		if !matched {return false, native_plugin_owned_error("setting value is not one of the declared options")}
+		value = json.String(string_value)
+	}
+	if !native_plugin_settings_write_value(plugin_id, setting.key, value) {
+		return false, native_plugin_owned_error("could not persist native plugin setting")
+	}
+	return true, ""
+}
+
+native_plugin_setting_store_from_json :: proc(
+    plugin_id: string,
+    setting: Native_Plugin_Setting,
+    json_text: string,
+) -> (bool, string) {
+    if len(json_text) == 0 || len(json_text) > 8192 {
+        return false, native_plugin_owned_error("setting JSON must contain 1 to 8192 bytes")
+    }
+    value, parse_err := json.parse_string(
+        json_text,
+        parse_integers = true,
+        allocator = context.allocator,
+    )
+    if parse_err != nil {
+        return false, native_plugin_owned_error("setting value must be valid JSON")
+    }
+    defer json.destroy_value(value)
+
+    switch setting.kind {
+    case "boolean":
+        if _, ok := value.(json.Boolean); !ok {
+            return false, native_plugin_owned_error("setting value must be a JSON boolean")
+        }
+    case "number":
+        number, ok := native_plugin_json_number(value)
+        if !ok || number < setting.minimum || number > setting.maximum {
+            return false, native_plugin_owned_error("setting number is outside the declared range")
+        }
+        step_index := (number - setting.minimum) / setting.step
+        nearest_step := f64(i64(step_index + 0.5))
+        step_error := step_index - nearest_step
+        if step_error < 0 {step_error = -step_error}
+        if step_error > 0.000001 {
+            return false, native_plugin_owned_error("setting number does not match the declared step")
+        }
+    case "string":
+        text, ok := value.(json.String)
+        if !ok || len(string(text)) > 4096 {
+            return false, native_plugin_owned_error("setting value must be a string no longer than 4096 bytes")
+        }
+    case "select":
+        text, ok := value.(json.String)
+        if !ok {
+            return false, native_plugin_owned_error("setting value must be one of the declared options")
+        }
+        matched := false
+        for option in setting.options {
+            if option == string(text) {matched = true; break}
+        }
+        if !matched {
+            return false, native_plugin_owned_error("setting value is not one of the declared options")
+        }
+    case:
+        return false, native_plugin_owned_error("unsupported declared setting type")
+    }
+    if !native_plugin_settings_write_value(plugin_id, setting.key, value) {
+        return false, native_plugin_owned_error("could not persist native plugin setting")
+    }
+    return true, ""
+}
+
+NativePlugin_Get_Setting_JSON :: proc(
+    service: ^NativePluginLoader,
+    plugin_id, key: string,
+) -> (string, bool) {
+    if service == nil || plugin_id == "" || key == "" {return "", false}
+    if service.active_plugin_id != plugin_id {return "", false}
+    for setting in service.active_plugin_settings {
+        if setting.key == key {
+            return native_plugin_setting_json_text(plugin_id, setting)
+        }
+    }
+    return "", false
+}
+
+NativePlugin_Set_Setting_JSON :: proc(
+    service: ^NativePluginLoader,
+    plugin_id, key, json_text: string,
+) -> bool {
+    if service == nil || plugin_id == "" || key == "" {return false}
+    if service.active_plugin_id != plugin_id {return false}
+    for setting in service.active_plugin_settings {
+        if setting.key == key {
+            stored, error := native_plugin_setting_store_from_json(plugin_id, setting, json_text)
+            defer delete(error)
+            return stored
+        }
+    }
+    return false
+}
+
+native_plugin_project_settings_path :: proc(project_path: string, create_directory: bool) -> (string, bool) {
+	if project_path == "" || !os.is_directory(project_path) {return "", false}
+	settings_dir, dir_err := filepath.join(
+		[]string{project_path, NATIVE_PLUGIN_PROJECT_SETTINGS_DIR},
+		context.allocator,
+	)
+	if dir_err != nil {return "", false}
+	if create_directory && !os.is_directory(settings_dir) {
+		if err := fsutil.Make_Directory_All(settings_dir); err != nil && !os.is_directory(settings_dir) {
+			delete(settings_dir)
+			return "", false
+		}
+	}
+	if !os.is_directory(settings_dir) {
+		delete(settings_dir)
+		return "", false
+	}
+	path, path_err := filepath.join(
+		[]string{settings_dir, NATIVE_PLUGIN_PROJECT_SETTINGS_FILE},
+		context.allocator,
+	)
+	delete(settings_dir)
+	return path, path_err == nil
+}
+
+native_plugin_project_enabled_ids :: proc(project_path: string) -> (ids: [dynamic]string, ok: bool) {
+	if project_path == "" {return ids, true}
+	path, path_ok := native_plugin_project_settings_path(project_path, false)
+	if !path_ok {
+		// A project without a .kinemium settings directory has no opt-in extensions.
+		return ids, true
+	}
+	defer delete(path)
+	if !os.is_file(path) {return ids, true}
+	data, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {return ids, false}
+	defer delete(data)
+	value, parse_err := json.parse_string(string(data), parse_integers = true, allocator = context.allocator)
+	if parse_err != nil {return ids, false}
+	defer json.destroy_value(value)
+	object, is_object := value.(json.Object)
+	if !is_object {return ids, false}
+	schema, schema_ok := object["schemaVersion"].(json.Integer)
+	if !schema_ok || i64(schema) != 1 {return ids, false}
+	values, is_array := object["enabled"].(json.Array)
+	if !is_array {return ids, false}
+	for entry in values {
+		id := native_plugin_json_string(entry)
+		component, valid := packages_safe_component(id)
+		if !valid {
+			for existing in ids {delete(existing)}
+			delete(ids)
+			return nil, false
+		}
+		delete(component)
+		if !native_plugin_project_id_contains(ids[:], id) {
+			append(&ids, strings.clone(id))
+		}
+	}
+	return ids, true
+}
+
+native_plugin_project_id_contains :: proc(ids: []string, id: string) -> bool {
+	for existing in ids {if existing == id {return true}}
+	return false
+}
+
+native_plugin_project_save_enabled_ids :: proc(project_path: string, ids: []string) -> bool {
+	path, path_ok := native_plugin_project_settings_path(project_path, true)
+	if !path_ok {return false}
+	defer delete(path)
+	values := make(json.Array, len(ids), context.temp_allocator)
+	for id, index in ids {
+		component, valid := packages_safe_component(id)
+		if !valid {delete(component); return false}
+		delete(component)
+		values[index] = json.String(id)
+	}
+	object := make(json.Object, context.temp_allocator)
+	object["schemaVersion"] = json.Integer(1)
+	object["enabled"] = values
+	encoded, marshal_err := json.marshal(json.Value(object), {spec = .JSON}, context.temp_allocator)
+	if marshal_err != nil {return false}
+	pending := fmt.aprintf("%s.pending", path, allocator = context.allocator)
+	defer delete(pending)
+	backup := fmt.aprintf("%s.backup", path, allocator = context.allocator)
+	defer delete(backup)
+
+	// Recover an interrupted previous replacement before starting a new write.
+	if os.is_file(backup) {
+		if os.is_file(path) {
+			_ = os.remove(backup)
+		} else if os.rename(backup, path) != nil {
+			return false
+		}
+	}
+	if os.write_entire_file(pending, encoded) != nil {
+		_ = os.remove(pending)
+		return false
+	}
+	had_existing := os.is_file(path)
+	if had_existing {
+		if err := os.rename(path, backup); err != nil {
+			_ = os.remove(pending)
+			return false
+		}
+	}
+	if err := os.rename(pending, path); err != nil {
+		if had_existing {_ = os.rename(backup, path)}
+		_ = os.remove(pending)
+		return false
+	}
+	if had_existing {_ = os.remove(backup)}
+	return true
+}
+
+native_plugin_project_is_enabled :: proc(ids: []string, id: string) -> bool {
+	return native_plugin_project_id_contains(ids, id)
+}
+
+native_plugin_active_project_path :: proc(registry: ^Registry) -> string {
+	if registry == nil {return ""}
+	descriptor := Find_Service(registry, "Project")
+	if descriptor == nil || descriptor.object == nil {return ""}
+	project_service := cast(^ProjectService)descriptor.object
+	project := Project_Get_Active(project_service)
+	if project == nil {return ""}
+	return strings.clone(project.path)
+}
+
+NativePluginLoader_Apply_Project :: proc(registry: ^Registry, project_path: string) -> (bool, string) {
+	if registry == nil || (project_path != "" && !os.is_directory(project_path)) {
+		return false, native_plugin_owned_error("the requested project folder is unavailable")
+	}
+	ids, settings_ok := native_plugin_project_enabled_ids(project_path)
+	if !settings_ok {return false, native_plugin_owned_error("project native extension settings are invalid or unreadable")}
+	defer {
+		for id in ids {delete(id)}
+		delete(ids)
+	}
+	object := Ensure_Service(registry, "NativePluginLoader")
+	if object == nil {return false, native_plugin_owned_error("NativePluginLoader service is unavailable")}
+	service := cast(^NativePluginLoader)object
+
+	for index := len(service.plugins)-1; index >= 0; index -= 1 {
+		if !native_plugin_loader_unload_at(service, index) {
+			return false, native_plugin_owned_error("a previously loaded native extension could not be unloaded")
+		}
+	}
+	for id in ids {
+		archive_path, resolved, resolve_error := native_plugin_loader_resolve_archive(id)
+		if !resolved {
+			for index := len(service.plugins)-1; index >= 0; index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
+			message := fmt.aprintf("project extension %s is not installed: %s", id, resolve_error)
+			delete(resolve_error)
+			return false, message
+		}
+		defer delete(archive_path)
+		manifest, manifest_ok, manifest_error := native_plugin_package_manifest(archive_path)
+		if !manifest_ok {
+			for index := len(service.plugins)-1; index >= 0; index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
+			message := fmt.aprintf("project extension %s has an invalid manifest: %s", id, manifest_error)
+			delete(manifest_error)
+			return false, message
+		}
+		if manifest_error != "" {delete(manifest_error)}
+		warning := native_plugin_archive_warning(archive_path, manifest)
+		native_plugin_manifest_destroy(&manifest)
+		if warning != "" {
+			for index := len(service.plugins)-1; index >= 0; index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
+			message := fmt.aprintf("project extension %s cannot load: %s", id, warning)
+			delete(warning)
+			return false, message
+		}
+		delete(warning)
+		loaded, load_error := native_plugin_loader_load(service, archive_path)
+		if !loaded {
+			for index := len(service.plugins)-1; index >= 0; index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
+			message := fmt.aprintf("project extension %s failed to load: %s", id, load_error)
+			delete(load_error)
+			return false, message
+		}
+		if load_error != "" {delete(load_error)}
+	}
+	return true, ""
+}
+
 native_plugin_remove_cached_library :: proc(library_path: string) {
 	if library_path == "" {return}
 	_ = os.remove(library_path)
@@ -628,51 +1488,1081 @@ native_plugin_cleanup_failed_load :: proc(
 	if library_is_temporary {native_plugin_remove_cached_library(library_path)}
 }
 
-native_plugin_loader_load :: proc(service: ^NativePluginLoader, id_or_path: string) -> (bool, string) {
+NATIVE_PLUGIN_WORKER_MAX_MESSAGE :: 1024 * 1024
+NATIVE_PLUGIN_WORKER_HTTP_REQUEST :: u8(0x90)
+NATIVE_PLUGIN_WORKER_HTTP_RESPONSE :: u8(0x91)
+NATIVE_PLUGIN_WORKER_SERVICE_REQUEST :: u8(0x92)
+NATIVE_PLUGIN_WORKER_SERVICE_RESPONSE :: u8(0x93)
+NATIVE_PLUGIN_WORKER_MAX_HTTP_BODY :: 256 * 1024
+NATIVE_PLUGIN_WORKER_MAX_SERVICE_BODY :: 1024 * 1024
+
+native_plugin_worker_read_u32 :: proc(data: []u8, offset: int) -> u32 {
+	return u32(data[offset]) |
+	       (u32(data[offset+1]) << 8) |
+	       (u32(data[offset+2]) << 16) |
+	       (u32(data[offset+3]) << 24)
+}
+
+native_plugin_worker_write_all :: proc(file: ^os.File, data: []u8) -> bool {
+	offset := 0
+	for offset < len(data) {
+		written, write_err := os.write(file, data[offset:])
+		if write_err != nil || written <= 0 {return false}
+		offset += written
+	}
+	return true
+}
+
+native_plugin_worker_write_frame :: proc(
+	file: ^os.File,
+	frame_type: u8,
+	payload: []u8,
+) -> bool {
+	if file == nil || len(payload) > NATIVE_PLUGIN_WORKER_MAX_MESSAGE - 1 {return false}
+	frame_size := u32(len(payload) + 1)
+	header := [4]u8{
+		u8(frame_size),
+		u8(frame_size >> 8),
+		u8(frame_size >> 16),
+		u8(frame_size >> 24),
+	}
+	type_bytes := [1]u8{frame_type}
+	return native_plugin_worker_write_all(file, header[:]) &&
+	       native_plugin_worker_write_all(file, type_bytes[:]) &&
+	       native_plugin_worker_write_all(file, payload)
+}
+
+native_plugin_worker_broker_http :: proc(plugin: ^Native_Plugin, frame: []u8) -> bool {
+	if plugin == nil || len(frame) < 13 || frame[0] != NATIVE_PLUGIN_WORKER_HTTP_REQUEST {
+		return false
+	}
+	method_size := int(native_plugin_worker_read_u32(frame, 1))
+	url_size := int(native_plugin_worker_read_u32(frame, 5))
+	body_size := int(native_plugin_worker_read_u32(frame, 9))
+	if method_size <= 0 || method_size > 16 || url_size <= 0 || url_size > 8192 ||
+	   body_size < 0 || body_size > NATIVE_PLUGIN_WORKER_MAX_HTTP_BODY ||
+	   13 + method_size + url_size + body_size != len(frame) {
+		return false
+	}
+
+	method := string(frame[13:13+method_size])
+	url_start := 13 + method_size
+	url := string(frame[url_start:url_start+url_size])
+	body_start := url_start + url_size
+	request_body := frame[body_start:body_start+body_size]
+
+	status_code: u32 = 403
+	response_body := "native extension is missing the \"http\" capability"
+	response_owned := false
+	if native_plugin_has_capability(plugin.capabilities[:], "http") {
+		if plugin.http_service == nil {
+			status_code = 503
+			response_body = "HttpService is unavailable"
+		} else {
+			body, status, request_ok := HttpService_Worker_Request(
+				plugin.http_service,
+				method,
+				url,
+				request_body,
+			)
+			if request_ok {
+				status_code = u32(status)
+				response_body = body
+				response_owned = true
+			} else {
+				status_code = 502
+				response_body = "HttpService request failed or exceeded the response limit"
+			}
+		}
+	}
+	defer if response_owned {delete(response_body)}
+
+	payload := make([]u8, 8 + len(response_body), context.allocator)
+	defer delete(payload)
+	payload[0] = u8(status_code)
+	payload[1] = u8(status_code >> 8)
+	payload[2] = u8(status_code >> 16)
+	payload[3] = u8(status_code >> 24)
+	response_size := u32(len(response_body))
+	payload[4] = u8(response_size)
+	payload[5] = u8(response_size >> 8)
+	payload[6] = u8(response_size >> 16)
+	payload[7] = u8(response_size >> 24)
+	copy(payload[8:], transmute([]u8)response_body)
+	return native_plugin_worker_write_frame(plugin.worker_stdin, NATIVE_PLUGIN_WORKER_HTTP_RESPONSE, payload)
+}
+
+native_plugin_worker_read_u64 :: proc(data: []u8, offset: int) -> u64 {
+	return u64(native_plugin_worker_read_u32(data, offset)) |
+	       (u64(native_plugin_worker_read_u32(data, offset + 4)) << 32)
+}
+
+native_plugin_worker_read_f64 :: proc(data: []u8, offset: int) -> f64 {
+	return transmute(f64)native_plugin_worker_read_u64(data, offset)
+}
+
+native_plugin_worker_write_service_response :: proc(
+	plugin: ^Native_Plugin,
+	status: u32,
+	body: []u8,
+) -> bool {
+	if plugin == nil || len(body) > NATIVE_PLUGIN_WORKER_MAX_MESSAGE - 9 {return false}
+	payload := make([]u8, 8 + len(body), context.allocator)
+	defer delete(payload)
+	payload[0] = u8(status)
+	payload[1] = u8(status >> 8)
+	payload[2] = u8(status >> 16)
+	payload[3] = u8(status >> 24)
+	body_size := u32(len(body))
+	payload[4] = u8(body_size)
+	payload[5] = u8(body_size >> 8)
+	payload[6] = u8(body_size >> 16)
+	payload[7] = u8(body_size >> 24)
+	copy(payload[8:], body)
+	return native_plugin_worker_write_frame(plugin.worker_stdin, NATIVE_PLUGIN_WORKER_SERVICE_RESPONSE, payload)
+}
+
+native_plugin_service_literal :: proc(value: string) -> []u8 {
+	return transmute([]u8)value
+}
+
+native_plugin_service_capability :: proc(operation: u8) -> string {
+	switch operation {
+	case 1: return "logging"
+	case 2, 3, 4: return "filesystem"
+	case 5, 6: return "datastore"
+	case 7: return "assets"
+	case 8: return "input"
+	case 9: return "workspace"
+	case 10: return "gui"
+	case 11: return "physics"
+	case 12: return "camera"
+	case 13: return "lighting"
+	case 14: return "collection"
+	case 15: return "terrain"
+	case 16: return "audio"
+	case 17: return "instances"
+	case 18, 19: return "settings"
+	}
+	return ""
+}
+
+native_plugin_service_safe_name :: proc(name: string, max_length: int) -> bool {
+	if len(name) == 0 || len(name) > max_length || name == "." || name == ".." {return false}
+	for character in name {
+		if !((character >= 'a' && character <= 'z') ||
+		     (character >= 'A' && character <= 'Z') ||
+		     (character >= '0' && character <= '9') ||
+		     character == '-' || character == '_' || character == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+native_plugin_data_directory :: proc(plugin_id: string) -> (string, bool) {
+	component, component_ok := packages_safe_component(plugin_id)
+	if !component_ok {return "", false}
+	defer delete(component)
+	data_dir, data_err := os.user_data_dir(context.allocator)
+	if data_err != nil {return "", false}
+	defer delete(data_dir)
+	root, root_err := filepath.join([]string{data_dir, "Kinemium", "native-plugin-data"}, context.allocator)
+	if root_err != nil {return "", false}
+	if !os.is_directory(root) {
+		if err := fsutil.Make_Directory_All(root); err != nil && !os.is_directory(root) {
+			delete(root)
+			return "", false
+		}
+	}
+	directory, directory_err := filepath.join([]string{root, component}, context.allocator)
+	delete(root)
+	if directory_err != nil {return "", false}
+	info, stat_err := os.lstat(directory, context.allocator)
+	if stat_err == nil {
+		valid := info.type == .Directory
+		os.file_info_delete(info, context.allocator)
+		if !valid {delete(directory); return "", false}
+	} else {
+		if err := fsutil.Make_Directory_All(directory); err != nil && !os.is_directory(directory) {
+			delete(directory)
+			return "", false
+		}
+		info, stat_err = os.lstat(directory, context.allocator)
+		if stat_err != nil {delete(directory); return "", false}
+		valid := info.type == .Directory
+		os.file_info_delete(info, context.allocator)
+		if !valid {delete(directory); return "", false}
+	}
+	return directory, true
+}
+
+native_plugin_service_filesystem :: proc(
+	plugin: ^Native_Plugin,
+	operation: u8,
+	name: string,
+	data: []u8,
+) -> (body: []u8, status: u32) {
+	if !native_plugin_service_safe_name(name, 128) {
+		return native_plugin_service_literal("invalid file name"), 2
+	}
+	directory, directory_ok := native_plugin_data_directory(plugin.id)
+	if !directory_ok {return native_plugin_service_literal("could not open extension data directory"), 2}
+	defer delete(directory)
+	path, path_err := filepath.join([]string{directory, name}, context.allocator)
+	if path_err != nil {return native_plugin_service_literal("could not construct extension data path"), 2}
+	defer delete(path)
+
+	info, stat_err := os.lstat(path, context.allocator)
+	exists := stat_err == nil
+	if exists {
+		defer os.file_info_delete(info, context.allocator)
+		if info.type != .Regular {return native_plugin_service_literal("extension data entry is not a regular file"), 2}
+	}
+	switch operation {
+	case 2:
+		if !exists {return nil, 0}
+		if info.size < 0 || info.size > i64(NATIVE_PLUGIN_WORKER_MAX_SERVICE_BODY) {
+			return native_plugin_service_literal("extension data file exceeds the 1 MiB limit"), 2
+		}
+		bytes, read_err := os.read_entire_file(path, context.allocator)
+		if read_err != nil {return native_plugin_service_literal("could not read extension data file"), 2}
+		return bytes, 0
+	case 3:
+		if len(data) > NATIVE_PLUGIN_WORKER_MAX_SERVICE_BODY {
+			return native_plugin_service_literal("extension data write exceeds the 1 MiB limit"), 2
+		}
+		if os.write_entire_file(path, data) != nil {
+			return native_plugin_service_literal("could not write extension data file"), 2
+		}
+		return nil, 0
+	case 4:
+		if !exists {return nil, 0}
+		if os.remove(path) != nil {return native_plugin_service_literal("could not delete extension data file"), 2}
+		return nil, 0
+	}
+	return native_plugin_service_literal("unknown filesystem operation"), 2
+}
+
+native_plugin_service_datastore :: proc(
+	plugin: ^Native_Plugin,
+	operation: u8,
+	store_name, key, value_json: string,
+) -> (body: []u8, status: u32) {
+	if !native_plugin_service_safe_name(store_name, 64) ||
+	   key == "" || len(key) > 256 || strings.contains(key, "\x00") {
+		return native_plugin_service_literal("invalid datastore name or key"), 2
+	}
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	descriptor := Find_Service(plugin.service_registry, "DataStoreService")
+	if descriptor == nil {return native_plugin_service_literal("DataStoreService is unavailable"), 2}
+	object := Ensure_Service(plugin.service_registry, "DataStoreService")
+	if object == nil {return native_plugin_service_literal("DataStoreService is unavailable"), 2}
+	service := cast(^DataStoreService)object
+	if !data_store_mode_allowed(service) {
+		return native_plugin_service_literal("DataStoreService is unavailable in this runtime mode"), 2
+	}
+	namespace := fmt.aprintf("NativePlugin.%s.%s", plugin.id, store_name, allocator = context.allocator)
+	defer delete(namespace)
+
+	sync.mutex_lock(&service.mutex)
+	defer sync.mutex_unlock(&service.mutex)
+	if err := data_store_ensure_db(service); err != "" {
+		defer delete(err)
+		return transmute([]u8)err, 2
+	}
+	old, found, read_err := data_store_read_current(service, namespace, "worker", key)
+	if read_err != "" {
+		defer delete(read_err)
+		return transmute([]u8)read_err, 2
+	}
+	defer data_store_free_record(&old)
+
+	switch operation {
+	case 5:
+		if !found {return transmute([]u8)strings.clone("null"), 0}
+		return transmute([]u8)strings.clone(old.value), 0
+	case 6:
+		if len(value_json) == 0 || len(value_json) > NATIVE_PLUGIN_WORKER_MAX_SERVICE_BODY {
+			return native_plugin_service_literal("datastore JSON value is empty or exceeds 1 MiB"), 2
+		}
+		parsed, parse_err := json.parse_string(value_json, allocator = context.temp_allocator)
+		if parse_err != nil {return native_plugin_service_literal("datastore value must be valid JSON"), 2}
+		json.destroy_value(parsed, context.temp_allocator)
+		sort_value, has_sort := data_store_value_sort_value(value_json)
+		now := data_store_now()
+		record := DataStore_Record{
+			key = strings.clone(key),
+			value = strings.clone(value_json),
+			version = found ? old.version + 1 : 1,
+			created_time = found ? old.created_time : now,
+			updated_time = now,
+			metadata = strings.clone(found ? old.metadata : "{}"),
+			user_ids = strings.clone(found ? old.user_ids : "[]"),
+			sort_value = sort_value,
+			has_sort = has_sort,
+		}
+		defer data_store_free_record(&record)
+		if err := data_store_write_record(service, namespace, "worker", &record, &old, found, true); err != "" {
+			defer delete(err)
+			return transmute([]u8)err, 2
+		}
+		return nil, 0
+	}
+	return native_plugin_service_literal("unknown datastore operation"), 2
+}
+
+native_plugin_service_asset_read :: proc(uri: string) -> (body: []u8, status: u32, owned: bool) {
+	if uri == "" || len(uri) > 8192 {return native_plugin_service_literal("invalid asset URI"), 2, false}
+	if bytes, found := assetstore.Resolve_Bytes(uri); found {
+		if len(bytes) > NATIVE_PLUGIN_WORKER_MAX_SERVICE_BODY {
+			return native_plugin_service_literal("asset exceeds the 1 MiB service read limit"), 2, false
+		}
+		return bytes, 0, false
+	}
+	if !strings.has_prefix(uri, assetstore.PROJECT_ASSET_SCHEME) {
+		return native_plugin_service_literal("asset is not available in the loaded asset store"), 2, false
+	}
+	path := assetstore.Resolve_Path(uri)
+	if path == "" {return native_plugin_service_literal("project asset path is invalid or unavailable"), 2, false}
+	defer delete(path)
+	bytes, found := assetstore.Read_Asset_File(path)
+	if !found {return native_plugin_service_literal("project asset could not be read"), 2, false}
+	if len(bytes) > NATIVE_PLUGIN_WORKER_MAX_SERVICE_BODY {
+		delete(bytes)
+		return native_plugin_service_literal("asset exceeds the 1 MiB service read limit"), 2, false
+	}
+	return bytes, 0, true
+}
+
+native_plugin_service_input_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	object := Ensure_Service(plugin.service_registry, "UserInputService")
+	if object == nil {return native_plugin_service_literal("UserInputService is unavailable"), 2}
+	service := cast(^UserInputService)object
+	snapshot := fmt.aprintf(
+		"{{\"keyboardEnabled\":{},\"mouseEnabled\":{},\"touchEnabled\":{},\"gamepadEnabled\":{},\"lastInputType\":{},\"mouseX\":{},\"mouseY\":{},\"mouseDeltaX\":{},\"mouseDeltaY\":{},\"mouseButtons\":[{},{},{}]}}",
+		service.keyboard_enabled,
+		service.mouse_enabled,
+		service.touch_enabled,
+		service.gamepad_enabled,
+		i64(service.last_input_type),
+		service.mouse_location.X,
+		service.mouse_location.Y,
+		service.frame_mouse_delta.X,
+		service.frame_mouse_delta.Y,
+		service.mouse_down[0],
+		service.mouse_down[1],
+		service.mouse_down[2],
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_service_workspace_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	object := Ensure_Service(plugin.service_registry, "Workspace")
+	if object == nil {return native_plugin_service_literal("Workspace is unavailable"), 2}
+	workspace := cast(^Workspace)object
+	snapshot := fmt.aprintf(
+		"{{\"simulatePhysics\":{},\"dimension\":{},\"gameTime\":{},\"globalWind\":[{},{},{}],\"fallHeightEnabled\":{},\"fallenPartsDestroyHeight\":{}}}",
+		workspace.simulate_physics,
+		i64(workspace.dimension),
+		workspace.distributed_game_time,
+		workspace.global_wind.x,
+		workspace.global_wind.y,
+		workspace.global_wind.z,
+		workspace.fall_height_enabled,
+		workspace.fallen_parts_destroy_height,
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_service_gui_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil || plugin.service_registry.classes == nil {
+		return native_plugin_service_literal("engine GUI registry is unavailable"), 2
+	}
+	selected := classes.Gui_Get_Selected(plugin.service_registry.classes)
+	if selected == nil {return native_plugin_service_literal("null"), 0}
+	return native_plugin_service_literal("true"), 0
+}
+
+native_plugin_service_physics_raycast :: proc(
+	plugin: ^Native_Plugin,
+	origin_bytes, direction_bytes: []u8,
+) -> (body: []u8, status: u32) {
+	if len(origin_bytes) != 24 || len(direction_bytes) != 24 {
+		return native_plugin_service_literal("raycast requires two Vector3 values"), 2
+	}
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	physics_object := Ensure_Service(plugin.service_registry, "Physics")
+	workspace_object := Ensure_Service(plugin.service_registry, "Workspace")
+	if physics_object == nil || workspace_object == nil {
+		return native_plugin_service_literal("Physics or Workspace service is unavailable"), 2
+	}
+	origin := datatypes.Vector3{
+		x = native_plugin_worker_read_f64(origin_bytes, 0),
+		y = native_plugin_worker_read_f64(origin_bytes, 8),
+		z = native_plugin_worker_read_f64(origin_bytes, 16),
+	}
+	direction := datatypes.Vector3{
+		x = native_plugin_worker_read_f64(direction_bytes, 0),
+		y = native_plugin_worker_read_f64(direction_bytes, 8),
+		z = native_plugin_worker_read_f64(direction_bytes, 16),
+	}
+	result, hit := Physics_Raycast(
+		cast(^Physics)physics_object,
+		workspace_object,
+		origin,
+		direction,
+		nil,
+		true,
+	)
+	response := make([]u8, 53, context.allocator)
+	response[0] = 1 if hit else 0
+	if hit {
+		position_x := transmute([8]u8)result.Position.x
+		position_y := transmute([8]u8)result.Position.y
+		position_z := transmute([8]u8)result.Position.z
+		normal_x := transmute([8]u8)result.Normal.x
+		normal_y := transmute([8]u8)result.Normal.y
+		normal_z := transmute([8]u8)result.Normal.z
+		copy(response[1:9], position_x[:])
+		copy(response[9:17], position_y[:])
+		copy(response[17:25], position_z[:])
+		copy(response[25:33], normal_x[:])
+		copy(response[33:41], normal_y[:])
+		copy(response[41:49], normal_z[:])
+		material := u32(result.Material)
+		response[49] = u8(material)
+		response[50] = u8(material >> 8)
+		response[51] = u8(material >> 16)
+		response[52] = u8(material >> 24)
+	}
+	return response, 0
+}
+
+native_plugin_service_camera_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	workspace_object := Ensure_Service(plugin.service_registry, "Workspace")
+	if workspace_object == nil {return native_plugin_service_literal("Workspace is unavailable"), 2}
+	camera := (cast(^Workspace)workspace_object).current_camera
+	if camera == nil {return native_plugin_service_literal("null"), 0}
+	snapshot := fmt.aprintf(
+		"{{\"position\":[{},{},{}],\"rotation\":[{},{},{},{},{},{},{},{},{}],\"focus\":[{},{},{}],\"fieldOfView\":{},\"viewport\":[{},{}]}}",
+		camera.CFrame.x, camera.CFrame.y, camera.CFrame.z,
+		camera.CFrame.r00, camera.CFrame.r01, camera.CFrame.r02,
+		camera.CFrame.r10, camera.CFrame.r11, camera.CFrame.r12,
+		camera.CFrame.r20, camera.CFrame.r21, camera.CFrame.r22,
+		camera.Focus.x, camera.Focus.y, camera.Focus.z,
+		camera.field_of_view, camera.viewport_width, camera.viewport_height,
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_service_lighting_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	object := Ensure_Service(plugin.service_registry, "Lighting")
+	if object == nil {return native_plugin_service_literal("Lighting is unavailable"), 2}
+	lighting := cast(^Lighting)object
+	snapshot := fmt.aprintf(
+		"{{\"clockTime\":{},\"brightness\":{},\"ambient\":[{},{},{}],\"outdoorAmbient\":[{},{},{}],\"sunColor\":[{},{},{}],\"globalShadows\":{},\"shadowSoftness\":{},\"exposureCompensation\":{}}}",
+		lighting.clock_time, lighting.brightness,
+		lighting.ambient.R, lighting.ambient.G, lighting.ambient.B,
+		lighting.outdoor_ambient.R, lighting.outdoor_ambient.G, lighting.outdoor_ambient.B,
+		lighting.sun_color.R, lighting.sun_color.G, lighting.sun_color.B,
+		lighting.global_shadows, lighting.shadow_softness, lighting.exposure_compensation,
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_service_collection_has_tag :: proc(plugin: ^Native_Plugin, tag: string) -> (body: []u8, status: u32) {
+	if !classes.Tag_Name_Is_Valid(tag) {return native_plugin_service_literal("invalid collection tag"), 2}
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	object := Ensure_Service(plugin.service_registry, "CollectionService")
+	if object == nil {return native_plugin_service_literal("CollectionService is unavailable"), 2}
+	collection := cast(^CollectionService)object
+	if collection.signal_registry == nil {return native_plugin_service_literal("CollectionService registry is unavailable"), 2}
+	for item in collection.signal_registry.tagged_objects {
+		if item == nil || item.destroyed {continue}
+		if classes.Object_Has_Tag(item, tag) {return native_plugin_service_literal("true"), 0}
+	}
+	return native_plugin_service_literal("false"), 0
+}
+
+native_plugin_service_terrain_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil {return native_plugin_service_literal("engine service registry is unavailable"), 2}
+	object := Ensure_Service(plugin.service_registry, "Terrain")
+	if object == nil {return native_plugin_service_literal("Terrain is unavailable"), 2}
+	terrain := cast(^Terrain)object
+	snapshot := fmt.aprintf(
+		"{{\"cells\":{},\"chunks\":{},\"drawItems\":{},\"dirtyChunks\":{},\"voxelSize\":{},\"meshLodEnabled\":{},\"meshLodDistance\":{},\"raymarching\":{}}}",
+		Terrain_Cell_Count(terrain), Terrain_Chunk_Count(terrain),
+		Terrain_Draw_Item_Count(terrain), Terrain_Dirty_Queue_Depth(terrain),
+		terrain.voxel_size, terrain.mesh_lod_enabled, terrain.mesh_lod_distance,
+		terrain.raymarching,
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_service_audio_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil || plugin.service_registry.classes == nil {
+		return native_plugin_service_literal("engine class registry is unavailable"), 2
+	}
+	sounds, loaded_sounds, playing_sounds, editable_sounds: u64
+	for descriptor in plugin.service_registry.classes.classes {
+		if descriptor == nil || descriptor.info == nil {continue}
+		switch descriptor.info.name {
+		case "Sound":
+			for object in descriptor.instances {
+				if object == nil || object.destroyed {continue}
+				sounds += 1
+				sound := cast(^classes.Sound)object
+				if sound.is_loaded {loaded_sounds += 1}
+				if sound.is_playing {playing_sounds += 1}
+			}
+		case "EditableSound":
+			for object in descriptor.instances {
+				if object != nil && !object.destroyed {editable_sounds += 1}
+			}
+		}
+	}
+	snapshot := fmt.aprintf(
+		"{{\"sounds\":{},\"loadedSounds\":{},\"playingSounds\":{},\"editableSounds\":{}}}",
+		sounds, loaded_sounds, playing_sounds, editable_sounds,
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_service_instance_snapshot :: proc(plugin: ^Native_Plugin) -> (body: []u8, status: u32) {
+	if plugin.service_registry == nil || plugin.service_registry.classes == nil {
+		return native_plugin_service_literal("engine class registry is unavailable"), 2
+	}
+	live_instances, registered_classes: u64
+	for descriptor in plugin.service_registry.classes.classes {
+		if descriptor == nil || descriptor.info == nil {continue}
+		registered_classes += 1
+		for object in descriptor.instances {
+			if object != nil && !object.destroyed {live_instances += 1}
+		}
+	}
+	snapshot := fmt.aprintf(
+		"{{\"liveInstances\":{},\"registeredClasses\":{}}}",
+		live_instances, registered_classes,
+		allocator = context.allocator,
+	)
+	return transmute([]u8)snapshot, 0
+}
+
+native_plugin_worker_broker_service :: proc(plugin: ^Native_Plugin, frame: []u8) -> bool {
+	if plugin == nil || len(frame) < 14 || frame[0] != NATIVE_PLUGIN_WORKER_SERVICE_REQUEST {
+		return false
+	}
+	operation := frame[1]
+	field_a_size := int(native_plugin_worker_read_u32(frame, 2))
+	field_b_size := int(native_plugin_worker_read_u32(frame, 6))
+	field_c_size := int(native_plugin_worker_read_u32(frame, 10))
+	total := 14 + field_a_size + field_b_size + field_c_size
+	if total != len(frame) || total > NATIVE_PLUGIN_WORKER_MAX_MESSAGE {return false}
+	offset_a := 14
+	offset_b := offset_a + field_a_size
+	offset_c := offset_b + field_b_size
+	field_a := frame[offset_a:offset_b]
+	field_b := frame[offset_b:offset_c]
+	field_c := frame[offset_c:total]
+	capability := native_plugin_service_capability(operation)
+	if capability == "" {return false}
+	if !native_plugin_has_capability(plugin.capabilities[:], capability) {
+		body := fmt.aprintf("native extension is missing the %q capability", capability)
+		defer delete(body)
+		return native_plugin_worker_write_service_response(plugin, 1, transmute([]u8)body)
+	}
+
+	status: u32 = 0
+	body: []u8
+	body_owned := false
+	switch operation {
+	case 1:
+		level := string(field_a)
+		message := string(field_b)
+		if level != "log" && level != "info" && level != "warn" && level != "error" {
+			status, body = 2, native_plugin_service_literal("unsupported log level")
+		} else if len(message) > 4096 {
+			status, body = 2, native_plugin_service_literal("log message exceeds 4096 bytes")
+		} else if plugin.service_registry == nil {
+			status, body = 2, native_plugin_service_literal("engine service registry is unavailable")
+		} else {
+			object := Ensure_Service(plugin.service_registry, "LogService")
+			if object == nil {
+				status, body = 2, native_plugin_service_literal("LogService is unavailable")
+			} else {
+				log_type := "Log"
+				switch level {
+				case "info": log_type = "Info"
+				case "warn": log_type = "Warn"
+				case "error": log_type = "Error"
+				}
+				log_service_write(cast(^LogService)object, message, log_type)
+			}
+		}
+	case 2, 3, 4:
+		body, status = native_plugin_service_filesystem(plugin, operation, string(field_a), field_b)
+		body_owned = operation == 2 && status == 0
+	case 5, 6:
+		body, status = native_plugin_service_datastore(plugin, operation, string(field_a), string(field_b), string(field_c))
+		body_owned = operation == 5 && status == 0
+	case 7:
+		body, status, body_owned = native_plugin_service_asset_read(string(field_a))
+	case 8:
+		body, status = native_plugin_service_input_snapshot(plugin)
+		body_owned = status == 0
+	case 9:
+		body, status = native_plugin_service_workspace_snapshot(plugin)
+		body_owned = status == 0
+	case 10:
+		body, status = native_plugin_service_gui_snapshot(plugin)
+	case 11:
+		body, status = native_plugin_service_physics_raycast(plugin, field_a, field_b)
+		body_owned = status == 0
+	case 12:
+		body, status = native_plugin_service_camera_snapshot(plugin)
+		body_owned = status == 0
+	case 13:
+		body, status = native_plugin_service_lighting_snapshot(plugin)
+		body_owned = status == 0
+	case 14:
+		body, status = native_plugin_service_collection_has_tag(plugin, string(field_a))
+	case 15:
+		body, status = native_plugin_service_terrain_snapshot(plugin)
+		body_owned = status == 0
+	case 16:
+		body, status = native_plugin_service_audio_snapshot(plugin)
+		body_owned = status == 0
+	case 17:
+		body, status = native_plugin_service_instance_snapshot(plugin)
+		body_owned = status == 0
+	case 18:
+		if !native_plugin_safe_setting_key(string(field_a)) || field_b_size != 0 || field_c_size != 0 {
+			status, body = 2, native_plugin_service_literal("settings_get expects a declared setting key")
+		} else {
+			setting_index := -1
+			for setting, index in plugin.settings {
+				if setting.key == string(field_a) {setting_index = index; break}
+			}
+			if setting_index < 0 {
+				status, body = 1, native_plugin_service_literal("extension does not declare this setting")
+			} else {
+				setting_json, setting_ok := native_plugin_setting_json_text(
+					plugin.id,
+					plugin.settings[setting_index],
+				)
+				if !setting_ok {
+					status, body = 2, native_plugin_service_literal("could not read the saved extension setting")
+				} else {
+					body = transmute([]u8)setting_json
+					body_owned = true
+				}
+			}
+		}
+	case 19:
+		if !native_plugin_safe_setting_key(string(field_a)) ||
+		   field_b_size == 0 || field_b_size > 8192 || field_c_size != 0 {
+			status, body = 2, native_plugin_service_literal("settings_set expects a declared key and a JSON scalar")
+		} else {
+			setting_index := -1
+			for setting, index in plugin.settings {
+				if setting.key == string(field_a) {setting_index = index; break}
+			}
+			if setting_index < 0 {
+				status, body = 1, native_plugin_service_literal("extension does not declare this setting")
+			} else {
+				stored, store_error := native_plugin_setting_store_from_json(
+					plugin.id,
+					plugin.settings[setting_index],
+					string(field_b),
+				)
+				if !stored {
+					status = 2
+					body = transmute([]u8)store_error
+					body_owned = true
+				} else {
+					delete(store_error)
+				}
+			}
+		}
+	}
+	defer if body_owned {delete(body)}
+	return native_plugin_worker_write_service_response(plugin, status, body)
+}
+
+native_plugin_worker_executable :: proc() -> (string, bool) {
+    configured := os.get_env("KINEMIUM_NATIVE_PLUGIN_WORKER", context.temp_allocator)
+    if configured != "" {
+        configured_absolute, configured_err := filepath.abs(configured, context.temp_allocator)
+        if configured_err == nil && os.is_file(configured_absolute) {
+            return strings.clone(configured_absolute), true
+        }
+    }
+    executable, err := os.get_executable_path(context.temp_allocator)
+    if err != nil {return "", false}
+    name := "kinemium-native-plugin-worker"
+    when ODIN_OS == .Windows {name = "kinemium-native-plugin-worker.exe"}
+    path, join_err := filepath.join([]string{filepath.dir(executable), name}, context.allocator)
+    if join_err != nil || !os.is_file(path) {
+        delete(path)
+        return "", false
+    }
+    return path, true
+}
+
+native_plugin_worker_read_frame :: proc(file: ^os.File) -> ([]u8, bool) {
+    header: [4]u8
+    n, read_err := os.read_full(file, header[:])
+    if read_err != nil || n != len(header) {return nil, false}
+    size := u32(header[0]) | (u32(header[1]) << 8) |
+            (u32(header[2]) << 16) | (u32(header[3]) << 24)
+    if size == 0 || size > NATIVE_PLUGIN_WORKER_MAX_MESSAGE {return nil, false}
+    frame := make([]u8, int(size), context.allocator)
+    n, read_err = os.read_full(file, frame)
+    if read_err != nil || n != len(frame) {
+        delete(frame)
+        return nil, false
+    }
+    return frame, true
+}
+
+native_plugin_worker_wait_frame :: proc(
+    process: os.Process,
+    output: ^os.File,
+    timeout: time.Duration,
+) -> ([]u8, bool) {
+    started := time.tick_now()
+    for {
+        ready, pipe_err := os.pipe_has_data(output)
+        if pipe_err == .Broken_Pipe || pipe_err != nil {return nil, false}
+        if ready {return native_plugin_worker_read_frame(output)}
+        if time.tick_since(started) >= timeout {return nil, false}
+        state, wait_err := os.process_wait(process, 0)
+        if wait_err != .Timeout {return nil, false}
+        _ = state
+        time.sleep(time.Millisecond)
+    }
+}
+
+native_plugin_worker_start :: proc(library_path: string) -> (
+    process: os.Process,
+    input: ^os.File,
+    output: ^os.File,
+    name: string,
+    ok: bool,
+    error: string,
+) {
+    when ODIN_OS != .Linux && ODIN_OS != .Darwin && ODIN_OS != .Windows {
+        error = native_plugin_owned_error("isolated native workers require desktop Linux, macOS, or Windows; unsafe fallback is disabled")
+        return
+    }
+    if library_path == "" {
+        error = fmt.aprintf("worker plugin library path is empty (resolved path=%q)", library_path)
+        return
+    }
+    absolute_library_path, absolute_err := filepath.abs(library_path, context.allocator)
+    if absolute_err != nil {
+        error = native_plugin_owned_error("could not resolve an absolute worker plugin library path")
+        return
+    }
+    defer delete(absolute_library_path)
+    worker_path, worker_ok := native_plugin_worker_executable()
+    if !worker_ok {
+        error = native_plugin_owned_error("native worker executable is missing; build and ship kinemium-native-plugin-worker beside Kinemium")
+        return
+    }
+    defer delete(worker_path)
+
+    child_stdin, parent_stdin, stdin_err := os.pipe()
+    if stdin_err != nil {
+        error = native_plugin_owned_error("could not create worker input pipe")
+        return
+    }
+    parent_stdout, child_stdout, stdout_err := os.pipe()
+    if stdout_err != nil {
+        _ = os.close(child_stdin)
+        _ = os.close(parent_stdin)
+        error = native_plugin_owned_error("could not create worker output pipe")
+        return
+    }
+
+    command := []string{worker_path, "--plugin", absolute_library_path}
+    started_process, process_err := os.process_start(os.Process_Desc{
+        command = command,
+        env = []string{},
+        stdin = child_stdin,
+        stdout = child_stdout,
+        stderr = nil,
+    })
+    _ = os.close(child_stdin)
+    _ = os.close(child_stdout)
+    if process_err != nil {
+        _ = os.close(parent_stdin)
+        _ = os.close(parent_stdout)
+        error = fmt.aprintf("could not start native worker: %v", process_err)
+        return
+    }
+    process = started_process
+
+    frame, frame_ok := native_plugin_worker_wait_frame(
+        process,
+        parent_stdout,
+        5 * time.Second,
+    )
+    if !frame_ok || len(frame) < 1 || frame[0] != 0x80 || len(frame) > 129 {
+        if frame_ok && len(frame) > 0 && frame[0] == 0xff {
+            error = fmt.aprintf("native worker rejected the plugin: %s", string(frame[1:]))
+        } else {
+            error = native_plugin_owned_error("native worker failed to start or did not send a valid ready frame")
+        }
+        delete(frame)
+        _ = os.process_kill(process)
+        _, _ = os.process_wait(process)
+        _ = os.close(parent_stdin)
+        _ = os.close(parent_stdout)
+        return
+    }
+    name = strings.clone(string(frame[1:]))
+    delete(frame)
+    if name == "" {
+        error = native_plugin_owned_error("native worker returned an empty plugin name")
+        _ = os.process_kill(process)
+        _, _ = os.process_wait(process)
+        _ = os.close(parent_stdin)
+        _ = os.close(parent_stdout)
+        return
+    }
+    input, output = parent_stdin, parent_stdout
+    ok = true
+    return
+}
+
+native_plugin_worker_stop :: proc(plugin: ^Native_Plugin) {
+    if plugin == nil {return}
+    if plugin.worker_stdin != nil && plugin.worker_process.pid != 0 {
+        header: [4]u8 = {1, 0, 0, 0}
+        shutdown: [1]u8 = {2}
+        _, _ = os.write(plugin.worker_stdin, header[:])
+        _, _ = os.write(plugin.worker_stdin, shutdown[:])
+    }
+    if plugin.worker_process.pid != 0 {
+        _, wait_err := os.process_wait(plugin.worker_process, 500 * time.Millisecond)
+        if wait_err == .Timeout {
+            _ = os.process_kill(plugin.worker_process)
+            _, _ = os.process_wait(plugin.worker_process)
+        }
+        plugin.worker_process = {}
+    }
+    if plugin.worker_stdin != nil {
+        _ = os.close(plugin.worker_stdin)
+        plugin.worker_stdin = nil
+    }
+    if plugin.worker_stdout != nil {
+        _ = os.close(plugin.worker_stdout)
+        plugin.worker_stdout = nil
+    }
+    plugin.worker_in_flight = false
+    plugin.stopped = true
+}
+
+native_plugin_worker_update :: proc(plugin: ^Native_Plugin, delta_seconds: f64) {
+    if plugin == nil || plugin.stopped || plugin.worker_process.pid == 0 ||
+       plugin.worker_stdin == nil || plugin.worker_stdout == nil {return}
+
+    if plugin.worker_in_flight {
+        ready, pipe_err := os.pipe_has_data(plugin.worker_stdout)
+        if pipe_err != nil {
+            fmt.eprintln("[NativePluginLoader] worker pipe failed for ", plugin.id)
+            native_plugin_worker_stop(plugin)
+            return
+        }
+        if !ready {
+            if time.tick_since(plugin.worker_last_tick) > 10 * time.Second {
+                fmt.eprintln("[NativePluginLoader] worker timed out: ", plugin.id)
+                native_plugin_worker_stop(plugin)
+            }
+            return
+        }
+        frame, frame_ok := native_plugin_worker_read_frame(plugin.worker_stdout)
+        if !frame_ok || len(frame) < 1 {
+            delete(frame)
+            fmt.eprintln("[NativePluginLoader] worker returned an invalid response: ", plugin.id)
+            native_plugin_worker_stop(plugin)
+            return
+        }
+        if frame[0] == NATIVE_PLUGIN_WORKER_HTTP_REQUEST {
+            broker_ok := native_plugin_worker_broker_http(plugin, frame)
+            delete(frame)
+            if !broker_ok {
+                fmt.eprintln("[NativePluginLoader] worker sent a malformed HTTP service request: ", plugin.id)
+                native_plugin_worker_stop(plugin)
+            }
+            // The worker is still inside update() waiting for the broker
+            // response. Keep the update in flight until its final 0x81 frame.
+            return
+        }
+        if frame[0] == NATIVE_PLUGIN_WORKER_SERVICE_REQUEST {
+            broker_ok := native_plugin_worker_broker_service(plugin, frame)
+            delete(frame)
+            if !broker_ok {
+                fmt.eprintln("[NativePluginLoader] worker sent a malformed service request: ", plugin.id)
+                native_plugin_worker_stop(plugin)
+            }
+            return
+        }
+        if frame[0] == 0xff {
+            fmt.eprintln("[NativePluginLoader] worker error for ", plugin.id, ": ", string(frame[1:]))
+            delete(frame)
+            native_plugin_worker_stop(plugin)
+            return
+        }
+        if frame[0] != 0x81 {
+            delete(frame)
+            fmt.eprintln("[NativePluginLoader] worker returned an unknown response: ", plugin.id)
+            native_plugin_worker_stop(plugin)
+            return
+        }
+        delete(frame)
+        plugin.worker_in_flight = false
+    }
+
+    if !plugin.worker_in_flight && !plugin.stopped {
+        header: [4]u8 = {9, 0, 0, 0}
+        delta_bytes := transmute([8]u8)delta_seconds
+        payload: [9]u8 = ---
+        payload[0] = 1
+        for i in 0..<8 {payload[i+1] = delta_bytes[i]}
+        n1, err1 := os.write(plugin.worker_stdin, header[:])
+        n2, err2 := os.write(plugin.worker_stdin, payload[:])
+        if err1 != nil || err2 != nil || n1 != len(header) || n2 != len(payload) {
+            fmt.eprintln("[NativePluginLoader] failed to send update to worker: ", plugin.id)
+            native_plugin_worker_stop(plugin)
+            return
+        }
+        plugin.worker_in_flight = true
+        plugin.worker_last_tick = time.tick_now()
+    }
+}
+
+native_plugin_loader_load :: proc(
+	service: ^NativePluginLoader,
+	id_or_path: string,
+	embedded_manifest_json: string = "",
+	embedded_library_name: string = "",
+) -> (bool, string) {
 	if service == nil {return false, native_plugin_owned_error("native plugin loader is unavailable")}
 	if service.callback_active {return false, native_plugin_owned_error("native plugin lifecycle callbacks cannot be re-entered")}
 	if service.data_model == nil || service.data_model.registry == nil {
 		return false, native_plugin_owned_error("native plugin host context is unavailable")
 	}
 	service.native_context = service.data_model.registry.native_context
-	if service.native_context == nil {
-		return false, native_plugin_owned_error("native plugin host context is unavailable")
+
+	embedded_package := embedded_manifest_json != "" || embedded_library_name != ""
+	if embedded_package && (embedded_manifest_json == "" || embedded_library_name == "") {
+		return false, native_plugin_owned_error("embedded extension metadata is incomplete")
 	}
-
-	package_path, package_ok, package_error := native_plugin_loader_resolve_archive(id_or_path)
-	if !package_ok {return false, package_error}
+	package_path := ""
+	manifest: Native_Plugin_Manifest
+	manifest_ok := false
+	manifest_error := ""
+	if embedded_package {
+		if !os.is_directory(id_or_path) || !native_plugin_embedded_library_name_valid(embedded_library_name) {
+			return false, native_plugin_owned_error("embedded extension directory or library filename is invalid")
+		}
+		package_path = strings.clone(id_or_path)
+		manifest, manifest_ok, manifest_error = native_plugin_parse_manifest(
+			transmute([]u8)embedded_manifest_json,
+		)
+	} else {
+		resolved_package_path, package_ok, package_error := native_plugin_loader_resolve_archive(id_or_path)
+		if !package_ok {return false, package_error}
+		package_path = resolved_package_path
+		manifest, manifest_ok, manifest_error = native_plugin_package_manifest(package_path)
+	}
 	defer delete(package_path)
-
-	manifest, manifest_ok, manifest_error := native_plugin_package_manifest(package_path)
 	if !manifest_ok {return false, manifest_error}
+	if manifest_error != "" {delete(manifest_error)}
 	defer native_plugin_manifest_destroy(&manifest)
 
 	if native_plugin_loader_find(service, manifest.id) >= 0 {
 		return false, fmt.aprintf("native plugin %q is already loaded", manifest.id)
 	}
-	warning := native_plugin_archive_warning(package_path, manifest)
-	if warning != "" {return false, warning}
+	worker_mode := manifest.execution == "worker"
+	if !worker_mode && service.native_context == nil {
+		return false, native_plugin_owned_error("trusted in-process plugin requires the native host context")
+	}
+	http_service: ^HttpService
+	if worker_mode && native_plugin_has_capability(manifest.capabilities[:], "http") {
+		http_object := Ensure_Service(service.data_model.registry, "HttpService")
+		if http_object == nil {
+			return false, native_plugin_owned_error("native extension requested the http capability but HttpService is unavailable")
+		}
+		http_service = cast(^HttpService)http_object
+	}
+	warning := ""
+	if !embedded_package {
+		warning = native_plugin_archive_warning(package_path, manifest)
+		if warning != "" {return false, warning}
+	}
 	defer delete(warning)
 
 	library_relative_path := native_plugin_platform_library(manifest)
+	if library_relative_path == "" {
+		return false, fmt.aprintf("extension.json does not declare a %s native library", native_plugin_current_platform())
+	}
 	library_path := ""
 	library_is_temporary := false
 	library: dynlib.Library
 	library_loaded := false
 
-	if os.is_directory(package_path) {
+	if embedded_package {
+		library_relative_path = embedded_library_name
+		joined_library_path, join_err := filepath.join(
+			[]string{package_path, embedded_library_name},
+			context.allocator,
+		)
+		if join_err != nil || !os.is_file(joined_library_path) {
+			delete(joined_library_path)
+			return false, fmt.aprintf("exported native extension library is missing: %s", embedded_library_name)
+		}
+		library_path = joined_library_path
+		if !worker_mode {
+			when ODIN_OS == .Linux {
+				library, library_loaded = native_plugin_load_library_linux(library_path, manifest.linux_deepbind)
+			} else {
+				library, library_loaded = dynlib.load_library(library_path)
+			}
+		}
+	} else if os.is_directory(package_path) {
 		// Exported games and playtests load directly from their unpacked package.
 		// Keeping the library in its original directory also preserves $ORIGIN,
 		// @loader_path, and colocated dependency resolution.
-		library_path, join_err := filepath.join(
+		joined_library_path, join_err := filepath.join(
 			[]string{package_path, library_relative_path},
 			context.allocator,
 		)
-		if join_err != nil || !os.is_file(library_path) {
-			delete(library_path)
+		if join_err != nil || !os.is_file(joined_library_path) {
+			delete(joined_library_path)
 			return false, fmt.aprintf("native plugin package is missing library %q", library_relative_path)
 		}
-		library, library_loaded = dynlib.load_library(library_path)
+		library_path = joined_library_path
+		if !worker_mode {
+			when ODIN_OS == .Linux {
+				library, library_loaded = native_plugin_load_library_linux(library_path, manifest.linux_deepbind)
+			} else {
+				library, library_loaded = dynlib.load_library(library_path)
+			}
+		}
 	} else {
 		archive, opened := kineffi.Zip_Open(package_path)
 		if !opened {return false, native_plugin_owned_error("could not open extension ZIP archive")}
@@ -748,10 +2638,55 @@ native_plugin_loader_load :: proc(service: ^NativePluginLoader, id_or_path: stri
 		}
 		library_path = cache_path
 		library_is_temporary = true
-		library, library_loaded = dynlib.load_library(library_path)
+		if !worker_mode {
+			when ODIN_OS == .Linux {
+				library, library_loaded = native_plugin_load_library_linux(library_path, manifest.linux_deepbind)
+			} else {
+				library, library_loaded = dynlib.load_library(library_path)
+			}
+		}
 	}
 
 	defer delete(library_path)
+	if worker_mode {
+		worker_process, worker_input, worker_output, worker_name, worker_ok, worker_error :=
+			native_plugin_worker_start(library_path)
+		if !worker_ok {
+			if library_is_temporary {native_plugin_remove_cached_library(library_path)}
+			return false, worker_error
+		}
+		if native_plugin_loader_find(service, worker_name) >= 0 {
+			worker_plugin := Native_Plugin{worker_process = worker_process, worker_stdin = worker_input, worker_stdout = worker_output}
+			native_plugin_worker_stop(&worker_plugin)
+			if library_is_temporary {native_plugin_remove_cached_library(library_path)}
+			delete(worker_name)
+			return false, native_plugin_owned_error("native worker name is already loaded")
+		}
+		plugin := Native_Plugin{
+			id = strings.clone(manifest.id),
+			name = strings.clone(manifest.name),
+			version = strings.clone(manifest.version),
+			abi_name = strings.clone(worker_name),
+			description = strings.clone(manifest.description),
+			author = strings.clone(manifest.author),
+			archive_path = strings.clone(package_path),
+			library_path = strings.clone(library_path),
+			library_name = strings.clone(library_relative_path),
+			library_is_temporary = library_is_temporary,
+			execution = strings.clone(manifest.execution),
+			worker_process = worker_process,
+			worker_stdin = worker_input,
+			worker_stdout = worker_output,
+			service_registry = service.data_model.registry,
+			http_service = http_service,
+		}
+		delete(worker_name)
+		for capability in manifest.capabilities {append(&plugin.capabilities, strings.clone(capability))}
+		for class_name in manifest.classes {append(&plugin.classes, strings.clone(class_name))}
+		for setting in manifest.settings {append(&plugin.settings, native_plugin_setting_clone(setting))}
+		append(&service.plugins, plugin)
+		return true, ""
+	}
 	if !library_loaded {
 		message := fmt.aprintf("could not load native plugin library: %s", dynlib.last_error())
 		if library_is_temporary {native_plugin_remove_cached_library(library_path)}
@@ -781,15 +2716,20 @@ native_plugin_loader_load :: proc(service: ^NativePluginLoader, id_or_path: stri
 		return false, native_plugin_owned_error("native plugin name is empty, too long, or already loaded")
 	}
 
+	service.active_plugin_id = strings.clone(manifest.id)
+	service.active_plugin_settings = manifest.settings[:]
 	service.callback_active = true
 	started := desc.start(service.native_context)
 	service.callback_active = false
+	if !started && desc.stop != nil {
+		service.callback_active = true
+		desc.stop()
+		service.callback_active = false
+	}
+	delete(service.active_plugin_id)
+	service.active_plugin_id = ""
+	service.active_plugin_settings = nil
 	if !started {
-		if desc.stop != nil {
-			service.callback_active = true
-			desc.stop()
-			service.callback_active = false
-		}
 		native_plugin_cleanup_failed_load(library, library_path, library_is_temporary)
 		return false, fmt.aprintf("native plugin %q failed to start", plugin_name)
 	}
@@ -805,6 +2745,7 @@ native_plugin_loader_load :: proc(service: ^NativePluginLoader, id_or_path: stri
 		library_path = strings.clone(library_path),
 		library_name = strings.clone(library_relative_path),
 		library_is_temporary = library_is_temporary,
+		execution = strings.clone(manifest.execution),
 		library = library,
 		desc = desc,
 	}
@@ -814,6 +2755,9 @@ native_plugin_loader_load :: proc(service: ^NativePluginLoader, id_or_path: stri
 	for class_name in manifest.classes {
 		append(&plugin.classes, strings.clone(class_name))
 	}
+	for setting in manifest.settings {
+		append(&plugin.settings, native_plugin_setting_clone(setting))
+	}
 	append(&service.plugins, plugin)
 	return true, ""
 }
@@ -821,10 +2765,17 @@ native_plugin_loader_load :: proc(service: ^NativePluginLoader, id_or_path: stri
 native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int) -> bool {
 	if service == nil || service.callback_active || index < 0 || index >= len(service.plugins) {return false}
 	plugin := &service.plugins[index]
-	if !plugin.stopped && plugin.desc != nil && plugin.desc.stop != nil {
+	if plugin.worker_process.pid != 0 {
+		native_plugin_worker_stop(plugin)
+	} else if !plugin.stopped && plugin.desc != nil && plugin.desc.stop != nil {
+		service.active_plugin_id = strings.clone(plugin.id)
+		service.active_plugin_settings = plugin.settings[:]
 		service.callback_active = true
 		plugin.desc.stop()
 		service.callback_active = false
+		delete(service.active_plugin_id)
+		service.active_plugin_id = ""
+		service.active_plugin_settings = nil
 		plugin.stopped = true
 	}
 	if plugin.library != nil && !dynlib.unload_library(plugin.library) {
@@ -843,10 +2794,13 @@ native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int)
 	delete(plugin.archive_path)
 	delete(plugin.library_path)
 	delete(plugin.library_name)
+	if plugin.execution != "" {delete(plugin.execution)}
 	for capability in plugin.capabilities {delete(capability)}
 	delete(plugin.capabilities)
 	for class_name in plugin.classes {delete(class_name)}
 	delete(plugin.classes)
+	for &setting in plugin.settings {native_plugin_setting_destroy(&setting)}
+	delete(plugin.settings)
 	ordered_remove(&service.plugins, index)
 	return true
 }
@@ -858,10 +2812,19 @@ NativePluginLoader_Update :: proc(registry: ^Registry, delta_seconds: f64) {
 	service := cast(^NativePluginLoader)descriptor.object
 	if service.callback_active {return}
 	for &plugin in service.plugins {
+		if plugin.worker_process.pid != 0 {
+			native_plugin_worker_update(&plugin, f64(delta_seconds))
+			continue
+		}
 		if !plugin.stopped && plugin.desc != nil && plugin.desc.update != nil {
+			service.active_plugin_id = strings.clone(plugin.id)
+			service.active_plugin_settings = plugin.settings[:]
 			service.callback_active = true
 			plugin.desc.update(delta_seconds)
 			service.callback_active = false
+			delete(service.active_plugin_id)
+			service.active_plugin_id = ""
+			service.active_plugin_settings = nil
 		}
 	}
 }
@@ -874,6 +2837,24 @@ NativePluginLoader_Unload_All :: proc(registry: ^Registry) {
 	for index := len(service.plugins)-1; index >= 0; index -= 1 {
 		_ = native_plugin_loader_unload_at(service, index)
 	}
+}
+
+// Load one extension whose manifest metadata is embedded in the executable.
+// The shared library itself remains a sibling file so $ORIGIN/@loader_path
+// dependency resolution continues to work.
+NativePluginLoader_Load_Embedded :: proc(
+	registry: ^Registry,
+	executable_dir, manifest_json, library_name: string,
+) -> (bool, string) {
+	if registry == nil || executable_dir == "" || manifest_json == "" || library_name == "" {
+		return false, native_plugin_owned_error("embedded native extension parameters are incomplete")
+	}
+	object := Ensure_Service(registry, "NativePluginLoader")
+	if object == nil {
+		return false, native_plugin_owned_error("NativePluginLoader service is unavailable")
+	}
+	service := cast(^NativePluginLoader)object
+	return native_plugin_loader_load(service, executable_dir, manifest_json, library_name)
 }
 
 // Load every extension archive in a supplied directory. Exported games and
@@ -983,28 +2964,49 @@ NativePluginLoader_Load_Startup :: proc(
 	explicit_root: string = "",
 	use_executable_sibling := true,
 ) -> (bool, string) {
-	root := explicit_root
-	default_root: string
-	if root == "" && use_executable_sibling {
-		executable_path, executable_error := os.get_executable_path(context.temp_allocator)
-		if executable_error == nil {
-			default_root, _ = filepath.join(
-				[]string{filepath.dir(executable_path), NATIVE_PLUGIN_EXTENSIONS_DIR},
-				context.allocator,
-			)
-			root = default_root
-		}
-	}
-	defer if default_root != "" {delete(default_root)}
+	if registry == nil {return false, native_plugin_owned_error("engine service registry is unavailable")}
 
-	if root == "" {return true, ""}
-	if !os.is_directory(root) {
-		if explicit_root != "" {
-			return false, fmt.aprintf("native extension directory does not exist: %s", root)
+	payload, payload_ok := Payload_Read_Self()
+	if payload_ok {
+		defer delete(payload.native_extensions)
+		if len(payload.native_extensions) > 0 {
+			executable_path, executable_error := os.get_executable_path(context.allocator)
+			if executable_error != nil {
+				return false, native_plugin_owned_error("could not resolve the executable path for bundled native extensions")
+			}
+			defer delete(executable_path)
+			executable_dir := strings.clone(filepath.dir(executable_path))
+			defer delete(executable_dir)
+			for extension in payload.native_extensions {
+				loaded, load_error := NativePluginLoader_Load_Embedded(
+					registry,
+					executable_dir,
+					extension.manifest_json,
+					extension.library_name,
+				)
+				if !loaded {
+					message := fmt.aprintf(
+						"could not load exported native extension %s: %s",
+						extension.library_name,
+						load_error,
+					)
+					delete(load_error)
+					return false, message
+				}
+				if load_error != "" {delete(load_error)}
+			}
 		}
-		return true, ""
 	}
-	return NativePluginLoader_Load_From_Directory(registry, root)
+
+	// Global extension directories are inventories only. A project explicitly
+	// opts into the packages it uses through .kinemium/native-extensions.json.
+	// Explicit roots remain supported for playtests and development tooling.
+	_ = use_executable_sibling
+	if explicit_root == "" {return true, ""}
+	if !os.is_directory(explicit_root) {
+		return false, fmt.aprintf("native extension directory does not exist: %s", explicit_root)
+	}
+	return NativePluginLoader_Load_From_Directory(registry, explicit_root)
 }
 
 native_plugin_loader_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
@@ -1046,9 +3048,9 @@ native_plugin_loader_push_plugin_record :: proc(
 	L: ^vm.State,
 	manifest: Native_Plugin_Manifest,
 	path, warning, marketplace_package: string,
-	loaded: bool,
+	loaded, project_enabled: bool,
 ) {
-	vm.NewTable(L, 0, 14)
+	vm.NewTable(L, 0, 20)
 	vm.PushString(L, manifest.id)
 	vm.SetField(L, -2, "Id")
 	vm.PushString(L, manifest.name)
@@ -1061,16 +3063,22 @@ native_plugin_loader_push_plugin_record :: proc(
 	vm.SetField(L, -2, "Description")
 	vm.PushString(L, manifest.author)
 	vm.SetField(L, -2, "Author")
+	vm.PushString(L, manifest.icon)
+	vm.SetField(L, -2, "Icon")
 	vm.PushString(L, path)
 	vm.SetField(L, -2, "Path")
 	vm.PushString(L, native_plugin_platform_library(manifest))
 	vm.SetField(L, -2, "Library")
 	vm.PushString(L, warning)
 	vm.SetField(L, -2, "Warning")
+	vm.PushString(L, manifest.execution)
+	vm.SetField(L, -2, "Execution")
 	vm.PushBoolean(L, loaded)
 	vm.SetField(L, -2, "Loaded")
-	vm.PushBoolean(L, true)
+	vm.PushBoolean(L, project_enabled)
 	vm.SetField(L, -2, "Enabled")
+	vm.PushBoolean(L, project_enabled)
+	vm.SetField(L, -2, "ProjectEnabled")
 	missing_library := strings.contains(warning, "does not declare") || strings.contains(warning, "is missing its")
 	vm.PushBoolean(L, missing_library)
 	vm.SetField(L, -2, "MissingLibrary")
@@ -1086,9 +3094,48 @@ native_plugin_loader_push_plugin_record :: proc(
 		vm.RawSetIndex(L, -2, index + 1)
 	}
 	vm.SetField(L, -2, "Classes")
+	vm.NewTable(L, len(manifest.settings), 0)
+	for setting, index in manifest.settings {
+		vm.NewTable(L, 0, 10)
+		vm.PushString(L, setting.key)
+		vm.SetField(L, -2, "Key")
+		vm.PushString(L, setting.label)
+		vm.SetField(L, -2, "Label")
+		vm.PushString(L, setting.description)
+		vm.SetField(L, -2, "Description")
+		vm.PushString(L, setting.kind)
+		vm.SetField(L, -2, "Type")
+		vm.PushNumber(L, setting.minimum)
+		vm.SetField(L, -2, "Min")
+		vm.PushNumber(L, setting.maximum)
+		vm.SetField(L, -2, "Max")
+		vm.PushNumber(L, setting.step)
+		vm.SetField(L, -2, "Step")
+		native_plugin_setting_push_default(L, setting)
+		vm.SetField(L, -2, "Default")
+		native_plugin_setting_push_current(L, manifest.id, setting)
+		vm.SetField(L, -2, "Value")
+		vm.NewTable(L, len(setting.options), 0)
+		for option, option_index in setting.options {
+			vm.PushString(L, option)
+			vm.RawSetIndex(L, -2, option_index + 1)
+		}
+		vm.SetField(L, -2, "Options")
+		vm.RawSetIndex(L, -2, index + 1)
+	}
+	vm.SetField(L, -2, "Settings")
 }
 
 native_plugin_loader_push_plugin_list :: proc(L: ^vm.State, service: ^NativePluginLoader) -> bool {
+	registry := service.service.data_model.registry
+	project_path := native_plugin_active_project_path(registry)
+	defer if project_path != "" {delete(project_path)}
+	project_ids, project_ids_ok := native_plugin_project_enabled_ids(project_path)
+	if !project_ids_ok {return false}
+	defer {
+		for id in project_ids {delete(id)}
+		delete(project_ids)
+	}
 	root, root_ok := native_plugin_extensions_directory()
 	if !root_ok {return false}
 	defer delete(root)
@@ -1111,6 +3158,7 @@ native_plugin_loader_push_plugin_list :: proc(L: ^vm.State, service: ^NativePlug
 		warning := native_plugin_archive_warning(entry.fullpath, manifest)
 		marketplace_package := native_plugin_loader_marketplace_package(manifest.id)
 		loaded := service != nil && native_plugin_loader_find(service, manifest.id) >= 0
+		project_enabled := native_plugin_project_is_enabled(project_ids[:], manifest.id)
 		native_plugin_loader_push_plugin_record(
 			L,
 			manifest,
@@ -1118,6 +3166,7 @@ native_plugin_loader_push_plugin_list :: proc(L: ^vm.State, service: ^NativePlug
 			warning,
 			marketplace_package,
 			loaded,
+			project_enabled,
 		)
 		if marketplace_package != "" {delete(marketplace_package)}
 		vm.RawSetIndex(L, -2, output_index + 1)
@@ -1145,7 +3194,8 @@ native_plugin_loader_get :: proc(
 	if !native_plugin_loader_internal_access(L) {return false}
 	switch key {
 	case "Load", "LoadNativePlugin", "Unload", "UnloadNativePlugin", "UnloadAll",
-	     "GetLoadedPlugins", "GetNativePlugins", "GetExtensionDirectory":
+	     "GetLoadedPlugins", "GetNativePlugins", "GetExtensionDirectory",
+	     "SetProjectPluginEnabled", "GetPluginSetting", "SetPluginSetting":
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -1187,7 +3237,7 @@ native_plugin_loader_namecall :: proc(
 	case "GetLoadedPlugins":
 		vm.NewTable(L, len(service.plugins), 0)
 		for plugin, index in service.plugins {
-			vm.NewTable(L, 0, 6)
+			vm.NewTable(L, 0, 8)
 			vm.PushString(L, plugin.id)
 			vm.SetField(L, -2, "Id")
 			vm.PushString(L, plugin.name)
@@ -1198,6 +3248,14 @@ native_plugin_loader_namecall :: proc(
 			vm.SetField(L, -2, "Path")
 			vm.PushString(L, plugin.library_name)
 			vm.SetField(L, -2, "Library")
+			vm.PushString(L, plugin.execution)
+			vm.SetField(L, -2, "Execution")
+			vm.NewTable(L, len(plugin.capabilities), 0)
+			for capability, capability_index in plugin.capabilities {
+				vm.PushString(L, capability)
+				vm.RawSetIndex(L, -2, capability_index + 1)
+			}
+			vm.SetField(L, -2, "Capabilities")
 			vm.NewTable(L, len(plugin.classes), 0)
 			for class_name, class_index in plugin.classes {
 				vm.PushString(L, class_name)
@@ -1218,6 +3276,113 @@ native_plugin_loader_namecall :: proc(
 		vm.PushString(L, root)
 		delete(root)
 		return 1, true
+	case "SetProjectPluginEnabled":
+		plugin_id := vm.ArgString(L, 2)
+		if !vm.IsBoolean(L, 3) {
+			return vm.RaiseError(L, "SetProjectPluginEnabled expects an extension ID and a boolean"), true
+		}
+		project_path := native_plugin_active_project_path(service.service.data_model.registry)
+		if project_path == "" {return vm.RaiseError(L, "open a project before changing its native extensions"), true}
+		defer delete(project_path)
+		ids, ids_ok := native_plugin_project_enabled_ids(project_path)
+		if !ids_ok {return vm.RaiseError(L, "could not read this project's native extension settings"), true}
+		defer {
+			for id in ids {delete(id)}
+			delete(ids)
+		}
+		original_ids: [dynamic]string
+		for id in ids {append(&original_ids, strings.clone(id))}
+		defer {
+			for id in original_ids {delete(id)}
+			delete(original_ids)
+		}
+		enabled := vm.ArgBoolean(L, 3)
+		present := native_plugin_project_id_contains(ids[:], plugin_id)
+		if enabled && !present {
+			archive_path, resolved, resolve_error := native_plugin_loader_resolve_archive(plugin_id)
+			if !resolved {
+				vm.PushBoolean(L, false)
+				vm.PushString(L, resolve_error)
+				delete(resolve_error)
+				return 2, true
+			}
+			delete(archive_path)
+			append(&ids, strings.clone(plugin_id))
+		} else if !enabled && present {
+			for index := len(ids)-1; index >= 0; index -= 1 {
+				if ids[index] == plugin_id {
+					delete(ids[index])
+					ordered_remove(&ids, index)
+				}
+			}
+		}
+		if !native_plugin_project_save_enabled_ids(project_path, ids[:]) {
+			vm.PushBoolean(L, false)
+			vm.PushString(L, "could not save this project's native extension settings")
+			return 2, true
+		}
+		applied, apply_error := NativePluginLoader_Apply_Project(
+			service.service.data_model.registry,
+			project_path,
+		)
+		if !applied {
+			_ = native_plugin_project_save_enabled_ids(project_path, original_ids[:])
+			_, rollback_error := NativePluginLoader_Apply_Project(
+				service.service.data_model.registry,
+				project_path,
+			)
+			if rollback_error != "" {delete(rollback_error)}
+			vm.PushBoolean(L, false)
+			vm.PushString(L, apply_error)
+			delete(apply_error)
+			return 2, true
+		}
+		if apply_error != "" {delete(apply_error)}
+		vm.PushBoolean(L, true)
+		vm.PushString(L, "")
+		return 2, true
+	case "GetPluginSetting", "SetPluginSetting":
+		plugin_id := vm.ArgString(L, 2)
+		setting_key := vm.ArgString(L, 3)
+		archive_path, resolved, resolve_error := native_plugin_loader_resolve_archive(plugin_id)
+		if !resolved {
+			vm.PushNil(L)
+			vm.PushString(L, resolve_error)
+			delete(resolve_error)
+			return 2, true
+		}
+		defer delete(archive_path)
+		manifest, manifest_ok, manifest_error := native_plugin_package_manifest(archive_path)
+		if !manifest_ok {
+			vm.PushNil(L)
+			vm.PushString(L, manifest_error)
+			delete(manifest_error)
+			return 2, true
+		}
+		if manifest_error != "" {delete(manifest_error)}
+		setting_index := -1
+		for setting, index in manifest.settings {
+			if setting.key == setting_key {setting_index = index; break}
+		}
+		if setting_index < 0 {
+			native_plugin_manifest_destroy(&manifest)
+			vm.PushNil(L)
+			vm.PushString(L, "the extension does not declare this setting")
+			return 2, true
+		}
+		setting := manifest.settings[setting_index]
+		if method == "GetPluginSetting" {
+			native_plugin_setting_push_current(L, manifest.id, setting)
+			native_plugin_manifest_destroy(&manifest)
+			vm.PushString(L, "")
+			return 2, true
+		}
+		stored, store_error := native_plugin_setting_store_from_lua(L, manifest.id, setting, 4)
+		native_plugin_manifest_destroy(&manifest)
+		vm.PushBoolean(L, stored)
+		vm.PushString(L, store_error)
+		delete(store_error)
+		return 2, true
 	}
 	return 0, false
 }
@@ -1234,6 +3399,7 @@ Register_NativePluginLoader_Class :: proc(registry: ^classes.Registry) {
 		methods = []string{
 			"Load", "LoadNativePlugin", "Unload", "UnloadNativePlugin",
 			"UnloadAll", "GetLoadedPlugins", "GetNativePlugins", "GetExtensionDirectory",
+			"SetProjectPluginEnabled", "GetPluginSetting", "SetPluginSetting",
 		},
 	)
 }

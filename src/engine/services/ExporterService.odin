@@ -321,6 +321,202 @@ exporter_sync_native_extensions :: proc(
 	return true, ""
 }
 
+exporter_payload_extensions_destroy :: proc(extensions: ^[dynamic]Payload_Native_Extension) {
+	if extensions == nil {return}
+	for extension in extensions^ {
+		delete(extension.manifest_json)
+		delete(extension.library_name)
+	}
+	delete(extensions^)
+}
+
+exporter_prepare_native_extensions :: proc(
+	folder: string,
+	archives: []string,
+	platform: Target_Platform,
+) -> (extensions: [dynamic]Payload_Native_Extension, ok: bool, message: string) {
+	created_files: [dynamic]string
+	desired_ids: [dynamic]string
+	success := false
+	defer {
+		for path in created_files {
+			if !success {_ = os.remove(path)}
+			delete(path)
+		}
+		delete(created_files)
+		for id in desired_ids {delete(id)}
+		delete(desired_ids)
+		if !success {exporter_payload_extensions_destroy(&extensions)}
+	}
+
+	library_prefix := "lib"
+	library_suffix := ".so"
+	if platform.os_name == "windows" {
+		library_prefix = ""
+		library_suffix = ".dll"
+	} else if platform.os_name == "macos" || platform.os_name == "darwin" {
+		library_suffix = ".dylib"
+	} else if platform.os_name != "linux" {
+		return extensions, false, fmt.aprintf("native extensions are unsupported for target platform %s", platform.os_name)
+	}
+
+	for archive_path in archives {
+		if archive_path == "" || !os.is_file(archive_path) {
+			return extensions, false, fmt.aprintf("native extension package does not exist: %s", archive_path)
+		}
+		archive, archive_opened := kineffi.Zip_Open(archive_path)
+		if !archive_opened {
+			return extensions, false, fmt.aprintf("could not open native extension package %s", archive_path)
+		}
+		manifest_bytes, manifest_read_ok := kineffi.Zip_Read_Limited(
+			archive,
+			NATIVE_PLUGIN_MANIFEST_FILE,
+			NATIVE_PLUGIN_MANIFEST_MAX_BYTES,
+		)
+		if !manifest_read_ok {
+			_ = kineffi.Zip_Close(archive)
+			return extensions, false, fmt.aprintf("native extension %s is missing a valid extension.json", archive_path)
+		}
+		manifest, manifest_ok, manifest_error := native_plugin_parse_manifest(manifest_bytes)
+		if !manifest_ok {
+			_ = kineffi.Zip_Close(archive)
+			delete(manifest_bytes)
+			message = fmt.aprintf("invalid native extension %s: %s", archive_path, manifest_error)
+			delete(manifest_error)
+			return extensions, false, message
+		}
+		if manifest_error != "" {delete(manifest_error)}
+
+		for existing_id in desired_ids {
+			if existing_id == manifest.id {
+				_ = kineffi.Zip_Close(archive)
+				message = fmt.aprintf(
+					"duplicate native extension id in export dependencies: %s",
+					manifest.id,
+				)
+				native_plugin_manifest_destroy(&manifest)
+				delete(manifest_bytes)
+				return extensions, false, message
+			}
+		}
+
+		target_library := ""
+		switch platform.os_name {
+		case "windows":
+			target_library = manifest.windows_library
+		case "macos", "darwin":
+			target_library = manifest.macos_library
+		case "linux":
+			target_library = manifest.linux_library
+		}
+		if target_library == "" {
+			_ = kineffi.Zip_Close(archive)
+			message = fmt.aprintf(
+				"native extension %s does not declare a library for target platform %s",
+				manifest.id,
+				platform.os_name,
+			)
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, message
+		}
+
+		library_bytes, library_read_ok := kineffi.Zip_Read_Limited(
+			archive,
+			target_library,
+			NATIVE_PLUGIN_LIBRARY_MAX_BYTES,
+		)
+		archive_closed := kineffi.Zip_Close(archive)
+		if !library_read_ok || !archive_closed {
+			message = fmt.aprintf("native extension %s is missing target library %s", manifest.id, target_library)
+			if library_read_ok {delete(library_bytes)}
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, message
+		}
+
+		library_name := fmt.aprintf("%s%s%s", library_prefix, manifest.id, library_suffix)
+		if !native_plugin_safe_library_path(library_name, library_suffix) ||
+		   len(library_name) > PAYLOAD_MAX_NATIVE_EXTENSION_NAME_BYTES {
+			message = fmt.aprintf("native extension id %q cannot be used as an exported library name", manifest.id)
+			delete(library_name)
+			delete(library_bytes)
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, message
+		}
+		for existing in extensions {
+			if strings.equal_fold(existing.library_name, library_name) {
+				message = fmt.aprintf("native extension library name collision: %s", library_name)
+				delete(library_name)
+				delete(library_bytes)
+				native_plugin_manifest_destroy(&manifest)
+				delete(manifest_bytes)
+				return extensions, false, message
+			}
+		}
+
+		destination, destination_err := filepath.join(
+			[]string{folder, library_name},
+			context.allocator,
+		)
+		if destination_err != nil {
+			delete(library_name)
+			delete(library_bytes)
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, "could not construct native extension output path"
+		}
+		if os.is_directory(destination) {
+			delete(destination)
+			delete(library_name)
+			delete(library_bytes)
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, "native extension output path conflicts with an existing directory"
+		}
+		if err := os.write_entire_file(destination, library_bytes); err != nil {
+			message = fmt.aprintf("could not write native extension library %s: %v", library_name, err)
+			delete(destination)
+			delete(library_name)
+			delete(library_bytes)
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, message
+		}
+		append(&created_files, destination)
+		if platform.format != .PE {
+			_ = os.chmod(destination, transmute(os.Permissions)u32(0o755))
+		}
+		append(&extensions, Payload_Native_Extension{
+			manifest_json = strings.clone(string(manifest_bytes)),
+			library_name = strings.clone(library_name),
+		})
+		append(&desired_ids, strings.clone(manifest.id))
+		delete(library_name)
+		delete(library_bytes)
+		native_plugin_manifest_destroy(&manifest)
+		delete(manifest_bytes)
+	}
+
+	// Remove the legacy package directory layout. The executable now owns the
+	// manifest metadata and all target libraries are siblings of the executable.
+	legacy_root, legacy_err := filepath.join([]string{folder, NATIVE_PLUGIN_EXTENSIONS_DIR}, context.allocator)
+	if legacy_err != nil {
+		return extensions, false, "could not construct the legacy native extension path"
+	}
+	if os.is_directory(legacy_root) {
+		if err := os.remove_all(legacy_root); err != nil {
+			delete(legacy_root)
+			return extensions, false, fmt.aprintf("could not remove the previous native extension directory: %v", err)
+		}
+	}
+	delete(legacy_root)
+
+	success = true
+	return extensions, true, ""
+}
+
 exporter_remove_previous :: proc(folder: string, written: []string) -> bool {
 	entries, err := os.read_directory_by_path(folder, -1, context.allocator)
 	if err != nil {
@@ -396,6 +592,14 @@ Exporter_Bake :: proc(
 	} else {
 		append(&targets, kind)
 	}
+	native_payload_extensions, extensions_ok, extensions_error := exporter_prepare_native_extensions(
+		folder,
+		options.native_extensions[:],
+		p,
+	)
+	defer exporter_payload_extensions_destroy(&native_payload_extensions)
+	if !extensions_ok {return false, extensions_error}
+
 	written: [dynamic]string
 	defer delete(written)
 	for candidate, index in targets {
@@ -421,6 +625,7 @@ Exporter_Bake :: proc(
 			map_bytes,
 			options.console,
 			options.icon_path,
+			native_payload_extensions[:],
 		)
 		delete(destination)
 		if !exe_ok {
@@ -428,12 +633,6 @@ Exporter_Bake :: proc(
 		}
 		append(&written, file_name)
 	}
-	extensions_ok, extensions_error := exporter_sync_native_extensions(
-		folder,
-		options.native_extensions[:],
-		p,
-	)
-	if !extensions_ok {return false, extensions_error}
 	if options.clean && !exporter_remove_previous(folder, written[:]) {
 		return false, "Could not remove a previous export"
 	}
@@ -441,7 +640,7 @@ Exporter_Bake :: proc(
 	return true, ""
 }
 
-EXPORTER_INTERNALS_CAPABILITY :: i64(2)
+EXPORTER_INTERNALS_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS
 
 exporter_service_construct :: proc(
 	renderer: ^classes.Renderer_Object,

@@ -115,6 +115,9 @@ KINE_SKIA_API int Kine_Skia_Surface_GetVulkanLayout(KineSkiaSurface *surface, ui
 KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromSurface(
 	KineSkiaSurface *surface,
 	KineSkiaSurface *backdrop);
+KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromViewportSnapshot(
+	KineSkiaSurface *surface,
+	KineSkiaSurface *source);
 KINE_SKIA_API void Kine_Skia_Surface_ClearBackdrop(KineSkiaSurface *surface);
 
 
@@ -230,7 +233,8 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawBackdropRect(
 	float pixelate,
 	float zoom,
 	uint8_t alpha,
-	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA);
+	uint8_t tintR, uint8_t tintG, uint8_t tintB, uint8_t tintA,
+	float viewportX, float viewportY, float viewportWidth, float viewportHeight);
 
 
 KINE_SKIA_API void Kine_Skia_Surface_DrawMagnifierRect(

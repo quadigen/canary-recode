@@ -49,6 +49,10 @@ BackdropParams :: struct {
 	displacement:  f32,
 	pixelate:      f32,
 	zoom:          f32,
+	viewportX:     f32,
+	viewportY:     f32,
+	viewportWidth: f32,
+	viewportHeight:f32,
 }
 
 colorToU8 :: proc(color: datatypes.Color3) -> (u8, u8, u8) {
@@ -427,6 +431,10 @@ drawBackdrop :: proc(surface: ^kineffi.KineSkiaSurface, rect: Rect, params: Back
 		g,
 		b,
 		a,
+		params.viewportX,
+		params.viewportY,
+		params.viewportWidth,
+		params.viewportHeight,
 	)
 }
 

@@ -505,12 +505,14 @@ playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, s
 		delete(seen_ids)
 	}
 	for archive_path in archives {
-		if archive_path == "" || !os.is_file(archive_path) || !strings.has_suffix(archive_path, ".zip") {
+		is_directory_package := os.is_directory(archive_path)
+		is_zip_package := os.is_file(archive_path) && strings.has_suffix(archive_path, ".zip")
+		if archive_path == "" || (!is_directory_package && !is_zip_package) {
 			_ = os.remove_all(directory)
 			delete(directory)
 			return "", false, fmt.aprintf("native extension package is missing or invalid: %s", archive_path)
 		}
-		manifest, valid, manifest_error := native_plugin_archive_manifest(archive_path)
+		manifest, valid, manifest_error := native_plugin_package_manifest(archive_path)
 		if !valid {
 			_ = os.remove_all(directory)
 			delete(directory)
@@ -552,8 +554,12 @@ playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, s
 			delete(directory)
 			return "", false, native_plugin_owned_error("could not build a temporary native extension package path")
 		}
-		if !native_plugin_extract_archive(archive_path, package_dir) {
-			message := fmt.aprintf("could not extract native extension %s for playtest", manifest.id)
+		staged_package := native_plugin_extract_archive(archive_path, package_dir)
+		if is_directory_package {
+			staged_package = Project_Copy_Entry(archive_path, package_dir)
+		}
+		if !staged_package {
+			message := fmt.aprintf("could not stage native extension %s for playtest", manifest.id)
 			delete(package_dir)
 			native_plugin_manifest_destroy(&manifest)
 			_ = os.remove_all(directory)
@@ -571,6 +577,40 @@ playtest_native_extensions_destroy :: proc(paths: ^[dynamic]string) {
 	if paths == nil {return}
 	for path in paths^ {delete(path)}
 	delete(paths^)
+}
+
+playtest_append_loaded_native_extensions :: proc(
+	service: ^PlaytestService,
+	paths: ^[dynamic]string,
+) {
+	if service == nil || service.data_model == nil || service.data_model.registry == nil || paths == nil {return}
+	descriptor := Find_Service(service.data_model.registry, "NativePluginLoader")
+	if descriptor == nil {return}
+	loader := cast(^NativePluginLoader)descriptor.object
+	if loader == nil {return}
+
+	for plugin in loader.plugins {
+		// Only trusted in-process plugins register native GuiObject classes into
+		// the editor. Worker extensions do not provide classes to playtest maps.
+		if plugin.execution != "trusted-in-process" || plugin.archive_path == "" {continue}
+		if !os.is_directory(plugin.archive_path) &&
+		   !(os.is_file(plugin.archive_path) && strings.has_suffix(plugin.archive_path, ".zip")) {
+			fmt.printf("[Playtest] unable to stage active native extension %s: package path is unavailable\n", plugin.id)
+			continue
+		}
+
+		duplicate := false
+		for existing_path in paths^ {
+			existing_manifest, existing_valid, existing_error := native_plugin_package_manifest(existing_path)
+			if existing_error != "" {delete(existing_error)}
+			if existing_valid {
+				duplicate = existing_manifest.id == plugin.id
+				native_plugin_manifest_destroy(&existing_manifest)
+			}
+			if duplicate {break}
+		}
+		if !duplicate {append(paths, strings.clone(plugin.archive_path))}
+	}
 }
 
 playtest_parse_native_extensions :: proc(L: ^vm.State, index: int) -> ([dynamic]string, bool) {
@@ -820,6 +860,7 @@ playtest_launch :: proc(
 			return 1, true
 		}
 	}
+	playtest_append_loaded_native_extensions(service, &launch.native_extensions)
 	extension_dir, extensions_ok, extensions_error := playtest_stage_native_extensions(launch.native_extensions[:])
 	if !extensions_ok {
 		playtest_abandon_map(service, path, map_owned)

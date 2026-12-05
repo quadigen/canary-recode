@@ -1,0 +1,39 @@
+---
+title: Choosing rendering layers
+description: Choose between GUI effects, UI shaders, scene post-processing, and material shaders.
+---
+
+## Choosing the right rendering layer
+
+A shader is a small program that calculates a visual result. The same visual idea can belong to different rendering stages, so start by asking what pixels you need to change.
+
+| Goal | Use | Where it applies |
+| --- | --- | --- |
+| Add a soft shadow behind a button or panel | `UIShadow` | One GUI object |
+| Create a custom UI background, gradient, or filter | `UIShader` | One GUI object |
+| Blur or tint the content behind a panel | `UIBackdrop` or a `UIShader` using `backdrop` | One GUI object |
+| Change the final 3D image with custom math | `PostProcess` | Main rendered scene |
+| Change a model's surface, texture response, or vertex shape | `MaterialVariant` | 3D geometry using that material |
+| Apply a standard cinematic effect | A built-in effect under `Lighting` | Main 3D scene |
+| Apply a standard effect to a 3D preview | `ViewportFrame` effect settings and supported effect children | That viewport's scene |
+
+The rendering layer determines what an effect can see. A UI shader can sample its own captured content or an available backdrop, but it doesn't get the main scene's depth buffer or world-space camera data. A post-process can sample scene color and, when available, depth, but it doesn't change a button's layout or hitbox. A material shader runs while a surface is drawn and doesn't automatically have the final screen image.
+
+Use the least powerful system that solves the problem:
+
+- Prefer a built-in modifier or lighting effect when it already does what you need. It has less setup and gives the renderer more freedom to optimize it.
+- Use `UIShader` when the effect belongs to one interface element and needs custom pixel calculations.
+- Use `PostProcess` when the effect should cover the 3D view or needs scene-wide inputs such as depth, camera orientation, or elapsed render time.
+- Use `MaterialVariant` when the appearance belongs to the object itself and should move with its surface.
+- Use `GPUCompute` for a compute workload, not as a replacement for an ordinary full-screen or GUI drawing effect.
+
+A useful mental model is:
+
+1. **Surface shading** decides how a 3D object looks.
+2. **Scene post-processing** modifies the rendered 3D image.
+3. **GUI rendering** draws interface objects and their local effects.
+4. **Presentation** composites the result into the final view.
+
+You don't need to write a custom shader for every stage. The rest of this guide focuses on the public Luau objects that let you control these stages.
+
+---
