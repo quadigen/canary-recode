@@ -28,6 +28,8 @@
 #elif defined(__APPLE__)
 #  include <dlfcn.h>
 #  include <fcntl.h>
+#  include <mach/mach.h>
+#  include <mach/task_info.h>
 #  include <sandbox.h>
 #  include <sys/resource.h>
 #  include <sys/stat.h>
@@ -1083,6 +1085,24 @@ static char *sandbox_escape_path(const char *path) {
     return escaped;
 }
 
+static int set_macos_address_space_limit(void) {
+    /* macOS maps a large shared-cache address range before main(). An absolute
+       768 MiB RLIMIT_AS is therefore below the worker's existing virtual size
+       and setrlimit rejects it with EINVAL. Bound growth from the measured baseline. */
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    kern_return_t status = task_info(
+        mach_task_self(), MACH_TASK_BASIC_INFO,
+        (task_info_t)&info, &count);
+    if (status != KERN_SUCCESS || count != MACH_TASK_BASIC_INFO_COUNT) return 0;
+    if (info.virtual_size > (mach_vm_size_t)RLIM_INFINITY -
+                            (mach_vm_size_t)WORKER_MEMORY_LIMIT) return 0;
+
+    rlim_t limit = (rlim_t)info.virtual_size + (rlim_t)WORKER_MEMORY_LIMIT;
+    struct rlimit address_space = {limit, limit};
+    return setrlimit(RLIMIT_AS, &address_space) == 0;
+}
+
 static int setup_macos_ipc(void) {
     if (dup2(STDIN_FILENO, INPUT_FD) < 0 ||
         dup2(STDOUT_FILENO, OUTPUT_FD) < 0) return 0;
@@ -1104,12 +1124,11 @@ static int setup_macos_ipc(void) {
 
     struct rlimit nofile = {5, 5};
     struct rlimit core = {0, 0};
-    struct rlimit address_space = {WORKER_MEMORY_LIMIT, WORKER_MEMORY_LIMIT};
     struct rlimit cpu = {WORKER_MAX_CPU_SECONDS, WORKER_MAX_CPU_SECONDS};
     struct rlimit file_size = {0, 0};
     return setrlimit(RLIMIT_NOFILE, &nofile) == 0 &&
            setrlimit(RLIMIT_CORE, &core) == 0 &&
-           setrlimit(RLIMIT_AS, &address_space) == 0 &&
+           set_macos_address_space_limit() &&
            setrlimit(RLIMIT_CPU, &cpu) == 0 &&
            setrlimit(RLIMIT_FSIZE, &file_size) == 0;
 }

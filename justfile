@@ -16,7 +16,7 @@ resolve := if os() == "windows" { "Resolve-Path" } else { "realpath" }
 # MSVC-only linker flags; not applicable on Linux
 debug_linker := if os() == "windows" { '-extra-linker-flags:"/LTCG /IGNORE:4099"' } else { "" }
 
-gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { "" }
+gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { "" }
 
 default:
     @just --list
@@ -320,9 +320,9 @@ test-postprocess-chain-headless:
 test-odin-compositor:
     cmake --build vendor/build --target kine_vulkan_compositor KinemiumLibs --parallel 6
     odin check src
-    odin test src/engine/renderer/compositor '-extra-linker-flags:-Lvendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'
-    if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/native_compositor_lifecycle_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
-    if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/odin_compositor_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
+    odin test src/engine/renderer/compositor '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'
+    if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/native_compositor_lifecycle_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
+    if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/odin_compositor_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
     odin build src -o:speed -out:build/kinemium-odin-release-verify -define:BUILD_TARGET=editor {{gns_linker}}
 
 test-porter-content:

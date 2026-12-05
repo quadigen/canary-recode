@@ -35,6 +35,25 @@ jobs:
       - name: Set up Just
         uses: extractions/setup-just@v4
 
+      # Fingerprint the toolchain and native dependency inputs, not engine/test
+      # source files. This lets unchanged native libraries survive normal code changes.
+      - name: Calculate dependency fingerprints
+        id: dependency-hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          native_hash=$(
+            {
+              git ls-tree HEAD -- CMakeLists.txt cmake vendor tools .gitmodules .github/workflows/main.yml
+              printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            } | git hash-object --stdin
+          )
+          odin_hash=$(odin version | git hash-object --stdin)
+          workspace_hash=$(printf '%s\n' "$GITHUB_WORKSPACE" | git hash-object --stdin)
+          echo "native=$native_hash" >> "$GITHUB_OUTPUT"
+          echo "odin=$odin_hash" >> "$GITHUB_OUTPUT"
+          echo "workspace=$workspace_hash" >> "$GITHUB_OUTPUT"
+
       - name: Install Linux build and test dependencies
         shell: bash
         run: |
@@ -103,14 +122,57 @@ jobs:
           set -euo pipefail
           python tools/fetch_skia.py --platform linux --arch x64 --resolve-only
 
+      - name: Cache Linux Skia release binary
+        uses: actions/cache@v5
+        with:
+          path: .cache/skia/linux-x64
+          key: ${{ steps.skia.outputs.cache-key }}
+
       - name: Download Linux Skia binary
         shell: bash
         run: |
           set -euo pipefail
+          # fetch_skia.py validates and reuses the restored release marker.
           python tools/fetch_skia.py --platform linux --arch x64
           python tools/isolate_skia_symbols.py "${{ steps.skia.outputs.path }}"
 
+      - name: Restore native dependency libraries
+        id: native-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            vendor/build/**/*.a
+            vendor/build/**/*.lib
+            vendor/build/**/*.so*
+            vendor/build/**/*.dylib
+            vendor/build/**/*.dll
+            vendor/build/lib/*.anchor
+          key: native-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.skia.outputs.cache-key }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.dependency-hash.outputs.workspace }}
+
+      - name: Setup sccache
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure sccache
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          echo "SCCACHE_DIR=$GITHUB_WORKSPACE/.cache/sccache-desktop" >> "$GITHUB_ENV"
+          echo "SCCACHE_CACHE_SIZE=512M" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
+
+      - name: Restore sccache compiler cache
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        id: compiler-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .cache/sccache-desktop
+          key: sccache-desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.skia.outputs.cache-key }}
+          restore-keys: |
+            sccache-desktop-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Configure and build native dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -119,6 +181,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DPORTABLE=ON \
             -DCMAKE_AR=/usr/bin/ar \
             -DCMAKE_RANLIB=/usr/bin/ranlib \
@@ -135,7 +199,25 @@ jobs:
             bash tools/isolate_skia_vma.sh "$skia_lib_dir/lib${module}.a" --optional
           done
 
+      - name: Resolve Odin vendor cache paths
+        id: odin-vendor-paths
+        shell: bash
+        run: |
+          root="$(odin root)"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Odin vendor libraries
+        id: odin-vendor-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ steps.odin-vendor-paths.outputs.root }}/vendor/miniaudio/lib
+            ${{ steps.odin-vendor-paths.outputs.root }}/vendor/stb/lib
+            ${{ steps.odin-vendor-paths.outputs.root }}/vendor/box2d/lib
+          key: odin-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dependency-hash.outputs.odin }}-${{ steps.dependency-hash.outputs.native }}
+
       - name: Build Odin vendor libraries
+        if: steps.odin-vendor-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -155,8 +237,85 @@ jobs:
           build_odin_vendor_library "$odin_root/vendor/stb/src" build_stb.sh
           CC=clang LD=wasm-ld bash "$odin_root/vendor/box2d/build_box2d.sh"
 
+      - name: Restore Linux C++ runtime cache
+        id: cxx-runtime-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            vendor/build/lib/libc++.so*
+            vendor/build/lib/libc++abi.so*
+          key: linux-cxx-runtime-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dependency-hash.outputs.native }}
+
       - name: Build Linux C++ runtimes
+        if: steps.cxx-runtime-cache.outputs.cache-hit != 'true'
         run: python3 tools/build_linux_cxx_runtime.py --output-dir vendor/build/lib
+
+      - name: Save Linux C++ runtime cache
+        if: steps.cxx-runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            vendor/build/lib/libc++.so*
+            vendor/build/lib/libc++abi.so*
+          key: ${{ steps.cxx-runtime-cache.outputs.cache-primary-key }}
+
+      - name: Verify native dependency cache contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(
+            vendor/build/lib/KinemiumLibs.a
+            vendor/build/lib/kine_luau.a
+            vendor/build/vendor/luau/libLuau.Compiler.a
+            vendor/build/vendor/luau/libLuau.VM.a
+            vendor/build/_deps/tracy-build/libTracyClient.a
+          )
+          for library in "${required[@]}"; do
+            test -f "$library" || { echo "Missing native library: $library" >&2; exit 1; }
+          done
+          find vendor/build/_deps/sdl3-build -maxdepth 1 -type f \
+            -name 'libSDL3.so*' -print -quit | grep -q . || {
+              echo "Missing shared SDL3 library" >&2
+              exit 1
+            }
+
+      - name: Save native dependency libraries
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            vendor/build/**/*.a
+            vendor/build/**/*.lib
+            vendor/build/**/*.so*
+            vendor/build/**/*.dylib
+            vendor/build/**/*.dll
+            vendor/build/lib/*.anchor
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+
+      - name: Save Odin vendor libraries
+        if: steps.odin-vendor-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ steps.odin-vendor-paths.outputs.root }}/vendor/miniaudio/lib
+            ${{ steps.odin-vendor-paths.outputs.root }}/vendor/stb/lib
+            ${{ steps.odin-vendor-paths.outputs.root }}/vendor/box2d/lib
+          key: ${{ steps.odin-vendor-cache.outputs.cache-primary-key }}
+
+      - name: Flush sccache
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        shell: bash
+        continue-on-error: true
+        run: |
+          sccache --show-stats
+          sccache --stop-server
+
+      - name: Save sccache compiler cache
+        if: steps.native-cache.outputs.cache-hit != 'true' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: .cache/sccache-desktop
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
       - name: Configure test runtime library paths
         shell: bash
@@ -197,7 +356,7 @@ jobs:
             fi
           }
 
-          linker_flags="-extra-linker-flags:-L${PWD}/vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"
+          linker_flags="-extra-linker-flags:-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"
 
           # Python unit tests and standalone regression checks.
           run_suite "Python unit tests" python-unit-tests python -m unittest discover -s tests -p 'test_*.py'
