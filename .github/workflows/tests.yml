@@ -114,9 +114,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B vendor/build -G Ninja \
+          CC=clang CXX=clang++ cmake -S . -B vendor/build -G Ninja \
             -C "${{ steps.skia.outputs.cmake }}" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
             -DPORTABLE=ON \
             -DCMAKE_AR=/usr/bin/ar \
             -DCMAKE_RANLIB=/usr/bin/ranlib \
@@ -221,12 +223,14 @@ jobs:
         if: always()
         shell: bash
         env:
+          JOB_STATUS: ${{ job.status }}
           TEST_STEP_OUTCOME: ${{ steps.full-tests.outcome }}
         run: |
           {
             echo "# Kinemium test results"
             echo
-            echo "**Overall result:** `$TEST_STEP_OUTCOME`"
+            echo "**Job status:** $JOB_STATUS"
+            echo "**Test step outcome:** $TEST_STEP_OUTCOME"
             echo
             echo "| Test suite | Result | Passed smoke checks | Failed smoke checks |"
             echo "|---|---:|---:|---:|"
