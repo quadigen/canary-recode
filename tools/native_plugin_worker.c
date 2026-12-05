@@ -1297,14 +1297,27 @@ static int install_windows_sandbox(void) {
         ProcessDEPPolicy, dep, PROCESS_MITIGATION_DEP_POLICY,
         current.Enable && current.Permanent, "ProcessDEPPolicy");
 
+    /* Bottom-up randomization and high-entropy ASLR are read-only once the
+       process has started. The PE image must opt into both; only request the
+       mutable force-relocation and stripped-image policies at runtime. */
+    PROCESS_MITIGATION_ASLR_POLICY current_aslr = {0};
+    if (!GetProcessMitigationPolicy(GetCurrentProcess(), ProcessASLRPolicy,
+                                    &current_aslr, sizeof(current_aslr))) {
+        return windows_sandbox_failure("ProcessASLRPolicy (query)");
+    }
+    if (!current_aslr.EnableBottomUpRandomization || !current_aslr.EnableHighEntropy) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return windows_sandbox_failure(
+            "ProcessASLRPolicy (bottom-up/high-entropy ASLR must be enabled in the worker image)");
+    }
+
     PROCESS_MITIGATION_ASLR_POLICY aslr = {0};
-    aslr.EnableBottomUpRandomization = 1;
-    aslr.EnableHighEntropy = 1;
+    aslr.EnableForceRelocateImages = 1;
     aslr.DisallowStrippedImages = 1;
     ENSURE_WINDOWS_MITIGATION(
         ProcessASLRPolicy, aslr, PROCESS_MITIGATION_ASLR_POLICY,
-        current.EnableBottomUpRandomization && current.EnableHighEntropy &&
-        current.DisallowStrippedImages, "ProcessASLRPolicy");
+        current.EnableForceRelocateImages && current.DisallowStrippedImages,
+        "ProcessASLRPolicy");
 
     PROCESS_MITIGATION_CHILD_PROCESS_POLICY child = {0};
     child.NoChildProcessCreation = 1;

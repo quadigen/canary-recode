@@ -50,6 +50,9 @@ if(WIN32)
 endif()
 if(MSVC)
     target_compile_definitions(kinemium-native-plugin-worker PRIVATE _WIN32_WINNT=0x0A00)
+    # These PE flags enable the read-only ASLR properties checked by the worker
+    # after startup; force-relocation is applied before plugin images are loaded.
+    target_link_options(kinemium-native-plugin-worker PRIVATE /DYNAMICBASE /HIGHENTROPYVA)
     target_compile_options(kinemium-native-plugin-worker PRIVATE /W4 /WX)
 elseif(APPLE)
     target_link_libraries(kinemium-native-plugin-worker PRIVATE sandbox)

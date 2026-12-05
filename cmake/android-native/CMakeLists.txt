@@ -134,6 +134,13 @@ message(STATUS "Android GameNetworkingSockets config: ${_KINE_GNS_CONFIG_FILE}")
 # mode while GameNetworkingSockets resolves its transitive dependencies.
 set(Protobuf_DIR "${KINE_ANDROID_VCPKG_DIR}/share/protobuf" CACHE PATH
     "Protobuf CMake package for the current Android vcpkg triplet" FORCE)
+# Protobuf 36 exports absl:: and utf8_range:: usage requirements. This
+# sub-build uses the Android NDK toolchain rather than vcpkg's toolchain, so
+# explicitly prime both dependency package locations from the triplet prefix.
+set(absl_DIR "${KINE_ANDROID_VCPKG_DIR}/share/abseil" CACHE PATH
+    "Abseil CMake package for the current Android vcpkg triplet" FORCE)
+set(utf8_range_DIR "${KINE_ANDROID_VCPKG_DIR}/share/utf8-range" CACHE PATH
+    "utf8_range CMake package for the current Android vcpkg triplet" FORCE)
 if(NOT KINE_ANDROID_PROTOC_EXECUTABLE OR NOT EXISTS "${KINE_ANDROID_PROTOC_EXECUTABLE}")
     message(FATAL_ERROR
         "A runnable host protoc.exe is required for this Android cross-build. "
@@ -173,6 +180,9 @@ endif()
 
 set(_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG "${CMAKE_FIND_PACKAGE_PREFER_CONFIG}")
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG TRUE)
+# Protobuf's exported targets reference these packages at import time.
+find_package(absl CONFIG REQUIRED)
+find_package(utf8_range CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(GameNetworkingSockets CONFIG REQUIRED)

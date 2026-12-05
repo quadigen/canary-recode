@@ -63,6 +63,7 @@ target_include_directories(worker-fixture PRIVATE "{(ROOT / 'include').as_posix(
 set_target_properties(worker-fixture PROPERTIES PREFIX "" OUTPUT_NAME "worker-fixture")
 if(WIN32)
   target_compile_definitions(kinemium-native-plugin-worker PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_options(kinemium-native-plugin-worker PRIVATE /DYNAMICBASE /HIGHENTROPYVA)
   target_link_libraries(kinemium-native-plugin-worker PRIVATE advapi32)
   target_link_libraries(worker-fixture PRIVATE advapi32)
 elseif(APPLE)
