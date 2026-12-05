@@ -1128,7 +1128,9 @@ jobs:
         if: steps.package.outputs.has_assets == 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Use a repository-scoped PAT when organization/repository policy
+          # restricts GITHUB_TOKEN from creating releases.
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           TAG: ${{ steps.package.outputs.tag }}
         run: |
           set -euo pipefail

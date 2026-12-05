@@ -134,6 +134,13 @@ message(STATUS "Android GameNetworkingSockets config: ${_KINE_GNS_CONFIG_FILE}")
 # mode while GameNetworkingSockets resolves its transitive dependencies.
 set(Protobuf_DIR "${KINE_ANDROID_VCPKG_DIR}/share/protobuf" CACHE PATH
     "Protobuf CMake package for the current Android vcpkg triplet" FORCE)
+if(NOT KINE_ANDROID_PROTOC_EXECUTABLE OR NOT EXISTS "${KINE_ANDROID_PROTOC_EXECUTABLE}")
+    message(FATAL_ERROR
+        "A runnable host protoc.exe is required for this Android cross-build. "
+        "Install protobuf for the vcpkg host triplet and pass KINE_ANDROID_PROTOC_EXECUTABLE.")
+endif()
+set(Protobuf_PROTOC_EXECUTABLE "${KINE_ANDROID_PROTOC_EXECUTABLE}" CACHE FILEPATH
+    "Host protoc executable used while linking Android Protobuf targets" FORCE)
 if(NOT EXISTS "${Protobuf_DIR}/protobuf-config.cmake"
    AND NOT EXISTS "${Protobuf_DIR}/ProtobufConfig.cmake")
     message(FATAL_ERROR

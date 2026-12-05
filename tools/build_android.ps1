@@ -67,7 +67,11 @@ if (-not $vcpkgExecutable) {
     throw "vcpkg is required to build the Android OpenSSL, SteamNetworkingSockets, and compatible transport libraries"
 }
 $vcpkgInstalled = Join-Path $repo "build\vcpkg-installed"
+$hostTriplet = if ($env:VCPKG_DEFAULT_HOST_TRIPLET) { $env:VCPKG_DEFAULT_HOST_TRIPLET } else { "x64-windows" }
 $vcpkgArgs = New-Object System.Collections.ArrayList
+# Android needs target Protobuf libraries plus a runnable host protoc.exe.
+# The Android triplet cannot provide an executable Windows host tool.
+[void]$vcpkgArgs.Add("protobuf:$hostTriplet")
 
 foreach ($abi in $Abis) {
     $triplet = $VcpkgTriplets[$abi]
@@ -83,6 +87,11 @@ $vcpkgInstallArgs = @("install") + $vcpkgArgs.ToArray() + @("--x-install-root=$v
 if ($LASTEXITCODE -ne 0) {
     throw "Android dependency build failed"
 }
+$hostProtoc = Join-Path $vcpkgInstalled "$hostTriplet\tools\protobuf\protoc.exe"
+if (-not (Test-Path -LiteralPath $hostProtoc -PathType Leaf)) {
+    throw "The host Protobuf compiler was not installed at $hostProtoc"
+}
+Write-Host "Android host protoc: $hostProtoc"
 
 # Resolve the exported package config from the exact vcpkg triplet root. Pass
 # that directory to CMake explicitly rather than guessing the config layout.
@@ -253,7 +262,7 @@ foreach ($abi in $Abis) {
     # ---- CMake native dependencies (per ABI) ----
     $tripletRoot = Join-Path $vcpkgInstalled $VcpkgTriplets[$abi]
     $gnsConfigDir = $GameNetworkingSocketsConfigDirs[$abi]
-    & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild -G Ninja @skiaCmakeArgs "-DCMAKE_MAKE_PROGRAM=$ninjaExecutable" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" "-DANDROID_PLATFORM=android-$ApiLevel" -DANDROID_STL=c++_static "-DFILAMENT_DIR=$filamentRoot" "-DFILAMENT_LIB_ARCH=$filamentArch" "-DKINE_SKIA_DIR=$skiaRoot" "-DKINE_SKIA_BUILD_NAME=$skiaBuildName" "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ANDROID_VCPKG_DIR=$tripletRoot" "-DGameNetworkingSockets_DIR=$gnsConfigDir" "-DKINE_ANDROID_JNI_DIR=$jniOut" "-DKINE_ANDROID_VENDOR_DIR=$vendorOut" -DCMAKE_BUILD_TYPE=Release
+    & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild -G Ninja @skiaCmakeArgs "-DCMAKE_MAKE_PROGRAM=$ninjaExecutable" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" "-DANDROID_PLATFORM=android-$ApiLevel" -DANDROID_STL=c++_static "-DFILAMENT_DIR=$filamentRoot" "-DFILAMENT_LIB_ARCH=$filamentArch" "-DKINE_SKIA_DIR=$skiaRoot" "-DKINE_SKIA_BUILD_NAME=$skiaBuildName" "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ANDROID_VCPKG_DIR=$tripletRoot" "-DKINE_ANDROID_PROTOC_EXECUTABLE=$hostProtoc" "-DGameNetworkingSockets_DIR=$gnsConfigDir" "-DKINE_ANDROID_JNI_DIR=$jniOut" "-DKINE_ANDROID_VENDOR_DIR=$vendorOut" -DCMAKE_BUILD_TYPE=Release
     if ($LASTEXITCODE -ne 0) { throw "Native Android $abi configuration failed" }
     & cmake --build $nativeBuild --parallel
     if ($LASTEXITCODE -ne 0) { throw "Native Android $abi dependency build failed" }

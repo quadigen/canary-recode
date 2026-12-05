@@ -1225,17 +1225,48 @@ static int setup_windows_ipc(void) {
     return 1;
 }
 
+static int windows_sandbox_failure(const char *operation) {
+    DWORD error = GetLastError();
+    char message[256];
+    (void)snprintf(message, sizeof(message),
+                   "Windows worker sandbox: %s failed (Win32 error %lu)",
+                   operation, (unsigned long)error);
+    send_error(message);
+    return 0;
+}
+
+/* The runner or host process may already enforce some mitigation policies.
+   SetProcessMitigationPolicy can reject attempts to re-apply a permanent policy,
+   so accept that case only after querying and verifying every requested bit. */
+#define ENSURE_WINDOWS_MITIGATION(policy, desired, type, condition, operation) \
+    do { \
+        if (!SetProcessMitigationPolicy((policy), &(desired), sizeof(desired))) { \
+            DWORD mitigation_error = GetLastError(); \
+            type current = {0}; \
+            if (!GetProcessMitigationPolicy(GetCurrentProcess(), (policy), \
+                                            &current, sizeof(current))) { \
+                return windows_sandbox_failure(operation " (query)"); \
+            } \
+            if (!(condition)) { \
+                SetLastError(mitigation_error); \
+                return windows_sandbox_failure(operation " (not already enforced)"); \
+            } \
+        } \
+    } while (0)
+
 static int set_low_integrity(void) {
     HANDLE token = NULL;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT | TOKEN_QUERY, &token)) {
-        return 0;
+        return windows_sandbox_failure("OpenProcessToken");
     }
 
     BYTE sid_buffer[SECURITY_MAX_SID_SIZE];
     DWORD sid_size = sizeof(sid_buffer);
     if (!CreateWellKnownSid(WinLowLabelSid, NULL, sid_buffer, &sid_size)) {
+        DWORD error = GetLastError();
         CloseHandle(token);
-        return 0;
+        SetLastError(error);
+        return windows_sandbox_failure("CreateWellKnownSid(WinLowLabelSid)");
     }
 
     TOKEN_MANDATORY_LABEL label;
@@ -1243,50 +1274,71 @@ static int set_low_integrity(void) {
     label.Label.Sid = (PSID)sid_buffer;
     label.Label.Attributes = SE_GROUP_INTEGRITY;
     DWORD label_size = (DWORD)(sizeof(label) + GetLengthSid((PSID)sid_buffer));
-    int ok = SetTokenInformation(token, TokenIntegrityLevel, &label, label_size) != 0;
+    if (!SetTokenInformation(token, TokenIntegrityLevel, &label, label_size)) {
+        DWORD error = GetLastError();
+        CloseHandle(token);
+        SetLastError(error);
+        return windows_sandbox_failure("SetTokenInformation(TokenIntegrityLevel)");
+    }
     CloseHandle(token);
-    return ok;
+    return 1;
 }
 
 static int install_windows_sandbox(void) {
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 |
-                                  LOAD_LIBRARY_SEARCH_USER_DIRS)) return 0;
+                                  LOAD_LIBRARY_SEARCH_USER_DIRS)) {
+        return windows_sandbox_failure("SetDefaultDllDirectories");
+    }
 
     PROCESS_MITIGATION_DEP_POLICY dep = {0};
     dep.Enable = 1;
     dep.Permanent = 1;
-    if (!SetProcessMitigationPolicy(ProcessDEPPolicy, &dep, sizeof(dep))) return 0;
+    ENSURE_WINDOWS_MITIGATION(
+        ProcessDEPPolicy, dep, PROCESS_MITIGATION_DEP_POLICY,
+        current.Enable && current.Permanent, "ProcessDEPPolicy");
 
     PROCESS_MITIGATION_ASLR_POLICY aslr = {0};
     aslr.EnableBottomUpRandomization = 1;
     aslr.EnableHighEntropy = 1;
     aslr.DisallowStrippedImages = 1;
-    if (!SetProcessMitigationPolicy(ProcessASLRPolicy, &aslr, sizeof(aslr))) return 0;
+    ENSURE_WINDOWS_MITIGATION(
+        ProcessASLRPolicy, aslr, PROCESS_MITIGATION_ASLR_POLICY,
+        current.EnableBottomUpRandomization && current.EnableHighEntropy &&
+        current.DisallowStrippedImages, "ProcessASLRPolicy");
 
     PROCESS_MITIGATION_CHILD_PROCESS_POLICY child = {0};
     child.NoChildProcessCreation = 1;
-    if (!SetProcessMitigationPolicy(ProcessChildProcessPolicy, &child, sizeof(child))) return 0;
+    ENSURE_WINDOWS_MITIGATION(
+        ProcessChildProcessPolicy, child, PROCESS_MITIGATION_CHILD_PROCESS_POLICY,
+        current.NoChildProcessCreation, "ProcessChildProcessPolicy");
 
     PROCESS_MITIGATION_IMAGE_LOAD_POLICY image_load = {0};
     image_load.NoRemoteImages = 1;
     image_load.NoLowMandatoryLabelImages = 1;
     image_load.PreferSystem32Images = 1;
-    if (!SetProcessMitigationPolicy(ProcessImageLoadPolicy, &image_load,
-                                    sizeof(image_load))) return 0;
+    ENSURE_WINDOWS_MITIGATION(
+        ProcessImageLoadPolicy, image_load, PROCESS_MITIGATION_IMAGE_LOAD_POLICY,
+        current.NoRemoteImages && current.NoLowMandatoryLabelImages &&
+        current.PreferSystem32Images, "ProcessImageLoadPolicy");
 
     PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extension_points = {0};
     extension_points.DisableExtensionPoints = 1;
-    if (!SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy,
-                                    &extension_points, sizeof(extension_points))) return 0;
+    ENSURE_WINDOWS_MITIGATION(
+        ProcessExtensionPointDisablePolicy, extension_points,
+        PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY,
+        current.DisableExtensionPoints, "ProcessExtensionPointDisablePolicy");
 
     PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY handles = {0};
     handles.RaiseExceptionOnInvalidHandleReference = 1;
     handles.HandleExceptionsPermanentlyEnabled = 1;
-    if (!SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy,
-                                    &handles, sizeof(handles))) return 0;
+    ENSURE_WINDOWS_MITIGATION(
+        ProcessStrictHandleCheckPolicy, handles,
+        PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY,
+        current.RaiseExceptionOnInvalidHandleReference &&
+        current.HandleExceptionsPermanentlyEnabled, "ProcessStrictHandleCheckPolicy");
 
     HANDLE job = CreateJobObjectW(NULL, NULL);
-    if (!job) return 0;
+    if (!job) return windows_sandbox_failure("CreateJobObjectW");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     ZeroMemory(&limits, sizeof(limits));
     limits.BasicLimitInformation.LimitFlags =
@@ -1297,10 +1349,17 @@ static int install_windows_sandbox(void) {
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
     limits.ProcessMemoryLimit = (SIZE_T)WORKER_MEMORY_LIMIT;
     if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
-                                 &limits, sizeof(limits)) ||
-        !AssignProcessToJobObject(job, GetCurrentProcess())) {
+                                 &limits, sizeof(limits))) {
+        DWORD error = GetLastError();
         CloseHandle(job);
-        return 0;
+        SetLastError(error);
+        return windows_sandbox_failure("SetInformationJobObject");
+    }
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) {
+        DWORD error = GetLastError();
+        CloseHandle(job);
+        SetLastError(error);
+        return windows_sandbox_failure("AssignProcessToJobObject");
     }
     worker_job = job;
 
@@ -1309,6 +1368,8 @@ static int install_windows_sandbox(void) {
        or arbitrary reads, which is why this backend is documented as weaker. */
     return set_low_integrity();
 }
+
+#undef ENSURE_WINDOWS_MITIGATION
 
 static wchar_t *canonical_windows_plugin_path(const wchar_t *plugin_path) {
     HANDLE file = CreateFileW(plugin_path, FILE_READ_ATTRIBUTES,
@@ -1452,7 +1513,7 @@ int wmain(int argc, wchar_t **argv) {
         return 78;
     }
     if (!install_windows_sandbox()) {
-        send_error("Windows worker mitigations, job limits, or low-integrity token could not be installed");
+        /* install_windows_sandbox sends the operation-specific Win32 error. */
         free(canonical_path);
         return 78;
     }
