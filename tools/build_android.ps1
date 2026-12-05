@@ -77,6 +77,7 @@ foreach ($abi in $Abis) {
     $triplet = $VcpkgTriplets[$abi]
 
     [void]$vcpkgArgs.Add("openssl:$triplet")
+    [void]$vcpkgArgs.Add("protobuf:$triplet")
     [void]$vcpkgArgs.Add("gamenetworkingsockets:$triplet")
     [void]$vcpkgArgs.Add("curl[core,openssl,websockets]:$triplet")
 }

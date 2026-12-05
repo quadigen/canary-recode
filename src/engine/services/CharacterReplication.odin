@@ -6,7 +6,6 @@ import datatypes "../datatypes"
 import sdl3 "../platform"
 import vm "../vm"
 import "core:math"
-
 character_translate :: proc(model: ^classes.CharacterModel, dx, dy, dz: f32) {
 	if model == nil || model.destroyed {return}
 	delta := datatypes.CFrame_New_Position({f64(dx), f64(dy), f64(dz)})
@@ -780,7 +779,7 @@ CharacterService_Step :: proc(service: ^CharacterService, delta_time: f32) {
 	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
 	if players == nil {return}
 
-	if local_side && service.native_input_enabled {
+	if local_side && service.native_input_enabled && !service.native_input_overridden {
 		focused := sdl3.GetKeyboardFocus() != nil
 		keys := sdl3.GetKeyboardState(nil)
 		workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace")

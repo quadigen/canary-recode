@@ -33,7 +33,7 @@ terrain:FillBall(Vector3.new(-64, 28, 28), 12, Enum.Material.Slate)
 		if physics.terrain_version == terrain.geometry_version {break}
 	}
 	checked, missed := 0, 0
-	worst: f32
+	worst: f64
 	for key, _ in terrain.chunks {
 		verts: [dynamic]f32
 		weights: [dynamic]f32
@@ -42,9 +42,9 @@ terrain:FillBall(Vector3.new(-64, 28, 28), 12, Enum.Material.Slate)
 			for i := 0; i < len(indices); i += 39 {
 				if i + 2 >= len(indices) {break}
 				a, b, c := int(indices[i]) * 8, int(indices[i + 1]) * 8, int(indices[i + 2]) * 8
-				pa := datatypes.Vector3{verts[a], verts[a + 1], verts[a + 2]}
-				pb := datatypes.Vector3{verts[b], verts[b + 1], verts[b + 2]}
-				pc := datatypes.Vector3{verts[c], verts[c + 1], verts[c + 2]}
+				pa := datatypes.Vector3{f64(verts[a]), f64(verts[a + 1]), f64(verts[a + 2])}
+				pb := datatypes.Vector3{f64(verts[b]), f64(verts[b + 1]), f64(verts[b + 2])}
+				pc := datatypes.Vector3{f64(verts[c]), f64(verts[c + 1]), f64(verts[c + 2])}
 				n := datatypes.Vec3_Cross(
 					datatypes.Vec3_Subtract(pb, pa),
 					datatypes.Vec3_Subtract(pc, pa),

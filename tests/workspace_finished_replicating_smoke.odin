@@ -7,7 +7,7 @@ import vm "../src/engine/vm"
 import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln(name)
 		fmt.eprintln(err)
@@ -67,11 +67,12 @@ bootstrap.Source = [[
         local camera = Instance.new("Camera", preview)
         preview.CurrentCamera = camera
     end
-    _G.previewRuns = (_G.previewRuns or 0) + 1
+    local replicator = game:GetService("ReplicatorService")
+    replicator:SetAttribute("SmokePreviewRuns", (replicator:GetAttribute("SmokePreviewRuns") or 0) + 1)
 ]]
 local playerScript = Instance.new("LocalScript", game:GetService("StarterPlayer").StarterPlayerScripts)
 playerScript.Name = "PlayerBootstrap"
-playerScript.Source = "_G.playerRuns = (_G.playerRuns or 0) + 1"
+playerScript.Source = 'local replicator = game:GetService("ReplicatorService"); replicator:SetAttribute("SmokePlayerRuns", (replicator:GetAttribute("SmokePlayerRuns") or 0) + 1)'
 local spawn = Instance.new("Part", workspace)
 spawn.Name = "Spawn"
 spawn.Size = Vector3.new(500, 1, 500)
@@ -91,22 +92,24 @@ end
 		`
 assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39229))
 workspace.FinishedReplicating:Connect(function()
-    fired_count = (fired_count or 0) + 1
+    local replicator = game:GetService("ReplicatorService")
+    replicator:SetAttribute("SmokeFinishedCount", (replicator:GetAttribute("SmokeFinishedCount") or 0) + 1)
     -- By the time this fires the whole scene must be present.
-    fired_children = #workspace:GetChildren()
+    replicator:SetAttribute("SmokeFinishedChildren", #workspace:GetChildren())
     local hud = game:GetService("Players").LocalPlayer.PlayerGui:FindFirstChild("Hud")
-    finished_gui_ok = hud ~= nil and #hud:GetChildren() == 25
+    local gui_ok = hud ~= nil and #hud:GetChildren() == 25
     if hud then
         for index = 1, 24 do
             local panel = hud:FindFirstChild("Panel" .. index)
-            finished_gui_ok = finished_gui_ok and panel ~= nil
+            gui_ok = gui_ok and panel ~= nil
                 and panel.Size == UDim2.fromOffset(300, 400)
                 and panel.Position == UDim2.new(0, 8, 1, -8)
                 and panel.BackgroundTransparency == 0.5
                 and panel.ViewportFrame.Size == UDim2.fromScale(1, 0.7)
         end
-        finished_gui_ok = finished_gui_ok and #hud.Bootstrap.Source > 0
+        gui_ok = gui_ok and #hud.Bootstrap.Source > 0
     end
+    replicator:SetAttribute("SmokeFinishedGuiOK", gui_ok)
 end)
 `,
 		"finished_client_connect",
@@ -121,11 +124,12 @@ end)
 	run_script(
 		&client_vm,
 		`
-assert(fired_count ~= nil, "workspace.FinishedReplicating never fired")
-assert(fired_count == 1, "the signal fired more than once: " .. tostring(fired_count))
-assert(finished_gui_ok, "PlayerGui was cloned before its initial properties and scripts arrived")
-assert(_G.previewRuns == 1 and _G.playerRuns == 1, "client scripts must start with complete sources")
+local replicator = game:GetService("ReplicatorService")
 local hud = game:GetService("Players").LocalPlayer.PlayerGui.Hud
+assert(replicator:GetAttribute("SmokeFinishedCount") ~= nil, "workspace.FinishedReplicating never fired")
+assert(replicator:GetAttribute("SmokeFinishedCount") == 1, "the signal fired more than once: " .. tostring(replicator:GetAttribute("SmokeFinishedCount")))
+assert(replicator:GetAttribute("SmokeFinishedGuiOK") == true, "PlayerGui was cloned before its initial properties and scripts arrived")
+assert(replicator:GetAttribute("SmokePreviewRuns") == 1 and replicator:GetAttribute("SmokePlayerRuns") == 1, "client scripts must start with complete sources")
 assert(hud.Panel1.ViewportFrame.CurrentCamera ~= nil, "client script did not initialize the viewport")
 assert(
     game:GetService("ReplicatorService"):GetStats().replicationFinished,
@@ -140,7 +144,7 @@ assert(
 	run_script(
 		&client_vm,
 		`
-assert(fired_count == 1, "the signal re-fired after the scene settled: " .. tostring(fired_count))
+assert(game:GetService("ReplicatorService"):GetAttribute("SmokeFinishedCount") == 1, "the signal re-fired after the scene settled")
 `,
 		"finished_client_once",
 	)
@@ -170,9 +174,12 @@ assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39229))
 	step_pair(&server, &server_vm, &client, &client_vm, 300)
 	assert(server_replication.diag_kind_counts[services.Replication_Kind_Join_Batch] == join_batches)
 	run_script(&client_vm, `
-assert(fired_count == 2 and finished_gui_ok, "reconnecting must wait for complete GUI properties again")
-assert(_G.previewRuns == 2 and _G.playerRuns == 2,
-    "reconnecting must initialize new client scripts once: previews=" .. tostring(_G.previewRuns) .. " players=" .. tostring(_G.playerRuns))
+local replicator = game:GetService("ReplicatorService")
+local hud = game:GetService("Players").LocalPlayer.PlayerGui.Hud
+assert(replicator:GetAttribute("SmokeFinishedCount") == 2 and replicator:GetAttribute("SmokeFinishedGuiOK") == true,
+    "reconnecting must wait for complete GUI properties again")
+assert(replicator:GetAttribute("SmokePreviewRuns") == 2 and replicator:GetAttribute("SmokePlayerRuns") == 2,
+    "reconnecting must initialize new client scripts once")
 game:GetService("ReplicatorService"):Stop()
 `, "finished_client_reconnected")
 	step_pair(&server, &server_vm, &client, &client_vm, 30)

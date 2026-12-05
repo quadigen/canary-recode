@@ -70,97 +70,142 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 	   owned.sdk_renderer.Filament == nil ||
 	   delta_seconds < 0 ||
 	   delta_seconds > 1 {return false}
-	compositor := owned.sdk_renderer.Compositor
-	if compositor != nil {
-		if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {
-			width, height: i32
-			if owned.sdk_renderer.Window != nil {
-				_ = sdl3.GetWindowSizeInPixels(owned.sdk_renderer.Window, &width, &height)
-			}
-			if width <= 0 || height <= 0 {return true}
-			if !Kinemium_ResizeRenderer(ctx, width, height) {return false}
-		}
-		surface := kineffi.Kine_VulkanCompositor_BeginFrame(compositor)
-		if surface == nil {
-			if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {return true}
-			native_api.SetError(
-				ctx,
-				string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)),
-			)
-			return false
-		}
-		skia_surface := cast(^kineffi.KineSkiaSurface)surface
-		kineffi.Kine_Skia_Surface_Clear(skia_surface, 20, 28, 41, 255)
-		width := owned.sdk_renderer.ViewportRect[2]
-		height := owned.sdk_renderer.ViewportRect[3]
-		engine_runtime.Environment_Render_2D(
-			&owned.environment,
-			ctx.script_vm,
-			skia_surface,
-			width,
-			height,
-			delta_seconds,
-		)
-	} else if owned.headless_surface != nil {
-		// Headless renderers still need the complete 2D GUI pipeline. Use a
-		// CPU-backed Skia surface as the base and overlay target.
-		surface := owned.headless_surface
-		width := kineffi.Kine_Skia_Surface_GetWidth(surface)
-		height := kineffi.Kine_Skia_Surface_GetHeight(surface)
-		kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
-		draw_custom_framebuffer(owned, surface, width, height)
-		engine_runtime.Environment_Render_2D(
-			&owned.environment,
-			ctx.script_vm,
-			surface,
-			width,
-			height,
-			delta_seconds,
-		)
-		engine_runtime.Environment_Render_Overlay(
-			&owned.environment,
-			ctx.script_vm,
-			surface,
-			width,
-			height,
-			delta_seconds,
-		)
-		kineffi.Kine_Skia_Surface_Flush(surface)
-	}
-	engine_runtime.Environment_Render_3D(&owned.environment, ctx.script_vm, delta_seconds)
-	if compositor != nil {
-		kineffi.Kine_Filament_Viewport_RenderFrameWithCpuWork(
-			owned.sdk_renderer.Filament,
-			delta_seconds,
-			true,
-			native_sdk_cpu_work,
-			nil,
-		)
 
-		overlay_surface := kineffi.Kine_VulkanCompositor_BeginOverlay(compositor)
-		if overlay_surface != nil {
-			draw_custom_framebuffer(
-				owned,
-				cast(^kineffi.KineSkiaSurface)overlay_surface,
-				owned.sdk_renderer.ViewportRect[2],
-				owned.sdk_renderer.ViewportRect[3],
-			)
-			engine_runtime.Environment_Render_Overlay(
+	when #config(KINE_RENDERER_GL, false) {
+		compositor := owned.gl_compositor
+		if compositor != nil {
+			surface := kineffi.Kine_GL_Compositor_BeginFrame(compositor)
+			if surface == nil {
+				native_api.SetError(ctx, string(kineffi.Kine_GL_Compositor_GetLastError(compositor)))
+				return false
+			}
+			skia_surface := cast(^kineffi.KineSkiaSurface)surface
+			kineffi.Kine_Skia_Surface_Clear(skia_surface, 20, 28, 41, 255)
+			engine_runtime.Environment_Render_2D(
 				&owned.environment,
 				ctx.script_vm,
-				cast(^kineffi.KineSkiaSurface)overlay_surface,
+				skia_surface,
 				owned.sdk_renderer.ViewportRect[2],
 				owned.sdk_renderer.ViewportRect[3],
 				delta_seconds,
 			)
+			kineffi.Kine_Skia_Surface_Flush(skia_surface)
+		} else if owned.headless_surface != nil {
+			surface := owned.headless_surface
+			width := kineffi.Kine_Skia_Surface_GetWidth(surface)
+			height := kineffi.Kine_Skia_Surface_GetHeight(surface)
+			kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
+			draw_custom_framebuffer(owned, surface, width, height)
+			engine_runtime.Environment_Render_2D(
+				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+			)
+			engine_runtime.Environment_Render_Overlay(
+				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+			)
+			kineffi.Kine_Skia_Surface_Flush(surface)
+		}
+		engine_runtime.Environment_Render_3D(&owned.environment, ctx.script_vm, delta_seconds)
+		if compositor != nil {
+			width := owned.sdk_renderer.ViewportRect[2]
+			height := owned.sdk_renderer.ViewportRect[3]
+			rendered_3d := owned.sdk_renderer.RenderFilament && owned.sdk_renderer.HasViewportRect
+			if rendered_3d || kineffi.Kine_Filament_Viewport_HasWork(owned.sdk_renderer.Filament) {
+				kineffi.Kine_Filament_Viewport_RenderFrame(owned.sdk_renderer.Filament, delta_seconds, rendered_3d)
+			}
+			if rendered_3d {
+				rect := owned.sdk_renderer.ViewportRect
+				kineffi.Kine_GL_Compositor_SetViewportRect(compositor, rect[0], rect[1], rect[2], rect[3])
+				kineffi.Kine_GL_Compositor_SetSceneTexture(
+					compositor,
+					u32(kineffi.Kine_Filament_GetColorTextureId(owned.sdk_renderer.Filament)),
+					width,
+					height,
+				)
+			} else {
+				kineffi.Kine_GL_Compositor_SetSceneTexture(compositor, 0, width, height)
+			}
+			overlay_surface := kineffi.Kine_GL_Compositor_BeginOverlay(compositor)
+			if overlay_surface != nil {
+				overlay := cast(^kineffi.KineSkiaSurface)overlay_surface
+				draw_custom_framebuffer(owned, overlay, width, height)
+				engine_runtime.Environment_Render_Overlay(
+					&owned.environment, ctx.script_vm, overlay, width, height, delta_seconds,
+				)
+				kineffi.Kine_Skia_Surface_Flush(overlay)
+			}
+			if kineffi.Kine_GL_Compositor_EndFrame(compositor) == 0 {
+				native_api.SetError(ctx, string(kineffi.Kine_GL_Compositor_GetLastError(compositor)))
+				return false
+			}
+		} else {
+			kineffi.Kine_Filament_RenderFrame(owned.sdk_renderer.Filament, delta_seconds)
 		}
 	} else {
-		kineffi.Kine_Filament_RenderFrame(owned.sdk_renderer.Filament, delta_seconds)
-	}
-	if compositor != nil && kineffi.Kine_VulkanCompositor_EndFrame(compositor) == 0 {
-		if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {return true}
-		native_api.SetError(ctx, string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)))
-		return false
+		compositor := owned.sdk_renderer.Compositor
+		if compositor != nil {
+			if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {
+				width, height: i32
+				if owned.sdk_renderer.Window != nil {
+					_ = sdl3.GetWindowSizeInPixels(owned.sdk_renderer.Window, &width, &height)
+				}
+				if width <= 0 || height <= 0 {return true}
+				if !Kinemium_ResizeRenderer(ctx, width, height) {return false}
+			}
+			surface := kineffi.Kine_VulkanCompositor_BeginFrame(compositor)
+			if surface == nil {
+				if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {return true}
+				native_api.SetError(ctx, string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)))
+				return false
+			}
+			skia_surface := cast(^kineffi.KineSkiaSurface)surface
+			kineffi.Kine_Skia_Surface_Clear(skia_surface, 20, 28, 41, 255)
+			engine_runtime.Environment_Render_2D(
+				&owned.environment, ctx.script_vm, skia_surface,
+				owned.sdk_renderer.ViewportRect[2], owned.sdk_renderer.ViewportRect[3], delta_seconds,
+			)
+		} else if owned.headless_surface != nil {
+			surface := owned.headless_surface
+			width := kineffi.Kine_Skia_Surface_GetWidth(surface)
+			height := kineffi.Kine_Skia_Surface_GetHeight(surface)
+			kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
+			draw_custom_framebuffer(owned, surface, width, height)
+			engine_runtime.Environment_Render_2D(
+				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+			)
+			engine_runtime.Environment_Render_Overlay(
+				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+			)
+			kineffi.Kine_Skia_Surface_Flush(surface)
+		}
+		engine_runtime.Environment_Render_3D(&owned.environment, ctx.script_vm, delta_seconds)
+		if compositor != nil {
+			kineffi.Kine_Filament_Viewport_RenderFrameWithCpuWork(
+				owned.sdk_renderer.Filament, delta_seconds, true, native_sdk_cpu_work, nil,
+			)
+			overlay_surface := kineffi.Kine_VulkanCompositor_BeginOverlay(compositor)
+			if overlay_surface != nil {
+				draw_custom_framebuffer(
+					owned,
+					cast(^kineffi.KineSkiaSurface)overlay_surface,
+					owned.sdk_renderer.ViewportRect[2],
+					owned.sdk_renderer.ViewportRect[3],
+				)
+				engine_runtime.Environment_Render_Overlay(
+					&owned.environment, ctx.script_vm,
+					cast(^kineffi.KineSkiaSurface)overlay_surface,
+					owned.sdk_renderer.ViewportRect[2],
+					owned.sdk_renderer.ViewportRect[3],
+					delta_seconds,
+				)
+			}
+		} else {
+			kineffi.Kine_Filament_RenderFrame(owned.sdk_renderer.Filament, delta_seconds)
+		}
+		if compositor != nil && kineffi.Kine_VulkanCompositor_EndFrame(compositor) == 0 {
+			if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {return true}
+			native_api.SetError(ctx, string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)))
+			return false
+		}
 	}
 	native_api.ClearError(ctx)
 	return true
@@ -392,6 +437,12 @@ Kinemium_ResizeRenderer :: proc "c" (ctx: ^Context, width, height: i32) -> bool 
 		replacement = kineffi.Kine_Skia_Surface_Create(width, height)
 		if replacement == nil {return false}
 	}
+	when #config(KINE_RENDERER_GL, false) {
+		if owned.gl_compositor != nil &&
+		   kineffi.Kine_GL_Compositor_Resize(owned.gl_compositor, width, height) == 0 {
+			return false
+		}
+	}
 	kineffi.Kine_Filament_Resize(owned.sdk_renderer.Filament, width, height)
 	owned.sdk_renderer.ViewportRect = [4]i32{0, 0, width, height}
 	if replacement != nil {
@@ -456,35 +507,54 @@ Kinemium_CreateForSDLWindow :: proc "c" (window: rawptr, width, height, mode: i3
 	context = odin_runtime.default_context()
 	if window == nil || width < 1 || height < 1 || width > 8192 || height > 8192 {return nil}
 	if mode < i32(target.Mode.Editor) || mode > i32(target.Mode.Singleplayer) {return nil}
-	use_native := !#config(KINE_ANDROID, false)
-	window_id := u32(sdl3.GetWindowID(cast(^sdl3.Window)window))
-	registered :=
-		use_native &&
-		native_compositor.register_swapchain(
-			window_id,
-			os.get_env("KINE_VULKAN_OFFSCREEN", context.temp_allocator) == "1",
-		)
-	filament := kineffi.Kine_Filament_CreateForVulkanCompositorWindow(
-		cast(^sdl3.Window)window,
-		width,
-		height,
-	)
-	if registered {native_compositor.unregister_swapchain(window_id)}
-	if filament == nil {return nil}
-	compositor := cast(^kineffi.KineVulkanCompositor)kineffi.Kine_Filament_GetVulkanCompositor(
-		filament,
-	)
-	if compositor == nil || kineffi.Kine_VulkanCompositor_IsReady(compositor) == 0 {
+	when #config(KINE_RENDERER_GL, false) {
+		compositor := kineffi.Kine_GL_Compositor_CreateForSDLWindow(window, width, height)
+		if compositor == nil || kineffi.Kine_GL_Compositor_IsReady(compositor) == 0 {
+			if compositor != nil {kineffi.Kine_GL_Compositor_Destroy(compositor)}
+			return nil
+		}
+		filament := kineffi.Kine_Filament_CreateForSDLWindow(window, width, height)
+		if filament == nil {
+			kineffi.Kine_GL_Compositor_Destroy(compositor)
+			return nil
+		}
+		result := create_owned(target.Mode(mode), filament, cast(^sdl3.Window)window, width, height)
+		if owned := owned_context(result); owned != nil {
+			owned.gl_compositor = compositor
+			return result
+		}
+		kineffi.Kine_GL_Compositor_Destroy(compositor)
 		kineffi.Kine_Filament_Destroy(filament)
 		return nil
+	} else {
+		use_native := !#config(KINE_ANDROID, false)
+		window_id := u32(sdl3.GetWindowID(cast(^sdl3.Window)window))
+		registered :=
+			use_native &&
+			native_compositor.register_swapchain(
+				window_id,
+				os.get_env("KINE_VULKAN_OFFSCREEN", context.temp_allocator) == "1",
+				)
+		filament := kineffi.Kine_Filament_CreateForVulkanCompositorWindow(
+			cast(^sdl3.Window)window,
+			width,
+			height,
+		)
+		if registered {native_compositor.unregister_swapchain(window_id)}
+		if filament == nil {return nil}
+		compositor := cast(^kineffi.KineVulkanCompositor)kineffi.Kine_Filament_GetVulkanCompositor(filament)
+		if compositor == nil || kineffi.Kine_VulkanCompositor_IsReady(compositor) == 0 {
+			kineffi.Kine_Filament_Destroy(filament)
+			return nil
+		}
+		result := create_owned(target.Mode(mode), filament, cast(^sdl3.Window)window, width, height)
+		owned := owned_context(result)
+		if owned != nil {
+			owned.sdk_renderer.Compositor = compositor
+			if use_native {_ = native_compositor.attach(&owned.compositor_backend, compositor)}
+		}
+		return result
 	}
-	result := create_owned(target.Mode(mode), filament, cast(^sdl3.Window)window, width, height)
-	owned := owned_context(result)
-	if owned != nil {
-		owned.sdk_renderer.Compositor = compositor
-		if use_native {_ = native_compositor.attach(&owned.compositor_backend, compositor)}
-	}
-	return result
 }
 
 @(export)

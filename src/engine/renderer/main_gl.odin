@@ -57,6 +57,7 @@ when KINE_RENDERER_GL {
 		RenderFilament:    bool,
 		ViewportRect:      [4]i32,
 		ViewportRect_Host: bool,
+		Cache2D:           bool,
 		MouseScale:        [2]f32,
 		CurrentEvent:      ^sdl3.Event,
 		Window:            ^sdl3.Window,

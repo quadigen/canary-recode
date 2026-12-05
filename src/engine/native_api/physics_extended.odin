@@ -124,3 +124,17 @@ Kinemium_PhysicsApplyImpulseAtPosition :: proc "c" (
 		datatypes.Vector3{position.x, position.y, position.z},
 	)
 }
+
+@(export)
+Kinemium_PhysicsConnectTouched :: proc "c" (
+	ctx: ^Context,
+	part_handle: u64,
+	callback: Signal_Callback,
+	user_data: rawptr,
+	once: bool,
+) -> u64 {
+	context = odin_runtime.default_context()
+	object := resolve_handle(ctx, part_handle)
+	if object == nil || !classes.Is_A(object, "BasePart") || callback == nil {return 0}
+	return Kinemium_ConnectSignal(ctx, part_handle, "Touched", callback, user_data, once)
+}

@@ -36,8 +36,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 
 	run_script(

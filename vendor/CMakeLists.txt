@@ -49,6 +49,7 @@ set(KINE_FILAMENT_VULKAN_READBACK ON CACHE BOOL "Enable offscreen Filament Viewp
 add_subdirectory(kine_render_shim)
 add_subdirectory(kine_skia)
 add_subdirectory(kine_vulkan_compositor)
+add_subdirectory(kine_gl_compositor)
 
 option(KINE_WITH_OPENXR "Build initial OpenXR native integration and probe" OFF)
 if(KINE_WITH_OPENXR)
@@ -252,6 +253,7 @@ endfunction()
 kine_add_odin_library_alias(kine_filament "$<TARGET_FILE:kine_filament_shim>")
 kine_add_odin_library_alias(kine_skia "$<TARGET_FILE:kine_skia>")
 kine_add_odin_library_alias(kine_vk "$<TARGET_FILE:kine_vulkan_compositor>")
+kine_add_odin_library_alias(kine_gl "$<TARGET_FILE:kine_gl_compositor>")
 kine_add_odin_library_alias(kine_networking "$<TARGET_FILE:kine_networking>")
 kine_add_odin_library_alias(kine_jolt "$<TARGET_FILE:JoltWrapper>")
 kine_add_odin_library_alias(kine_jolt_core "$<TARGET_FILE:Jolt>")
@@ -420,13 +422,16 @@ endforeach()
 # implementation; keeping Filament's first ensures vmaCreateAllocator resolves
 # to the VMA that Filament's VulkanDriver was compiled against. Skia's wrapper
 # only relies on the API surface both versions share.
+# The GL compositor is appended after Skia because its enabled backend calls
+# into Skia's Ganesh GL API; Vulkan builds provide a linkable stub.
 foreach(_skia_dep IN ITEMS
         kine_skia
         kine_skia_skiacore
         kine_skia_svg
         kine_skia_skshaper
         kine_skia_skunicode_core
-        kine_skia_skunicode_icu)
+        kine_skia_skunicode_icu
+        kine_gl_compositor)
     if(TARGET ${_skia_dep})
         target_link_libraries(KinemiumLibs PUBLIC ${_skia_dep})
         list(APPEND KINE_COMPONENT_TARGET_FILES "$<TARGET_FILE:${_skia_dep}>")

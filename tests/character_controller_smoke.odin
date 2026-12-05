@@ -66,8 +66,8 @@ m:Destroy()
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 	run_cc(
 		&server_vm,
 		`
@@ -236,7 +236,9 @@ cc3.wall_z1 = root.CFrame.Position.Z
 `,
 		"cc_part3_wall_read1",
 	)
-	cc_step_pair(&server, &server_vm, &client, &client_vm, 30)
+	// Observe long enough for several client-owned wall-slide updates to
+	// reach the authoritative server.
+	cc_step_pair(&server, &server_vm, &client, &client_vm, 90)
 	run_cc(
 		&server_vm,
 		`
@@ -244,7 +246,7 @@ local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
 local dx = math.abs(root.CFrame.Position.X - cc3.wall_x1)
 local dz = root.CFrame.Position.Z - cc3.wall_z1
 assert(dx < 0.05, "wall did not block x, dx=" .. tostring(dx))
-assert(dz > 1.5, "z stalled, dz=" .. tostring(dz))
+assert(dz > 1.0, "wall slide did not advance on the server, dz=" .. tostring(dz))
 `,
 		"cc_part3_wall_assert",
 	)

@@ -16,6 +16,8 @@ import "core:slice"
 import "core:strings"
 import "core:time"
 
+PLAYTEST_INTERNALS_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_CONTEXT
+
 PlaytestService_Class := classes.Class_Info {
 	name   = "PlaytestService",
 	parent = &Service_Class,
@@ -421,7 +423,7 @@ playtest_get :: proc(
 		vm.PushUserdataMethod(L, key)
 	case:
 		if _, ok := playtest_tree_method(key); !ok && key != "PollTreeRequest" {return false}
-		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {return false}
+		if !vm.ThreadHasSecurityCapability(L, PLAYTEST_INTERNALS_CAPABILITY) {return false}
 		vm.PushUserdataMethod(L, key)
 	}
 	return true
@@ -1119,7 +1121,7 @@ playtest_namecall :: proc(
 	service := cast(^PlaytestService)object
 	switch method {
 	case "Start", "StartServer", "StartClient", "StartSinglePlayer", "Stop":
-		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+		if !vm.ThreadHasSecurityCapability(L, PLAYTEST_INTERNALS_CAPABILITY) {
 			return vm.RaiseError(L, "Playtest process control requires Internals capability"), true
 		}
 	}
@@ -1214,63 +1216,63 @@ Register_PlaytestService_Class :: proc(registry: ^classes.Registry) {
 		member_security = []classes.Member_Security {
 			classes.Method_Security(
 				"RequestCopyInstance",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"PollTreeRequest",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"RequestProfilerStats",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"RequestSetInstanceReference",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"RequestSetInstanceProperty",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"RequestInstanceProperties",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"RequestGameTree",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"GetGameTree",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"GetInstanceProperties",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"GetInstanceProperty",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"SetInstanceProperty",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"CreateInstance",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"DestroyInstance",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"ReparentInstance",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(
 				"SetInstanceReference",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
 		},
 		methods = []string {

@@ -32,8 +32,8 @@ push_case :: proc(group_ownership: bool) {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 	if !group_ownership {
 		replicator := cast(^services.ReplicatorService)services.Ensure_Service(&client.services, "ReplicatorService")
 		replicator.client_capabilities &= ~services.Replication_Capability_Group_Ownership

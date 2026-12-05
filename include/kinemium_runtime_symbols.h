@@ -161,6 +161,9 @@
     X(void, GuiClipRect, (Kinemium_GuiCanvas *canvas, float x, float y, float width, float height)) \
     X(Kinemium_Connection, ConnectSignal, (Kinemium_Context *context, Kinemium_Handle instance, const char *name, Kinemium_SignalCallback callback, void *user_data, bool once)) \
     X(bool, DisconnectSignal, (Kinemium_Context *context, Kinemium_Connection connection)) \
+    X(Kinemium_Connection, PhysicsConnectTouched, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_SignalCallback callback, void *user_data, bool once)) \
+    X(Kinemium_Connection, Physics2DConnectTouched, (Kinemium_Context *context, Kinemium_Handle trigger, Kinemium_SignalCallback callback, void *user_data, bool once)) \
+    X(Kinemium_Connection, Physics2DConnectTouchEnded, (Kinemium_Context *context, Kinemium_Handle trigger, Kinemium_SignalCallback callback, void *user_data, bool once)) \
     X(bool, SignalConnected, (Kinemium_Context *context, Kinemium_Connection connection)) \
     X(bool, FireSignal, (Kinemium_Context *context, Kinemium_Handle instance, const char *name, const Kinemium_Value *arguments, uint32_t argument_count)) \
     X(bool, RegisterDatatype, (Kinemium_Context *context, const Kinemium_DatatypeDesc *desc)) \
@@ -172,6 +175,8 @@
     X(uint64_t, GetServiceCount, (Kinemium_Context *context)) \
     X(int64_t, CopyServiceName, (Kinemium_Context *context, uint64_t index, char *buffer, uint64_t capacity)) \
     X(bool, ServiceExists, (Kinemium_Context *context, const char *name)) \
+    X(bool, GetNativePluginSettingJSON, (Kinemium_Context *context, const char *extension_id, const char *key, char *output, uint64_t capacity, uint64_t *required_size)) \
+    X(bool, SetNativePluginSettingJSON, (Kinemium_Context *context, const char *extension_id, const char *key, const char *json_value)) \
     X(bool, Log, (Kinemium_Context *context, int32_t level, const char *message)) \
     X(int64_t, CopyEngineVersion, (char *buffer, uint64_t capacity)) \
     X(bool, RegisterLibraryFunction, (Kinemium_Context *context, const char *library, const char *name, Kinemium_NativeCallback callback, void *user_data)) \
@@ -265,6 +270,23 @@
     X(bool, PhysicsGetPartMass, (Kinemium_Context *context, Kinemium_Handle part, double *output)) \
     X(bool, PhysicsGetVelocityAtPosition, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector3 world_position, Kinemium_Vector3 *output)) \
     X(bool, PhysicsApplyImpulseAtPosition, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector3 impulse, Kinemium_Vector3 world_position)) \
+    X(bool, PhysicsSetBackend, (Kinemium_Context *context, const Kinemium_PhysicsBackend *backend)) \
+    X(bool, PhysicsClearBackend, (Kinemium_Context *context)) \
+    X(bool, PhysicsHasBackend, (Kinemium_Context *context)) \
+    X(bool, PhysicsFireTouched, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Handle other)) \
+    X(bool, Physics2DGetGravity, (Kinemium_Context *context, Kinemium_Vector2 *output)) \
+    X(bool, Physics2DSetGravity, (Kinemium_Context *context, Kinemium_Vector2 gravity)) \
+    X(bool, Physics2DGetLinearVelocity, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector2 *output)) \
+    X(bool, Physics2DSetLinearVelocity, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector2 velocity)) \
+    X(bool, Physics2DGetAngularVelocity, (Kinemium_Context *context, Kinemium_Handle part, double *output)) \
+    X(bool, Physics2DSetAngularVelocity, (Kinemium_Context *context, Kinemium_Handle part, double velocity)) \
+    X(bool, Physics2DApplyImpulse, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector2 impulse)) \
+    X(bool, Physics2DApplyAngularImpulse, (Kinemium_Context *context, Kinemium_Handle part, double impulse)) \
+    X(bool, Physics2DGetTransform, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Physics2DTransform *output)) \
+    X(bool, Physics2DSetTransform, (Kinemium_Context *context, Kinemium_Handle part, Kinemium_Physics2DTransform transform)) \
+    X(bool, Physics2DRaycast, (Kinemium_Context *context, Kinemium_Vector2 origin, Kinemium_Vector2 direction, Kinemium_RaycastHit2D *output)) \
+    X(uint64_t, Physics2DGetTouchingPartCount, (Kinemium_Context *context, Kinemium_Handle trigger)) \
+    X(Kinemium_Handle, Physics2DGetTouchingPartAt, (Kinemium_Context *context, Kinemium_Handle trigger, uint64_t index)) \
     X(bool, GPUComputeOpen, (Kinemium_Context *context)) \
     X(bool, GPUComputeClose, (Kinemium_Context *context)) \
     X(bool, GPUComputeGetCapabilities, (Kinemium_Context *context, Kinemium_GPUComputeCapabilities *output)) \
@@ -299,6 +321,6 @@
     X(bool, GPUComputeDispatchMaterialTexture, (Kinemium_Context *context, Kinemium_Handle material_variant, const char *sampler_name, const char *glsl_source, uint32_t width, uint32_t height)) \
     X(bool, GPUComputeGetRenderStats, (Kinemium_GPUComputeRenderStats *output))
 
-#define KINEMIUM_RUNTIME_SYMBOL_COUNT 296u
+#define KINEMIUM_RUNTIME_SYMBOL_COUNT 318u
 
 #endif

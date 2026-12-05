@@ -104,5 +104,5 @@ assert(not icons:SetIconPack("Custom"))
 	assert(restored_ok && transmute(string)restored == transmute(string)original)
 	classes.ImageLabel_Refresh_Icon_Pack(&label)
 	assert(label.stored_image != nil)
-	fmt.println("IconService smoke passed")
+	fmt.println("ICON_SERVICE_SMOKE_PASSED")
 }

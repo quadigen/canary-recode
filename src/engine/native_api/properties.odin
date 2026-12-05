@@ -14,6 +14,17 @@ SDK_Vector2 :: struct {
 	x, y: f64,
 }
 
+SDK_Raycast_Hit_2D :: struct {
+	instance: u64,
+	position, normal: SDK_Vector2,
+	distance: f64,
+}
+
+SDK_Physics2DTransform :: struct {
+	position, size: SDK_Vector2,
+	rotation_degrees: f64,
+}
+
 SDK_UDim :: struct {
 	scale, offset: f64,
 }

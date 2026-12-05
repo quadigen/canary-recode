@@ -26,8 +26,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 	server_terrain := cast(^services.Terrain)services.Find_Service(&server.services, "Terrain").object
 	{
@@ -320,7 +320,7 @@ assert(occupancy < 0.5, "removed voxel occupancy")
 	{
 		late_vm := vm.New()
 		late: engine_runtime.Environment
-		engine_runtime.Environment_Init(&late, &late_vm)
+		engine_runtime.Environment_Init(&late, &late_vm, nil, .Client)
 		late_service := cast(^services.ReplicatorService)services.Find_Service(&late.services, "ReplicatorService").object
 
 

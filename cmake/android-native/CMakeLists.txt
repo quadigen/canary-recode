@@ -137,9 +137,9 @@ set(Protobuf_DIR "${KINE_ANDROID_VCPKG_DIR}/share/protobuf" CACHE PATH
 # Protobuf 36 exports absl:: and utf8_range:: usage requirements. This
 # sub-build uses the Android NDK toolchain rather than vcpkg's toolchain, so
 # explicitly prime both dependency package locations from the triplet prefix.
-set(absl_DIR "${KINE_ANDROID_VCPKG_DIR}/share/abseil" CACHE PATH
+set(absl_DIR "${KINE_ANDROID_VCPKG_DIR}/share/absl" CACHE PATH
     "Abseil CMake package for the current Android vcpkg triplet" FORCE)
-set(utf8_range_DIR "${KINE_ANDROID_VCPKG_DIR}/share/utf8-range" CACHE PATH
+set(utf8_range_DIR "${KINE_ANDROID_VCPKG_DIR}/share/utf8_range" CACHE PATH
     "utf8_range CMake package for the current Android vcpkg triplet" FORCE)
 if(NOT KINE_ANDROID_PROTOC_EXECUTABLE OR NOT EXISTS "${KINE_ANDROID_PROTOC_EXECUTABLE}")
     message(FATAL_ERROR

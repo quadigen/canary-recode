@@ -41,8 +41,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 
 	run_script(
@@ -50,9 +50,9 @@ main :: proc() {
 		`
 local r = game:GetService("ReplicatorService")
 assert(r:RegisterSchema("Part", { "CanQuery" }))
-r.BandwidthBudget = 1024
+r.BandwidthBudget = 256 * 1024
 r.RelevancyDistance = 100000
-assert(r.BandwidthBudget == 1024, "budget setter should apply, got " .. tostring(r.BandwidthBudget))
+assert(r.BandwidthBudget == 256 * 1024, "join budget setter should apply, got " .. tostring(r.BandwidthBudget))
 assert(r:StartServer("127.0.0.1", 39217))
 for index = 1, 40 do
     local part = Instance.new("Part")
@@ -75,8 +75,34 @@ assert(r:ConnectClient("127.0.0.1", 39217))
 		"load_control_client_setup",
 	)
 
-	settle(&server, &server_vm, &client, &client_vm, 30)
-
+	settle(&server, &server_vm, &client, &client_vm, 90)
+	server_replication := cast(^services.ReplicatorService)services.Ensure_Service(&server.services, "ReplicatorService")
+	assert(len(server_replication.peers) == 1)
+	peer := &server_replication.peers[0]
+	join_pending :=
+		(peer.client_capabilities & services.Replication_Capability_Finished_Replicating) != 0 &&
+		!peer.finished_replicating_sent
+	assert(!join_pending, "initial snapshot must finish before measuring sustained overload")
+	run_script(
+		&server_vm,
+		`
+local r = game:GetService("ReplicatorService")
+r.BandwidthBudget = 1024
+assert(r.BandwidthBudget == 1024, "steady-state budget setter should apply")
+`,
+		"load_control_enter_steady_state",
+	)
+	for _ in 0 ..< 30 {
+		run_script(&server_vm, `
+local workspace = game:GetService("Workspace")
+for index = 1, 40 do
+    local part = workspace:FindFirstChild("LoadPart" .. tostring(index))
+    part.CFrame = part.CFrame + Vector3.new(0, 0.05, 0)
+end
+`, "load_control_pressure")
+		step_network(&server, &server_vm)
+		step_network(&client, &client_vm)
+	}
 
 	run_script(
 		&server_vm,
@@ -113,7 +139,17 @@ scale_after_backoff = game:GetService("ReplicatorService"):GetStats().adaptiveSc
 	)
 
 
-	settle(&server, &server_vm, &client, &client_vm, 240)
+	for _ in 0 ..< 240 {
+		run_script(&server_vm, `
+local workspace = game:GetService("Workspace")
+for index = 1, 40 do
+    local part = workspace:FindFirstChild("LoadPart" .. tostring(index))
+    part.CFrame = part.CFrame + Vector3.new(0, 0.05, 0)
+end
+`, "load_control_sustained_pressure")
+		step_network(&server, &server_vm)
+		step_network(&client, &client_vm)
+	}
 	run_script(
 		&server_vm,
 		`

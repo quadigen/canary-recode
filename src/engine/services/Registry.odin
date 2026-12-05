@@ -12,6 +12,64 @@ import target "../target"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
+import "core:strings"
+
+Native_Physics_Raycast_Hit :: struct {
+	instance: u64,
+	position: datatypes.Vector3,
+	normal: datatypes.Vector3,
+	distance: f64,
+	material: i32,
+}
+
+Native_Physics_Vector_Callback :: proc "c" (
+	backend_context, user_data: rawptr, part: u64, value: ^datatypes.Vector3,
+) -> bool
+
+Native_Physics_Impulse_Callback :: proc "c" (
+	backend_context, user_data: rawptr, part: u64, impulse: ^datatypes.Vector3,
+) -> bool
+
+Native_Physics_Impulse_At_Position_Callback :: proc "c" (
+	backend_context, user_data: rawptr, part: u64,
+	impulse, position: ^datatypes.Vector3,
+) -> bool
+
+Native_Physics_Raycast_Callback :: proc "c" (
+	backend_context, user_data: rawptr,
+	origin, direction: ^datatypes.Vector3,
+	output: ^Native_Physics_Raycast_Hit,
+) -> bool
+
+Native_Physics_Constraint_Callback :: proc "c" (
+	backend_context, user_data: rawptr,
+	constraint, workspace: u64,
+	delta_seconds: f64,
+)
+
+Native_Physics_Backend :: struct {
+	backend_context: rawptr,
+	user_data: rawptr,
+	register_handle: proc "c" (backend_context: rawptr, object: rawptr) -> u64,
+	step: proc "c" (
+		backend_context, user_data: rawptr,
+		workspace: u64,
+		delta_seconds, gravity: f64,
+	),
+	get_linear_velocity: Native_Physics_Vector_Callback,
+	set_linear_velocity: Native_Physics_Vector_Callback,
+	get_angular_velocity: Native_Physics_Vector_Callback,
+	set_angular_velocity: Native_Physics_Vector_Callback,
+	get_mass: proc "c" (backend_context, user_data: rawptr, part: u64, output: ^f64) -> bool,
+	apply_impulse: Native_Physics_Impulse_Callback,
+	apply_angular_impulse: Native_Physics_Impulse_Callback,
+	apply_impulse_at_position: Native_Physics_Impulse_At_Position_Callback,
+	can_collide_with: proc "c" (
+		backend_context, user_data: rawptr, part, other: u64,
+	) -> bool,
+	raycast: Native_Physics_Raycast_Callback,
+	step_constraint: Native_Physics_Constraint_Callback,
+}
 
 Service_Descriptor :: struct {
 	name:         string,
@@ -29,6 +87,8 @@ Registry :: struct {
 	data_model:           ^DataModel,
 	vm_state:             ^vm.VM,
 	native_context:       rawptr,
+	native_physics_backend: Native_Physics_Backend,
+	native_physics_owner: string,
 	signal_registry:      ^signals.Registry,
 	mode:                 target.Mode,
 	fast_editor_viewport: bool,
@@ -45,6 +105,52 @@ Registry_Init :: proc(
 		mode = mode,
 		service_index = make(map[string]int),
 	}
+}
+
+Native_Physics_Backend_Active :: proc(registry: ^Registry) -> bool {
+	return registry != nil && registry.native_physics_backend.step != nil
+}
+
+Native_Physics_Backend_Register :: proc(
+	registry: ^Registry,
+	backend: Native_Physics_Backend,
+	owner: string,
+) -> bool {
+	if registry == nil || backend.backend_context == nil || backend.register_handle == nil || backend.step == nil {
+		return false
+	}
+	if Native_Physics_Backend_Active(registry) &&
+	   registry.native_physics_owner != owner {
+		return false
+	}
+	registry.native_physics_backend = backend
+	delete(registry.native_physics_owner)
+	registry.native_physics_owner = strings.clone(owner)
+	return true
+}
+
+Native_Physics_Backend_Clear_Owner :: proc(registry: ^Registry, owner: string) -> bool {
+	if registry == nil ||
+	   !Native_Physics_Backend_Active(registry) ||
+	   registry.native_physics_owner != owner {
+		return false
+	}
+	registry.native_physics_backend = {}
+	delete(registry.native_physics_owner)
+	registry.native_physics_owner = ""
+	return true
+}
+
+Native_Physics_Backend_Clear_Context :: proc(registry: ^Registry, backend_context: rawptr) -> bool {
+	if registry == nil ||
+	   !Native_Physics_Backend_Active(registry) ||
+	   registry.native_physics_backend.backend_context != backend_context {
+		return false
+	}
+	registry.native_physics_backend = {}
+	delete(registry.native_physics_owner)
+	registry.native_physics_owner = ""
+	return true
 }
 
 Register_Service :: proc(registry: ^Registry, name, class_name: string, global_name: string = "") {
@@ -479,7 +585,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 			vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
 		))
 	}
-	for name in ([12]string{
+	for name in ([11]string{
 		"TaskScheduler",
 		"CoreGui",
 		"ScriptEditorService",
@@ -487,7 +593,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 		"StudioService",
 		"StudioThemeService",
 		"Window",
-		"IconService",
 		"ProfilerService",
 		"ConsoleService",
 		"ReflectionService",
@@ -575,6 +680,9 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 			}
 		}
 		if !is_2d {
+			if Native_Physics_Backend_Active(registry) {
+				_ = Ensure_Service(registry, "Physics")
+			}
 			physics := Find_Service(registry, "Physics")
 			if physics != nil && physics.object != nil {
 				Physics_Step(cast(^Physics)physics.object, delta_time)
@@ -798,9 +906,9 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 }
 
 Registry_Destroy :: proc(registry: ^Registry) {
-	if registry == nil {
-		return
-	}
+	if registry == nil {return}
+	_ = Native_Physics_Backend_Clear_Context(registry, registry.native_physics_backend.backend_context)
+	delete(registry.native_physics_owner)
 	if service := Find_Service(registry, "Workspace2D"); service != nil && service.object != nil {
 		Workspace2D_Clear(cast(^Workspace2D)service.object)
 	}

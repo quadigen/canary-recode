@@ -244,6 +244,8 @@ Use the C SDK for direct Player lookup and character operations: `PlayersGetCoun
 
 Native Part helpers use existing physics bodies: `PhysicsGetLinearVelocity`, `PhysicsSetLinearVelocity`, `PhysicsGetAngularVelocity`, `PhysicsSetAngularVelocity`, `PhysicsGetPartMass`, `PhysicsGetVelocityAtPosition`, and `PhysicsApplyImpulseAtPosition`. The velocity setters reject NaN/infinity. All handles are validated against the caller context; movement value setters use existing Luau validation. Character spawning follows the engine's server/client rules.
 
+The native physics API also exposes contact subscriptions and a 2D counterpart. `PhysicsConnectTouched` connects to a 3D `BasePart.Touched` event; callback argument 0 is the other part (`KINEMIUM_VALUE_INSTANCE`). The 2D calls operate on the existing `Workspace2D` Box2D world: use `Physics2DGet/SetGravity`, `Physics2DGet/SetLinearVelocity`, `Physics2DGet/SetAngularVelocity`, `Physics2DApplyImpulse`, `Physics2DApplyAngularImpulse`, `Physics2DGet/SetTransform`, and `Physics2DRaycast`. 2D positions and sizes are in pixels, linear velocity is in pixels/second, gravity is in pixels/second², and rotation/angular velocity are in degrees/degrees/second. `Physics2DGetTransform` reports the part's center position. `Physics2DGetTouchingPartCount/At` queries a `Trigger2D` overlap, while `Physics2DConnectTouched` and `Physics2DConnectTouchEnded` subscribe to its enter/exit events; the callback's first argument is the overlapping `Part2D`. Use `Kinemium_DisconnectSignal` to stop receiving either event. These functions query or modify the engine-owned worlds; the engine still advances simulation during `Tick`, so plugins do not create a second solver or step the same world twice.
+
 ```c
 uint32_t user_id = 0;
 Kinemium_Handle player = Kinemium_PlayersGetAt(ctx, 0);
@@ -255,6 +257,71 @@ Kinemium_PhysicsGetLinearVelocity(ctx, cube, &velocity);
 ```
 
 For the public physics and Player API, see the [players and physics guide](/docs/native-sdk/players-and-physics).
+
+### Native 3D physics backend
+
+A trusted in-process native plugin can replace the engine's standard 3D BasePart simulation step with its own solver. Register a version-2 Kinemium_PhysicsBackend using Kinemium_PhysicsSetBackend; the descriptor must provide every base callback plus step_constraint. While active, Kinemium calls step_constraint once for every Workspace descendant derived from Constraint, then calls step once per engine physics tick on the engine thread. Both callbacks receive a delta time in seconds (clamped to 0.1); step also receives the current Physics.Gravity. The constraint callback receives handles for the constraint and Workspace, so the plugin can inspect or change properties and attachment references through the normal Handle property APIs. Version 1 remains accepted for compatibility, but does not receive constraint callbacks. Use the regular handle APIs to enumerate Workspace descendants and read/write BasePart CFrame, Size, Anchored, and collision properties.
+
+```c
+static bool physics_get_linear_velocity(Kinemium_Context *, void *, Kinemium_Handle, Kinemium_Vector3 *);
+static bool physics_set_linear_velocity(Kinemium_Context *, void *, Kinemium_Handle, const Kinemium_Vector3 *);
+static bool physics_get_angular_velocity(Kinemium_Context *, void *, Kinemium_Handle, Kinemium_Vector3 *);
+static bool physics_set_angular_velocity(Kinemium_Context *, void *, Kinemium_Handle, const Kinemium_Vector3 *);
+static bool physics_get_mass(Kinemium_Context *, void *, Kinemium_Handle, double *);
+static bool physics_apply_impulse(Kinemium_Context *, void *, Kinemium_Handle, const Kinemium_Vector3 *);
+static bool physics_apply_angular_impulse(Kinemium_Context *, void *, Kinemium_Handle, const Kinemium_Vector3 *);
+static bool physics_apply_impulse_at_position(Kinemium_Context *, void *, Kinemium_Handle, const Kinemium_Vector3 *, const Kinemium_Vector3 *);
+static bool physics_can_collide(Kinemium_Context *, void *, Kinemium_Handle, Kinemium_Handle);
+static bool physics_raycast(Kinemium_Context *, void *, const Kinemium_Vector3 *, const Kinemium_Vector3 *, Kinemium_RaycastHit *);
+
+static void physics_step_constraint(Kinemium_Context *ctx, void *user_data,
+                                    Kinemium_Handle constraint,
+                                    Kinemium_Handle workspace, double dt) {
+    (void)user_data;
+    (void)workspace;
+    (void)dt;
+    bool enabled = false;
+    Kinemium_Handle attachment0 = 0, attachment1 = 0;
+    Kinemium_HandleGetDynamicBoolean(ctx, constraint, "Enabled", &enabled);
+    Kinemium_HandleGetDynamicInstance(ctx, constraint, "Attachment0", &attachment0);
+    Kinemium_HandleGetDynamicInstance(ctx, constraint, "Attachment1", &attachment1);
+    // Refresh your solver's joint record for this constraint handle.
+    // Use Kinemium_HandleSetDynamicNumber/Boolean/Instance to change its properties.
+}
+
+static void physics_step(Kinemium_Context *ctx, void *user_data,
+                         Kinemium_Handle workspace, double dt, double gravity) {
+    (void)user_data;
+    // Enumerate BaseParts below workspace, update your own body state,
+    // solve collisions, then write each dynamic body's CFrame back to Kinemium.
+    // Use Kinemium_HandleGetDescendantCount/At and Kinemium_HandleGetCFrame/
+    // Kinemium_HandleSetCFrame to synchronize engine Instances.
+}
+
+Kinemium_PhysicsBackend backend = {0};
+backend.size = sizeof(backend);
+backend.version = KINEMIUM_PHYSICS_BACKEND_VERSION_2;
+backend.step = physics_step;
+backend.step_constraint = physics_step_constraint;
+backend.get_linear_velocity = physics_get_linear_velocity;
+backend.set_linear_velocity = physics_set_linear_velocity;
+backend.get_angular_velocity = physics_get_angular_velocity;
+backend.set_angular_velocity = physics_set_angular_velocity;
+backend.get_mass = physics_get_mass;
+backend.apply_impulse = physics_apply_impulse;
+backend.apply_angular_impulse = physics_apply_angular_impulse;
+backend.apply_impulse_at_position = physics_apply_impulse_at_position;
+backend.can_collide_with = physics_can_collide;
+backend.raycast = physics_raycast;
+
+if (!Kinemium_PhysicsSetBackend(ctx, &backend)) {
+    /* Read Kinemium_GetLastErrorLength/CopyLastError for details. */
+}
+```
+
+When this backend is active, the regular 3D Part velocity, mass, impulse, collision-filter, and Kinemium_Raycast APIs are dispatched to these callbacks. The engine does not run its Jolt constraint step while the custom backend is active: version 2 gives the plugin each live Constraint handle before step, but the plugin must implement the actual joint solver in its own backend. Built-in constraint properties (for example HingeConstraint limits/motors, SpringConstraint stiffness, RopeConstraint length, and Attachment0/Attachment1) are readable and writable through Kinemium_HandleGetDynamic* / Kinemium_HandleSetDynamic* APIs. Kinemium_PhysicsFireTouched(ctx, part, other) lets the solver raise BasePart.Touched on contact entry; it expects valid BasePart handles from the same context, and both parts must have CanTouch enabled. Call it for each side that should receive the event. Call Kinemium_PhysicsClearBackend to return to Jolt, or let the native plugin unload—the loader unregisters its backend before unloading the plugin library. Kinemium_PhysicsHasBackend reports whether a backend is active.
+
+This replaces 3D BasePart and Constraint simulation only when the plugin registers the version-2 descriptor. Constraint handles/configuration are exposed, but the native plugin supplies the joint solver; Kinemium does not translate built-in constraints into a plugin-specific representation automatically. Jolt is still built and initialized as the fallback. Other engine subsystems that directly depend on Jolt (including character controllers, soft bodies/cloth, terrain and camera/pathfinding collision queries) are not yet implemented through this backend contract. Workspace2D remains Box2D-controlled. Native plugins execute trusted in-process code, and this backend cannot be registered from an isolated worker extension; use execution: trusted-in-process.
 
 ### GPUCompute for custom C/C++ renderers
 

@@ -310,6 +310,7 @@ replication_schema :: proc(
 		     "AbsoluteCanvasSize",
 		     "AbsoluteWindowSize",
 		     "PositionCallback",
+		     "HasNativeInput",
 		     "IsLoaded",
 		     "ClassName",
 		     "NetworkId",
@@ -1432,6 +1433,16 @@ replication_initialise_entity :: proc(
 	sent = sent && extra_sent
 	if sent && script != nil {
 		sent = replication_send_script_source(service, connection, item, script)
+	}
+	if sent && classes.Is_A(item.object, "Part") {
+		// Ownership can be assigned before a peer has this entity in its
+		// known set, so the ordinary ownership broadcast may be missed.
+		// Include it explicitly with the initial state snapshot.
+		ownership_bytes: [dynamic]u8
+		replication_encode_ownership(service, item, &ownership_bytes)
+		ownership_sent := replication_send(service, connection.peer, 10, ownership_bytes[:])
+		sent = ownership_sent && sent
+		delete(ownership_bytes)
 	}
 	if sent {connection.initialized[item.id] = true}
 	replication_send_character_ack(service, connection, item.object)

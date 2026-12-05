@@ -60,7 +60,7 @@ assert(not pcall(function() body.SolverIterations = 1.5 end))
 	assert(max_deformation > 0.01, "soft body did not deform on impact")
 	assert(body.simulation_cframe.y < 3, "soft body did not fall")
 	for p in body.positions {
-		world := datatypes.CFrame_PointToWorldSpace(body.simulation_cframe, {p.x, p.y, p.z})
+		world := datatypes.CFrame_PointToWorldSpace(body.simulation_cframe, {f64(p.x), f64(p.y), f64(p.z)})
 		assert(world.y > -0.2, "soft body penetrated the floor")
 	}
 

@@ -32,8 +32,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 	// A map intentionally much larger than one snapshot. The player needs to
 	// receive its character and the Spawn platform before this bulk data.

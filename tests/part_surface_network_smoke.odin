@@ -19,8 +19,8 @@ step :: proc(server, client: ^runtime.Environment, server_vm, client_vm: ^vm.VM)
 main :: proc() {
 	server_vm, client_vm := vm.New(), vm.New()
 	server, client: runtime.Environment
-	runtime.Environment_Init(&server, &server_vm)
-	runtime.Environment_Init(&client, &client_vm)
+	runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	runtime.Environment_Init(&client, &client_vm, nil, .Client)
 	defer {vm.Close(&server_vm); runtime.Environment_Destroy(&server)}
 	defer {vm.Close(&client_vm); runtime.Environment_Destroy(&client)}
 	run(&server_vm, `

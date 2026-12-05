@@ -9,7 +9,7 @@ import "core:fmt"
 import "core:strings"
 
 run_script_or_fail :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln("script failed:", name, err)
 		delete(err)
@@ -224,7 +224,7 @@ assert(math.abs(part.Transparency - 0.25) < 1e-5)
 assert(part.Size == Vector3.new(3, 4, 5))
 assert(cframeNearlyEqual(part.CFrame, CFrame.new(10, 20, 30) * CFrame.Angles(0.5, 0.2, 0.1)))
 assert(math.abs(part.Color.R - 200/255) < 1e-5)
-assert(math.abs(part.Color.G - 50/255) < 1e-5)
+assert(math.abs(part.Color.G - 50/255) < 1e-5, "green channel round trip: " .. tostring(part.Color.G))
 assert(math.abs(part.Color.B - 20/255) < 1e-5)
 assert(part.Material == Enum.Material.Neon)
 

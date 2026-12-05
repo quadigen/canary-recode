@@ -657,8 +657,13 @@ NewThread :: proc(L: ^State) -> ^State {
 	if thread != nil {
 
 
-		luauh.lua_createtable(L, 0, 1)
-		luauh.lua_createtable(L, 0, 2)
+		// Each script thread gets an isolated writable environment and _G.
+		// Coroutines inherit the same environment, while separate script
+		// threads cannot mutate one another's globals.
+		luauh.lua_createtable(L, 0, 1) // thread environment
+		luauh.lua_createtable(L, 0, 2) // environment metatable
+		luauh.lua_createtable(L, 0, 0) // private _G
+		luauh.lua_createtable(L, 0, 2) // _G metatable
 		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
 		luauh.lua_setfield(L, -2, "__index")
 		luauh.lua_pushboolean(L, 0)
@@ -666,11 +671,14 @@ NewThread :: proc(L: ^State) -> ^State {
 		luauh.lua_setreadonly(L, -1, 1)
 		_ = luauh.lua_setmetatable(L, -2)
 
-		// All threads share the explicit user _G table; never make the
-		// thread environment itself reachable through that public variable.
-		_ = luauh.lua_getfield(L, luauh.LUA_GLOBALSINDEX, "_G")
-		luauh.lua_setfield(L, -2, "_G")
+		// Unresolved globals fall through the private _G to host globals.
+		luauh.lua_pushvalue(L, -1)
+		luauh.lua_setfield(L, -3, "__index")
+		luauh.lua_setfield(L, -3, "_G")
+		luauh.lua_pushboolean(L, 0)
+		luauh.lua_setfield(L, -2, "__metatable")
 		luauh.lua_setreadonly(L, -1, 1)
+		_ = luauh.lua_setmetatable(L, -2)
 		_ = luauh.lua_setfenv(L, -2)
 	}
 	return thread

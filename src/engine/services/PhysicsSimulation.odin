@@ -35,6 +35,17 @@ physics_collect_constraint_steps :: proc(
 	}
 }
 
+physics_body_inverse_mass :: proc(ctx: rawptr, body_id: kineffi.JPH_BodyID) -> f32 {
+	service := cast(^Physics)ctx
+	if service == nil || body_id == kineffi.JPH_BODY_ID_INVALID {return 0}
+	for body in service.bodies {
+		if body.body_id == body_id && body.motion_properties != nil {
+			return max(kineffi.JPH_MotionProperties_GetInverseMass(body.motion_properties), 0)
+		}
+	}
+	return 0
+}
+
 Physics_StepConstraints :: proc(object: ^classes.Object, service: ^Physics, delta_time: f32) {
 	if object == nil || service == nil {return}
 	epoch := classes.Hierarchy_Structure_Epoch()
@@ -45,8 +56,49 @@ Physics_StepConstraints :: proc(object: ^classes.Object, service: ^Physics, delt
 		service.constraint_epoch = epoch
 	}
 	for entry in service.constraint_steps {
-		if !entry.object.destroyed {
+		if entry.object == nil || entry.object.destroyed {continue}
+		if classes.Is_A_Class(entry.object, &classes.SpringConstraint_Class) {
+			classes.SpringConstraint_step_with_mass(
+				entry.object,
+				service.system.handle,
+				service.body_ids[:],
+				delta_time,
+				physics_body_inverse_mass,
+				rawptr(service),
+			)
+		} else {
 			entry.step(entry.object, service.system.handle, service.body_ids[:], delta_time)
+		}
+	}
+}
+
+physics_step_native_constraint_children :: proc(
+	object: ^classes.Object,
+	backend: ^Native_Physics_Backend,
+	workspace_handle: u64,
+	delta_time: f32,
+) {
+	if object == nil || object.destroyed || backend == nil || backend.step_constraint == nil {
+		return
+	}
+	for child in object.children {
+		if child == nil || child.destroyed || classes.Is_A_Class(child, &classes.ViewportFrame_Class) {
+			continue
+		}
+		if classes.Is_A_Class(child, &classes.Constraint_Class) {
+			constraint_handle := backend.register_handle(backend.backend_context, rawptr(child))
+			if constraint_handle != 0 {
+				backend.step_constraint(
+					backend.backend_context,
+					backend.user_data,
+					constraint_handle,
+					workspace_handle,
+					f64(delta_time),
+				)
+			}
+		}
+		if len(child.children) != 0 {
+			physics_step_native_constraint_children(child, backend, workspace_handle, delta_time)
 		}
 	}
 }
@@ -161,7 +213,26 @@ physics_apply_part_gravity :: proc(service: ^Physics) {
 }
 
 Physics_Step :: proc(service: ^Physics, delta_time: f32) {
-	if service == nil || !service.initialized {return}
+	if service == nil {return}
+	registry: ^Registry
+	if service.data_model != nil {registry = service.data_model.registry}
+	if Native_Physics_Backend_Active(registry) {
+		workspace := cast(^Workspace)Service_Get_Service(&service.service, "Workspace")
+		if workspace == nil || !workspace.simulate_physics {return}
+		step_time := clamp(delta_time, 0, 0.1)
+		backend := &registry.native_physics_backend
+		workspace_handle := backend.register_handle(backend.backend_context, rawptr(&workspace.object))
+		if workspace_handle != 0 && step_time > 0 {
+			// Give the plugin live Constraint handles/configuration before it solves the
+			// body state, so its custom solver can build or refresh joint state.
+			physics_step_native_constraint_children(&workspace.object, backend, workspace_handle, step_time)
+			backend.step(backend.backend_context, backend.user_data, workspace_handle, f64(step_time), f64(service.gravity))
+		}
+		workspace.distributed_game_time += f64(max(delta_time, 0))
+		Physics_Part_Transform_Applied()
+		return
+	}
+	if !service.initialized {return}
 	workspace := cast(^Workspace)Service_Get_Service(&service.service, "Workspace")
 
 	if workspace == nil {return}

@@ -1113,9 +1113,6 @@ workspace_get :: proc(
 		classes.Push_Object(L, cast(^classes.Object)workspace.current_camera)
 	case "Terrain":
 		classes.Push_Object(L, Service_Get_Service(&workspace.service, "Terrain"))
-	case "Gravity":
-		physics := cast(^Physics)Service_Get_Service(&workspace.service, "Physics")
-		vm.PushNumber(L, f64(physics.gravity) if physics != nil else 196.2)
 	case "FluidForces":
 		aerodynamics := cast(^Aerodynamics)Service_Get_Service(&workspace.service, "Aerodynamics")
 		vm.PushBoolean(L, aerodynamics != nil && aerodynamics.enabled)
@@ -1184,12 +1181,7 @@ workspace_get :: proc(
 }
 
 workspace_render_state :: proc(object: ^classes.Object, key: string) -> ([3]f64, bool) {
-	switch key {
-	case "Gravity":
-		return {}, true
-	case:
-		return {}, false
-	}
+	return {}, false
 }
 
 workspace_set :: proc(
@@ -1209,11 +1201,6 @@ workspace_set :: proc(
 		registry := cast(^DataModel)workspace.data_model
 		if registry != nil && registry.registry.classes.renderer != nil {
 			registry.registry.classes.renderer.ActiveCamera = camera
-		}
-	case "Gravity":
-		physics := cast(^Physics)Service_Get_Service(&workspace.service, "Physics")
-		if physics != nil {
-			Physics_Set_Gravity(physics, f32(vm.ArgNumber(L, value_index)))
 		}
 	case "FluidForces":
 		aerodynamics := cast(^Aerodynamics)Service_Get_Service(&workspace.service, "Aerodynamics")

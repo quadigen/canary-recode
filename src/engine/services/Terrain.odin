@@ -3121,6 +3121,7 @@ terrain_service_construct :: proc(
 	service.draw_items = make([dynamic]kineffi.KineFilamentDrawItem, 0, 64)
 	service.material_colors = make(map[enums.Material]datatypes.Color3)
 	service.frame_work.budget_ms = TERRAIN_DEFAULT_FRAME_BUDGET_MS
+	service.mesh_lod_enabled = true
 	service.mesh_lod_distance = 512
 	service.voxel_size = TERRAIN_DEFAULT_VOXEL_SIZE
 	service.iso_level = TERRAIN_DEFAULT_ISO_LEVEL

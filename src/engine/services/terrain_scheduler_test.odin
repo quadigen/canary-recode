@@ -32,6 +32,14 @@ terrain_test_release :: proc(service: ^Terrain) {
 }
 
 @(test)
+terrain_service_enables_distance_lod_by_default :: proc(t: ^testing.T) {
+	object := terrain_service_construct(nil, nil)
+	service := cast(^Terrain)object
+	testing.expect(t, service.mesh_lod_enabled, "distance-based terrain LOD is enabled by default")
+	terrain_service_destroy(object, nil)
+}
+
+@(test)
 terrain_service_layout_preserves_object_pointer :: proc(t: ^testing.T) {
 	service := terrain_test_service()
 	defer terrain_test_release(&service)
@@ -164,6 +172,21 @@ terrain_scheduler_lod_hysteresis_and_pending_transition :: proc(t: ^testing.T) {
 		terrain_desired_lod(&service, chunk, &camera) == 0,
 		"approaching camera restores full mesh",
 	)
+
+	chunk.mesh_lod = 0
+	camera.CFrame = datatypes.CFrame_New_XYZ(32, 32, 2000)
+	testing.expect(
+		t,
+		terrain_desired_lod(&service, chunk, &camera) == 2,
+		"very distant chunks request the coarsest render mesh",
+	)
+	chunk.mesh_lod = 2
+	camera.CFrame = datatypes.CFrame_New_XYZ(32, 32, -100)
+	testing.expect(
+		t,
+		terrain_desired_lod(&service, chunk, &camera) == 1,
+		"coarsest chunks return to medium detail before full detail",
+	)
 	service.raymarching = true
 	testing.expect(
 		t,
@@ -222,6 +245,18 @@ terrain_scheduler_render_lod_preserves_borders_and_collision_data :: proc(t: ^te
 		t,
 		chunk.data.occupancy[0] == 1 && chunk.data.present == 1 && chunk.collision_dirty,
 		"render LOD leaves authoritative voxel and collision state unchanged",
+	)
+
+	coarse := terrain_test_plane()
+	coarse.lod = 2
+	defer delete(coarse.vertex_data)
+	defer delete(coarse.material_weights)
+	defer delete(coarse.indices)
+	terrain_simplify_lod(&service, &coarse)
+	testing.expect(
+		t,
+		len(coarse.indices) < len(job.indices),
+		"far LOD removes more triangles than the medium LOD",
 	)
 }
 

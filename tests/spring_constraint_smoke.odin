@@ -144,7 +144,7 @@ spring.Parent = nil
 		defer vm.SetThreadSecurityCapabilities(script_vm.L, previous)
 		run_script(
 			&script_vm,
-			`assert(game:GetService("ExportService"):ExportToFileSync("build/spring_smoke.kine"))`,
+			`assert(game:GetService("ExportService"):ExportToFileSync("build/spring_smoke.kine", ""))`,
 		)
 	}
 	defer _ = os.remove("build/spring_smoke.kine")

@@ -2,8 +2,9 @@
 #define KINEMIUM_H
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 9u
+#define KINEMIUM_ABI_MINOR 12u
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -173,6 +174,17 @@ typedef struct Kinemium_RaycastHit {
     double distance;
     int32_t material;
 } Kinemium_RaycastHit;
+typedef struct Kinemium_RaycastHit2D {
+    Kinemium_Handle instance;
+    Kinemium_Vector2 position;
+    Kinemium_Vector2 normal;
+    double distance;
+} Kinemium_RaycastHit2D;
+typedef struct Kinemium_Physics2DTransform {
+    Kinemium_Vector2 position;
+    Kinemium_Vector2 size;
+    double rotation_degrees;
+} Kinemium_Physics2DTransform;
 KINEMIUM_API Kinemium_Context *Kinemium_CreateWithMode(int32_t mode);
 KINEMIUM_API int32_t Kinemium_GetMode(Kinemium_Context *context);
 KINEMIUM_API bool Kinemium_SetMode(Kinemium_Context *context, int32_t mode);
@@ -486,6 +498,14 @@ KINEMIUM_API Kinemium_Connection Kinemium_ConnectSignal(Kinemium_Context *contex
     Kinemium_Handle instance, const char *name, Kinemium_SignalCallback callback,
     void *user_data, bool once);
 KINEMIUM_API bool Kinemium_DisconnectSignal(Kinemium_Context *context, Kinemium_Connection connection);
+/* Physics convenience subscriptions. 3D BasePart.Touched and 2D Trigger2D.Touched/TouchEnded
+   callbacks receive the other Part/Part2D as argument 0, represented as KINEMIUM_VALUE_INSTANCE. */
+KINEMIUM_API Kinemium_Connection Kinemium_PhysicsConnectTouched(Kinemium_Context *context,
+    Kinemium_Handle part, Kinemium_SignalCallback callback, void *user_data, bool once);
+KINEMIUM_API Kinemium_Connection Kinemium_Physics2DConnectTouched(Kinemium_Context *context,
+    Kinemium_Handle trigger, Kinemium_SignalCallback callback, void *user_data, bool once);
+KINEMIUM_API Kinemium_Connection Kinemium_Physics2DConnectTouchEnded(Kinemium_Context *context,
+    Kinemium_Handle trigger, Kinemium_SignalCallback callback, void *user_data, bool once);
 KINEMIUM_API bool Kinemium_SignalConnected(Kinemium_Context *context, Kinemium_Connection connection);
 KINEMIUM_API bool Kinemium_FireSignal(Kinemium_Context *context, Kinemium_Handle instance,
     const char *name, const Kinemium_Value *arguments, uint32_t argument_count);
@@ -754,6 +774,70 @@ KINEMIUM_API bool Kinemium_PhysicsGetVelocityAtPosition(Kinemium_Context *contex
     Kinemium_Vector3 world_position, Kinemium_Vector3 *output);
 KINEMIUM_API bool Kinemium_PhysicsApplyImpulseAtPosition(Kinemium_Context *context, Kinemium_Handle part,
     Kinemium_Vector3 impulse, Kinemium_Vector3 world_position);
+
+/*
+ * A custom 3D backend owns the Workspace BasePart simulation while registered.
+ * step runs on the engine thread once per simulation tick. Use the supplied SDK
+ * handle APIs to enumerate/read/write Workspace parts; velocity, impulse, mass,
+ * collision-filter and raycast operations are routed through this callback table.
+ * Version 2 also receives every Workspace Constraint through step_constraint before
+ * step. Constraint properties and attachment references can be read/written with the
+ * regular Kinemium_Handle property APIs. Version 1 remains accepted for compatibility.
+ * Return true from query/action callbacks only when the backend handled the request.
+ */
+#define KINEMIUM_PHYSICS_BACKEND_VERSION_1 1u
+#define KINEMIUM_PHYSICS_BACKEND_VERSION_2 2u
+typedef struct Kinemium_PhysicsBackend {
+    uint32_t size;
+    uint32_t version; /* KINEMIUM_PHYSICS_BACKEND_VERSION_1 or _VERSION_2 */
+    void *user_data;
+    void (*step)(Kinemium_Context *context, void *user_data, Kinemium_Handle workspace,
+        double delta_seconds, double gravity);
+    bool (*get_linear_velocity)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, Kinemium_Vector3 *output);
+    bool (*set_linear_velocity)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, const Kinemium_Vector3 *value);
+    bool (*get_angular_velocity)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, Kinemium_Vector3 *output);
+    bool (*set_angular_velocity)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, const Kinemium_Vector3 *value);
+    bool (*get_mass)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, double *output);
+    bool (*apply_impulse)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, const Kinemium_Vector3 *impulse);
+    bool (*apply_angular_impulse)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, const Kinemium_Vector3 *impulse);
+    bool (*apply_impulse_at_position)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, const Kinemium_Vector3 *impulse, const Kinemium_Vector3 *world_position);
+    bool (*can_collide_with)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle part, Kinemium_Handle other);
+    bool (*raycast)(Kinemium_Context *context, void *user_data,
+        const Kinemium_Vector3 *origin, const Kinemium_Vector3 *direction, Kinemium_RaycastHit *output);
+    /* Version 2: called once for each Constraint descendant before step. */
+    void (*step_constraint)(Kinemium_Context *context, void *user_data,
+        Kinemium_Handle constraint, Kinemium_Handle workspace, double delta_seconds);
+} Kinemium_PhysicsBackend;
+KINEMIUM_API bool Kinemium_PhysicsSetBackend(Kinemium_Context *context, const Kinemium_PhysicsBackend *backend);
+KINEMIUM_API bool Kinemium_PhysicsClearBackend(Kinemium_Context *context);
+KINEMIUM_API bool Kinemium_PhysicsHasBackend(Kinemium_Context *context);
+KINEMIUM_API bool Kinemium_PhysicsFireTouched(Kinemium_Context *context, Kinemium_Handle part, Kinemium_Handle other);
+
+/* 2D physics uses Workspace2D/Box2D and pixel-based positions and velocities.
+   Linear velocity is pixels/second; angular velocity and rotation are degrees/second and degrees. */
+KINEMIUM_API bool Kinemium_Physics2DGetGravity(Kinemium_Context *context, Kinemium_Vector2 *output);
+KINEMIUM_API bool Kinemium_Physics2DSetGravity(Kinemium_Context *context, Kinemium_Vector2 gravity);
+KINEMIUM_API bool Kinemium_Physics2DGetLinearVelocity(Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector2 *output);
+KINEMIUM_API bool Kinemium_Physics2DSetLinearVelocity(Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector2 velocity);
+KINEMIUM_API bool Kinemium_Physics2DGetAngularVelocity(Kinemium_Context *context, Kinemium_Handle part, double *output);
+KINEMIUM_API bool Kinemium_Physics2DSetAngularVelocity(Kinemium_Context *context, Kinemium_Handle part, double velocity);
+KINEMIUM_API bool Kinemium_Physics2DApplyImpulse(Kinemium_Context *context, Kinemium_Handle part, Kinemium_Vector2 impulse);
+KINEMIUM_API bool Kinemium_Physics2DApplyAngularImpulse(Kinemium_Context *context, Kinemium_Handle part, double impulse);
+KINEMIUM_API bool Kinemium_Physics2DGetTransform(Kinemium_Context *context, Kinemium_Handle part, Kinemium_Physics2DTransform *output);
+KINEMIUM_API bool Kinemium_Physics2DSetTransform(Kinemium_Context *context, Kinemium_Handle part, Kinemium_Physics2DTransform transform);
+KINEMIUM_API bool Kinemium_Physics2DRaycast(Kinemium_Context *context, Kinemium_Vector2 origin,
+    Kinemium_Vector2 direction, Kinemium_RaycastHit2D *output);
+KINEMIUM_API uint64_t Kinemium_Physics2DGetTouchingPartCount(Kinemium_Context *context, Kinemium_Handle trigger);
+KINEMIUM_API Kinemium_Handle Kinemium_Physics2DGetTouchingPartAt(Kinemium_Context *context, Kinemium_Handle trigger, uint64_t index);
 
 
 typedef enum Kinemium_GPUComputeBindingKind {

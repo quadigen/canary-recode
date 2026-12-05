@@ -17,7 +17,7 @@ main :: proc() {
 	}
 	v := vm.New()
 	env: engine_runtime.Environment
-	engine_runtime.Environment_Init(&env, &v)
+	engine_runtime.Environment_Init(&env, &v, nil, .Editor)
 	defer engine_runtime.Environment_Destroy(&env)
 	defer vm.Close(&v)
 	if directory != "" {

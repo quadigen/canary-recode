@@ -612,7 +612,7 @@ Environment_Render_VR_UI :: proc(
 
 gui_cache_enabled :: proc(render: ^renderer.RendererObject) -> bool {
 	when ODIN_OS != .JS {
-		when !renderer.KINE_RENDERER_GL {return render.Cache2D}
+		return render != nil && render.Cache2D
 	}
 	return false
 }

@@ -389,6 +389,7 @@ assert(compute:DestroyBuffer(deviceB))
 		`
 assert(compute:DownloadBuffer(native))
 assert(buffer.readf32(native,0)==6)
+assert(compute:UsePipeline(first))
 assert(compute:BeginCommands())
 assert(compute:DispatchShader(1))
 assert(compute:CancelCommands())
@@ -521,6 +522,11 @@ void main(){ x+=k; }
 ]],1))
 assert(compute:UsePipeline(readpipe))
 assert(compute:BindBuffer(0,input))
+-- Register all Lua buffers before any task is pending. Binding an already
+-- registered buffer is safe while tasks are running; allocating a new one is not.
+assert(compute:BindBuffer(1,aout))
+assert(compute:BindBuffer(1,bout))
+assert(compute:BindBuffer(1,cout))
 assert(compute:BindBuffer(1,aout))
 assert(compute:SetPushConstants(floats({2})))
 job1=assert(compute:SubmitTask(1))
@@ -671,12 +677,16 @@ void main() {
 chunkSize=262144
 largeTasks={}
 largeBuffers={}
+-- Allocate/register every Lua buffer before any GPU task is pending.
 for chunk=1,4 do
     local b=buffer.create(chunkSize*4)
     for i=0,chunkSize-1 do buffer.writef32(b,i*4,chunk+i) end
     assert(compute:BindBuffer(0,b))
-    largeTasks[chunk]=assert(compute:SubmitTask(chunkSize/64))
     largeBuffers[chunk]=b
+end
+for chunk=1,4 do
+    assert(compute:BindBuffer(0,largeBuffers[chunk]))
+    largeTasks[chunk]=assert(compute:SubmitTask(chunkSize/64))
 end
 assert(compute:GetPendingTaskCount()==4)
 `,

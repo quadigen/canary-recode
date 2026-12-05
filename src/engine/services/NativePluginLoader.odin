@@ -2730,6 +2730,9 @@ native_plugin_loader_load :: proc(
 	service.active_plugin_id = ""
 	service.active_plugin_settings = nil
 	if !started {
+		if service.data_model != nil {
+			_ = Native_Physics_Backend_Clear_Owner(service.data_model.registry, manifest.id)
+		}
 		native_plugin_cleanup_failed_load(library, library_path, library_is_temporary)
 		return false, fmt.aprintf("native plugin %q failed to start", plugin_name)
 	}
@@ -2762,6 +2765,14 @@ native_plugin_loader_load :: proc(
 	return true, ""
 }
 
+NativePluginLoader_Active_ID :: proc(registry: ^Registry) -> string {
+	if registry == nil {return ""}
+	descriptor := Find_Service(registry, "NativePluginLoader")
+	if descriptor == nil || descriptor.object == nil {return ""}
+	service := cast(^NativePluginLoader)descriptor.object
+	return service.active_plugin_id
+}
+
 native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int) -> bool {
 	if service == nil || service.callback_active || index < 0 || index >= len(service.plugins) {return false}
 	plugin := &service.plugins[index]
@@ -2778,6 +2789,8 @@ native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int)
 		service.active_plugin_settings = nil
 		plugin.stopped = true
 	}
+	// Remove backend callbacks before unloading the code that owns them.
+	_ = Native_Physics_Backend_Clear_Owner(plugin.service_registry, plugin.id)
 	if plugin.library != nil && !dynlib.unload_library(plugin.library) {
 		fmt.eprintln("NativePluginLoader: failed to unload ", plugin.id, ": ", dynlib.last_error())
 		return false

@@ -169,11 +169,24 @@ spring_point_motion :: proc(
 	return
 }
 
+Spring_Get_Inverse_Mass :: proc(ctx: rawptr, body_id: kineffi.JPH_BodyID) -> f32
+
 SpringConstraint_step :: proc(
 	object: ^Object,
 	system: kineffi.JPH_PhysicsSystemRef,
 	body_ids: []kineffi.JPH_BodyID,
 	delta_time: f32,
+) {
+	SpringConstraint_step_with_mass(object, system, body_ids, delta_time, nil, nil)
+}
+
+SpringConstraint_step_with_mass :: proc(
+	object: ^Object,
+	system: kineffi.JPH_PhysicsSystemRef,
+	body_ids: []kineffi.JPH_BodyID,
+	delta_time: f32,
+	get_inverse_mass: Spring_Get_Inverse_Mass,
+	mass_context: rawptr,
 ) {
 	spring := cast(^SpringConstraint)object
 	if !spring.enabled || system == nil {
@@ -251,10 +264,29 @@ SpringConstraint_step :: proc(
 	v0, offset0 := spring_point_motion(bi, id0, world0)
 	v1, offset1 := spring_point_motion(bi, id1, world1)
 	speed := linalg.dot(v1 - v0, axis)
-	magnitude :=
-		f64(config.stiffness) * (f64(length) - f64(config.free_length)) +
-		f64(config.damping) * f64(speed)
-	if math.is_nan(magnitude) || abs(magnitude) < 1e-5 {return}
+	if delta_time <= 0 {return}
+
+	// Integrate the spring implicitly. Explicit force integration becomes
+	// unstable when damping * dt is large, causing a spring to explode even
+	// when MaxForce is unlimited.
+	effective_mass := f64(1)
+	if get_inverse_mass != nil {
+		inverse_mass :=
+			max(f64(get_inverse_mass(mass_context, id0)), 0) +
+			max(f64(get_inverse_mass(mass_context, id1)), 0)
+		if inverse_mass > 1e-8 && !math.is_inf(inverse_mass) {
+			effective_mass = 1 / inverse_mass
+		}
+	}
+	dt := f64(delta_time)
+	extension := f64(length) - f64(config.free_length)
+	stiffness := max(f64(config.stiffness), 0)
+	damping := max(f64(config.damping), 0)
+	denominator := effective_mass + dt * damping + dt * dt * stiffness
+	if !(denominator > 0) || math.is_inf(denominator) {return}
+	next_speed := (effective_mass * f64(speed) - dt * stiffness * extension) / denominator
+	magnitude := -effective_mass * (next_speed - f64(speed)) / dt
+	if math.is_nan(magnitude) || math.is_inf(magnitude) || abs(magnitude) < 1e-5 {return}
 	limit := f64(min(config.max_force, math.F32_MAX))
 	force := f32(clamp(magnitude, -limit, limit)) * axis
 	forces := [2][3]f32{force, -force}

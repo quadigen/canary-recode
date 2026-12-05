@@ -32,8 +32,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 	run_own(
 		&server_vm,
@@ -148,6 +148,8 @@ assert(crate:GetNetworkOwner() == nil)
 		"own_enable_requests",
 	)
 	own_step(&server, &server_vm, &client, &client_vm, 30)
+	run_own(&server_vm, `workspace:FindFirstChild("Crate"):SetNetworkOwnershipAuto()`, "own_release_server_lock")
+	own_step(&server, &server_vm, &client, &client_vm, 1)
 
 	run_own(
 		&client_vm,
@@ -165,7 +167,6 @@ assert(workspace:FindFirstChild("Crate"):GetNetworkOwner() == local_player, "opt
 	)
 
 	own_step(&server, &server_vm, &client, &client_vm, 10)
-
 
 	run_own(
 		&server_vm,

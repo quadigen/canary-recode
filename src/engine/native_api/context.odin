@@ -89,6 +89,7 @@ Context_Disable :: proc(ctx: ^Context) {
 
 Context_Destroy :: proc(ctx: ^Context) {
 	if ctx == nil {return}
+	_ = services.Native_Physics_Backend_Clear_Context(ctx.services, rawptr(ctx))
 	ClearOwnerConnections(ctx)
 	ClearOwnerCallbacks(ctx)
 	UnregisterOwnerDatatypes(ctx)
@@ -119,7 +120,7 @@ Kinemium_GetABIVersion :: proc "c" () -> u32 {
 Kinemium_GetABIMajor :: proc "c" () -> u32 {return 2}
 
 @(export)
-Kinemium_GetABIMinor :: proc "c" () -> u32 {return 9}
+Kinemium_GetABIMinor :: proc "c" () -> u32 {return 10}
 
 @(export)
 Kinemium_RunLuau :: proc "c" (ctx: ^Context, source: cstring) -> bool {

@@ -660,6 +660,10 @@ character_service_namecall :: proc(
 		}
 		return 1, true
 	case "SetMoveDirection":
+		// Explicit script movement takes precedence over SDL keyboard polling.
+		// This also keeps deterministic scripted movement working in headless
+		// clients where no native window can hold keyboard focus.
+		service.native_input_overridden = true
 		service.move_direction = datatypes.Arg_Vector3(L, 2)
 		vm.PushBoolean(L, true)
 		return 1, true

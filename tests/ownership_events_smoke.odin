@@ -31,8 +31,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 	run_own_events(
 		&server_vm,
@@ -176,6 +176,13 @@ assert(client_group_events == 1, "client fires A OwnershipChanged on model assig
 		"own_events_client_group_event",
 	)
 
+
+	run_own_events(
+		&server_vm,
+		`workspace:FindFirstChild("Crate"):SetNetworkOwnershipAuto()`,
+		"own_events_release_server_lock",
+	)
+	own_events_step(&server, &server_vm, &client, &client_vm, 1)
 
 	run_own_events(
 		&client_vm,

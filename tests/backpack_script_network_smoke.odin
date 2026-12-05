@@ -16,8 +16,8 @@ main :: proc() {
 	server_vm := vm.New()
 	client_vm := vm.New()
 	server, client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 	defer {
 		vm.Close(&server_vm)
 		vm.Close(&client_vm)

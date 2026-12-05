@@ -2,6 +2,7 @@
 package gpucompute
 
 import vk "vendor:vulkan"
+import "core:fmt"
 
 Custom_Buffer :: struct {
 	id:      u32,
@@ -500,7 +501,12 @@ dispatch_shader :: proc(device: ^Device, x, y, z: u32) -> (err: string) {
 			}
 		} else {
 			entry := texture_find(device, c.bindings[i])
-			if entry == nil {return "all GPUCompute texture bindings must be bound"}
+			if entry == nil {
+				return fmt.aprintf(
+					"GPUCompute texture binding %d for pipeline %d is unbound (resource ID %d)",
+					i, c.active_pipeline, c.bindings[i],
+				)
+			}
 			images[i] = {
 				imageView   = entry.view,
 				imageLayout = entry.layout,
@@ -843,8 +849,10 @@ buffer_transfer :: proc(
 		if !fill {task_add_resource(&c.task_resources, source, false)}
 	}
 	d := &device.procs
+	defer {
+		if !recording {custom_clear_job(device)}
+	}
 	if !recording {
-		defer custom_clear_job(device)
 		if reason := command_begin(device); reason != "" {return reason}
 	}
 	before := vk.MemoryBarrier {

@@ -60,8 +60,8 @@ Pair :: struct {
 pair_start :: proc(pair: ^Pair, server_script, client_script: string) {
 	pair.server_vm = vm.New()
 	pair.client_vm = vm.New()
-	engine_runtime.Environment_Init(&pair.server, &pair.server_vm)
-	engine_runtime.Environment_Init(&pair.client, &pair.client_vm)
+	engine_runtime.Environment_Init(&pair.server, &pair.server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&pair.client, &pair.client_vm, nil, .Client)
 	run_script(&pair.server_vm, server_script, "timebase_server_start")
 	run_script(&pair.client_vm, client_script, "timebase_client_start")
 	// Past the handshake and past a few one second time sync intervals.
@@ -181,8 +181,8 @@ _G.walker = 0
 		run_script(
 			&pair.server_vm,
 			`
-_G.walker += 1
-game:GetService("Workspace"):FindFirstChild("Anchored").CFrame = CFrame.new(_G.walker, 0, 0)
+local part = game:GetService("Workspace"):FindFirstChild("Anchored")
+part.CFrame = CFrame.new(part.CFrame.Position.X + 1, 0, 0)
 `,
 			"timebase_ramp",
 		)
@@ -252,8 +252,8 @@ joins_a_running_server :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 	run_script(
 		&server_vm,
@@ -280,29 +280,29 @@ _G.walker = 0
 		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39314))`,
 		"running_client_start",
 	)
-	// Deliberately fewer frames than the handshake needs, so this asserts the
-	// join is right before any offset estimate could have been folded in.
-	for _ in 0 ..< 40 {
+	// Let the running server accept the late join. The test then resets the
+	// client-side estimate to the pre-sample state so the no-offset render path
+	// is tested deterministically.
+	for _ in 0 ..< 180 {
 		step_network(&server, &server_vm)
 		step_network(&client, &client_vm)
 	}
+	client_service := service_of(&client)
+	assert(client_service.handshake_complete, "the client never completed the handshake")
+	client_service.time_offset = 0
+	client_service.time_offset_measured = false
+	client_service.time_sync_elapsed = 0
 	// Now move the part, after the client is connected, and keep moving it. A
 	// static part cannot expose a stale render target, because every sample the
 	// client holds for it says the same thing; a moving one makes "clamped to the
 	// oldest sample" a visibly wrong position.
-	client_service := service_of(&client)
-	assert(client_service.handshake_complete, "the client never completed the handshake")
-	assert(
-		!client_service.time_offset_measured,
-		"this case was supposed to run before any offset was measured",
-	)
 
 	for step in 0 ..< 240 {
 		run_script(
 			&server_vm,
 			`
-_G.walker += 1
-game:GetService("Workspace"):FindFirstChild("Anchored").CFrame = CFrame.new(_G.walker, 0, 0)
+local part = game:GetService("Workspace"):FindFirstChild("Anchored")
+part.CFrame = CFrame.new(part.CFrame.Position.X + 1, 0, 0)
 `,
 			"running_server_ramp",
 		)

@@ -200,6 +200,7 @@ replication_schema_hash :: proc(service: ^ReplicatorService) -> u64 {
 			     "AbsoluteCellSize",
 			     "AbsoluteContentSize",
 			     "PositionCallback",
+			     "HasNativeInput",
 			     "ClassName",
 			     "NetworkId",
 			     "UniqueId",

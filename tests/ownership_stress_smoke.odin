@@ -36,10 +36,10 @@ main :: proc() {
 	client_vms: [CLIENT_COUNT]vm.VM
 	server: engine_runtime.Environment
 	clients: [CLIENT_COUNT]engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
 	for i in 0 ..< CLIENT_COUNT {
 		client_vms[i] = vm.New()
-		engine_runtime.Environment_Init(&clients[i], &client_vms[i])
+		engine_runtime.Environment_Init(&clients[i], &client_vms[i], nil, .Client)
 	}
 
 	run_stress(

@@ -28,9 +28,9 @@ main :: proc() {
 	server: engine_runtime.Environment
 	first: engine_runtime.Environment
 	second: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&first, &first_vm)
-	engine_runtime.Environment_Init(&second, &second_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&first, &first_vm, nil, .Client)
+	engine_runtime.Environment_Init(&second, &second_vm, nil, .Client)
 	run_character_script(&server_vm, `
 assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39185))
 assert(IsServer and not IsClient)

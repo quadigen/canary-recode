@@ -6,12 +6,12 @@ import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 DT :: f32(1.0 / 70.0)
 FRAMES :: 500
 ADVANCE_RAMP :: `
-_G.walker += 1
-workspace.Ramp.CFrame = CFrame.new(_G.walker, 0, 0)
+workspace.Ramp.CFrame = CFrame.new(workspace.Ramp.CFrame.Position.X + 1, 0, 0)
 `
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
@@ -26,6 +26,7 @@ run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 step_network :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM) {
 	descriptor := services.Find_Service(&environment.services, "ReplicatorService")
 	services.Replication_Step(cast(^services.ReplicatorService)descriptor.object, script_vm.L, DT)
+	time.sleep(2 * time.Millisecond)
 }
 
 service_of :: proc(environment: ^engine_runtime.Environment) -> ^services.ReplicatorService {
@@ -49,8 +50,8 @@ cadence_case :: proc(fixed_clock: bool) {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 	client_service := service_of(&client)
 	if !fixed_clock {
 		client_service.client_capabilities &= ~services.Replication_Capability_Snapshot_Clock
@@ -68,7 +69,7 @@ part.Name = "Ramp"
 part.Anchored = true
 part.CFrame = CFrame.new(0, 0, 0)
 part.Parent = game:GetService("Workspace")
-_G.walker = 0
+
 `,
 		"cadence_server_setup",
 	)
@@ -83,7 +84,7 @@ assert(r:ConnectClient("127.0.0.1", 39320))
 	)
 
 
-	for _ in 0 ..< 60 {
+	for _ in 0 ..< 120 {
 		step_network(&server, &server_vm)
 		step_network(&client, &client_vm)
 	}

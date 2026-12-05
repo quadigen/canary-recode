@@ -108,10 +108,10 @@ shared_mod.Name = "SharedMod"
 shared_mod.Source = "return { greeting = 'hi-from-module', count = 42 }"
 local client_script = Instance.new("LocalScript", game:GetService("ReplicatedStorage"))
 client_script.Name = "ClientScript"
-client_script.Source = "_G.CLIENT_SCRIPT_RAN = true"
+client_script.Source = "workspace:SetAttribute('ClientScriptRan', true)"
 local server_script = Instance.new("Script", workspace)
 server_script.Name = "ServerBootstrap"
-server_script.Source = "_G.SERVER_SCRIPT_RAN = true"
+server_script.Source = "workspace:SetAttribute('ServerScriptRan', true)"
 
 -- These must never reach a client.
 local secret_part = Instance.new("Part", game:GetService("ServerStorage"))
@@ -147,7 +147,7 @@ assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39234))
 		&server_vm,
 		`
 assert(game:GetService("ServerStorage"):FindFirstChild("SecretPart") ~= nil, "server keeps ServerStorage")
-assert(_G.SERVER_SCRIPT_RAN == true, "server script should run on the server")
+assert(workspace:GetAttribute("ServerScriptRan") == true, "server script should run on the server")
 `,
 		"breadth_server_side",
 	)
@@ -202,7 +202,7 @@ assert(shared_mod:IsA("ModuleScript"))
 local mod = require(shared_mod)
 assert(mod.greeting == "hi-from-module" and mod.count == 42, "ModuleScript Source should replicate")
 local client_script = game:GetService("ReplicatedStorage"):FindFirstChild("ClientScript")
-assert(client_script ~= nil and _G.CLIENT_SCRIPT_RAN == true, "LocalScript should replicate and run on the client")
+assert(client_script ~= nil and workspace:GetAttribute("ClientScriptRan") == true, "LocalScript should replicate and run on the client")
 
 -- ServerStorage / ServerScriptService must not leak.
 assert(game:GetService("ServerStorage"):FindFirstChild("SecretPart") == nil, "ServerStorage must not replicate")

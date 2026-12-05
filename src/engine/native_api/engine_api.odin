@@ -213,6 +213,27 @@ Kinemium_Raycast :: proc "c" (
 	physics_object := services.DataModel_Get_Service(ctx.services.data_model, "Physics")
 	workspace := services.DataModel_Get_Service(ctx.services.data_model, "Workspace")
 	if physics_object == nil || workspace == nil {return false}
+	if services.Native_Physics_Backend_Active(ctx.services) {
+		backend := &ctx.services.native_physics_backend
+		native_origin := datatypes.Vector3{origin.x, origin.y, origin.z}
+		native_direction := datatypes.Vector3{direction.x, direction.y, direction.z}
+		hit: services.Native_Physics_Raycast_Hit
+		if !backend.raycast(
+			backend.backend_context,
+			backend.user_data,
+			&native_origin,
+			&native_direction,
+			&hit,
+		) {return false}
+		output^ = SDK_Raycast_Hit {
+			instance = hit.instance,
+			position = SDK_Vector3{hit.position.x, hit.position.y, hit.position.z},
+			normal = SDK_Vector3{hit.normal.x, hit.normal.y, hit.normal.z},
+			distance = hit.distance,
+			material = hit.material,
+		}
+		return true
+	}
 	hit_result, found := services.Physics_Raycast(
 		cast(^services.Physics)physics_object,
 		workspace,

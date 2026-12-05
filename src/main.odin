@@ -306,8 +306,10 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		OnResize = runtime_resize,
 		OnEvent = runtime_input_event,
 	}
-	when !renderer.KINE_RENDERER_GL {
+	when ODIN_OS != .JS {
 		renderer_object.Cache2D = true
+	}
+	when !renderer.KINE_RENDERER_GL {
 		renderer_object.Render3DCheck = runtime_render_3d_dirty
 		renderer_object.BackgroundPlaytest = runtime_background_playtest
 		renderer_object.UnfocusedFPS = runtime_unfocused_fps

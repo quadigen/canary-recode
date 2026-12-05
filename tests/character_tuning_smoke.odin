@@ -97,8 +97,8 @@ controller:Destroy()
 	server_vm := vm.New()
 	client_vm := vm.New()
 	server, client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 	run_tuning(
 		&server_vm,
 		`

@@ -2008,6 +2008,11 @@ write_instance :: proc(
 		property_count += 1
 	}
 	for property in properties {
+		// BrickColor is a derived palette view of Part.Color. Writing both
+		// lets the palette value overwrite the exact RGB color on load.
+		if classes.Is_A_Class(object, &classes.Part_Class) && property == "BrickColor" {
+			continue
+		}
 		if !property_is_saveable(property) ||
 		   classes.Imported_Property_Is_Unset(descriptor, object, property) {
 			continue

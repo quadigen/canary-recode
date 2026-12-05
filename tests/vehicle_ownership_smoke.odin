@@ -14,7 +14,7 @@ run :: proc(v: ^vm.VM, script: string) {
 main :: proc() {
 	v := vm.New()
 	env: rt.Environment
-	rt.Environment_Init(&env, &v)
+	rt.Environment_Init(&env, &v, nil, .Server)
 	defer {vm.Close(&v); rt.Environment_Destroy(&env)}
 	run(&v, `
 assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39321))
@@ -95,15 +95,15 @@ weld.Part1 = car.Cabin
 	for entity, index in parts {
 		services.replication_put_u32(&bytes, entity.id)
 		append(&bytes, u8(0))
-		values := [18]f32{100 + f32(index), 8, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 23, 0, 0, 0, 4, 0}
-		for value in values {services.replication_put_f32(&bytes, value)}
+		values := [18]f64{f64(100 + f32(index)), 8, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 23, 0, 0, 0, 4, 0}
+		for value in values {services.replication_put_f64(&bytes, value)}
 	}
 	reader := services.Replication_Reader{data=bytes[:], valid=true}
 	services.replication_receive_group_ownership(rep, &reader)
 	for entity, index in parts {
 		assert(entity.owner_id == p2.user_id)
 		part := cast(^classes.Part)entity.object
-		assert(part.cframe.x == 100 + f32(index))
+		assert(part.cframe.x == f64(100 + f32(index)))
 		assert(entity.pending_angular_velocity == (datatypes.Vector3{0, 4, 0}))
 		entity.owned_linear_velocity.x = 23
 		entity.owned_angular_velocity.y = 4

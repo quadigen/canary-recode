@@ -1,7 +1,11 @@
 package main
 
 import "core:fmt"
+import "core:time"
+import classes "../src/engine/classes"
+import kineffi "../src/engine/bindings"
 import engine_runtime "../src/engine/runtime"
+import services "../src/engine/services"
 import vm "../src/engine/vm"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
@@ -17,6 +21,7 @@ step :: proc(server: ^engine_runtime.Environment, server_vm: ^vm.VM, client: ^en
 	for _ in 0..<frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		time.sleep(16 * time.Millisecond)
 	}
 }
 
@@ -25,8 +30,8 @@ main :: proc() {
 	client_vm := vm.New()
 	server: engine_runtime.Environment
 	client: engine_runtime.Environment
-	engine_runtime.Environment_Init(&server, &server_vm)
-	engine_runtime.Environment_Init(&client, &client_vm)
+	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
+	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
 	// A wide floor so the character always has ground, plus two walls on the
 	// walk path: a solid one and a CanCollide-off one. The character must be
@@ -56,6 +61,8 @@ main :: proc() {
 	`, "cancollide_client_connect")
 
 	step(&server, &server_vm, &client, &client_vm, 180)
+	run_script(&server_vm, `assert(workspace.Ghost.CanCollide == false, "server ghost CanCollide must be false")`, "cancollide_server_ghost_property")
+	run_script(&client_vm, `assert(workspace.Ghost.CanCollide == false, "client ghost CanCollide must replicate as false")`, "cancollide_client_ghost_property")
 
 	// Walk forward far enough to reach and pass the ghost, given the solid wall
 	// in between is what actually stops the character.
@@ -78,7 +85,48 @@ main :: proc() {
 	`, "cancollide_solid_blocked")
 
 	step(&server, &server_vm, &client, &client_vm, 480)
+	run_script(&client_vm, `
+	local root = game:GetService("Players").LocalPlayer.Character.RootPart
+	assert(workspace.Ghost.CanCollide == false, "client ghost CanCollide must remain false")
+	assert(root.CFrame.Position.X > 45, "client controller collided with the CanCollide-off ghost, x=" .. tostring(root.CFrame.Position.X))
+	`, "cancollide_client_passes_ghost")
 
+	physics := cast(^services.Physics)services.Ensure_Service(&server.services, "Physics")
+	candidates: [dynamic]kineffi.JPH_BodyID
+	services.Physics_Fill_Candidate_Bodies(physics, kineffi.JPH_BODY_ID_INVALID, &candidates)
+	defer delete(candidates)
+	ghost_id := kineffi.JPH_BODY_ID_INVALID
+	ghost_part_collide := true
+	ghost_body_collide := true
+	for body in physics.bodies {
+		if body.object != nil && body.object.name == "Ghost" {
+			ghost_id = body.body_id
+			ghost_part_collide = (cast(^classes.Part)body.object).can_collide
+			ghost_body_collide = body.can_collide
+		}
+	}
+	ghost_is_candidate := false
+	for candidate in candidates {
+		if candidate == ghost_id {ghost_is_candidate = true; break}
+	}
+	server_rep := cast(^services.ReplicatorService)services.Ensure_Service(&server.services, "ReplicatorService")
+	client_rep := cast(^services.ReplicatorService)services.Ensure_Service(&client.services, "ReplicatorService")
+	server_root_x, client_root_x: f64
+	for entity in server_rep.entity_list {
+		if entity.object != nil && entity.object.name == "HumanoidRootPart" {
+			server_root_x = (cast(^classes.Part)entity.object).cframe.x
+		}
+	}
+	for entity in client_rep.entity_list {
+		if entity.object != nil && entity.object.name == "HumanoidRootPart" {
+			client_root_x = (cast(^classes.Part)entity.object).cframe.x
+		}
+	}
+	fmt.printf("CANCOLLIDE_DBG server_part=%v body=%v candidate=%v ghost_id=%d candidates=%d accepted=%d rejected=%d server_x=%f client_x=%f\\n",
+		ghost_part_collide, ghost_body_collide, ghost_is_candidate, ghost_id, len(candidates),
+		server_rep.owned_states_accepted, server_rep.owned_states_rejected,
+		server_root_x, client_root_x,
+	)
 	run_script(&server_vm, `
 	local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
 	local x = root.CFrame.Position.X

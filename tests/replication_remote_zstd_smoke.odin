@@ -146,8 +146,10 @@ assert(stats.remoteZstdBytesSaved > 600000)
 print("REMOTE_ZSTD_CLIENT", stats.remoteZstdSent, stats.remoteZstdReceived, stats.remoteZstdBytesSaved)
 `, "zstd_client_verify")
 	run_luau(&legacy_vm, `
-assert(legacyReceived)
-assert(game:GetService("ReplicatorService"):GetStats().remoteZstdReceived == 0)
+local stats = game:GetService("ReplicatorService"):GetStats()
+assert(legacyReceived, "legacy client never received its RemoteEvent")
+assert(stats.remoteZstdReceived == 0,
+    "legacy client received " .. tostring(stats.remoteZstdReceived) .. " compressed packets")
 `, "zstd_legacy_verify")
 
 	run_luau(&compressed_vm, `game:GetService("ReplicatorService"):Stop()`, "zstd_stop_compressed")

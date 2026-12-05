@@ -24,7 +24,7 @@ ANIMATION_BODY :: "animation bytes that are not really an fbx but are definitely
 MISSING_PATH :: "does/not/exist.fbx"
 
 run_script_or_fail :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln("script failed:", name, err)
 		delete(err)

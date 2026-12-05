@@ -137,8 +137,22 @@ terrain_desired_lod :: proc(
 		service.mesh_lod_distance,
 		f64(TERRAIN_CHUNK_SIZE) * f64(service.voxel_size) * 3,
 	)
-	if chunk.mesh_lod == 0 {return 1 if distance > threshold * 1.15 else 0}
-	return 0 if distance < threshold * 0.85 else 1
+	near_exit := threshold * 0.85
+	mid_enter := threshold * 1.15
+	far_enter := threshold * 2.85
+	far_exit := threshold * 2.55
+
+	switch chunk.mesh_lod {
+	case 0:
+		if distance > far_enter {return 2}
+		return 1 if distance > mid_enter else 0
+	case 1:
+		if distance > far_enter {return 2}
+		return 0 if distance < near_exit else 1
+	case:
+		if distance < near_exit {return 0}
+		return 1 if distance < far_exit else 2
+	}
 }
 
 terrain_update_lods :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object) {
@@ -183,7 +197,9 @@ terrain_simplify_lod :: proc(service: ^Terrain, job: ^Terrain_Mesh_Job) {
 	weights: [dynamic]f32
 	indices: [dynamic]u16
 	span := f64(TERRAIN_CHUNK_SIZE) * f64(service.voxel_size)
-	cell := f64(service.voxel_size) * 2
+	cell_multiplier := f64(2)
+	if job.lod >= 2 {cell_multiplier = 4}
+	cell := f64(service.voxel_size) * cell_multiplier
 	margin := f64(service.voxel_size)
 	for i in 0 ..< count {
 		v := job.vertex_data[i * 8:][:8]

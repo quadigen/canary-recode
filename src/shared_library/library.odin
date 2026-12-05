@@ -26,7 +26,8 @@ Owned_Context :: struct {
 	framebuffer_flip_y:     bool,
 	framebuffer_alpha:      u8,
 	compositor_backend:     native_compositor.Backend,
-	owns_renderer:      bool,
+	gl_compositor:          ^kineffi.KineGLCompositor,
+	owns_renderer:          bool,
 }
 
 owned_context :: proc(ctx: ^Context) -> ^Owned_Context {
@@ -81,10 +82,16 @@ Kinemium_Destroy :: proc "c" (ctx: ^Context) {
 	}
 	delete(owned.framebuffer_pixels)
 	owned.framebuffer_pixels = nil
-	native_compositor.detach(&owned.compositor_backend)
+	when !#config(KINE_RENDERER_GL, false) {
+		native_compositor.detach(&owned.compositor_backend)
+	}
 	if owned.owns_renderer && owned.sdk_renderer.Filament != nil {
 		kineffi.Kine_Filament_Destroy(owned.sdk_renderer.Filament)
 		owned.sdk_renderer.Filament = nil
+	}
+	if owned.gl_compositor != nil {
+		kineffi.Kine_GL_Compositor_Destroy(owned.gl_compositor)
+		owned.gl_compositor = nil
 	}
 	free(owned)
 }

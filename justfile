@@ -21,7 +21,10 @@ gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/l
 default:
     @just --list
 
-build:
+native-libs:
+    cmake --build vendor/build --target KinemiumLibs KinemiumOdinAliases --parallel 6
+
+build: native-libs
     odin build src -o:speed -out:build/kinemium{{exe}} {{gns_linker}}
 
 debug:
@@ -143,7 +146,6 @@ tests_services := '''
     character_cancollide_smoke
     cloth_collision_smoke
     cloth_pins_smoke
-    cloth_config_smoke
     cloth_rigid_collision_smoke
     softbody_smoke
     softbody_collision_smoke
@@ -174,8 +176,6 @@ tests_services := '''
     plugin_api_smoke
     plugin_marketplace_smoke
     marketplace_plugin_smoke
-    native_sdk_export_smoke
-    native_sdk_persistence_smoke
     native_sdk_export_smoke
     native_sdk_persistence_smoke
 '''

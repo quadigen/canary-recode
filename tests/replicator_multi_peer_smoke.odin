@@ -55,7 +55,7 @@ game:GetService("Players").PlayerAdded:Connect(function(player)
         assert(player:GetAttribute("Plot") == "Plot" .. tostring(player.UserId))
         assert(script.Parent:GetAttribute("Owner") == player.UserId)
         assert(require(game:GetService("ReplicatedStorage").LargeHudModule) == "ready")
-        _G.privateHudText = script.Parent.Panel.Text
+        script.Parent:SetAttribute("LocalScriptText", script.Parent.Panel.Text)
     ]]
     local label = Instance.new("TextLabel", hud)
     label.Name = "Panel"
@@ -119,10 +119,15 @@ r:OnEvent("targeted", function(data) targeted = data end)
 
 	run_script(&first_vm, `
 local player = game:GetService("Players").LocalPlayer
-assert(player.UserId == 1)
-assert(player:GetAttribute("Plot") == "Plot1" and player:HasTag("PlotOwner"))
-assert(player.PlayerGui.PrivateHud1.Panel.Text == "HUD for 1" and _G.privateHudText == "HUD for 1")
-assert(player.PlayerGui:FindFirstChild("PrivateHud2") == nil)
+assert(player.UserId == 1, "first client expected user 1, got " .. tostring(player.UserId))
+assert(player:GetAttribute("Plot") == "Plot1" and player:HasTag("PlotOwner"), "first player's server metadata was not applied")
+local ownHud = player.PlayerGui:FindFirstChild("PrivateHud1")
+assert(ownHud ~= nil, "first player's private HUD was not replicated")
+local ownPanel = ownHud:FindFirstChild("Panel")
+assert(ownPanel ~= nil, "first player's HUD panel was not replicated")
+assert(ownPanel.Text == "HUD for 1", "first player's HUD label text was " .. tostring(ownPanel.Text))
+assert(ownHud:GetAttribute("LocalScriptText") == "HUD for 1", "first player's LocalScript did not execute")
+assert(player.PlayerGui:FindFirstChild("PrivateHud2") == nil, "second player's private HUD leaked into the first player's PlayerGui")
 assert(#player.PlayerGui:GetChildren() == 2 and player.PlayerGui.StarterHud)
 assert(game:GetService("Workspace"):FindFirstChild("Common"))
 local collection = game:GetService("CollectionService")
@@ -155,7 +160,7 @@ local player = game:GetService("Players").LocalPlayer
 assert(player.UserId == 2)
 assert(player:GetAttribute("Plot") == "Plot2" and player:HasTag("PlotOwner"))
 assert(game.Players.Player1:GetAttribute("Plot") == "Plot1")
-assert(player.PlayerGui.PrivateHud2.Panel.Text == "HUD for 2" and _G.privateHudText == "HUD for 2")
+assert(player.PlayerGui.PrivateHud2.Panel.Text == "HUD for 2" and player.PlayerGui.PrivateHud2:GetAttribute("LocalScriptText") == "HUD for 2")
 assert(player.PlayerGui:FindFirstChild("PrivateHud1") == nil)
 assert(#player.PlayerGui:GetChildren() == 2 and player.PlayerGui.StarterHud)
 assert(game:GetService("Workspace"):FindFirstChild("Common"))
