@@ -283,7 +283,8 @@ def run_linux_loader_smoke(temp: pathlib.Path, worker: pathlib.Path, plugin: pat
         f"-Wl,-rpath,$ORIGIN/../vendor/build/lib "
         f"-Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build "
         f"-Wl,-rpath,$ORIGIN "
-        f"-Wl,--export-dynamic-symbol=Kinemium_*"
+        f"-Wl,--export-dynamic-symbol=Kinemium_* "
+        f"-lstdc++ -lc++ -lc++abi"
     )
     subprocess.run([
         "odin", "run", "tests/native_plugin_worker_loader_smoke.odin",

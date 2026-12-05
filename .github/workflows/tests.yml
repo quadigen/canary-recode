@@ -356,7 +356,7 @@ jobs:
             fi
           }
 
-          linker_flags="-extra-linker-flags:-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_*"
+          linker_flags="-extra-linker-flags:-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi"
 
           # Python unit tests and standalone regression checks.
           run_suite "Python unit tests" python-unit-tests python -m unittest discover -s tests -p 'test_*.py'
