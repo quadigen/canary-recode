@@ -213,7 +213,7 @@ _G.box.Text = "alpha\nbeta_name! gamma"
 	run_script(
 		&script_vm,
 		`
-box:ReleaseFocus()
+_G.box:ReleaseFocus()
 local input = Instance.new("TextBox")
 input.Name = "IrisTextBox"
 input.ClearTextOnFocus = false

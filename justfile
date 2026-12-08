@@ -1,6 +1,4 @@
-                            
 
-                                                               
 set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
 
 git_commit := `git rev-parse --short HEAD`
@@ -187,6 +185,7 @@ tests_gui := '''
     particle_emitter2d_smoke
     gif_image_smoke
     gui_component_smoke
+    text_box_multi_cursor_smoke
     native_sdk_gui_render_smoke
     player_gui_smoke
     viewport_frame_smoke
@@ -283,14 +282,49 @@ _run-tests label tests:
     #!/usr/bin/env bash
     set -uo pipefail
     failed=()
-    for t in $(printf '%s' '{{tests}}'); do
-        if output=$(odin run "tests/$t.odin" -file {{gns_linker}} 2>&1); then
+    tests=$(printf '%s' '{{tests}}')
+    # Compiling dominates suite time, so build every test in parallel first,
+    # then run them one at a time (they share ports and the GPU). One build
+    # peaks near 2 GB; KINE_TEST_JOBS overrides the job count.
+    export KINE_TEST_BIN="$PWD/.test-bin"
+    mkdir -p "$KINE_TEST_BIN"
+    cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+    mem_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo 2>/dev/null || true)
+    if [[ -z "$mem_kb" ]]; then mem_kb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 8589934592) / 1024 )); fi
+    jobs=$(( mem_kb / 2500000 ))
+    (( jobs > cores )) && jobs=$cores
+    (( jobs < 1 )) && jobs=1
+    jobs=${KINE_TEST_JOBS:-$jobs}
+    build_test() {
+        rm -f "$KINE_TEST_BIN/$1.bin"
+        odin build "tests/$1.odin" -file -out:"$KINE_TEST_BIN/$1.bin" {{gns_linker}} > "$KINE_TEST_BIN/$1.build.log" 2>&1
+    }
+    export -f build_test
+    printf '%s\n' $tests | xargs -P "$jobs" -I{} bash -c 'build_test "$1"' _ {}
+    # A hung test fails after KINE_TEST_TIMEOUT seconds instead of stalling
+    # the suite.
+    for t in $tests; do
+        if [[ ! -x "$KINE_TEST_BIN/$t.bin" ]]; then
+            echo "FAIL  $t (build)"
+            cat "$KINE_TEST_BIN/$t.build.log"
+            failed+=("$t")
+            continue
+        fi
+        limit=()
+        command -v timeout >/dev/null && limit=(timeout --kill-after=30s "${KINE_TEST_TIMEOUT:-600}")
+        if output=$("${limit[@]}" "$KINE_TEST_BIN/$t.bin" 2>&1); then
             echo "PASS  $t"
         else
-            echo "FAIL  $t"
+            status=$?
+            if [[ $status -eq 124 || $status -eq 137 ]]; then
+                echo "FAIL  $t (timed out after ${KINE_TEST_TIMEOUT:-600}s)"
+            else
+                echo "FAIL  $t"
+            fi
             echo "$output"
             failed+=("$t")
         fi
+        rm -f "$KINE_TEST_BIN/$t.bin"
     done
     if [ ${#failed[@]} -gt 0 ]; then
         echo "{{label}} tests failed: ${failed[*]}" >&2

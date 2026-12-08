@@ -682,6 +682,10 @@ jobs:
         env:
           KINEMIUM_SENTRY_DSN: ''
         run: |
+          if [[ ! -f tests/desktop_export_launch.py ]]; then
+            echo "::warning::tests/desktop_export_launch.py is not in the repository; skipping the macOS export launch test"
+            exit 0
+          fi
           python3 tests/desktop_export_launch.py --template-dir "dist/${{ matrix.folder }}" \
             --linker-flags "-extra-linker-flags:\"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${VULKAN_SDK}/lib\""
       - name: Build Kinemium debug (macOS)

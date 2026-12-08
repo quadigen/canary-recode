@@ -363,6 +363,12 @@ if(KINE_WITH_FILAMENT)
                 GIT_SHALLOW TRUE
             )
             FetchContent_MakeAvailable(assimp)
+            if(NOT MSVC AND TARGET assimp)
+                # poly2tri's shapes.h uses std::ostream without including
+                # <ostream>; newer libc++ (Emscripten) no longer provides it
+                # transitively.
+                target_compile_options(assimp PRIVATE "SHELL:$<$<COMPILE_LANGUAGE:CXX>:-include ostream>")
+            endif()
             if(MSVC AND TARGET assimp)
                                                                           
                                                       

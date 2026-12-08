@@ -5,6 +5,7 @@ import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
 import "core:math"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -34,7 +35,46 @@ settle :: proc(
 	for _ in 0 ..< count {
 		step_network(server, server_vm)
 		step_network(client, client_vm)
+		// The transport runs on its own threads over real sockets; give it
+		// wall-clock time or a busy machine loses the race.
+		time.sleep(time.Millisecond)
 	}
+}
+
+Settle_Condition :: proc(server, client: ^services.ReplicatorService) -> bool
+
+// Steps until done reports the expected network state (or 10 s pass), then
+// the usual count of extra steps so follow-up traffic lands too.
+settle_until :: proc(
+	server: ^engine_runtime.Environment,
+	server_vm: ^vm.VM,
+	client: ^engine_runtime.Environment,
+	client_vm: ^vm.VM,
+	count: int,
+	done: Settle_Condition,
+) {
+	deadline := time.tick_now()
+	for !done(service_of(server), service_of(client)) &&
+	    time.tick_since(deadline) < 10 * time.Second {
+		settle(server, server_vm, client, client_vm, 1)
+	}
+	settle(server, server_vm, client, client_vm, count)
+}
+
+both_handshaken :: proc(server, client: ^services.ReplicatorService) -> bool {
+	return len(server.peers) == 1 && server.peers[0].handshake_complete && client.handshake_complete
+}
+
+client_handshaken :: proc(server, client: ^services.ReplicatorService) -> bool {
+	return client.handshake_complete
+}
+
+auth_failed :: proc(server, client: ^services.ReplicatorService) -> bool {
+	return server.auth_failures > 0
+}
+
+client_reached_server :: proc(server, client: ^services.ReplicatorService) -> bool {
+	return client.remote != nil
 }
 
 
@@ -56,7 +96,7 @@ happy_path :: proc() {
 		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39241))`,
 		"handshake_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 120)
+	settle_until(&server, &server_vm, &client, &client_vm, 120, both_handshaken)
 
 	server_service := service_of(&server)
 	client_service := service_of(&client)
@@ -199,7 +239,7 @@ assert(r:ConnectClient("127.0.0.1", 39243))
 `,
 		"auth_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 120)
+	settle_until(&server, &server_vm, &client, &client_vm, 120, auth_failed)
 
 	server_service := service_of(&server)
 	client_service := service_of(&client)
@@ -254,7 +294,7 @@ assert(r:ConnectClient("127.0.0.1", 39244))
 `,
 		"auth_ok_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 120)
+	settle_until(&server, &server_vm, &client, &client_vm, 120, client_handshaken)
 
 	server_service := service_of(&server)
 	assert(service_of(&client).handshake_complete, "a client with the right token was refused")
@@ -289,7 +329,7 @@ reserved_kinds :: proc() {
 		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39245))`,
 		"reserved_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 60)
+	settle_until(&server, &server_vm, &client, &client_vm, 60, both_handshaken)
 
 	server_service := service_of(&server)
 	client_service := service_of(&client)
@@ -385,7 +425,7 @@ schema_mismatch :: proc() {
 		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39247))`,
 		"schema_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 120)
+	settle_until(&server, &server_vm, &client, &client_vm, 120, client_handshaken)
 
 	server_service := service_of(&server)
 	client_service := service_of(&client)
@@ -508,7 +548,7 @@ server_reported_schema_mismatch :: proc() {
 		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39260))`,
 		"reported_schema_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 120)
+	settle_until(&server, &server_vm, &client, &client_vm, 120, client_handshaken)
 
 	client_service := service_of(&client)
 	assert(client_service.handshake_complete, "the baseline pair never connected")
@@ -602,7 +642,7 @@ version_mismatch :: proc() {
 		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39246))`,
 		"version_client_start",
 	)
-	settle(&server, &server_vm, &client, &client_vm, 120)
+	settle_until(&server, &server_vm, &client, &client_vm, 120, client_reached_server)
 
 	client_service := service_of(&client)
 	assert(client_service.remote != nil, "the client never reached the server")

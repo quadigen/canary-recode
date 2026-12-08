@@ -37,6 +37,9 @@ Undo_Entry :: struct {
 	delete_text: string,
 	insert_text: string,
 	epoch:       int,
+	// Non-zero for edits made together (one keystroke across several cursors);
+	// undo and redo treat a group as one step.
+	group:       int,
 }
 
 text_box_localized_placeholder :: proc(box: ^TextBox) -> string {
@@ -141,6 +144,11 @@ TextBox :: struct {
 	cursor_byte:                   int,
 	selection_anchor:              int,
 	drag_selecting:                bool,
+	// Selection unit while dragging after a double (word) or triple (line)
+	// click, and the range that click selected.
+	drag_unit:                     Text_Drag_Unit,
+	drag_origin_start:             int,
+	drag_origin_end:               int,
 	key_handled:                   bool,
 	key_down:                      ^signals.Signal,
 	caret_color3:                  datatypes.Color3,
@@ -173,6 +181,22 @@ TextBox :: struct {
 	redo_stack:                    [dynamic]Undo_Entry,
 	suppress_undo:                 bool,
 	undo_epoch:                    int,
+	undo_group:                    int,
+	undo_group_counter:            int,
+	text_change_batch:             int,
+	text_change_pending:           bool,
+	extra_cursors:                 [dynamic]Text_Cursor,
+	edit_log:                      [dynamic]Text_Edit_Record,
+	edit_log_active:               bool,
+	occurrence_whole_word:         bool,
+	column_selecting:              bool,
+	column_dragging:               bool,
+	column_anchor_line:            f32,
+	column_anchor_x:               f32,
+	column_line:                   f32,
+	column_x:                      f32,
+	clipboard_whole_lines:         bool,
+	clipboard_whole_lines_text:    string,
 }
 
 
@@ -571,6 +595,7 @@ text_box_buffer_replace :: proc(box: ^TextBox, first, last: int, replacement: st
 		change_width =
 			text_box_measure_text(box, inserted) - text_box_measure_range(box, start, finish)
 	}
+	text_box_record_edit(box, start, finish, len(inserted))
 	text_box_line_index_ensure(box)
 	old_first_line := text_box_line_upper_bound(box.line_starts[:], start) - 1
 	old_last_line := text_box_line_upper_bound(box.line_starts[:], finish) - 1
@@ -676,6 +701,10 @@ text_box_fire_text_changed :: proc(box: ^TextBox, L: ^vm.State = nil) {
 	if box == nil {
 		return
 	}
+	if box.text_change_batch > 0 {
+		box.text_change_pending = true
+		return
+	}
 
 	Gui_Layout_Mark_Dirty()
 	surfacegui_mark_dirty_for(&box.object)
@@ -740,21 +769,26 @@ text_box_undo :: proc(box: ^TextBox) {
 		return
 	}
 
-	entry := box.undo_stack[len(box.undo_stack) - 1]
-	pop(&box.undo_stack)
+	text_box_collapse_cursors(box)
+	group := box.undo_stack[len(box.undo_stack) - 1].group
+	for len(box.undo_stack) > 0 {
+		entry := box.undo_stack[len(box.undo_stack) - 1]
+		if entry.group != group {break}
+		pop(&box.undo_stack)
 
-	text_box_buffer_replace(
-		box,
-		entry.start,
-		entry.start + len(entry.insert_text),
-		entry.delete_text,
-	)
+		text_box_buffer_replace(
+			box,
+			entry.start,
+			entry.start + len(entry.insert_text),
+			entry.delete_text,
+		)
 
-	box.cursor_byte = entry.start + len(entry.delete_text)
+		box.cursor_byte = entry.start + len(entry.delete_text)
+		box.selection_anchor = box.cursor_byte
 
-	box.selection_anchor = box.cursor_byte
-
-	append(&box.redo_stack, entry)
+		append(&box.redo_stack, entry)
+		if group == 0 {break}
+	}
 
 	box.undo_epoch += 1
 
@@ -768,21 +802,26 @@ text_box_redo :: proc(box: ^TextBox) {
 		return
 	}
 
-	entry := box.redo_stack[len(box.redo_stack) - 1]
-	pop(&box.redo_stack)
+	text_box_collapse_cursors(box)
+	group := box.redo_stack[len(box.redo_stack) - 1].group
+	for len(box.redo_stack) > 0 {
+		entry := box.redo_stack[len(box.redo_stack) - 1]
+		if entry.group != group {break}
+		pop(&box.redo_stack)
 
-	text_box_buffer_replace(
-		box,
-		entry.start,
-		entry.start + len(entry.delete_text),
-		entry.insert_text,
-	)
+		text_box_buffer_replace(
+			box,
+			entry.start,
+			entry.start + len(entry.delete_text),
+			entry.insert_text,
+		)
 
-	box.cursor_byte = entry.start + len(entry.insert_text)
+		box.cursor_byte = entry.start + len(entry.insert_text)
+		box.selection_anchor = box.cursor_byte
 
-	box.selection_anchor = box.cursor_byte
-
-	append(&box.undo_stack, entry)
+		append(&box.undo_stack, entry)
+		if group == 0 {break}
+	}
 
 	box.undo_epoch += 1
 
@@ -1814,6 +1853,21 @@ text_box_render_code_editor :: proc(
 				bgTransparency = 0.90,
 			},
 		)
+		for extra in box.extra_cursors {
+			extra_line := text_box_visual_index_at(lines[:], extra.cursor)
+			if extra_line == caret_line {continue}
+			guilib.drawRect(
+				surface,
+				guilib.Rect {
+					x = rect.x,
+					y = rect.y + padding + f32(extra_line) * line_height - box.scroll_y,
+					width = max(editor_right - rect.x, f32(0)),
+					height = line_height,
+					color = box.current_line_color3,
+					bgTransparency = 0.90,
+				},
+			)
+		}
 	}
 
 	selection_start, selection_finish, selected := text_box_selection_bounds(box)
@@ -1950,6 +2004,21 @@ text_box_render_code_editor :: proc(
 				selected_word,
 			)
 		}
+		for extra in box.extra_cursors {
+			extra_start, extra_finish := text_box_cursor_bounds(extra)
+			if extra_start == extra_finish {continue}
+			text_box_draw_code_selection(
+				box,
+				surface,
+				line,
+				content_x - box.scroll_x,
+				y,
+				line_height,
+				extra_start,
+				extra_finish,
+				"",
+			)
+		}
 		if highlight != nil {
 			text_box_draw_syntax_line(
 				box,
@@ -2016,6 +2085,25 @@ text_box_render_code_editor :: proc(
 			box.caret_color3,
 			box.text_transparency,
 		)
+		for extra in box.extra_cursors {
+			extra_line := text_box_visual_index_at(lines[:], extra.cursor)
+			if extra_line < first_visible || extra_line > last_visible {continue}
+			extra_x :=
+				content_x +
+				text_box_measure_range(box, lines[extra_line].start, extra.cursor) -
+				box.scroll_x
+			extra_y := rect.y + padding + f32(extra_line) * line_height - box.scroll_y
+			guilib.drawLine(
+				surface,
+				extra_x,
+				extra_y + 2,
+				extra_x,
+				extra_y + line_height - 2,
+				1.5,
+				box.caret_color3,
+				box.text_transparency,
+			)
+		}
 		guilib.restore(surface)
 	}
 	if len(box.text) == 0 && len(box.placeholder_text) > 0 {
@@ -2432,6 +2520,39 @@ text_box_select_word_at :: proc(box: ^TextBox, position: int) {
 	text_box_restart_caret(box)
 }
 
+Text_Drag_Unit :: enum u8 {
+	Character,
+	Word,
+	Line,
+}
+
+// Moves the dragging end of the selection to position, snapping to the drag
+// unit. Word and line drags keep the originally clicked word or line selected
+// and grow from whichever side the pointer is on.
+text_box_drag_to :: proc(box: ^TextBox, position: int) {
+	position := clamp(position, 0, len(box.text))
+	if box.drag_unit == .Character {
+		box.cursor_byte = position
+		return
+	}
+	start, finish := position, position
+	if box.drag_unit == .Word {
+		start, finish = text_box_word_range_at(box.text, position)
+		if start == finish {start, finish = position, position}
+	} else {
+		start = text_box_line_start(box.text, position)
+		finish = text_box_line_end(box.text, position)
+		if finish < len(box.text) {finish += 1}
+	}
+	if start < box.drag_origin_start {
+		box.selection_anchor = box.drag_origin_end
+		box.cursor_byte = start
+	} else {
+		box.selection_anchor = box.drag_origin_start
+		box.cursor_byte = max(finish, box.drag_origin_end)
+	}
+}
+
 text_box_select_line_at :: proc(box: ^TextBox, position: int) {
 	start := text_box_line_start(box.text, position)
 
@@ -2656,6 +2777,7 @@ text_box_set_text :: proc(box: ^TextBox, value: string, L: ^vm.State = nil) {
 
 	undo_stack_clear(&box.undo_stack)
 	undo_stack_clear(&box.redo_stack)
+	clear(&box.extra_cursors)
 
 	box.cursor_byte = clamp(box.cursor_byte, 0, len(box.text))
 
@@ -2688,7 +2810,7 @@ text_box_erase :: proc(box: ^TextBox, start: int, finish: int) {
 		top := text_box_undo_last(box)
 		merged := false
 
-		if top != nil && top.epoch == box.undo_epoch {
+		if top != nil && top.epoch == box.undo_epoch && top.group == 0 && box.undo_group == 0 {
 			if len(top.insert_text) == 0 && top.start + len(top.delete_text) == clamped_start {
 				combined := strings.concatenate({top.delete_text, deleted})
 
@@ -2717,6 +2839,7 @@ text_box_erase :: proc(box: ^TextBox, start: int, finish: int) {
 					delete_text = deleted,
 					insert_text = "",
 					epoch = box.undo_epoch,
+					group = box.undo_group,
 				},
 			)
 		} else {
@@ -2785,7 +2908,7 @@ text_box_insert :: proc(box: ^TextBox, value: string) {
 		top := text_box_undo_last(box)
 		merged := false
 
-		if top != nil && top.epoch == box.undo_epoch {
+		if top != nil && top.epoch == box.undo_epoch && top.group == 0 && box.undo_group == 0 {
 			if len(top.insert_text) > 0 &&
 			   !strings.contains(top.insert_text, "\n") &&
 			   !strings.contains(insert_value, "\n") &&
@@ -2814,6 +2937,7 @@ text_box_insert :: proc(box: ^TextBox, value: string) {
 					delete_text = "",
 					insert_text = strings.clone(insert_value),
 					epoch = box.undo_epoch,
+					group = box.undo_group,
 				},
 			)
 		}
@@ -3773,6 +3897,9 @@ TextBox_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 
 	undo_stack_clear(&box.undo_stack)
 	undo_stack_clear(&box.redo_stack)
+	delete(box.extra_cursors)
+	delete(box.edit_log)
+	if len(box.clipboard_whole_lines_text) > 0 {delete(box.clipboard_whole_lines_text)}
 
 	GuiObject_Free_Signals(cast(^GuiObject)object)
 	if box.focus_lost != nil {
@@ -4205,6 +4332,15 @@ TextBox_get :: proc(
 	     "Redo":
 		vm.PushUserdataMethod(L, key)
 
+		return true
+
+	case "CursorCount":
+		vm.PushNumber(L, f64(text_box_cursor_count(box)))
+		return true
+	}
+
+	if text_box_is_multi_cursor_method(key) {
+		vm.PushUserdataMethod(L, key)
 		return true
 	}
 
@@ -4696,6 +4832,10 @@ TextBox_namecall :: proc(
 	bool,
 ) {
 	box := cast(^TextBox)object
+
+	if result, handled := text_box_multi_cursor_namecall(L, box, method); handled {
+		return result, true
+	}
 
 	switch method {
 
@@ -5418,6 +5558,14 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 
 		if event.button.clicks >= 2 {
 			if clicked.code_editor || clicked.multi_line {
+				// Monaco: Alt+double-click selects the word as an extra
+				// selection; a plain double-click starts over with one cursor.
+				click_mods := sdl3.GetModState()
+				alt_click := clicked.code_editor && (.LALT in click_mods || .RALT in click_mods)
+				if clicked.code_editor && !alt_click {
+					text_box_collapse_cursors(clicked)
+					clicked.column_selecting = false
+				}
 				word_click := event.button.clicks == 2
 				cursor := text_box_cursor_from_point(clicked, point_x, point_y, word_click)
 				if word_click {
@@ -5425,6 +5573,17 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 				} else {
 					text_box_select_line_at(clicked, cursor)
 				}
+				if alt_click {
+					text_box_normalize_cursors(clicked)
+					gui_invalidate_draw(&clicked.object)
+				}
+				// Keep the button held and drag: the selection grows by whole
+				// words (double-click) or lines (triple-click), like Monaco.
+				clicked.drag_unit = .Word if word_click else .Line
+				clicked.drag_origin_start = min(clicked.selection_anchor, clicked.cursor_byte)
+				clicked.drag_origin_end = max(clicked.selection_anchor, clicked.cursor_byte)
+				clicked.drag_selecting = true
+				return
 			} else {
 				text_box_select_all(clicked)
 			}
@@ -5485,6 +5644,30 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		modifiers := sdl3.GetModState()
 
 		shift := .LSHIFT in modifiers || .RSHIFT in modifiers
+		alt := .LALT in modifiers || .RALT in modifiers
+
+		if clicked.code_editor && alt {
+			if shift {
+				// Shift+Alt+drag: column (box) selection.
+				line, x := text_box_editor_point_column(clicked, point_x, point_y)
+				clicked.column_anchor_line, clicked.column_anchor_x = line, x
+				clicked.column_line, clicked.column_x = line, x
+				clicked.column_dragging = true
+				clicked.column_selecting = true
+				text_box_column_select(clicked, line, x, line, x)
+				clicked.drag_selecting = false
+			} else {
+				// Alt+click adds a cursor (or removes the one clicked on);
+				// dragging extends the new cursor into a selection.
+				clicked.drag_unit = .Character
+				clicked.drag_selecting = text_box_toggle_cursor_at(clicked, cursor)
+			}
+			return
+		}
+		if clicked.code_editor {
+			text_box_collapse_cursors(clicked)
+			clicked.column_selecting = false
+		}
 
 		if !shift {
 			clicked.selection_anchor = cursor
@@ -5493,6 +5676,7 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		clicked.cursor_byte = cursor
 
 		clicked.drag_selecting = true
+		clicked.drag_unit = .Character
 
 		text_box_restart_caret(clicked)
 
@@ -5505,6 +5689,18 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 			text_box_editor_scrollbar_to_mouse(box, f32(event.motion.y))
 			return
 		}
+		if box.column_dragging {
+			motion_x, motion_y, _ := GuiObject_pointer_point(
+				registry,
+				&box.gui_object,
+				f32(event.motion.x),
+				f32(event.motion.y),
+			)
+			line, x := text_box_editor_point_column(box, motion_x, motion_y)
+			box.column_line, box.column_x = line, x
+			text_box_column_select(box, box.column_anchor_line, box.column_anchor_x, line, x)
+			return
+		}
 		if !box.drag_selecting {return}
 
 		point_x, point_y, _ := GuiObject_pointer_point(
@@ -5514,7 +5710,12 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 			f32(event.motion.y),
 		)
 
-		box.cursor_byte = text_box_cursor_from_point(box, point_x, point_y)
+		text_box_drag_to(box, text_box_cursor_from_point(box, point_x, point_y))
+
+		if text_box_has_extra_cursors(box) {
+			text_box_normalize_cursors(box)
+			gui_invalidate_draw(&box.object)
+		}
 
 		text_box_restart_caret(box)
 
@@ -5527,6 +5728,7 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		if text_box_focused != nil {
 			text_box_focused.drag_selecting = false
 			text_box_focused.scrollbar_dragging = false
+			text_box_focused.column_dragging = false
 		}
 
 
@@ -5598,7 +5800,8 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 			return
 		}
 		if !box.text_editable {return}
-		text_box_handle_text(box, string(event.text.text))
+		input := string(event.text.text)
+		text_box_for_each_cursor(box, text_box_text_op, &input)
 
 
 	case .KEY_DOWN:
@@ -5682,6 +5885,9 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 			if !shortcut {return}
 		}
 
+		alt := .LALT in modifiers || .RALT in modifiers
+		if text_box_handle_monaco_key(box, event.key.scancode, shift, shortcut, alt) {return}
+
 		if shortcut {
 			#partial switch event.key.scancode {
 			case .F:
@@ -5750,7 +5956,14 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 			}
 		}
 
-		#partial switch event.key.scancode {
+		text_box_handle_edit_key(box, event.key.scancode, shift, shortcut)
+	}
+}
+
+// Editing and navigation keys for the primary cursor. Multi-cursor edits call
+// this once per cursor.
+text_box_handle_edit_key :: proc(box: ^TextBox, scancode: sdl3.Scancode, shift, shortcut: bool) {
+		#partial switch scancode {
 
 		case .PAGEUP:
 			if box.code_editor {
@@ -5959,7 +6172,6 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 				TextBox_blur(box)
 			}
 		}
-	}
 }
 
 
@@ -6049,6 +6261,7 @@ Register_TextBox :: proc(registry: ^Registry) {
 			"SelectionEnd",
 			"CaretScreenPosition",
 			"KeyHandled",
+			"CursorCount",
 		},
 		methods = []string {
 			"FindNext",
@@ -6073,6 +6286,17 @@ Register_TextBox :: proc(registry: ^Registry) {
 			"DiagnosticAtCursor",
 			"PositionAtPoint",
 			"DiagnosticAtPoint",
+			"GetCursors",
+			"SetCursors",
+			"AddNextOccurrence",
+			"MoveToNextOccurrence",
+			"SelectAllOccurrences",
+			"AddCursorAbove",
+			"AddCursorBelow",
+			"InsertCursorsAtLineEnds",
+			"CursorUndo",
+			"RemoveSecondaryCursors",
+			"ExpandLineSelection",
 		},
 		events = []string{"Focused", "FocusLost", "TextChanged", "KeyDown"},
 	)

@@ -349,9 +349,14 @@ jobs:
             local log_file="test-results/$log_name.log"
 
             echo "::group::$name"
-            "$@" 2>&1 | tee "$log_file"
+            # A hung test must fail its suite instead of holding the job until
+            # the 6-hour limit with no logs.
+            timeout --kill-after=1m "${SUITE_TIMEOUT:-120m}" "$@" 2>&1 | tee "$log_file"
             local status=${PIPESTATUS[0]}
             echo "::endgroup::"
+            if [[ "$status" -eq 124 || "$status" -eq 137 ]]; then
+              echo "::error::$name timed out after ${SUITE_TIMEOUT:-120m}"
+            fi
 
             if [[ "$status" -eq 0 ]]; then
               echo "$name|PASS|$log_name" >> test-results/results.tsv

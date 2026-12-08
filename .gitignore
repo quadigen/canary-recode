@@ -80,3 +80,4 @@ tests/construct_block_weld_smoke.odin
 tests/construct_rbxl_smoke.odin
 tests/construct_motor_smoke.odin
 ols.json
+.test-bin/

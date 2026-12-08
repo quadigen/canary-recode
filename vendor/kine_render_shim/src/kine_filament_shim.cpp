@@ -5822,7 +5822,10 @@ static Material *buildTerrainMaterial(Engine *engine) {
 		.build(*engine);
 }
 
+// Defined inside an extern "C" block below; the linkage must match (MSVC C2732).
+extern "C" {
 static void kine_refresh_shader_instances(KineFilamentShader *shader);
+}
 #include "kine_foliage.inc"
 #include "kine_grass.inc"
 
@@ -6993,7 +6996,11 @@ static IndirectLight *kine_build_environment_light(KineFilamentContext *ctx,
 	return IndirectLight::Builder().reflections(reflections).irradiance(1, sh).intensity(intensity).build(*ctx->engine);
 }
 
+// Defined in kine_aerial_perspective.inc inside extern "C++"; MSVC rejects a
+// declaration with different linkage (C2732).
+extern "C++" {
 static void kine_destroy_aerial_perspective(KineFilamentContext *ctx);
+}
 static void kine_viewport_clear_skyboxes(KineFilamentContext *ctx);
 static void kine_destroy_sky_resources(KineFilamentContext *ctx) {
 	if (!ctx || !ctx->scene || !ctx->engine)
