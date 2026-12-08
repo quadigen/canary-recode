@@ -13,8 +13,8 @@ Payload_Read_Self :: proc() -> (payload: Payload, ok: bool) {
 
 		apk, found := android_own_apk_path(context.temp_allocator)
 		if !found {return {}, false}
-		region, read := zip_file_read_stored(apk, ANDROID_PAYLOAD_ASSET, 1 << 31 - 1)
-		if !read {return {}, false}
+		region, region_found := zip_file_read_stored(apk, ANDROID_PAYLOAD_ASSET, 1 << 31 - 1)
+		if !region_found {return {}, false}
 		if !Payload_Set_Region(region) {
 			delete(region)
 			return {}, false

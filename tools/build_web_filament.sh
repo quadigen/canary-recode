@@ -23,6 +23,8 @@ case "$(uname -s)" in
     exe=".exe"
     native_path() { cygpath -m "$1"; }
     export MSYS=winsymlinks:native
+    # Filament wraps a found ccache in POSIX launch scripts, which ninja cannot execute on Windows.
+    export CCACHE_DISABLE=1
     ;;
 esac
 
@@ -68,6 +70,7 @@ done
 sed -e 's#add_subdirectory(web/filament-js)##' -e 's#add_subdirectory(web/examples)##' \
     -e 's#add_subdirectory(${FILAMENT}/samples EXCLUDE_FROM_ALL)##' \
     -e 's#if(DEFINED ENV{MSYSTEM})#if(FALSE)#' \
+    -e 's#^if (CCACHE_PROGRAM)$#if (CCACHE_PROGRAM AND NOT "$ENV{CCACHE_DISABLE}")#' \
     "$source_dir/CMakeLists.txt" > "$overlay/CMakeLists.txt"
                                                                      
 {

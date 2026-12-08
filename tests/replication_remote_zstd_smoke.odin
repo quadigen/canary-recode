@@ -25,6 +25,17 @@ step_all :: proc(
 	time.sleep(time.Millisecond)
 }
 
+luau_condition :: proc(state: ^vm.VM, condition: string) -> bool {
+	script := fmt.tprintf("zstdWaitResult = (%s) and 1 or 0", condition)
+	ok, err := vm.Run(state, script, "zstd_wait_condition")
+	if !ok {
+		delete(err)
+		return false
+	}
+	value, is_number := vm.GetGlobalNumber(state, "zstdWaitResult")
+	return is_number && value == 1
+}
+
 main :: proc() {
 	server_vm := vm.New()
 	compressed_vm := vm.New()
@@ -137,7 +148,17 @@ assert(stats.remoteZstdSent >= 1)
 assert(stats.remoteZstdBytesSaved > 600000)
 print("REMOTE_ZSTD_SERVER", stats.remoteZstdSent, stats.remoteZstdReceived, stats.remoteZstdBytesSaved)
 `, "zstd_server_send")
-	for _ in 0 ..< 60 {step_all(&server, &compressed, &legacy, &server_vm, &compressed_vm, &legacy_vm)}
+	// The uncompressed legacy payload is paced by the transport's wall-clock send
+	// rate, so wait for delivery instead of a fixed frame count that fast hosts
+	// finish before the bytes are out.
+	for frame := 0; frame < 2000; frame += 1 {
+		step_all(&server, &compressed, &legacy, &server_vm, &compressed_vm, &legacy_vm)
+		if frame >= 60 &&
+		   luau_condition(&compressed_vm, "clientCompressed and clientFunction") &&
+		   luau_condition(&legacy_vm, "legacyReceived") {
+			break
+		}
+	}
 	run_luau(&compressed_vm, `
 assert(clientCompressed and clientFunction)
 local stats = game:GetService("ReplicatorService"):GetStats()

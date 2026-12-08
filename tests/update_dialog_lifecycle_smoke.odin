@@ -11,10 +11,16 @@ main :: proc() {
 	defer vm.Close(&L)
 
 	source, source_error := os.read_entire_file(
-		"../kinemium-editor/internal/update_detector.luau",
+		"kinemium-editor/internal/update_detector.luau",
 		context.allocator,
 	)
-	assert(source_error == nil)
+	if source_error != nil {
+		source, source_error = os.read_entire_file(
+			"../kinemium-editor/internal/update_detector.luau",
+			context.allocator,
+		)
+	}
+	assert(source_error == nil, "could not locate editor update detector")
 	defer delete(source)
 
 	fixture, fixture_error := os.read_entire_file(

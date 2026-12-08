@@ -47,7 +47,9 @@ make_mouse_motion :: proc(x, y: f32) -> sdl3.Event {
 }
 
 assert_hit_log :: proc(vm_state: ^vm.VM, expected: string, label: string) {
-	value_type := vm.GetGlobal(vm_state.L, "hitLog")
+	// Scripts write hitLog into the shared _G table, not the engine globals.
+	vm.GetGlobal(vm_state.L, "_G")
+	value_type := vm.GetField(vm_state.L, -1, "hitLog")
 	if value_type != .String {
 		panic("hitLog global is not a string")
 	}
@@ -57,7 +59,7 @@ assert_hit_log :: proc(vm_state: ^vm.VM, expected: string, label: string) {
 		panic("hitLog tostring failed")
 	}
 
-	vm.Pop(vm_state.L, 1)
+	vm.Pop(vm_state.L, 2)
 
 	if log != expected {
 		fmt.eprintfln("hit log mismatch %s: expected %q, got %q", label, expected, log)

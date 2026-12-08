@@ -259,10 +259,16 @@ print("VIEWPORT_SELECTION_ACTIONS_SMOKE_PASSED", #history)
 		panic("viewport selection actions failed")
 	}
 	topbar_source, topbar_file_error := os.read_entire_file(
-		"../kinemium-editor/internal/topbar_model.luau",
+		"kinemium-editor/internal/topbar_model.luau",
 		context.allocator,
 	)
-	assert(topbar_file_error == nil)
+	if topbar_file_error != nil {
+		topbar_source, topbar_file_error = os.read_entire_file(
+			"../kinemium-editor/internal/topbar_model.luau",
+			context.allocator,
+		)
+	}
+	assert(topbar_file_error == nil, "could not locate editor topbar model")
 	defer delete(topbar_source)
 	topbar_prolog := `
 local Selection = game:GetService("Selection")

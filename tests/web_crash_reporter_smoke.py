@@ -45,7 +45,8 @@ PAGE = """<!doctype html>
 
 
 def find_chromium() -> str | None:
-    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+    # Ubuntu's chromium-browser is a snap transition stub, so prefer real Chrome builds.
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
         path = shutil.which(name)
         if path:
             return path
@@ -93,10 +94,13 @@ def main() -> int:
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile = tempfile.mkdtemp(prefix="kinemium-web-crash-profile-")
+    browser_log = tempfile.TemporaryFile()
     process = subprocess.Popen(
         [
             browser,
             "--headless=new",
+            # CI runners restrict the unprivileged user namespaces Chrome's sandbox needs.
+            "--no-sandbox",
             "--no-first-run",
             "--no-default-browser-check",
             "--use-angle=swiftshader",
@@ -105,7 +109,7 @@ def main() -> int:
             f"http://127.0.0.1:{port}/index.html",
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=browser_log,
     )
     try:
         done.wait(TIMEOUT_SECONDS)
@@ -157,9 +161,15 @@ def main() -> int:
     for body in raw_bodies:
         check(f"127.0.0.1:{port}" not in body, "page host leaked into a report")
 
+    browser_log.seek(0)
+    browser_output = browser_log.read().decode("utf-8", "replace")
+    browser_log.close()
+
     if failures:
         for failure in failures:
             print("FAIL:", failure)
+        print(f"browser: {browser}")
+        print(browser_output[-4000:])
         print(json.dumps(events, indent=2)[:4000])
         return 1
     gpu = events[0].get("tags", {}).get("gpu")

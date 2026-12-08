@@ -190,13 +190,15 @@ end)
 	}
 	engine_runtime.Environment_SetEvent(&environment, &script_vm, surface_gui_mouse_up(400, 300))
 
-	activated_type := vm.GetGlobal(script_vm.L, "activated")
+	// The script keeps its counter in the shared _G table, not the engine globals.
+	vm.GetGlobal(script_vm.L, "_G")
+	activated_type := vm.GetField(script_vm.L, -1, "activated")
 	if activated_type != .Number {
 		panic("button Activated counter was not set")
 	}
 
 	activated, ok := vm.ToNumber(script_vm.L, -1)
-	vm.Pop(script_vm.L, 1)
+	vm.Pop(script_vm.L, 2)
 	if !ok || activated != 1 {
 		panic("clicking the SurfaceGui TextButton did not activate it")
 	}

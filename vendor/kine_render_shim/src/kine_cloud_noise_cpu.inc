@@ -40,14 +40,14 @@ static inline V4 mix4(V4 a, V4 b, float t) {
 static void perlinHash(V3 gridcell, float s, bool tile, V4& lowz0, V4& lowz1, V4& lowz2,
         V4& highz0, V4& highz1, V4& highz2) {
     const float OFFSET_X = 50.0f, OFFSET_Y = 161.0f;
-    const float DOMAIN = 69.0f;
+    const float NOISE_DOMAIN = 69.0f;
     const V3 SOMELARGEFLOATS{635.298681f, 682.357502f, 668.926525f};
     const V3 ZINC{48.500388f, 65.294118f, 63.934599f};
 
-    gridcell.x = gridcell.x - std::floor(gridcell.x * (1.0f / DOMAIN)) * DOMAIN;
-    gridcell.y = gridcell.y - std::floor(gridcell.y * (1.0f / DOMAIN)) * DOMAIN;
-    gridcell.z = gridcell.z - std::floor(gridcell.z * (1.0f / DOMAIN)) * DOMAIN;
-    const float d = DOMAIN - 1.5f;
+    gridcell.x = gridcell.x - std::floor(gridcell.x * (1.0f / NOISE_DOMAIN)) * NOISE_DOMAIN;
+    gridcell.y = gridcell.y - std::floor(gridcell.y * (1.0f / NOISE_DOMAIN)) * NOISE_DOMAIN;
+    gridcell.z = gridcell.z - std::floor(gridcell.z * (1.0f / NOISE_DOMAIN)) * NOISE_DOMAIN;
+    const float d = NOISE_DOMAIN - 1.5f;
                                                   
     V3 inc1{(d >= gridcell.x ? 1.0f : 0.0f) * (gridcell.x + 1.0f),
             (d >= gridcell.y ? 1.0f : 0.0f) * (gridcell.y + 1.0f),
