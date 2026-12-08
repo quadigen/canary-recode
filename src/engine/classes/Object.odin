@@ -10,36 +10,37 @@ import "core:slice"
 import "core:strings"
 
 Gui_Input_Event_Type :: enum u32 {
-	Mouse_Move = 1,
+	Mouse_Move        = 1,
 	Mouse_Button_Down = 2,
-	Mouse_Button_Up = 3,
-	Mouse_Wheel = 4,
-	Key_Down = 5,
-	Key_Up = 6,
-	Text = 7,
-	Focus_Gained = 8,
-	Focus_Lost = 9,
+	Mouse_Button_Up   = 3,
+	Mouse_Wheel       = 4,
+	Key_Down          = 5,
+	Key_Up            = 6,
+	Text              = 7,
+	Focus_Gained      = 8,
+	Focus_Lost        = 9,
 }
 
 Gui_Input_Event :: struct {
-	type: Gui_Input_Event_Type,
-	x, y: f32,
+	type:             Gui_Input_Event_Type,
+	x, y:             f32,
 	delta_x, delta_y: f32,
 	wheel_x, wheel_y: f32,
-	button: u32,
-	scancode: u32,
-	modifiers: u32,
-	text: cstring,
+	button:           u32,
+	scancode:         u32,
+	modifiers:        u32,
+	text:             cstring,
 }
 
 Class_Gui_Input_Fn :: proc(object: rawptr, event: Gui_Input_Event)
 
 Class_Info :: struct {
-	name:      string,
-	parent:    ^Class_Info,
-	ancestors: [dynamic]^Class_Info,
-	gui_render: Class_Step,
-	gui_input: Class_Gui_Input_Fn,
+	name:        string,
+	parent:      ^Class_Info,
+	ancestors:   [dynamic]^Class_Info,
+	gui_render:  Class_Step,
+	gui_input:   Class_Gui_Input_Fn,
+	render_kind: u8,
 }
 
 
@@ -476,8 +477,7 @@ Object_Destroy :: proc(self: ^Object) {
 
 	if !self.destroyed {Object_Fire_Destroying(self)}
 
-	// Clear raw object references before the target can be freed. Render-step
-	// adornments may outlive their Adornee and otherwise dereference freed memory.
+
 	handles_forget_adornee(self)
 	Handle_Adornments_Forget_Adornee(self)
 
@@ -703,6 +703,7 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 	}
 
 	if world_changed {Render_3D_Mark_Dirty(.Hierarchy)}
+	Render_Static_Structure_Changed(self, previous, new_parent)
 	Hierarchy_Touched()
 }
 
@@ -718,6 +719,7 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 	surfacegui_mark_dirty_for(self)
 
 	self.destroyed = true
+	if Is_A_Class(self, &Attachment_Class) {Beam_Forget_Attachment(self)}
 	if Is_A_Class(self, &Part2D_Class) {
 		part := cast(^Part2D)self
 		if part.physics_owner != nil && part.physics_release != nil {
@@ -725,6 +727,7 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 		}
 	}
 	Hierarchy_Structure_Touched()
+	Render_Static_Structure_Changed(self, self.parent, nil)
 	Object_Fire_Destroying(self)
 	if Is_A_Class(self, &EditableImage_Class) {
 		editable_image_detach_consumers(cast(^EditableImage)self)
@@ -1104,6 +1107,7 @@ render_3d_reparent_affects_world :: proc(object, previous, next: ^Object) -> boo
 }
 
 Render_3D_Mark_Object_Dirty :: proc(object: ^Object) {
+	Render_Static_Object_Changed(object)
 	if !render_3d_viewport_ancestor(object) || render_3d_contains_active_camera(object) {
 		source := Render_Dirty_Source.Object
 		if Is_A_Class(
@@ -1513,6 +1517,15 @@ remap_cloned_instance_refs :: proc(
 			}
 			if endpoint := clones[constraint.attachment1]; endpoint != nil {
 				constraint.attachment1 = endpoint
+			}
+		}
+		if Is_A_Class(original, &Beam_Class) {
+			beam := cast(^Beam)copy
+			if endpoint := clones[beam.attachment0]; endpoint != nil {
+				beam.attachment0 = endpoint
+			}
+			if endpoint := clones[beam.attachment1]; endpoint != nil {
+				beam.attachment1 = endpoint
 			}
 		}
 		if original.class == &BillboardGui_Class {

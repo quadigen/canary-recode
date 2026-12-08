@@ -65,12 +65,28 @@ def package(source: Path, output: Path, commit: str, ref: str):
                     z.write(item, item.relative_to(web))
         produced.append(target)
         available.append("web")
+                                                                             
+                                                         
+    web_client = source / "web-client"
+    if web_client.is_dir() and (web_client / "kinemium_engine.wasm").is_file():
+        folder = "kinemium-client-web-wasm32"
+        target = output / f"{folder}.zip"
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            for item in sorted(web_client.rglob("*")):
+                if item.is_file():
+                    z.write(item, f"{folder}/{item.relative_to(web_client).as_posix()}")
+        produced.append(target)
+        available.append("web export template")
     apk = source / "android" / "app-debug.apk"
     if apk.is_file() and apk.stat().st_size:
         target = output / "kinemium-android.apk"
         shutil.copy2(apk, target)
         produced.append(target)
         available.append("android")
+                                                                                
+        template = output / "kinemium-client-android-universal.apk"
+        shutil.copy2(apk, template)
+        produced.append(template)
     lines = [
         f"Build from commit `{commit}`.",
         "",

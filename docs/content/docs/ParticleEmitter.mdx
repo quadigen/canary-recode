@@ -25,6 +25,7 @@ emitter.Transparency = NumberSequence.new({
 | Property | Type | Access | Description |
 | --- | --- | --- | --- |
 | `Enabled` | `boolean` | Read/write | Whether new particles spawn. |
+| `Is3D` | `boolean` | Read/write | Renders each particle as an instanced 3D sphere instead of a camera-facing sprite. Defaults to `false`. |
 | `Rate` | `number` | Read/write | Particles per second, clamped to `0` through `2048`. |
 | `Lifetime` | `NumberRange` | Read/write | Particle lifetime range, each bound clamped to `0` through `120`. |
 | `Speed` | `NumberRange` | Read/write | Initial speed range, each bound clamped to `-10000` through `10000`. |
@@ -68,6 +69,27 @@ emitter.Transparency = NumberSequence.new({
 
 New emitters default to `Enabled = true`, `Rate = 20`, `Lifetime = NumberRange.new(5, 10)`, `Speed = NumberRange.new(5, 5)`, white `Color`, `Size = NumberSequence.new(1)`, and `Transparency = NumberSequence.new(0)`. `TurbulenceFrequency`, `FluidRadius`, and `Brightness` default to `1`; `CollisionRadius`, `CollisionRestitution`, and `CollisionFriction` default to `0.1`, `0.3`, and `0.2`. `FlipbookFramerate` defaults to `NumberRange.new(1, 30)`. `EmissionDirection` defaults to `Enum.NormalId.Top`; `Shape`, `ShapeInOut`, `ShapeStyle`, `Orientation`, `FlipbookLayout`, and `FlipbookMode` default to `Enum.ParticleEmitterShape.Box`, `Enum.ParticleEmitterShapeInOut.Outward`, `Enum.ParticleEmitterShapeStyle.Volume`, `Enum.ParticleOrientation.FacingCamera`, `Enum.ParticleFlipbookLayout.None`, and `Enum.ParticleFlipbookMode.Loop`, respectively. Other numeric and vector properties default to zero, booleans to `false`, and `Texture` to an empty string.
 
+## 3D particles
+
+Set `Is3D` to render particles as 3D spheres. The emitter still uses the same position, velocity, lifetime, color, size, transparency, and collision simulation; only the particle geometry changes.
+
+```lua
+local sparks = Instance.new("ParticleEmitter", attachment)
+sparks.Is3D = true
+sparks.Rate = 35
+sparks.Lifetime = NumberRange.new(0.5, 1.2)
+sparks.Speed = NumberRange.new(8, 14)
+sparks.GravityScale = 0.6
+sparks.Size = NumberSequence.new(0.12)
+sparks.Color = ColorSequence.new(Color3.fromRGB(255, 170, 60))
+sparks.Transparency = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 0),
+    NumberSequenceKeypoint.new(1, 1),
+})
+```
+
+3D mode uses sphere geometry and maps `Texture` onto the sphere. `Orientation` and flipbook animation only affect sprite mode. Set `Is3D` back to `false` to return to camera-facing sprites.
+
 ## Liquid-like particles
 
 Enable fluid interaction to make particles push away from crowded regions, exchange velocity, and loosely cohere. Fluid forces affect nearby particles from the same emitter, within the configured `FluidRadius`.
@@ -92,7 +114,7 @@ waterSpray.FluidCohesion = 2
 waterSpray.Size = NumberSequence.new(0.18)
 ```
 
-These are soft particle forces, not rigid particle collisions or a full incompressible fluid solver. Particles remain camera-facing sprites, so this is suited to splashes, droplets, foam, and stylized fluid effects. For an actual water surface or water volume, use `Water` and `WaterCompartment`.
+These are soft particle forces, not rigid particle collisions or a full incompressible fluid solver. With `Is3D` disabled, particles remain camera-facing sprites, which suits splashes, droplets, foam, and stylized fluid effects. For an actual water surface or water volume, use `Water` and `WaterCompartment`.
 
 ## Smoke and fog-like particles
 
@@ -148,6 +170,7 @@ Particles react to physics bodies but do not push those bodies. Collision sweeps
 - Scalar values clamp to their documented ranges. `Acceleration` and `FlowVelocity` reject non-finite vectors; `SpreadAngle` rejects `NaN` components. `NumberRange` properties clamp each bound to their documented ranges.
 - `VelocitySpread` writes the same value to both `SpreadAngle` components.
 - Parent the emitter to a part or an attachment on a part. Attachment emission starts at its origin.
+- `Is3D` uses sphere geometry; it doesn't accept a custom part or model template.
 - Particles are sampled from the configured emission shape; don't rely on a specific random distribution.
 - Fluid forces only interact with particles owned by the same emitter; use multiple emitters when independent fluids should not interact.
 - Changing `Texture` releases the previously loaded texture.

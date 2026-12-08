@@ -57,10 +57,19 @@ main :: proc() {
 	delete(alias_name)
 
 
-	_, ok := services.Template_Platform_From("android", "arm64-v8a")
-	assert(!ok, "android is not a native-binary template target")
-	_, ok = services.Template_Platform_From("emscripten", "wasm32")
-	assert(!ok, "emscripten is not a native-binary template target")
+	android, ok := services.Template_Platform_From("android", "arm64-v8a")
+	assert(ok && android.format == .APK && android.ext == ".apk", "android exports an APK")
+	android_name := services.Template_Asset_Name(.Client, android)
+	assert(android_name == "kinemium-client-android-universal.apk", android_name)
+	delete(android_name)
+	web: services.Target_Platform
+	web, ok = services.Template_Platform_From("emscripten", "wasm32")
+	assert(ok && web.format == .Web && web.os_name == "web", "emscripten exports the web client")
+	web_name := services.Template_Asset_Name(.Client, web)
+	assert(web_name == "kinemium-client-web-wasm32", web_name)
+	delete(web_name)
+	_, ok = services.Template_Platform_From("ios", "arm64")
+	assert(!ok, "ios has no template")
 
 
 	host := services.Template_Host_Platform()

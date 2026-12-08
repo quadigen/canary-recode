@@ -14,6 +14,7 @@ ParticleEmitter_Class := Class_Info {
 
 ParticleEmitter_Settings :: struct {
 	enabled:               bool,
+	is_3d:                 bool,
 	rate:                  f32,
 	lifetime:              datatypes.NumberRange,
 	speed:                 datatypes.NumberRange,
@@ -62,6 +63,7 @@ ParticleEmitter :: struct {
 	emission_credit: f32,
 	simulation_time: f32,
 	draw_items:      [dynamic]kineffi.KineFilamentParticleItem,
+	mesh_draw_items: [dynamic]kineffi.KineFilamentDrawItem,
 	native_texture:  ^kineffi.KineFilamentTex,
 	texture_context: ^kineffi.KineFilamentContext,
 }
@@ -98,6 +100,7 @@ particle_emitter_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	datatypes.NumberSequence_Destroy(emitter.transparency)
 	delete(emitter.particles)
 	delete(emitter.draw_items)
+	delete(emitter.mesh_draw_items)
 	Object_Destroy(object)
 	free(emitter)
 }
@@ -126,6 +129,8 @@ particle_emitter_get :: proc(
 	switch key {
 	case "Enabled":
 		vm.PushBoolean(L, emitter.enabled)
+	case "Is3D":
+		vm.PushBoolean(L, emitter.is_3d)
 	case "Rate":
 		vm.PushNumber(L, f64(emitter.rate))
 	case "Lifetime":
@@ -251,6 +256,8 @@ particle_emitter_set :: proc(
 	switch key {
 	case "Enabled":
 		emitter.enabled = vm.ArgBoolean(L, index)
+	case "Is3D":
+		emitter.is_3d = vm.ArgBoolean(L, index)
 	case "Rate":
 		emitter.rate = particle_emitter_number(L, index, 0, 2048)
 	case "Lifetime":
@@ -380,12 +387,14 @@ particle_emitter_set :: proc(
 }
 
 particle_emitter_vector3_is_finite :: proc(value: datatypes.Vector3) -> bool {
-	return !math.is_nan(value.x) &&
-	       !math.is_nan(value.y) &&
-	       !math.is_nan(value.z) &&
-	       !math.is_inf(value.x) &&
-	       !math.is_inf(value.y) &&
-	       !math.is_inf(value.z)
+	return(
+		!math.is_nan(value.x) &&
+		!math.is_nan(value.y) &&
+		!math.is_nan(value.z) &&
+		!math.is_inf(value.x) &&
+		!math.is_inf(value.y) &&
+		!math.is_inf(value.z) \
+	)
 }
 
 particle_emitter_number :: proc(L: ^vm.State, index: int, minimum, maximum: f32) -> f32 {
@@ -436,6 +445,7 @@ Register_ParticleEmitter :: proc(registry: ^Registry) {
 		clone = particle_emitter_clone,
 		properties = []string {
 			"Enabled",
+			"Is3D",
 			"Rate",
 			"Lifetime",
 			"Speed",

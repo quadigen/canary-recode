@@ -30,7 +30,7 @@ main :: proc() {
 	v := vm.New(); env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &v, &view)
 	defer {vm.Close(&v); engine_runtime.Environment_Destroy(&env)}
-	ok, err := vm.Run(
+	ok, err := vm.RunInternal(
 		&v,
 		`
 workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
@@ -66,7 +66,23 @@ end
 	assert(ok, err)
 	compositor := cast(^k.KineVulkanCompositor)k.Kine_Filament_GetVulkanCompositor(filament)
 	pixels := make([]u8, 960 * 640 * 3); defer delete(pixels)
-	for frame in 0 ..< 4 {
+
+
+	all_loaded :: proc() -> bool {
+		for material in enums.Material_Public_Order {
+			if material == .Air ||
+			   material == .Glass ||
+			   material == .Water ||
+			   material == .Neon ||
+			   material == .ForceField {continue}
+			entry := materials.Get(material)
+			if !(entry.loaded && entry.texture != nil) {return false}
+		}
+		return true
+	}
+	last_frame := 3
+	for frame := 0; frame <= last_frame; frame += 1 {
+		if frame == last_frame && !all_loaded() && last_frame < 600 {last_frame += 1}
 		services.Prepare_3D(&env.services, &view)
 		base := cast(^k.KineSkiaSurface)k.Kine_VulkanCompositor_BeginFrame(compositor)
 		assert(base != nil); k.Kine_Skia_Surface_Clear(base, 24, 27, 35, 255)
@@ -76,7 +92,7 @@ end
 		overlay := cast(^k.KineSkiaSurface)k.Kine_VulkanCompositor_BeginOverlay(compositor)
 		assert(overlay != nil)
 		engine_runtime.Environment_Render_Overlay(&env, &v, overlay, 960, 640, 1.0 / 60.0)
-		if frame == 3 && len(os.args) > 1 {
+		if frame == last_frame && len(os.args) > 1 {
 			for y in 0 ..< 640 {for x in 0 ..< 960 {
 					r, g, b, a: u8
 					k.Kine_Skia_Surface_GetPixel(overlay, i32(x), i32(y), &r, &g, &b, &a)

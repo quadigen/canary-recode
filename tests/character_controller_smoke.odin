@@ -3,6 +3,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_cc :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -29,6 +30,7 @@ cc_step_pair :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		time.sleep(time.Millisecond)
 	}
 }
 
@@ -236,8 +238,8 @@ cc3.wall_z1 = root.CFrame.Position.Z
 `,
 		"cc_part3_wall_read1",
 	)
-	// Observe long enough for several client-owned wall-slide updates to
-	// reach the authoritative server.
+
+
 	cc_step_pair(&server, &server_vm, &client, &client_vm, 90)
 	run_cc(
 		&server_vm,
@@ -264,6 +266,8 @@ end
 	run_cc(
 		&server_vm,
 		`
+local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
+root.CFrame = CFrame.new(0, root.CFrame.Position.Y, 0)
 local workspace = game:GetService("Workspace")
 workspace:FindFirstChild("Wall"):Destroy()
 local step = Instance.new("Part", workspace)
@@ -279,6 +283,7 @@ step.Anchored = true
 		&server_vm,
 		`
 local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
+cc3.step_x0 = root.CFrame.Position.X
 cc3.step_y0 = root.CFrame.Position.Y
 cc3.step_peak = cc3.step_y0
 `,
@@ -306,7 +311,7 @@ cc3.step_peak = math.max(cc3.step_peak, game:GetService("Players"):GetPlayers()[
 		`
 local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
 local rise = cc3.step_peak - cc3.step_y0
-assert(rise >= 0.3, "no step-up, rise=" .. tostring(rise))
+assert(rise >= 0.3, "no step-up, rise=" .. tostring(rise) .. " x0=" .. tostring(cc3.step_x0) .. " x1=" .. tostring(root.CFrame.Position.X))
 assert(root.CFrame.Position.X > 4, "character never crossed the step x=" .. tostring(root.CFrame.Position.X))
 `,
 		"cc_part3_step_assert",

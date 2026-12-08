@@ -781,8 +781,12 @@ replication_send :: proc(
 	reliable: bool = true,
 ) -> bool {
 	if peer == nil || service.host == nil {return false}
-	client_rpc := kind == 12 || kind == 16 || kind == 17 || kind == 18 ||
-	              kind == Replication_Kind_Unreliable_Remote
+	client_rpc :=
+		kind == 12 ||
+		kind == 16 ||
+		kind == 17 ||
+		kind == 18 ||
+		kind == Replication_Kind_Unreliable_Remote
 	if client_rpc && !remote_client_send_permitted(service, 0, 0) {return false}
 	capabilities := remote_common_capabilities(service, peer)
 	compressed_payload, compressed := replication_remote_zstd_compress(
@@ -810,7 +814,8 @@ replication_send :: proc(
 		}
 	}
 	wire_size := len(wire_payload) + 5
-	if client_rpc && !remote_client_send_permitted(service, wire_size, len(payload) + 5) {return false}
+	if client_rpc &&
+	   !remote_client_send_permitted(service, wire_size, len(payload) + 5) {return false}
 	budgeted := connection != nil && replication_budgeted(service, kind)
 	if budgeted &&
 	   u64(connection.bytes_this_tick) + u64(wire_size) >
@@ -1661,15 +1666,19 @@ replication_receive :: proc(
 		}
 		if service.mode == .Server {
 			connection := replication_peer_of(service, peer)
-			if len(data) <= 5 || data[5] == Replication_Kind_Cloth_Config || data[5] == Replication_Kind_Deformable ||
-			   connection == nil || !connection.handshake_complete {
+			if len(data) <= 5 ||
+			   data[5] == Replication_Kind_Cloth_Config ||
+			   data[5] == Replication_Kind_Deformable ||
+			   connection == nil ||
+			   !connection.handshake_complete {
 				service.rejected_packets += 1
 				return
 			}
 			now := transport_time_get()
 			if now - connection.rpc_rate_window < 1000 &&
 			   (connection.rpc_rate_count >= REPLICATION_MAX_RPC_PACKETS_PER_SECOND ||
-				connection.receive_rate_count >= REPLICATION_MAX_CLIENT_PACKETS_PER_SECOND) {
+					   connection.receive_rate_count >=
+						   REPLICATION_MAX_CLIENT_PACKETS_PER_SECOND) {
 				if connection.rpc_rate_count >= REPLICATION_MAX_RPC_PACKETS_PER_SECOND {
 					replication_warn_rpc_limit(connection)
 				}
@@ -1826,6 +1835,7 @@ replication_receive :: proc(
 		workspace_object := DataModel_Get_Service(service.data_model, "Workspace")
 		workspace := cast(^Workspace)workspace_object
 		Workspace_Fire_Finished_Replicating(L, workspace)
+		DataModel_Mark_Loaded(service.data_model)
 	case 2:
 		if service.mode != .Client || peer != service.remote {return}
 		id := replication_read_u32(&reader)
@@ -2141,6 +2151,8 @@ replication_receive :: proc(
 				body_changed = body_changed || part.shape != shape
 				part.shape = shape
 			}
+
+			classes.Render_Static_Part_Changed(part)
 			classes.Set_Name(object, name)
 			entity.last_state_tick = tick
 
@@ -2167,9 +2179,8 @@ replication_receive :: proc(
 		if !replication_builtin_class(class_name) &&
 		   replication_schema(service, class_name) == nil {break}
 		parent: ^classes.Object
-		if (root_name == "PlayerGui" ||
-		    root_name == "Backpack" ||
-		    root_name == "StarterGear") && parent_id == 0 {
+		if (root_name == "PlayerGui" || root_name == "Backpack" || root_name == "StarterGear") &&
+		   parent_id == 0 {
 			if !replication_uses_server_player_gui(service) {break}
 			players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
 			if players == nil ||

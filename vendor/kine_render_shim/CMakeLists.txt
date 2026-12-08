@@ -10,7 +10,7 @@ set(BUILD_SHARED_LIBS ${KINE_BUILD_SHARED})
 
 include(FetchContent)
 
-# SDL3
+      
 FetchContent_Declare(
     SDL3
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
@@ -21,8 +21,8 @@ FetchContent_Declare(
 if(ANDROID)
     set(SDL_SHARED ON CACHE BOOL "" FORCE)
 elseif(UNIX)
-    # Odin's bundled SDL3 bindings link `system:SDL3` on Unix. Build the shared
-    # library beside the static wrapper so desktop artifacts can ship it.
+                                                                               
+                                                                         
     set(SDL_SHARED ON CACHE BOOL "" FORCE)
 else()
     set(SDL_SHARED ${KINE_BUILD_SHARED} CACHE BOOL "" FORCE)
@@ -54,9 +54,9 @@ endif()
 if(KINE_BUILD_SHARED AND TARGET SDL3-shared AND TARGET SDL3_Headers)
     install(TARGETS SDL3-shared SDL3_Headers EXPORT sdl3-targets)
 endif()
-# --------------------------------------------------------------
-# Library target
-# --------------------------------------------------------------
+                                                                
+                
+                                                                
 add_library(${PROJECT_NAME}
     src/kine_render_shim.c
 )
@@ -71,8 +71,8 @@ target_link_libraries(${PROJECT_NAME}
         ${KINE_SDL3_TARGET}
 )
 
-# KINE_BUILD_EXPORTS is only defined while compiling the library itself,
-# so consumers including the header get dllimport instead of dllexport.
+                                                                        
+                                                                       
 target_compile_definitions(${PROJECT_NAME}
     PRIVATE
         KINE_BUILD_EXPORTS
@@ -87,19 +87,19 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
 )
 
-# --------------------------------------------------------------
-# Optional Filament integration (kine_filament_shim)
-# --------------------------------------------------------------
-# Filament ships as a prebuilt SDK per platform (headers + static libs) --
-# building it from source is a multi-tool, multi-hour affair, so we just
-# point at a release you've already downloaded from
-# https://github.com/google/filament/releases (pick the tnt-<version>-<os>.tgz
-# matching your platform) and unpacked somewhere.
-#
-#   cmake .. -DKINE_WITH_FILAMENT=ON -DFILAMENT_DIR=/path/to/filament
-#
-# FILAMENT_DIR should contain include/ and lib/x86_64/ (or lib/arm64/ on
-# Apple Silicon -- override FILAMENT_LIB_ARCH if so).
+                                                                
+                                                    
+                                                                
+                                                                          
+                                                                        
+                                                   
+                                                                              
+                                                 
+ 
+                                                                     
+ 
+                                                                        
+                                                     
 option(KINE_WITH_FILAMENT "Build the Filament integration (kine_filament_shim)" ON)
 option(KINE_WITH_ASSIMP "Use Assimp for Kine_Filament_CreateMeshFromPath" ON)
 option(KINE_FILAMENT_VULKAN_READBACK "Allow slow Vulkan readPixels compatibility path for debugging" OFF)
@@ -119,7 +119,7 @@ if(KINE_WITH_FILAMENT)
     endif()
 
     set(FILAMENT_VERSION "1.81.0")
-    # Re-resolve auto-downloaded SDKs after a version bump; preserve custom SDK paths.
+                                                                                      
     if(NOT DEFINED FILAMENT_DIR OR FILAMENT_DIR MATCHES "/filament_prebuilt-src(/[^/]+)?$")
         include(FetchContent)
         if(WIN32)
@@ -149,9 +149,9 @@ if(KINE_WITH_FILAMENT)
         )
         FetchContent_MakeAvailable(filament_prebuilt)
 
-        # Windows releases extract the SDK directly, while current Linux and
-        # macOS releases contain a top-level `filament/` directory. Normalize
-        # both archive layouts before consumers derive include/lib/bin paths.
+                                                                            
+                                                                             
+                                                                             
         set(_filament_sdk_root "${filament_prebuilt_SOURCE_DIR}")
         if(NOT EXISTS "${_filament_sdk_root}/include/filament/Engine.h")
             file(GLOB _filament_engine_headers
@@ -199,10 +199,10 @@ if(KINE_WITH_FILAMENT)
         )
     endif()
 
-    # ------------------------------------------------------------------
-    # Compile the default material with matc (ships in the Filament SDK)
-    # and embed the .filamat bytes as a C array using resgen.
-    # ------------------------------------------------------------------
+                                                                        
+                                                                        
+                                                             
+                                                                        
     set(FILAMENT_HOST_TOOLS_DIR "${FILAMENT_DIR}/bin" CACHE PATH "Host Filament tools directory")
     if(CMAKE_HOST_WIN32)
         set(KINE_HOST_EXECUTABLE_SUFFIX ".exe")
@@ -211,7 +211,8 @@ if(KINE_WITH_FILAMENT)
     endif()
     set(MATC_EXE    "${FILAMENT_HOST_TOOLS_DIR}/matc${KINE_HOST_EXECUTABLE_SUFFIX}")
     set(RESGEN_EXE  "${FILAMENT_HOST_TOOLS_DIR}/resgen${KINE_HOST_EXECUTABLE_SUFFIX}")
-    if(ANDROID)
+                                                         
+    if(ANDROID OR EMSCRIPTEN)
         set(KINE_MATC_PLATFORM "mobile")
     else()
         set(KINE_MATC_PLATFORM "desktop")
@@ -304,76 +305,22 @@ if(KINE_WITH_FILAMENT)
     kine_add_material(kine_particle)
     kine_add_material(kine_terrain)
     kine_add_material(kine_terrain_raymarch)
-    # Highlight needs four materials rather than one: the fill and the outline
-    # shell already need different geometry paths, and DepthMode doubles each of
-    # them because Filament bakes depthCulling into the material.
+                                                                              
+                                                                                
+                                                                 
     kine_add_material(kine_hl_outline)
     kine_add_material(kine_hl_outline_top)
     kine_add_material(kine_hl_fill)
     kine_add_material(kine_hl_fill_top)
-    # Screen-space Highlight outline: selected geometry is painted into a
-    # private mask target (kine_outline_mask) and a fullscreen pass dilates
-    # that mask into the visible ring (kine_outline_composite).
+                                                                         
+                                                                           
+                                                               
     kine_add_material(kine_viewport)
     kine_add_material(kine_viewport_clear)
     kine_add_material(kine_outline_mask)
     kine_add_material(kine_outline_composite)
-    # Fullscreen pass that presents the Ray path tracer output (render mode 2).
-    kine_add_material(kine_ray_output)
 
-    # ------------------------------------------------------------------
-    # Optional Ray path tracer integration (kine_ray_shim).
-    # ------------------------------------------------------------------
-    # Ray traces on the Vulkan device Filament already owns, so it is only
-    # available with the Vulkan backend. The CPU (reference/SIMD) and D3D12
-    # backends are switched off: they are not reachable from the Filament
-    # integration and would only add build time.
-    option(KINE_WITH_RAY "Build the Ray path tracer integration (render mode 2)" ON)
-
-    set(KINE_RAY_TARGET "")
-    if(KINE_WITH_RAY AND KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
-        set(RAY_ENABLE_REF_IMPL OFF CACHE BOOL "" FORCE)
-        set(RAY_ENABLE_SIMD_IMPL OFF CACHE BOOL "" FORCE)
-        set(RAY_ENABLE_VK_IMPL ON CACHE BOOL "" FORCE)
-        set(RAY_ENABLE_DX_IMPL OFF CACHE BOOL "" FORCE)
-        set(RAY_ENABLE_ASM_CONV OFF CACHE BOOL "" FORCE)
-
-        block()
-            if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-                # Ray uses this variable to suppress x86-only compiler flags,
-                # including with Ninja where CMAKE_GENERATOR_PLATFORM is empty.
-                set(CMAKE_APPLE_SILICON_PROCESSOR arm64)
-            endif()
-            add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../Ray ${CMAKE_BINARY_DIR}/ray)
-        endblock()
-
-        # Ray ships its own Vulkan platform headers but takes vulkan_core.h from
-        # the SDK, same as this project.
-        target_include_directories(Ray PRIVATE
-            ${Vulkan_INCLUDE_DIRS}
-            ${CMAKE_BINARY_DIR}/kine_skia/skia-src/third_party/externals/vulkan-headers/include
-        )
-        if(MSVC)
-            # Ray's renderer entry points use exceptions to report an unusable
-            # device; without /EHsc MSVC would assume no unwinding.
-            target_compile_options(Ray PRIVATE /EHsc)
-        endif()
-
-        # Ray's CMakeLists unconditionally adds its samples and tests. They are
-        # useful standalone but must not join this project's default build.
-        foreach(_kine_ray_extra 00_basic 01_texturing 02_multithreading 03_principled
-                                04_denoising 05_physical_sky test_Ray)
-            if(TARGET ${_kine_ray_extra})
-                set_target_properties(${_kine_ray_extra} PROPERTIES EXCLUDE_FROM_ALL TRUE)
-            endif()
-        endforeach()
-
-        set(KINE_RAY_TARGET Ray)
-        message(STATUS "kine_filament_shim: Ray path tracer integration enabled")
-    else()
-        message(STATUS "kine_filament_shim: Ray path tracer integration disabled")
-    endif()
-
+                                                                        
     set(KINE_ASSIMP_TARGET "")
     if(KINE_WITH_ASSIMP)
         find_package(assimp CONFIG QUIET)
@@ -383,14 +330,14 @@ if(KINE_WITH_FILAMENT)
             set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
             set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 
-            # Assimp's ccache option installs a GLOBAL rule launcher, stacking
-            # it on top of the compiler launcher selected by the parent build.
+                                                                              
+                                                                              
             if(MSVC OR CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER)
                 set(ASSIMP_BUILD_USE_CCACHE OFF CACHE BOOL "" FORCE)
             endif()
             if(MSVC)
-                # Assimp adds /Zi and a shared compile PDB even in Release.
-                # Avoid PDB contention during parallel builds and caching.
+                                                                           
+                                                                          
                 set(ASSIMP_INSTALL_PDB OFF CACHE BOOL "" FORCE)
             endif()
             if(APPLE)
@@ -417,8 +364,8 @@ if(KINE_WITH_FILAMENT)
             )
             FetchContent_MakeAvailable(assimp)
             if(MSVC AND TARGET assimp)
-                # Keep Release debug information in each object instead of
-                # writing a shared compiler PDB (/Zi).
+                                                                          
+                                                      
                 target_compile_options(assimp PRIVATE "$<$<CONFIG:Release>:/Z7>")
             endif()
         endif()
@@ -456,12 +403,7 @@ if(KINE_WITH_FILAMENT)
         ${kine_viewport_clear_GEN_CPP}
         ${kine_outline_mask_GEN_CPP}
         ${kine_outline_composite_GEN_CPP}
-        ${kine_ray_output_GEN_CPP}
     )
-
-    if(KINE_RAY_TARGET)
-        target_sources(kine_filament_shim PRIVATE src/kine_ray_shim.cpp)
-    endif()
 
     if(KINE_GPU_CLOUD_NOISE_AVAILABLE)
         target_sources(kine_filament_shim PRIVATE "${KINE_GPU_CLOUD_NOISE_HEADER}")
@@ -470,7 +412,6 @@ if(KINE_WITH_FILAMENT)
         PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         PRIVATE
-            # <Ray/Ray.h> in src/kine_ray_shim.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/..
             ${CMAKE_CURRENT_SOURCE_DIR}/../kine_vulkan_compositor/include
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party
@@ -485,12 +426,11 @@ if(KINE_WITH_FILAMENT)
             $<$<STREQUAL:${KINE_FILAMENT_BACKEND_UPPER},VULKAN>:KINE_FILAMENT_USE_VULKAN=1>
             $<$<BOOL:${KINE_FILAMENT_VULKAN_READBACK}>:KINE_FILAMENT_ENABLE_VULKAN_READBACK=1>
             $<$<BOOL:${KINE_ASSIMP_TARGET}>:KINE_WITH_ASSIMP=1>
-            $<$<BOOL:${KINE_RAY_TARGET}>:KINE_WITH_RAY=1>
             $<$<BOOL:${KINE_GPU_CLOUD_NOISE_AVAILABLE}>:KINE_GPU_CLOUD_NOISE_AVAILABLE=1>
     )
 
     if(WIN32)
-        # Windows Filament prebuilts are nested by MSVC CRT type (md/mdd/mt/mtd)
+                                                                                
         target_link_directories(kine_filament_shim PUBLIC
             $<$<CONFIG:Debug>:${FILAMENT_DIR}/lib/${FILAMENT_LIB_ARCH}/mtd>
             $<$<NOT:$<CONFIG:Debug>>:${FILAMENT_DIR}/lib/${FILAMENT_LIB_ARCH}/mt>
@@ -499,11 +439,11 @@ if(KINE_WITH_FILAMENT)
         target_link_directories(kine_filament_shim PUBLIC ${FILAMENT_DIR}/lib/${FILAMENT_LIB_ARCH})
     endif()
 
-    # Filament's prebuilt backend archive contains both Vulkan and OpenGL
-    # factories. Static linking therefore needs both loader archives even
-    # when this shim selects Vulkan exclusively at runtime. Keep these as
-    # PUBLIC link dependencies so the final whole-archive bundle inherits the
-    # transitive Filament static libraries instead of leaving them unresolved.
+                                                                         
+                                                                         
+                                                                         
+                                                                             
+                                                                              
     set(KINE_FILAMENT_CORE_LIBS
         filament-iblprefilter
         filamat
@@ -527,7 +467,7 @@ if(KINE_WITH_FILAMENT)
     if(_kine_dawn_archives)
         list(APPEND KINE_FILAMENT_CORE_LIBS webgpu_dawn)
     endif()
-    if(UNIX AND NOT APPLE)
+    if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
         list(JOIN KINE_FILAMENT_CORE_LIBS "," KINE_FILAMENT_CORE_LIBS_GROUP)
 
         target_link_libraries(kine_filament_shim PUBLIC
@@ -546,6 +486,10 @@ if(KINE_WITH_FILAMENT)
                 ${KINE_ASSIMP_TARGET}
                 gdi32 user32 opengl32 shlwapi
         )
+    elseif(EMSCRIPTEN)
+                                                                    
+                             
+        target_link_libraries(kine_filament_shim PRIVATE SDL3::Headers ${KINE_ASSIMP_TARGET})
     elseif(ANDROID)
         target_link_libraries(kine_filament_shim
             PRIVATE
@@ -575,23 +519,15 @@ if(KINE_WITH_FILAMENT)
         )
     endif()
 
-    if(KINE_RAY_TARGET)
-        # Ray's archives are only reachable through this shim.
-        target_link_libraries(kine_filament_shim PUBLIC ${KINE_RAY_TARGET})
-    endif()
-
     target_compile_features(kine_filament_shim PRIVATE cxx_std_20)
 
     if(UNIX AND NOT APPLE AND NOT ANDROID)
-        # The prebuilt Linux Filament SDK uses libc++ for C++ API symbols.
-        # Skia's GN build uses libstdc++, so limit this ABI choice to the
-        # Filament-facing shim and the C++ libraries it calls directly.
+                                                                          
+                                                                         
+                                                                       
         target_compile_options(kine_filament_shim PRIVATE -stdlib=libc++)
         if(TARGET assimp)
             target_compile_options(assimp PRIVATE -stdlib=libc++)
-        endif()
-        if(KINE_RAY_TARGET)
-            target_compile_options(${KINE_RAY_TARGET} PRIVATE -stdlib=libc++)
         endif()
     endif()
 
@@ -616,9 +552,9 @@ if(KINE_WITH_FILAMENT)
         ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
     )
 
-    # Standalone C smoke test -- no Luau involved, just proves the shim
-    # itself works (context sharing + texture import) before you wire up
-    # FFI on top of it. See examples/standalone_c/main.c.
+                                                                       
+                                                                        
+                                                         
     option(KINE_BUILD_FILAMENT_EXAMPLE "Build the standalone kine_filament_shim example executable" OFF)
 
     if(KINE_BUILD_FILAMENT_EXAMPLE)
@@ -638,7 +574,7 @@ if(KINE_WITH_FILAMENT)
     endif()
 endif()
 
-# Explicit GPU regression / stress target, excluded from normal builds.
+                                                                       
 if(KINE_WITH_FILAMENT AND KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
     add_executable(kine_frame_budget_smoke EXCLUDE_FROM_ALL test/frame_budget_smoke.cpp)
     target_compile_features(kine_frame_budget_smoke PRIVATE cxx_std_17)
@@ -649,8 +585,8 @@ if(KINE_WITH_FILAMENT AND KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
     target_include_directories(kine_viewport_smoke PRIVATE ${FILAMENT_DIR}/include ../kine_vulkan_compositor/include ../kine_skia/include)
     target_link_libraries(kine_viewport_smoke PRIVATE kine_filament_shim ${KINE_SDL3_TARGET})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # Prebuilt Filament uses libc++; the native Skia archive uses Fontconfig.
-        # Keep the shared dependencies even when listed before static archives.
+                                                                                 
+                                                                               
         find_library(KINE_VIEWPORT_LIBCXX NAMES c++)
         find_library(KINE_VIEWPORT_LIBCXXABI NAMES c++abi)
         find_library(KINE_VIEWPORT_FONTCONFIG NAMES fontconfig)
@@ -665,8 +601,8 @@ if(KINE_WITH_FILAMENT AND KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
     endif()
     target_compile_features(kine_viewport_smoke PRIVATE cxx_std_20)
 
-    # Volumetric-cloud GPU cost probe, in the same rendering stack as the
-    # editor's Filament/Vulkan compositor. Run with clouds off/on in one process.
+                                                                         
+                                                                                 
     add_executable(kine_cloud_benchmark EXCLUDE_FROM_ALL test/cloud_gpu_benchmark.cpp)
     target_include_directories(kine_cloud_benchmark PRIVATE
         ${FILAMENT_DIR}/include ../kine_vulkan_compositor/include ../kine_skia/include)

@@ -6,6 +6,7 @@ import "core:strings"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
+import signals "../signals"
 import vm "../vm"
 
 DataModel_Class := classes.Class_Info {
@@ -22,6 +23,8 @@ DataModel :: struct {
 	using object:            classes.Object,
 	registry:                ^Registry,
 	bind_to_close_callbacks: [dynamic]Bind_To_Close_Callback,
+	loaded_signal:           ^signals.Signal,
+	is_loaded:               bool,
 }
 
 data_model_construct :: proc(
@@ -35,7 +38,13 @@ data_model_construct :: proc(
 
 data_model_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	model := cast(^DataModel)object
-	if model.registry != nil && model.registry.vm_state != nil && model.registry.vm_state.L != nil {
+	if model.loaded_signal != nil {
+		signals.Destroy(model.loaded_signal)
+		model.loaded_signal = nil
+	}
+	if model.registry != nil &&
+	   model.registry.vm_state != nil &&
+	   model.registry.vm_state.L != nil {
 		for callback in model.bind_to_close_callbacks {
 			vm.ReleaseValue(model.registry.vm_state.L, callback.reference)
 		}
@@ -44,6 +53,28 @@ data_model_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_
 	model.registry = nil
 	classes.Object_Destroy(object)
 	free(model)
+}
+
+data_model_ensure_loaded_signal :: proc(model: ^DataModel) -> ^signals.Signal {
+	if model == nil || model.destroyed || model.registry == nil {
+		return nil
+	}
+	if model.loaded_signal == nil && model.registry.signal_registry != nil {
+		model.loaded_signal = signals.Create(model.registry.signal_registry)
+	}
+	return model.loaded_signal
+}
+
+DataModel_Mark_Loaded :: proc(model: ^DataModel) {
+	if model == nil || model.destroyed || model.is_loaded {return}
+	model.is_loaded = true
+	if signal := data_model_ensure_loaded_signal(model);
+	   signal != nil &&
+	   model.registry != nil &&
+	   model.registry.vm_state != nil &&
+	   model.registry.vm_state.L != nil {
+		signals.Fire(model.registry.vm_state.L, signal)
+	}
 }
 
 DataModel_Get_Service :: proc(model: ^DataModel, name: string) -> ^classes.Object {
@@ -72,8 +103,10 @@ data_model_get :: proc(
 		}
 	}
 	switch key {
-	case "GetService", "FindService", "BindToClose":
+	case "GetService", "FindService", "BindToClose", "IsLoaded":
 		vm.PushUserdataMethod(L, key)
+	case "Loaded":
+		signals.Push(L, data_model_ensure_loaded_signal(model))
 	case "PlaceId":
 		vm.PushNumber(L, 0)
 	case "PlaceVersion":
@@ -140,6 +173,9 @@ data_model_namecall :: proc(
 ) {
 	model := cast(^DataModel)object
 	switch method {
+	case "IsLoaded":
+		vm.PushBoolean(L, model.is_loaded)
+		return 1, true
 	case "GetService":
 		name := vm.ArgString(L, 2)
 		descriptor := Find_Service(model.registry, name)
@@ -171,7 +207,7 @@ data_model_namecall :: proc(
 
 		append(
 			&model.bind_to_close_callbacks,
-			Bind_To_Close_Callback{
+			Bind_To_Close_Callback {
 				reference = callback_ref,
 				capabilities = vm.GetThreadSecurityCapabilities(L),
 			},
@@ -212,8 +248,10 @@ data_model_parallel_get :: proc(
 		return true
 	}
 	switch key {
-	case "GetService", "FindService":
+	case "GetService", "FindService", "IsLoaded":
 		vm.PushUserdataMethod(L, key)
+	case "Loaded":
+		signals.Push(L, data_model_ensure_loaded_signal(cast(^DataModel)object))
 		return true
 	case "PlaceId", "PlaceVersion", "GameId", "JobId", "PrivateServerId", "PrivateServerOwnerId":
 		return data_model_get(L, object, d, e, key)
@@ -231,8 +269,12 @@ data_model_parallel_namecall :: proc(
 	i32,
 	bool,
 ) {
-	if method != "GetService" && method != "FindService" {return 0, false}
 	model := cast(^DataModel)object
+	if method == "IsLoaded" {
+		vm.PushBoolean(L, model.is_loaded)
+		return 1, true
+	}
+	if method != "GetService" && method != "FindService" {return 0, false}
 	descriptor := Find_Service(model.registry, vm.ArgString(L, 2))
 	if descriptor == nil ||
 	   !Service_Access_Allowed(L, descriptor) ||
@@ -256,8 +298,9 @@ Register_DataModel_Class :: proc(registry: ^classes.Registry) {
 		parallel_get = data_model_parallel_get,
 		namecall = data_model_namecall,
 		parallel_namecall = data_model_parallel_namecall,
-		methods = []string{"GetService", "FindService", "BindToClose"},
+		methods = []string{"GetService", "FindService", "BindToClose", "IsLoaded"},
 		properties = []string {
+			"Loaded",
 			"PlaceId",
 			"PlaceVersion",
 			"GameId",

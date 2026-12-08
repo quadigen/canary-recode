@@ -1,0 +1,27 @@
+---
+title: MotionBlurEffect
+description: Blur from camera movement and rotation.
+---
+
+`MotionBlurEffect` blurs the image along the direction each pixel moved since the previous frame. Every pixel's position is reprojected through the previous frame's camera, so camera rotation and movement both blur. Distant geometry and the sky blur with rotation only, which is what a real camera does.
+
+## Example
+
+```lua
+local blur = Instance.new("MotionBlurEffect")
+blur.Intensity = 1
+blur.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. |
+| `Intensity` | number | 1 | 0–4 | Shutter length. 1 blurs over half a frame's motion. |
+| `SampleCount` | number | 12 | 4–32 | Samples along each pixel's motion. |
+| `MaxBlur` | number | 40 | 1–128 | Longest blur, in pixels. |
+
+**Current limitation:** only camera motion is blurred. A moving object seen from a still camera stays sharp, because the renderer has no per-object motion vectors yet.
+
+The fast editor viewport omits this effect.

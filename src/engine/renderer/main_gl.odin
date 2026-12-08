@@ -2,8 +2,8 @@
 package renderer
 
 import "core:fmt"
-import "core:time"
 import "core:strings"
+import "core:time"
 
 import kineffi "../bindings"
 import sdl3 "../platform"
@@ -201,7 +201,10 @@ when KINE_RENDERER_GL {
 		renderer.Window = window
 		defer sdl3.DestroyWindow(window)
 
-		fmt.eprintf("[Startup] SDL window created: %.1f ms after renderer entry\n", time.duration_milliseconds(time.tick_since(startup_started)))
+		fmt.eprintf(
+			"[Startup] SDL window created: %.1f ms after renderer entry\n",
+			time.duration_milliseconds(time.tick_since(startup_started)),
+		)
 		_ = sdl3.GetWindowSizeInPixels(window, &width, &height)
 
 		compositor := kineffi.Kine_GL_Compositor_CreateForSDLWindow(window, width, height)
@@ -211,6 +214,7 @@ when KINE_RENDERER_GL {
 			return
 		}
 		defer kineffi.Kine_GL_Compositor_Destroy(compositor)
+		report_gl_gpu()
 
 
 		filament := kineffi.Kine_Filament_CreateForSDLWindow(window, width, height)
@@ -410,7 +414,10 @@ when KINE_RENDERER_GL {
 			}
 			if first_frame {
 				first_frame = false
-				fmt.eprintf("[Startup] first frame presented: %.1f ms after renderer entry\n", time.duration_milliseconds(time.tick_since(startup_started)))
+				fmt.eprintf(
+					"[Startup] first frame presented: %.1f ms after renderer entry\n",
+					time.duration_milliseconds(time.tick_since(startup_started)),
+				)
 			}
 			renderer.Ready = true
 			renderer.SkiaSurface = nil

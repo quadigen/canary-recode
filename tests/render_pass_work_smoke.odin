@@ -1,6 +1,8 @@
 package main
 
 import k "../src/engine/bindings"
+
+import _ "../src/engine/renderer/compositor"
 import "core:fmt"
 import sdl "vendor:sdl3"
 

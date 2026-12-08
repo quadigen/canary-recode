@@ -7,6 +7,7 @@
     "getting-started",
     "linking",
     "runtime-loading",
+    "native-plugins",
     "classes-and-services",
     "gui-rendering",
     "instance-metadata",

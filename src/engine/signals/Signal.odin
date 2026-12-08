@@ -13,35 +13,35 @@ CONNECTION_TAG :: 50
 Native_Listener_Fn :: proc "c" (ctx: rawptr, L: ^vm.State) -> i32
 
 Listener :: struct {
-	id:              u64,
-	callback_ref:    i32,
-	callback_source: string,
-	connected:       bool,
-	once:            bool,
-	capabilities:    vm.Thread_Security_Capabilities,
-	actor_id:        u64,
-	parallel:        bool,
+	id:                u64,
+	callback_ref:      i32,
+	callback_source:   string,
+	connected:         bool,
+	once:              bool,
+	capabilities:      vm.Thread_Security_Capabilities,
+	actor_id:          u64,
+	parallel:          bool,
 	plugin_context_id: string,
-	native:          Native_Listener_Fn,
-	native_ctx:      rawptr,
-	connection:      ^KinemiumConnection,
+	native:            Native_Listener_Fn,
+	native_ctx:        rawptr,
+	connection:        ^KinemiumConnection,
 }
 
 Waiter :: struct {
-	thread:       ^vm.State,
-	thread_ref:   i32,
-	capabilities: vm.Thread_Security_Capabilities,
-	actor_id:     u64,
-	parallel:     bool,
+	thread:            ^vm.State,
+	thread_ref:        i32,
+	capabilities:      vm.Thread_Security_Capabilities,
+	actor_id:          u64,
+	parallel:          bool,
 	plugin_context_id: string,
 }
 
 Pending_Callback :: struct {
-	callback_ref:    i32,
-	callback_source: string,
-	capabilities:    vm.Thread_Security_Capabilities,
-	actor_id:        u64,
-	parallel:        bool,
+	callback_ref:      i32,
+	callback_source:   string,
+	capabilities:      vm.Thread_Security_Capabilities,
+	actor_id:          u64,
+	parallel:          bool,
 	plugin_context_id: string,
 }
 
@@ -339,11 +339,11 @@ signal_fire_arguments :: proc(
 			vm.Pop(L)
 		}
 		callbacks[ci] = {
-			callback_ref    = ref,
-			callback_source = listener.callback_source,
-			capabilities    = listener.capabilities,
-			actor_id        = listener.actor_id,
-			parallel        = listener.parallel,
+			callback_ref      = ref,
+			callback_source   = listener.callback_source,
+			capabilities      = listener.capabilities,
+			actor_id          = listener.actor_id,
+			parallel          = listener.parallel,
 			plugin_context_id = strings.clone(listener.plugin_context_id),
 		}
 		ci += 1
@@ -493,7 +493,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 				capabilities = vm.GetThreadSecurityCapabilities(L),
 				actor_id = vm.ThreadActor(L),
 				parallel = vm.ThreadIsParallel(L),
-			plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
+				plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
 			},
 		)
 		return vm.YieldThread(L), true
@@ -650,6 +650,11 @@ Connection_Connected :: proc(connection: ^KinemiumConnection) -> bool {
 }
 
 
+signal_equal :: proc(value, other, ctx: rawptr) -> bool {
+	left := cast(^Signal)value
+	return left != nil && left == cast(^Signal)other && !left.destroyed
+}
+
 From_Stack :: proc(L: ^vm.State, index: int) -> ^Signal {
 	if L == nil {
 		return nil
@@ -686,6 +691,7 @@ Registry_Init :: proc(registry: ^Registry) {
 		namecall = signal_namecall,
 		string   = signal_string,
 		destroy  = signal_destroy,
+		equal    = signal_equal,
 	}
 	registry.connection_binding = vm.Userdata_Binding {
 		name     = "KinemiumConnection",

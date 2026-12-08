@@ -47,7 +47,9 @@ ViewportFrame :: struct {
 	resolution_scale:         f32,
 	update_rate:              f32,
 	shadows, post_processing: bool,
+	use_world_skybox:         bool,
 	elapsed:                  f32,
+	animation_time:           f64,
 	adaptive_quality:         bool,
 	continuous_update:        bool,
 	hidden_elapsed:           f32,
@@ -80,6 +82,7 @@ ViewportFrame_Init :: proc() -> ViewportFrame {
 		adaptive_quality = true,
 		shadows = true,
 		post_processing = true,
+		use_world_skybox = false,
 	}
 
 }
@@ -159,6 +162,9 @@ viewport_frame_get :: proc(
 
 	case "PostProcessing":
 		vm.PushBoolean(L, frame.post_processing)
+
+	case "UseWorldSkybox":
+		vm.PushBoolean(L, frame.use_world_skybox)
 
 	case:
 		return GuiObject_get(L, object, types, enums, key)
@@ -245,6 +251,9 @@ viewport_frame_set :: proc(
 	case "PostProcessing":
 		frame.post_processing = vm.ArgBoolean(L, index)
 
+	case "UseWorldSkybox":
+		frame.use_world_skybox = vm.ArgBoolean(L, index)
+
 	case:
 		return GuiObject_set(L, object, types, enums, key, index)
 
@@ -270,6 +279,7 @@ viewport_frame_clone :: proc(source, destination: ^Object) {
 	dst.resolution_scale = src.resolution_scale; dst.update_rate = src.update_rate
 
 	dst.shadows = src.shadows; dst.post_processing = src.post_processing
+	dst.use_world_skybox = src.use_world_skybox
 	dst.adaptive_quality = src.adaptive_quality
 	dst.continuous_update = src.continuous_update
 	dst.elapsed = 10
@@ -336,22 +346,54 @@ ViewportFrame_Camera_Destroyed :: proc(camera: ^Camera) {
 
 }
 
+ViewportFrame_Scene_Root :: proc(frame: ^ViewportFrame) -> ^Object {
+	if frame == nil {return nil}
+	if frame.current_camera == nil {return &frame.object}
+
+	camera_object := &frame.current_camera.object
+	if Is_Descendant_Of(camera_object, &frame.object) {return &frame.object}
+
+	for ancestor := camera_object.parent; ancestor != nil; ancestor = ancestor.parent {
+		if Is_A(ancestor, "Workspace") {return ancestor}
+	}
+
+	return &frame.object
+}
+
 viewport_frame_hash :: proc(hash: u64, value: u64) -> u64 {return (hash ~ value) * 1099511628211}
 
 viewport_frame_collect :: proc(
 	frame: ^ViewportFrame,
-	root: ^Object,
+	scene_root, parent: ^Object,
 	ctx: ^kineffi.KineFilamentContext,
 	hash: ^u64,
 ) {
 
-	for child in root.children {
+	for child in parent.children {
 
 		if child == nil || child.destroyed || Is_A_Class(child, &ViewportFrame_Class) {continue}
 
-		if Is_A_Class(child, &RopeConstraint_Class) {
+		if Is_A_Class(child, &Beam_Class) {
+			beam := cast(^Beam)child
+			camera_frame := datatypes.CFrame_Identity
+			if frame.current_camera != nil && !frame.current_camera.destroyed {
+				camera_frame = frame.current_camera.CFrame
+			}
+			if item, ok := Beam_Draw_Item(
+				beam,
+				scene_root,
+				ctx,
+				camera_frame,
+				frame.animation_time,
+			); ok {
+				hash^ = viewport_frame_hash(hash^, u64(uintptr(item.mesh)))
+				hash^ = viewport_frame_hash(hash^, u64(uintptr(item.tex)))
+				hash^ = viewport_frame_hash(hash^, beam.mesh_revision)
+				append(&frame.items, item)
+			}
+		} else if Is_A_Class(child, &RopeConstraint_Class) {
 			rope := cast(^RopeConstraint)child
-			if item, ok := RopeConstraint_Draw_Item(rope, &frame.object, ctx); ok {
+			if item, ok := RopeConstraint_Draw_Item(rope, scene_root, ctx); ok {
 				hash^ = viewport_frame_hash(hash^, u64(uintptr(item.mesh)))
 				hash^ = viewport_frame_hash(hash^, rope.mesh_revision)
 				append(&frame.items, item)
@@ -506,7 +548,7 @@ viewport_frame_collect :: proc(
 
 		}
 
-		viewport_frame_collect(frame, child, ctx, hash)
+		viewport_frame_collect(frame, scene_root, child, ctx, hash)
 
 	}
 
@@ -619,55 +661,54 @@ viewport_frame_effects :: proc(root: ^Object, s: ^kineffi.KineViewportSettings) 
 
 
 ViewportFrame_Is_Visible :: proc(frame: ^ViewportFrame, width, height: f32) -> bool {
+	if frame == nil || frame.current_camera == nil || frame.image_transparency >= 1 {return false}
 
-	if frame.current_camera == nil || frame.image_transparency >= 1 {return false}
+	content_width, content_height := width, height
+	has_screen, has_surface := false, false
+	for parent := frame.object.parent; parent != nil; parent = parent.parent {
+		if Is_A(parent, "ScreenGui") {has_screen = true}
+		if Is_A_Class(parent, &SurfaceGui_Class) {
+			surface := cast(^SurfaceGui)parent
+			if !surface.enabled {return false}
+			part := surfacegui_target_part(surface)
+			if part == nil || part.destroyed || !decal_in_workspace(&part.object) {return false}
+			content_width, content_height = surfacegui_canvas_size(surface, part)
+			if content_width <= 0 || content_height <= 0 {return false}
+			has_surface = true
+			break
+		}
+	}
+	if !has_screen && !has_surface {return false}
 
 	position, size := frame.absolute_position, frame.absolute_size
-
 	if size.X <= 0 ||
 	   size.Y <= 0 ||
 	   position.X + size.X <= 0 ||
 	   position.Y + size.Y <= 0 ||
-	   position.X >= width ||
-	   position.Y >= height {return false}
-
-
+	   position.X >= content_width ||
+	   position.Y >= content_height {return false}
 	if !GuiObject_effectively_visible(&frame.gui_object) {return false}
 
 	left, top, right, bottom :=
 		max(position.X, 0),
 		max(position.Y, 0),
-		min(position.X + size.X, width),
-		min(position.Y + size.Y, height)
-
-	has_screen := false
+		min(position.X + size.X, content_width),
+		min(position.Y + size.Y, content_height)
 
 	for parent := frame.object.parent; parent != nil; parent = parent.parent {
-
-		if Is_A(parent, "ScreenGui") {has_screen = true}
-
 		if Is_A(parent, "GuiObject") {
-
 			gui := cast(^GuiObject)parent
-
 			if gui.clips_descendants || Is_A(parent, "ScrollingFrame") {
-
 				p, s := gui.absolute_position, gui.absolute_size
-
-				left = max(
-					left,
-					p.X,
-				); top = max(top, p.Y); right = min(right, p.X + s.X); bottom = min(bottom, p.Y + s.Y)
+				left = max(left, p.X)
+				top = max(top, p.Y)
+				right = min(right, p.X + s.X)
+				bottom = min(bottom, p.Y + s.Y)
 				if right <= left || bottom <= top {return false}
-
 			}
-
 		}
-
 	}
-
-	return has_screen && right > left && bottom > top
-
+	return right > left && bottom > top
 }
 
 
@@ -705,6 +746,7 @@ viewport_frame_settings_hash :: proc(settings: ^kineffi.KineViewportSettings) ->
 	}
 	hash = viewport_frame_hash(hash, u64(settings.dithering))
 	hash = viewport_frame_hash(hash, u64(settings.quality))
+	hash = viewport_frame_hash(hash, u64(settings.useWorldSkybox))
 	return hash
 }
 
@@ -725,8 +767,13 @@ viewport_frame_submit :: proc(
 
 
 	_ = resize(&frame.items, 0)
+	scene_root := ViewportFrame_Scene_Root(frame)
 	scene_hash: u64 = 14695981039346656037
-	viewport_frame_collect(frame, &frame.object, ctx, &scene_hash)
+	scene_hash = viewport_frame_hash(scene_hash, u64(uintptr(scene_root)))
+	if frame.use_world_skybox {
+		scene_hash = viewport_frame_hash(scene_hash, kineffi.Kine_Filament_GetSkyboxRevision(ctx))
+	}
+	viewport_frame_collect(frame, scene_root, scene_root, ctx, &scene_hash)
 	origin := [3]f64 {
 		math.floor(camera.CFrame.x / 1024) * 1024,
 		math.floor(camera.CFrame.y / 1024) * 1024,
@@ -785,12 +832,15 @@ viewport_frame_submit :: proc(
 		postProcessing = quality_post ? 1 : 0,
 		width          = i32(max(f32(1), math.ceil(size.X * density * factor))),
 		height         = i32(max(f32(1), math.ceil(size.Y * density * factor))),
+		useWorldSkybox = 1 if frame.use_world_skybox else 0,
 	}
 
 	viewport_frame_effects(&frame.object, &settings)
 	viewport_frame_effects(&camera.object, &settings)
-	camera.viewport_width = f32(settings.width)
-	camera.viewport_height = f32(settings.height)
+	if scene_root == &frame.object {
+		camera.viewport_width = f32(settings.width)
+		camera.viewport_height = f32(settings.height)
+	}
 
 
 	hash := viewport_frame_hash(scene_hash, viewport_frame_settings_hash(&settings))
@@ -842,6 +892,7 @@ ViewportFrame_Prepare_All :: proc(registry: ^Registry, width, height: i32, dt: f
 		if object == nil || object.destroyed {continue}
 		frame := cast(^ViewportFrame)object
 		frame.elapsed = min(f32(10), frame.elapsed + delta)
+		frame.animation_time += f64(delta)
 		frame.visible_this_frame = ViewportFrame_Is_Visible(frame, f32(width), f32(height))
 		if !frame.visible_this_frame {
 			frame.hidden_elapsed += delta
@@ -986,6 +1037,7 @@ Register_ViewportFrame :: proc(registry: ^Registry) {
 			"ContinuousUpdate",
 			"Shadows",
 			"PostProcessing",
+			"UseWorldSkybox",
 		},
 	)
 

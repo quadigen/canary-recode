@@ -303,7 +303,7 @@ Clouds_Init :: proc() -> Clouds {
 	return Clouds {
 		object = Object_Init(&Clouds_Class, "Clouds"),
 		enabled = true,
-		cover = 0.5,
+		cover = 0.3,
 		density = 0.01,
 		thickness = 240,
 		resolution_scale = 0.5,
@@ -699,7 +699,11 @@ lighting_effect_set :: proc(
 			value.color = datatypes.Arg_Color3(L, index, dr)
 		case "CastShadows":
 			value.cast_shadows = vm.ArgBoolean(L, index)
-		case "ShadowIntensity", "ShadowScale", "ShadowSpeed", "ShadowSoftness", "ShadowMaxDistance":
+		case "ShadowIntensity",
+		     "ShadowScale",
+		     "ShadowSpeed",
+		     "ShadowSoftness",
+		     "ShadowMaxDistance":
 			number := vm.ArgNumber(L, index)
 			if !scene_lighting_finite(L, number) {return true}
 			switch key {

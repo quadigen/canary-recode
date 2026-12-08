@@ -37,7 +37,30 @@ Water_Time :: proc(model: ^DataModel) -> f32 {
 }
 
 Water_Height :: proc(params: k.KineFilamentWaterParams, x, z, time: f32) -> f32 {
-	return datatypes.Water_Wave_Height(
+	elevation, _ := water_wave_sample(params, x, z, time)
+	return elevation
+}
+
+Water_Ocean_Settings :: proc(params: k.KineFilamentWaterParams) -> datatypes.Ocean_Settings {
+	return {
+		wind_speed = params.oceanWindSpeed,
+		wind_direction = params.oceanWindDirection,
+		choppiness = params.oceanChoppiness,
+		amplitude = params.strength * params.height / classes.WATER_DEFAULT_HEIGHT,
+	}
+}
+
+
+water_wave_sample :: proc(
+	params: k.KineFilamentWaterParams,
+	x, z, time: f32,
+) -> (
+	elevation, velocity: f32,
+) {
+	if params.ocean > 0.5 {
+		return datatypes.Ocean_Sample(Water_Ocean_Settings(params), x, z, time * params.speed)
+	}
+	return datatypes.Water_Wave_Sample(
 		x,
 		z,
 		time,
@@ -66,12 +89,12 @@ Water_Box :: struct {
 }
 
 Water_Compartment :: struct {
-	using box: Water_Box,
-	part:      ^classes.Part,
-	frame:     datatypes.CFrame,
-	voxels:    []u8,
+	using box:     Water_Box,
+	part:          ^classes.Part,
+	frame:         datatypes.CFrame,
+	voxels:        []u8,
 	mesh_revision: u64,
-	fill:      f64,
+	fill:          f64,
 }
 
 Water_Context :: struct {
@@ -85,12 +108,19 @@ Water_Context :: struct {
 Water_Context_Create :: proc(physics: ^Physics) -> Water_Context {
 	if workspace := DataModel_Get_Service(physics.data_model, "Workspace");
 	   workspace != nil {Physics_Synchronize(physics, workspace)}
-	return water_context_from_parts(physics.data_model, physics.signal_registry,
-		physics.scratch_parts_workspace, physics.scratch_parts[:])
+	return water_context_from_parts(
+		physics.data_model,
+		physics.signal_registry,
+		physics.scratch_parts_workspace,
+		physics.scratch_parts[:],
+	)
 }
 
 water_context_from_parts :: proc(
-	model: ^DataModel, registry: ^classes.Registry, workspace: ^classes.Object, parts: []^classes.Part,
+	model: ^DataModel,
+	registry: ^classes.Registry,
+	workspace: ^classes.Object,
+	parts: []^classes.Part,
 ) -> Water_Context {
 	result := Water_Context {
 		params  = Water_Parameters(model),
@@ -108,10 +138,10 @@ water_context_from_parts :: proc(
 	}
 	for part in parts {
 		if part == nil || part.destroyed || part.material != .Water {continue}
-		append(&result.parts, Water_Box{
-			datatypes.CFrame_Inverse(part.cframe),
-			water_half_size(part.size),
-		})
+		append(
+			&result.parts,
+			Water_Box{datatypes.CFrame_Inverse(part.cframe), water_half_size(part.size)},
+		)
 	}
 	if len(result.parts) > 0 || result.terrain != nil {
 		result.compartments = water_collect_compartments(registry, workspace)
@@ -124,8 +154,11 @@ water_half_size :: proc(size: datatypes.Vector3) -> datatypes.Vector3 {
 }
 
 water_collect_compartments :: proc(
-	registry: ^classes.Registry, workspace: ^classes.Object,
-) -> (result: [dynamic]Water_Compartment) {
+	registry: ^classes.Registry,
+	workspace: ^classes.Object,
+) -> (
+	result: [dynamic]Water_Compartment,
+) {
 	if registry == nil || workspace == nil {return}
 	descriptor := classes.Find_Class(registry, "WaterCompartment")
 	if descriptor == nil {return}
@@ -145,42 +178,62 @@ water_collect_compartments :: proc(
 		half := water_half_size(compartment.size)
 		if half.x <= 0 || half.y <= 0 || half.z <= 0 {continue}
 		if !water_load_compartment_mesh(compartment) {continue}
-		append(&result, Water_Compartment{
-			box = {datatypes.CFrame_Inverse(frame), half}, part = part, frame = frame,
-			voxels = compartment.mesh_voxels, mesh_revision = compartment.mesh_revision,
-			fill = compartment.mesh_id == "" ? 1 : compartment.mesh_fill,
-		})
+		append(
+			&result,
+			Water_Compartment {
+				box = {datatypes.CFrame_Inverse(frame), half},
+				part = part,
+				frame = frame,
+				voxels = compartment.mesh_voxels,
+				mesh_revision = compartment.mesh_revision,
+				fill = compartment.mesh_id == "" ? 1 : compartment.mesh_fill,
+			},
+		)
 	}
 	return
 }
 
 Water_Prepare_Render :: proc(
-	registry: ^Registry, workspace: ^Workspace, renderer: ^classes.Renderer_Object,
+	registry: ^Registry,
+	workspace: ^Workspace,
+	renderer: ^classes.Renderer_Object,
 ) {
 	physics := cast(^Physics)DataModel_Get_Service(registry.data_model, "Physics")
 	parts: []^classes.Part
 	fresh_parts: [dynamic]^classes.Part
 	defer delete(fresh_parts)
-	if physics != nil && physics.scratch_parts_workspace == &workspace.object &&
-		physics.synced_structure_epoch == classes.Hierarchy_Structure_Epoch() {
+	if physics != nil &&
+	   physics.scratch_parts_workspace == &workspace.object &&
+	   physics.synced_structure_epoch == classes.Hierarchy_Structure_Epoch() {
 		parts = physics.scratch_parts[:]
 	} else {
 		physics_collect_parts(&workspace.object, &fresh_parts)
 		parts = fresh_parts[:]
 	}
-	water := water_context_from_parts(registry.data_model, registry.classes, &workspace.object, parts)
+	water := water_context_from_parts(
+		registry.data_model,
+		registry.classes,
+		&workspace.object,
+		parts,
+	)
 	defer Water_Context_Destroy(&water)
 	compartments := water.compartments[:]
 	camera := workspace.current_camera
 	if camera != nil && !camera.destroyed {
-		k.Kine_Filament_SetUnderwater(renderer.Filament, Water_Point_Is_Wet(&water, datatypes.CFrame_Position(camera.CFrame)))
+		k.Kine_Filament_SetUnderwater(
+			renderer.Filament,
+			Water_Point_Is_Wet(&water, datatypes.CFrame_Position(camera.CFrame)),
+		)
 	} else {
 		k.Kine_Filament_SetUnderwater(renderer.Filament, false)
 	}
 	entries: [k.KINE_MAX_RENDER_WATER_COMPARTMENTS]k.KineFilamentWaterCompartment
 	count := min(len(compartments), len(entries))
 	if len(compartments) > len(entries) && camera != nil && !camera.destroyed {
-		Compartment_Distance :: struct {index: int, distance: f64}
+		Compartment_Distance :: struct {
+			index:    int,
+			distance: f64,
+		}
 		distances := make([]Compartment_Distance, len(compartments))
 		defer delete(distances)
 		eye := datatypes.CFrame_Position(camera.CFrame)
@@ -217,21 +270,69 @@ Water_Prepare_Render :: proc(
 		}
 	}
 	k.Kine_Filament_SetWaterSplashes(renderer.Filament, &splashes[0], i32(splash_count))
+	if water.params.ocean > 0.5 {
+		settings := Water_Ocean_Settings(water.params)
+		state := datatypes.Ocean_Update(settings, water.time * water.params.speed)
+		water.params.oceanPatch = state.patch
+		texels: [datatypes.OCEAN_N * datatypes.OCEAN_N * 4]u16
+		for value, i in state.field {
+			for c in 0 ..< 4 {texels[i * 4 + c] = transmute(u16)f16(value[c])}
+		}
+		k.Kine_Filament_SetOceanField(
+			renderer.Filament,
+			&texels[0],
+			datatypes.OCEAN_N,
+			state.revision,
+		)
+	}
+	if water.params.planarReflection > 0.5 {
+
+		eye: datatypes.Vector3
+		if camera != nil && !camera.destroyed {eye = datatypes.CFrame_Position(camera.CFrame)}
+		best := math.F64_MAX
+		found := false
+		for part in water.parts {
+			local := datatypes.CFrame_Mul_Vector3(part.inverse, eye)
+			dx := max(abs(local.x) - part.half.x, 0)
+			dz := max(abs(local.z) - part.half.z, 0)
+			distance := dx * dx + dz * dz
+			if distance < best {
+				best = distance
+				top := datatypes.CFrame_Mul_Vector3(
+					datatypes.CFrame_Inverse(part.inverse),
+					{local.x, part.half.y, local.z},
+				)
+				water.params.planarHeight = f32(top.y)
+				found = true
+			}
+		}
+		if !found {water.params.planarReflection = 0}
+	}
 	k.Kine_Filament_SetWaterParams(renderer.Filament, &water.params)
 }
 
-water_render_compartment :: proc(compartment: Water_Compartment) -> k.KineFilamentWaterCompartment {
+water_render_compartment :: proc(
+	compartment: Water_Compartment,
+) -> k.KineFilamentWaterCompartment {
 	cf, half := compartment.inverse, compartment.half
-	return {voxels = raw_data(compartment.voxels), mesh_revision = compartment.mesh_revision, rows = {
-		{f32(cf.r00 / half.x), f32(cf.r01 / half.x), f32(cf.r02 / half.x), f32(cf.x / half.x)},
-		{f32(cf.r10 / half.y), f32(cf.r11 / half.y), f32(cf.r12 / half.y), f32(cf.y / half.y)},
-		{f32(cf.r20 / half.z), f32(cf.r21 / half.z), f32(cf.r22 / half.z), f32(cf.z / half.z)},
-	}}
+	return {
+		voxels = raw_data(compartment.voxels),
+		mesh_revision = compartment.mesh_revision,
+		rows = {
+			{f32(cf.r00 / half.x), f32(cf.r01 / half.x), f32(cf.r02 / half.x), f32(cf.x / half.x)},
+			{f32(cf.r10 / half.y), f32(cf.r11 / half.y), f32(cf.r12 / half.y), f32(cf.y / half.y)},
+			{f32(cf.r20 / half.z), f32(cf.r21 / half.z), f32(cf.r22 / half.z), f32(cf.z / half.z)},
+		},
+	}
 }
 
 water_shape_interval :: proc(
-	shape: Water_Compartment, x, z, bottom, top: f64,
-) -> (low, high: f64, found: bool) {
+	shape: Water_Compartment,
+	x, z, bottom, top: f64,
+) -> (
+	low, high: f64,
+	found: bool,
+) {
 	low, high, found = water_box_interval(shape.inverse, shape.half, x, z)
 	low, high = max(low, bottom), min(high, top)
 	if !found || high <= low {return 0, 0, false}
@@ -245,8 +346,13 @@ Water_Context_Destroy :: proc(water: ^Water_Context) {
 }
 
 water_box_interval :: proc(
-	inverse: datatypes.CFrame, half: datatypes.Vector3, x, z: f64,
-) -> (bottom, top: f64, found: bool) {
+	inverse: datatypes.CFrame,
+	half: datatypes.Vector3,
+	x, z: f64,
+) -> (
+	bottom, top: f64,
+	found: bool,
+) {
 	origin := datatypes.CFrame_Mul_Vector3(inverse, {x, 0, z})
 	low, high := math.inf_f64(-1), math.inf_f64(1)
 	o := [?]f64{origin.x, origin.y, origin.z}
@@ -277,7 +383,11 @@ water_column_interval :: proc(bottom, top, base, surface: f64) -> Water_Column {
 	return {high - low, (high - low) * (low + high) * 0.5}
 }
 
-water_column_segment :: proc(water: ^Water_Context, x, z, bottom, top: f64, wave: f32) -> Water_Column {
+water_column_segment :: proc(
+	water: ^Water_Context,
+	x, z, bottom, top: f64,
+	wave: f32,
+) -> Water_Column {
 	wet: Water_Column
 	for part in water.parts {
 		low, high, inside := water_box_interval(part.inverse, part.half, x, z)
@@ -309,15 +419,17 @@ water_column_segment :: proc(water: ^Water_Context, x, z, bottom, top: f64, wave
 }
 
 water_column :: proc(
-	water: ^Water_Context, x, z, bottom, top: f64, dry: []Water_Compartment,
-) -> (wet: Water_Column, velocity: f32) {
+	water: ^Water_Context,
+	x, z, bottom, top: f64,
+	dry: []Water_Compartment,
+) -> (
+	wet: Water_Column,
+	velocity: f32,
+) {
 	if len(water.parts) == 0 && water.terrain == nil {return}
 	params := water.params
-	wave, speed := datatypes.Water_Wave_Sample(
-		f32(x), f32(z), water.time, params.speed, params.strength, params.height,
-		params.waveScale, int(params.octaves),
-	)
-	// Walk the portions of the column that remain outside sealed interiors.
+	wave, speed := water_wave_sample(params, f32(x), f32(z), water.time)
+
 	for bottom := bottom; bottom < top; {
 		next := top
 		dry_end := bottom
@@ -343,27 +455,49 @@ water_column :: proc(
 }
 
 Water_Submersion :: proc(
-	water: ^Water_Context, position: datatypes.Vector3, half_height: f32,
-) -> (fraction, velocity: f32) {
+	water: ^Water_Context,
+	position: datatypes.Vector3,
+	half_height: f32,
+) -> (
+	fraction, velocity: f32,
+) {
 	half := f64(max(half_height, 0.05))
-	wet, speed := water_column(water, position.x, position.z, position.y - half, position.y + half,
-		water.compartments[:])
+	wet, speed := water_column(
+		water,
+		position.x,
+		position.z,
+		position.y - half,
+		position.y + half,
+		water.compartments[:],
+	)
 	return f32(clamp(wet.depth / (half * 2), 0, 1)), speed
 }
 
 Water_Point_Is_Wet :: proc(water: ^Water_Context, position: datatypes.Vector3) -> bool {
-	if !physics_finite_f64(position.x) || !physics_finite_f64(position.y) ||
+	if !physics_finite_f64(position.x) ||
+	   !physics_finite_f64(position.y) ||
 	   !physics_finite_f64(position.z) {return false}
 	half :: 0.0005
-	wet, _ := water_column(water, position.x, position.z, position.y - half, position.y + half,
-		water.compartments[:])
+	wet, _ := water_column(
+		water,
+		position.x,
+		position.z,
+		position.y - half,
+		position.y + half,
+		water.compartments[:],
+	)
 	return wet.depth > half
 }
 
 water_displacement :: proc(
-	water: ^Water_Context, shape: Water_Compartment,
+	water: ^Water_Context,
+	shape: Water_Compartment,
 	dry: []Water_Compartment,
-) -> (fraction: f32, center: datatypes.Vector3, velocity: f32) {
+) -> (
+	fraction: f32,
+	center: datatypes.Vector3,
+	velocity: f32,
+) {
 	frame, half := shape.frame, shape.half
 	extent_x := abs(frame.r00) * half.x + abs(frame.r01) * half.y + abs(frame.r02) * half.z
 	extent_z := abs(frame.r20) * half.x + abs(frame.r21) * half.y + abs(frame.r22) * half.z
@@ -394,12 +528,19 @@ water_displacement :: proc(
 		}
 	}
 	if wet_depth <= 0 || total_depth <= 0 {return 0, {}, 0}
-	center = {frame.x + center.x / wet_depth, frame.y + center.y / wet_depth, frame.z + center.z / wet_depth}
+	center = {
+		frame.x + center.x / wet_depth,
+		frame.y + center.y / wet_depth,
+		frame.z + center.z / wet_depth,
+	}
 	return f32(clamp(wet_depth / total_depth, 0, 1)), center, f32(speed_sum / wet_depth)
 }
 
 
-Water_Buoyant_Velocity :: proc(current, water_velocity, fraction, gravity, dt: f32, buoyancy: f32 = 1.6) -> f32 {
+Water_Buoyant_Velocity :: proc(
+	current, water_velocity, fraction, gravity, dt: f32,
+	buoyancy: f32 = 1.6,
+) -> f32 {
 	return(
 		water_velocity +
 		(current - water_velocity) * math.exp(-4 * fraction * dt) +
@@ -421,8 +562,13 @@ water_prune_splashes :: proc(physics: ^Physics, time: f32) {
 	physics.water_splash_count = write
 }
 
-water_record_splash :: proc(physics: ^Physics, position: datatypes.Vector3, time, impact_speed: f32) {
-	if physics == nil || !physics_finite_f32(impact_speed) ||
+water_record_splash :: proc(
+	physics: ^Physics,
+	position: datatypes.Vector3,
+	time, impact_speed: f32,
+) {
+	if physics == nil ||
+	   !physics_finite_f32(impact_speed) ||
 	   impact_speed < WATER_SPLASH_MIN_IMPACT_SPEED {return}
 
 	water_prune_splashes(physics, time)
@@ -434,7 +580,11 @@ water_record_splash :: proc(physics: ^Physics, position: datatypes.Vector3, time
 	}
 	strength := clamp(impact_speed / 18.0, 0.2, 1.25)
 	physics.water_splashes[physics.water_splash_count] = {
-		f32(position.x), f32(position.z), f32(position.y), time, strength,
+		f32(position.x),
+		f32(position.z),
+		f32(position.y),
+		time,
+		strength,
 	}
 	physics.water_splash_count += 1
 }
@@ -447,8 +597,8 @@ water_update_character_splash :: proc(
 ) {
 	if controller == nil || controller.destroyed {return}
 	if !controller.water_submersion_initialized {
-		// Characters that spawn already underwater should not produce an
-		// artificial impact on their first controller tick.
+
+
 		controller.water_submersion = fraction
 		controller.water_submersion_initialized = true
 		return
@@ -476,12 +626,20 @@ Water_Splash_Last :: proc(physics: ^Physics) -> (event: Water_Splash_Event, ok: 
 }
 
 physics_apply_displacement :: proc(
-	physics: ^Physics, body: ^Physics_Body, water: ^Water_Context, dt, density: f32,
-	shape: Water_Compartment, volume: f32,
+	physics: ^Physics,
+	body: ^Physics_Body,
+	water: ^Water_Context,
+	dt, density: f32,
+	shape: Water_Compartment,
+	volume: f32,
 	dry: []Water_Compartment,
 ) {
-	if body.anchored || body.remote || body.body_id == k.JPH_BODY_ID_INVALID ||
-	   body.motion_properties == nil || volume <= 0 || !physics_finite_f32(volume) {
+	if body.anchored ||
+	   body.remote ||
+	   body.body_id == k.JPH_BODY_ID_INVALID ||
+	   body.motion_properties == nil ||
+	   volume <= 0 ||
+	   !physics_finite_f32(volume) {
 		body.water_submersion = 0
 		return
 	}
@@ -499,33 +657,38 @@ physics_apply_displacement :: proc(
 	velocity: k.JPH_Vec3
 	k.JPH_BodyInterface_GetLinearVelocity(bi, body.body_id, &velocity)
 
-	// Detect only a dry-to-wet transition. A part created already underwater
-	// does not emit a splash, and slow floating does not retrigger every frame.
+
 	if previous_fraction < WATER_SPLASH_ENTRY_THRESHOLD &&
 	   fraction >= WATER_SPLASH_ENTRY_THRESHOLD {
-		// Waking on the entry transition also handles bodies that were asleep
-		// just before they were pushed or teleported into the water.
+
+
 		k.JPH_BodyInterface_ActivateBody(bi, body.body_id)
 		downward_speed := max(wave_speed - velocity.y, 0)
 		horizontal_speed := math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
-		impact_speed := math.sqrt(downward_speed * downward_speed +
-			horizontal_speed * horizontal_speed * 0.22)
+		impact_speed := math.sqrt(
+			downward_speed * downward_speed + horizontal_speed * horizontal_speed * 0.22,
+		)
 		part := cast(^classes.Part)body.object
 		if part != nil {
-			water_record_splash(physics, datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z},
-				water.time, impact_speed)
+			water_record_splash(
+				physics,
+				datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z},
+				water.time,
+				impact_speed,
+			)
 		}
 	}
 	if fraction <= 0 {return}
 
 	displaced_mass := density * volume * fraction
 	gravity := physics_part_gravity(cast(^classes.Part)body.object)
-	force := k.JPH_Vec3{
+	force := k.JPH_Vec3 {
 		-f32(gravity.x) * displaced_mass,
 		-f32(gravity.y) * displaced_mass,
 		-f32(gravity.z) * displaced_mass,
 	}
-	if !physics_finite_f32(force.x) || !physics_finite_f32(force.y) ||
+	if !physics_finite_f32(force.x) ||
+	   !physics_finite_f32(force.y) ||
 	   !physics_finite_f32(force.z) {return}
 	point := k.JPH_RVec3{center.x, center.y, center.z}
 	k.JPH_BodyInterface_AddForce2(bi, body.body_id, &force, &point)
@@ -551,23 +714,46 @@ Physics_Apply_Water :: proc(physics: ^Physics, dt: f32, aerodynamics: ^Aerodynam
 	if water_density > 0 {
 		for &body in physics.bodies {
 			part := cast(^classes.Part)body.object
-			if part == nil || part.destroyed || body.anchored || body.remote ||
+			if part == nil ||
+			   part.destroyed ||
+			   body.anchored ||
+			   body.remote ||
 			   body.body_id == k.JPH_BODY_ID_INVALID {continue}
 			frame := part.cframe
 			half := water_half_size(part.size)
-			shape := Water_Compartment{box = {datatypes.CFrame_Inverse(frame), half}, frame = frame}
-			physics_apply_displacement(physics, &body, &water, dt, water_density, shape,
-				body.volume, water.compartments[:])
+			shape := Water_Compartment {
+				box   = {datatypes.CFrame_Inverse(frame), half},
+				frame = frame,
+			}
+			physics_apply_displacement(
+				physics,
+				&body,
+				&water,
+				dt,
+				water_density,
+				shape,
+				body.volume,
+				water.compartments[:],
+			)
 		}
 		for compartment, i in water.compartments {
 			body_index := compartment.part.part_index
-			if body_index < 0 || body_index >= len(physics.bodies) ||
+			if body_index < 0 ||
+			   body_index >= len(physics.bodies) ||
 			   physics.bodies[body_index].object != &compartment.part.object {continue}
 			half := compartment.half
 			volume := f32(8 * half.x * half.y * half.z * compartment.fill)
-			// Earlier compartments already supply displacement in any overlap.
-			physics_apply_displacement(physics, &physics.bodies[body_index], &water, dt, water_density,
-				compartment, volume, water.compartments[:i])
+
+			physics_apply_displacement(
+				physics,
+				&physics.bodies[body_index],
+				&water,
+				dt,
+				water_density,
+				compartment,
+				volume,
+				water.compartments[:i],
+			)
 		}
 	}
 
@@ -603,8 +789,14 @@ Physics_Apply_Water :: proc(physics: ^Physics, dt: f32, aerodynamics: ^Aerodynam
 			&velocity,
 		)
 		water_update_character_splash(
-			physics, cc, {cf.x, cf.y, cf.z}, fraction, wave_speed, velocity.y,
-			math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z), water.time,
+			physics,
+			cc,
+			{cf.x, cf.y, cf.z},
+			fraction,
+			wave_speed,
+			velocity.y,
+			math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z),
+			water.time,
 		)
 		if fraction <= 0 {continue}
 		velocity.y = Water_Buoyant_Velocity(velocity.y, wave_speed, fraction, physics.gravity, dt)

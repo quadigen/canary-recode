@@ -22,40 +22,51 @@ typedef struct KineFilamentShader KineFilamentShader;
 typedef struct KineFilamentShaderCompile KineFilamentShaderCompile;
 
 typedef struct KineFilamentWaterParams {
-    float speed;
-    float strength;
-    float octaves;
-    float height;
-    float waveScale;
-    float foamAmount;
-    float absorptionR, absorptionG, absorptionB;
-    float clearCoat;
-    float clearCoatRoughness;
+	float speed;
+	float strength;
+	float octaves;
+	float height;
+	float waveScale;
+	float foamAmount;
+	float absorptionR, absorptionG, absorptionB;
+	float clearCoat;
+	float clearCoatRoughness;
+
+	float ocean;
+	float oceanWindSpeed;
+	float oceanWindDirection;
+	float oceanChoppiness;
+	float oceanPatch;
+
+	float planarReflection;
+	float planarHeight;
 } KineFilamentWaterParams;
 
 #define KINE_MAX_RENDER_WATER_COMPARTMENTS 32
 #define KINE_WATER_MESH_RESOLUTION 40
 #define KINE_MAX_WATER_SPLASHES 16
 typedef struct KineFilamentWaterSplash {
-    float x, z;
-    float age;
-    float strength;
+	float x, z;
+	float age;
+	float strength;
 } KineFilamentWaterSplash;
 typedef struct KineFilamentWaterCompartment {
-    float rows[3][4];
-    const uint8_t *voxels;
-    uint64_t meshRevision;
+	float rows[3][4];
+	const uint8_t *voxels;
+	uint64_t meshRevision;
 } KineFilamentWaterCompartment;
 
 KINE_API void Kine_Filament_SetWaterParams(KineFilamentContext *ctx, const KineFilamentWaterParams *params);
 KINE_API void Kine_Filament_SetWaterCompartments(
-    KineFilamentContext *ctx, const KineFilamentWaterCompartment *compartments, int count);
+	KineFilamentContext *ctx, const KineFilamentWaterCompartment *compartments, int count);
 KINE_API void Kine_Filament_SetWaterTime(KineFilamentContext *ctx, float time);
+
+KINE_API void Kine_Filament_SetOceanField(
+	KineFilamentContext *ctx, const uint16_t *texels, int size, uint64_t revision);
 KINE_API void Kine_Filament_SetWaterSplashes(
-    KineFilamentContext *ctx, const KineFilamentWaterSplash *splashes, int count);
+	KineFilamentContext *ctx, const KineFilamentWaterSplash *splashes, int count);
 KINE_API void Kine_Filament_SetUnderwater(KineFilamentContext *ctx, bool underwater);
 KINE_API bool Kine_Filament_GetWaterParams(KineFilamentContext *ctx, KineFilamentWaterParams *out);
-
 
 KINE_API KineFilamentShader *Kine_Filament_Shader_Create(KineFilamentContext *ctx, const char *materialSource);
 KINE_API KineFilamentShaderCompile *Kine_Filament_Shader_CompileStart(const char *source);
@@ -74,14 +85,12 @@ KINE_API void Kine_Filament_Shader_TransferTextures(KineFilamentShader *source, 
 KINE_API bool Kine_Filament_Shader_HasTexture(KineFilamentShader *shader, const char *name);
 KINE_API bool Kine_Filament_SetGlobalShader(KineFilamentContext *ctx, KineFilamentShader *shader);
 
-
 KINE_API bool Kine_Filament_SetPostProcessShader(KineFilamentContext *ctx, KineFilamentShader *shader);
 KINE_API bool Kine_Filament_SetPostProcessChain(KineFilamentContext *ctx, KineFilamentShader *const *shaders, int count);
 KINE_API const char *Kine_Filament_Shader_GetLastError(void);
 
-
 KINE_API bool Kine_Filament_Shader_DispatchTexture(KineFilamentShader *shader, const char *name,
-    const uint32_t *words, size_t bytes, uint32_t width, uint32_t height);
+												   const uint32_t *words, size_t bytes, uint32_t width, uint32_t height);
 
 KINE_API void Kine_Filament_ComputeTextureStats(uint64_t *out);
 
@@ -89,7 +98,6 @@ KINE_API void Kine_Filament_ComputeTextureStats(uint64_t *out);
 #define KINE_FILAMENT_DRAW_RECEIVE_SHADOWS (1u << 1)
 #define KINE_FILAMENT_DRAW_CULLING (1u << 2)
 #define KINE_FILAMENT_DRAW_WORLD_POSITION (1u << 3)
-
 
 typedef struct KineFilamentDrawItem {
 	KineFilamentMesh *mesh;
@@ -137,7 +145,6 @@ typedef struct KineFilamentVulkanBackend {
 	void *getDeviceProcAddr;
 } KineFilamentVulkanBackend;
 
-
 #define KINE_MAT_DEFAULT 0
 #define KINE_MAT_GLASS 1
 #define KINE_MAT_NEON 2
@@ -147,18 +154,16 @@ typedef struct KineFilamentVulkanBackend {
 #define KINE_MAT_PARTICLE 6
 #define KINE_MAT_TERRAIN 7
 
-
 #define KINE_MAT_HIGHLIGHT_OUTLINE 8
 #define KINE_MAT_HIGHLIGHT_FILL 9
 #define KINE_MAT_HIGHLIGHT_OUTLINE_TOP 10
 #define KINE_MAT_HIGHLIGHT_FILL_TOP 11
 
-
 #define KINE_MAT_OUTLINE_MASK 12
 #define KINE_MAT_FORCEFIELD 13
 #define KINE_MAT_FADE 14
 #define KINE_MAT_NEON_FADE 15
-
+#define KINE_MAT_FOLIAGE 16
 
 #define KINE_GIZMO_AXIS_NONE 0
 #define KINE_GIZMO_AXIS_X 1
@@ -166,12 +171,10 @@ typedef struct KineFilamentVulkanBackend {
 #define KINE_GIZMO_AXIS_Z 3
 #define KINE_GIZMO_AXIS_CENTER 4
 
-
 #define KINE_GIZMO_AXIS_XY 5
 #define KINE_GIZMO_AXIS_YZ 6
 #define KINE_GIZMO_AXIS_XZ 7
 #define KINE_GIZMO_AXIS_COUNT 8
-
 
 #define KINE_GIZMO_MOVE 10
 #define KINE_GIZMO_ROTATE 11
@@ -200,36 +203,6 @@ KINE_API unsigned int Kine_Filament_GetColorTextureId(KineFilamentContext *ctx);
 KINE_API bool Kine_Filament_GetVulkanBackend(KineFilamentContext *ctx, KineFilamentVulkanBackend *outBackend);
 KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx);
 
-
-#define KINE_RENDER_MODE_FILAMENT 1
-#define KINE_RENDER_MODE_RAY 2
-
-KINE_API bool Kine_Filament_NewRay(KineFilamentContext *ctx, int width, int height);
-KINE_API void Kine_Filament_DestroyRay(KineFilamentContext *ctx);
-KINE_API bool Kine_Filament_SetRenderMode(KineFilamentContext *ctx, int mode);
-KINE_API int Kine_Filament_GetRenderMode(KineFilamentContext *ctx);
-KINE_API bool Kine_Filament_HasRay(KineFilamentContext *ctx);
-KINE_API const char *Kine_Filament_GetRayError(void);
-
-
-typedef struct KineRayProperties {
-	int maxTotalDepth;
-	int maxDiffuseDepth;
-	int maxSpecularDepth;
-	int maxRefractionDepth;
-	int samplesPerFrame;
-	int minSamples;
-	float varianceThreshold;
-	float exposure;
-	float clampDirect;
-	float clampIndirect;
-} KineRayProperties;
-
-
-KINE_API bool Kine_Ray_SetProperties(KineFilamentContext *ctx, const KineRayProperties *properties);
-KINE_API bool Kine_Ray_GetProperties(KineFilamentContext *ctx, KineRayProperties *outProperties);
-
-
 KINE_API void Kine_Filament_RenderFrame(KineFilamentContext *ctx, float deltaTime);
 
 KINE_API void Kine_Filament_XR_Poll(KineFilamentContext *ctx);
@@ -244,61 +217,61 @@ KINE_API bool Kine_Filament_XR_Available(KineFilamentContext *ctx);
 KINE_API bool Kine_Filament_XR_GetPose(KineFilamentContext *ctx, int index, float *out);
 
 typedef struct KineXRControllerState {
-    float trigger, grip, stick_x, stick_y;
-    uint32_t active_mask;
+	float trigger, grip, stick_x, stick_y;
+	uint32_t active_mask;
 } KineXRControllerState;
 KINE_API bool Kine_Filament_XR_GetControllerState(KineFilamentContext *ctx, int hand, KineXRControllerState *out);
 KINE_API bool Kine_Filament_XR_SetHaptic(KineFilamentContext *ctx, int hand, float amplitude, float seconds, float frequency);
 
-
 typedef struct KineFilamentViewport KineFilamentViewport;
 typedef struct KineViewportSettings {
-    float camera[16];
-    float ambient[3], lightColor[3], lightDirection[3];
-    float fieldOfView;
-    int32_t width, height;
-    int32_t shadows, postProcessing;
-    uint32_t effectMask;
-    float bloom[5], ao[7], dof[6], color[7], vignette[8], reflections[5], antialiasing[4];
-    int32_t dithering, quality;
+	float camera[16];
+	float ambient[3], lightColor[3], lightDirection[3];
+	float fieldOfView;
+	int32_t width, height;
+	int32_t shadows, postProcessing;
+	uint32_t effectMask;
+	float bloom[5], ao[7], dof[6], color[7], vignette[8], reflections[5], antialiasing[4];
+	int32_t dithering, quality;
+	int32_t useWorldSkybox;
 } KineViewportSettings;
 KINE_API KineFilamentViewport *Kine_Filament_Viewport_Create(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_Viewport_Destroy(KineFilamentViewport *viewport);
 KINE_API void Kine_Filament_Viewport_Begin(KineFilamentContext *ctx);
 KINE_API bool Kine_Filament_Viewport_IsValid(KineFilamentViewport *viewport, KineFilamentContext *ctx);
 KINE_API void Kine_Filament_Viewport_Touch(KineFilamentViewport *viewport);
+KINE_API bool Kine_Filament_Viewport_HasWorldSkybox(const KineFilamentViewport *viewport);
 KINE_API KineFilamentMesh *Kine_Filament_Viewport_Primitive(KineFilamentContext *ctx, int shape);
 KINE_API KineFilamentMesh *Kine_Filament_Viewport_Mesh(KineFilamentContext *ctx, uint64_t key,
-    const void *data, size_t size, const char *hint);
+													   const void *data, size_t size, const char *hint);
 KINE_API bool Kine_Filament_Viewport_Update(KineFilamentViewport *viewport,
-    const KineViewportSettings *settings, const KineFilamentDrawItem *items, uint32_t count, uint64_t version);
+											const KineViewportSettings *settings, const KineFilamentDrawItem *items, uint32_t count, uint64_t version);
 KINE_API void Kine_Filament_Viewport_Draw(KineFilamentViewport *viewport, KineSkiaSurface *surface,
-    float x, float y, float width, float height, float r, float g, float b, float opacity);
+										  float x, float y, float width, float height, float r, float g, float b, float opacity);
 KINE_API bool Kine_Filament_Viewport_HasWork(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_Viewport_RenderFrame(KineFilamentContext *ctx, float dt, bool renderWorld);
 typedef void (*KineFrameCpuWork)(void *user);
 KINE_API void Kine_Filament_Viewport_RenderFrameWithCpuWork(KineFilamentContext *ctx,
-    float dt, bool renderWorld, KineFrameCpuWork work, void *user);
+															float dt, bool renderWorld, KineFrameCpuWork work, void *user);
 typedef void (*KineFrameProfileCallback)(void *user, const char *phase, bool begin);
 KINE_API void Kine_Filament_SetFrameProfileCallback(KineFilamentContext *ctx, KineFrameProfileCallback callback, void *user);
 KINE_API bool Kine_Filament_GetLatestGpuFrameTime(KineFilamentContext *ctx, uint32_t *frameId, uint64_t *durationNs);
 typedef struct KineFilamentPassStats {
-    uint32_t world, clouds, waterDepth, sharedDepth, customDepth, screenEffects;
-    uint32_t customPost, outlineMask, outlineComposite, reflectionFaces;
-    uint32_t viewportScene, viewportClear, viewportCopy, viewportShadow, viewportPresent;
+	uint32_t world, clouds, waterDepth, sharedDepth, customDepth, screenEffects;
+	uint32_t customPost, outlineMask, outlineComposite, reflectionFaces;
+	uint32_t viewportScene, viewportClear, viewportCopy, viewportShadow, viewportPresent;
 } KineFilamentPassStats;
 KINE_API void Kine_Filament_GetPassStats(KineFilamentContext *ctx, KineFilamentPassStats *out);
 typedef struct KineFilamentBatchStats {
-    uint32_t activeBatches, activeChunks, retainedChunks, createdChunks, destroyedChunks;
-    uint32_t unchangedBatches, transformUploads, colorUploads, uvUploads, boundsUpdates;
+	uint32_t activeBatches, activeChunks, retainedChunks, createdChunks, destroyedChunks;
+	uint32_t unchangedBatches, transformUploads, colorUploads, uvUploads, boundsUpdates;
 } KineFilamentBatchStats;
 KINE_API void Kine_Filament_GetBatchStats(KineFilamentContext *ctx, KineFilamentBatchStats *out);
 
 KINE_API uint64_t Kine_Filament_Viewport_PersistentReuses(KineFilamentContext *ctx);
 KINE_API uint64_t Kine_Filament_Viewport_ReusedRenders(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_Viewport_Stats(KineFilamentContext *ctx,
-    uint32_t *handles, uint32_t *pages, uint64_t *renders);
-
+										   uint32_t *handles, uint32_t *pages, uint64_t *renders);
 
 KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int height);
 KINE_API void Kine_Filament_SetViewport(KineFilamentContext *ctx, int x, int y, int width, int height);
@@ -383,52 +356,51 @@ KINE_API void Kine_Filament_SetSunShadowOptions(
 	bool contactShadows);
 
 KINE_API void Kine_Filament_SetShadowViewQuality(
-    KineFilamentContext *ctx,
-    float penumbraScale,
-    float penumbraRatioScale,
-    bool vsmHighPrecision,
-    float vsmBleedReduction);
+	KineFilamentContext *ctx,
+	float penumbraScale,
+	float penumbraRatioScale,
+	bool vsmHighPrecision,
+	float vsmBleedReduction);
 
 KINE_API void Kine_Filament_SetShadowExtraOptions(
-    KineFilamentContext *ctx,
-    float maxPenumbraRatio, float maxSearchRadius,
-    int vsmAnisotropy, bool vsmMipmapping, int vsmMSAASamples,
-    float sunAngularRadius, float sunHaloSize, float sunHaloFalloff);
+	KineFilamentContext *ctx,
+	float maxPenumbraRatio, float maxSearchRadius,
+	int vsmAnisotropy, bool vsmMipmapping, int vsmMSAASamples,
+	float sunAngularRadius, float sunHaloSize, float sunHaloFalloff);
 
 KINE_API void Kine_Filament_SetSunShadowOptionsAdvanced(
-    KineFilamentContext *ctx,
-    int mapSize, int cascades,
-    float shadowFar, float shadowNearHint, float shadowFarHint,
-    bool stable, bool lispsm, float cascadeLambda,
-    bool contactShadows, int contactSteps, float contactDistance,
-    float constantBias, float normalBias,
-    float polygonOffsetConstant, float polygonOffsetSlope,
-    float bulbRadius, float vsmBlur, bool vsmELVSM);
-
+	KineFilamentContext *ctx,
+	int mapSize, int cascades,
+	float shadowFar, float shadowNearHint, float shadowFarHint,
+	bool stable, bool lispsm, float cascadeLambda,
+	bool contactShadows, int contactSteps, float contactDistance,
+	float constantBias, float normalBias,
+	float polygonOffsetConstant, float polygonOffsetSlope,
+	float bulbRadius, float vsmBlur, bool vsmELVSM);
 
 typedef enum KineAdvancedEffect {
-    KINE_EFFECT_REFLECTION_PROBE = 0,
-    KINE_EFFECT_SSGI = 1,
-    KINE_EFFECT_FOG = 2,
-    KINE_EFFECT_SSCT = 3,
-    KINE_EFFECT_TAA = 4,
-    KINE_EFFECT_DYNAMIC_RESOLUTION = 5,
-    KINE_EFFECT_TONE_MAPPING = 6,
-    KINE_EFFECT_VOLUMETRIC_FOG = 7,
-    KINE_EFFECT_CHROMATIC_ABERRATION = 8,
-    KINE_EFFECT_FILM_GRAIN = 9,
-    KINE_EFFECT_COUNT = 10
+	KINE_EFFECT_REFLECTION_PROBE = 0,
+	KINE_EFFECT_SSGI = 1,
+	KINE_EFFECT_FOG = 2,
+	KINE_EFFECT_SSCT = 3,
+	KINE_EFFECT_TAA = 4,
+	KINE_EFFECT_DYNAMIC_RESOLUTION = 5,
+	KINE_EFFECT_TONE_MAPPING = 6,
+	KINE_EFFECT_VOLUMETRIC_FOG = 7,
+	KINE_EFFECT_CHROMATIC_ABERRATION = 8,
+	KINE_EFFECT_FILM_GRAIN = 9,
+	KINE_EFFECT_COUNT = 10
 } KineAdvancedEffect;
 KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx, int effect, bool enabled, const float *values, int count);
 KINE_API bool Kine_Filament_GetAdvancedEffect(KineFilamentContext *ctx, int effect, bool *enabled, float *values, int capacity);
 KINE_API bool Kine_Filament_GetDDGIStats(KineFilamentContext *ctx,
-        uint32_t *total, uint32_t *initialized, uint64_t *updated);
+										 uint32_t *total, uint32_t *initialized, uint64_t *updated);
 KINE_API bool Kine_Filament_GetReflectionProbeRegion(KineFilamentContext *ctx, float *center, float *radius);
 KINE_API uint64_t Kine_Filament_GetReflectionProbeCaptureCount(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_SetCloudResolutionScale(KineFilamentContext *ctx, float scale);
 KINE_API void Kine_Filament_SetCloudShadowOptions(
-        KineFilamentContext* ctx, bool castShadows, float intensity,
-        float scale, float speed, float softness, float maxDistance);
+	KineFilamentContext *ctx, bool castShadows, float intensity,
+	float scale, float speed, float softness, float maxDistance);
 KINE_API int Kine_Filament_GetCloudNoiseSource(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_SetClouds(
 	KineFilamentContext *ctx,
@@ -500,10 +472,9 @@ KINE_API void Kine_Filament_SetCameraLookAt(
 	float targetX, float targetY, float targetZ,
 	float upX, float upY, float upZ);
 
-
 KINE_API void Kine_Filament_SetCameraPose(
- KineFilamentContext *ctx, double x, double y, double z,
- double dx, double dy, double dz, double ux, double uy, double uz);
+	KineFilamentContext *ctx, double x, double y, double z,
+	double dx, double dy, double dz, double ux, double uy, double uz);
 
 KINE_API bool Kine_Filament_BlitToScreen(KineFilamentContext *ctx, int dstX, int dstY, int dstWidth, int dstHeight);
 KINE_API void Kine_Filament_SetCameraPerspective(
@@ -512,7 +483,6 @@ KINE_API void Kine_Filament_SetCameraPerspective(
 
 KINE_API void Kine_Filament_SetCameraPosition(KineFilamentContext *ctx, float x, float y, float z);
 KINE_API void Kine_Filament_SetCameraDirection(KineFilamentContext *ctx, float dx, float dy, float dz);
-
 
 KINE_API KineFilamentMesh *Kine_Filament_CreateMesh(KineFilamentContext *ctx, int shape);
 
@@ -547,7 +517,6 @@ KINE_API bool Kine_Filament_SetDecalColor(
 	float a);
 KINE_API void Kine_Filament_DestroyMesh(KineFilamentContext *ctx, KineFilamentMesh *mesh);
 
-
 KINE_API int Kine_Filament_GetMeshBoneCount(const KineFilamentMesh *mesh);
 KINE_API uint64_t Kine_Filament_GetMeshVertexCount(const KineFilamentMesh *mesh);
 KINE_API uint64_t Kine_Filament_GetMeshIndexCount(const KineFilamentMesh *mesh);
@@ -570,10 +539,10 @@ KINE_API bool Kine_Filament_SetMeshBoneTransforms(
 	KineFilamentContext *ctx, KineFilamentMesh *mesh,
 	const float *boneTransforms16, int boneCount);
 KINE_API bool Kine_Filament_SetMeshProceduralLocalPose(
-    KineFilamentContext *ctx, KineFilamentMesh *mesh,
-    const float *localTransforms16, const uint8_t *mask, int boneCount);
+	KineFilamentContext *ctx, KineFilamentMesh *mesh,
+	const float *localTransforms16, const uint8_t *mask, int boneCount);
 KINE_API bool Kine_Filament_ClearMeshProceduralPose(
-    KineFilamentContext *ctx, KineFilamentMesh *mesh);
+	KineFilamentContext *ctx, KineFilamentMesh *mesh);
 KINE_API int Kine_Filament_GetMeshAnimationCount(const KineFilamentMesh *mesh);
 KINE_API const char *Kine_Filament_GetMeshAnimationName(
 	const KineFilamentMesh *mesh, int animationIndex);
@@ -582,7 +551,6 @@ KINE_API float Kine_Filament_GetMeshAnimationDuration(
 KINE_API bool Kine_Filament_ApplyMeshAnimation(
 	KineFilamentContext *ctx, KineFilamentMesh *mesh,
 	int animationIndex, float timeSeconds, bool loop);
-
 
 KINE_API KineFilamentMeshData *Kine_Filament_LoadMeshDataFromPath(const char *path);
 KINE_API int Kine_Filament_GetMeshDataVertexCount(const KineFilamentMeshData *meshData);
@@ -601,7 +569,6 @@ KINE_API void Kine_Filament_DestroyGizmo(KineFilamentContext *ctx, KineFilamentG
 KINE_API KineFilamentTex *Kine_Filament_CreateTex(KineFilamentContext *ctx, const KineGLTextureInfo *texture);
 KINE_API void Kine_Filament_DestroyTex(KineFilamentContext *ctx, KineFilamentTex *tex);
 
-
 KINE_API KineFilamentMesh *Kine_Filament_CreateCustomMesh(
 	KineFilamentContext *ctx,
 	const float *vertexData,
@@ -615,7 +582,6 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateCustomMesh32(
 	int vertexCount,
 	const uint32_t *indices,
 	int indexCount);
-
 
 KINE_API KineFilamentMesh *Kine_Filament_CreateCustomMeshEx(
 	KineFilamentContext *ctx,
@@ -639,11 +605,11 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateTerrainMesh(
 	const uint16_t *indices,
 	int indexCount);
 
-
 KINE_API bool Kine_Filament_UploadTerrainField(
 	KineFilamentContext *ctx,
 	KineFilamentMesh *mesh,
 	const float *samples,
+	const float *layerSamples,
 	const int32_t sampleSize[3],
 	const int32_t sampleOrigin[3],
 	const int32_t boundsMin[3],
@@ -655,7 +621,6 @@ KINE_API bool Kine_Filament_UpdateCustomMesh(
 	KineFilamentMesh *mesh,
 	const float *vertexData,
 	int vertexCount);
-
 
 KINE_API KineFilamentTex *Kine_Filament_GetMeshTexture(const KineFilamentMesh *mesh);
 
@@ -678,7 +643,6 @@ KINE_API void Kine_Filament_DrawMeshList(
 	KineFilamentContext *ctx,
 	const KineFilamentDrawItem *items,
 	uint32_t itemCount);
-
 
 KINE_API void Kine_Filament_DrawMeshListVersioned(
 	KineFilamentContext *ctx,
@@ -742,7 +706,6 @@ KINE_API float Kine_Filament_GetGizmoDragDelta(
 	float currentX,
 	float currentY);
 
-
 KINE_API int Kine_Filament_GetGizmoPlaneDragDelta(
 	KineFilamentContext *ctx,
 	KineFilamentGizmo *gizmo,
@@ -755,11 +718,9 @@ KINE_API int Kine_Filament_GetGizmoPlaneDragDelta(
 	float *outFirst,
 	float *outSecond);
 
-
 KINE_API void Kine_Filament_ReadPixels(KineFilamentContext *ctx, void *outPixels);
 KINE_API int Kine_Filament_GetWidth(KineFilamentContext *ctx);
 KINE_API int Kine_Filament_GetHeight(KineFilamentContext *ctx);
-
 
 KINE_API void Kine_Filament_SetSkyAtmosphere(
 	KineFilamentContext *ctx,
@@ -769,7 +730,7 @@ KINE_API void Kine_Filament_SetSkyAtmosphere(
 	float groundR, float groundG, float groundB,
 	float sunIntensity);
 
-
+KINE_API uint64_t Kine_Filament_GetSkyboxRevision(KineFilamentContext *ctx);
 KINE_API int32_t Kine_Filament_CreateSkyboxPixels(KineFilamentContext *ctx, int32_t size, const uint8_t *rgba, bool showSun);
 KINE_API void Kine_Filament_CreateSkyboxCubemap(
 	KineFilamentContext *ctx,
@@ -777,12 +738,10 @@ KINE_API void Kine_Filament_CreateSkyboxCubemap(
 	const KineGLTextureInfo *texPosY, const KineGLTextureInfo *texNegY,
 	const KineGLTextureInfo *texPosZ, const KineGLTextureInfo *texNegZ);
 
-
 KINE_API void Kine_Filament_SetSun(
 	KineFilamentContext *ctx,
 	float sunDirX, float sunDirY, float sunDirZ,
 	float sunIntensity);
-
 
 KINE_API int Kine_Filament_CreateLight(
 	KineFilamentContext *ctx,
@@ -817,7 +776,6 @@ KINE_API void Kine_Filament_SetEnabledLight(
 	KineFilamentContext *ctx, int light, bool enabled);
 KINE_API void Kine_Filament_RemoveLight(KineFilamentContext *ctx, int light);
 
-
 KINE_API void Kine_Filament_DrawGizmoLine(
 	KineFilamentContext *ctx,
 	double ax, double ay, double az,
@@ -825,14 +783,12 @@ KINE_API void Kine_Filament_DrawGizmoLine(
 	float r, float g, float b,
 	float thickness);
 
-
 KINE_API void Kine_Filament_DrawGizmoLines(
 	KineFilamentContext *ctx,
 	const double *points,
 	uint32_t segmentCount,
 	float r, float g, float b,
 	float thickness);
-
 
 KINE_API void Kine_Filament_DrawGizmoCube(
 	KineFilamentContext *ctx,
@@ -850,7 +806,6 @@ KINE_API void Kine_Filament_DrawGizmoSphere(
 	float thickness,
 	int segments);
 
-
 KINE_API void Kine_Filament_DrawGizmoCylinder(
 	KineFilamentContext *ctx,
 	const double *mat4,
@@ -859,22 +814,19 @@ KINE_API void Kine_Filament_DrawGizmoCylinder(
 	float thickness,
 	int segments);
 
-
 KINE_API void Kine_Filament_DrawGizmoMesh(
 	KineFilamentContext *ctx,
 	KineFilamentMesh *mesh,
 	const double *mat4,
 	float r, float g, float b);
 
-
 KINE_API void Kine_Filament_DrawGizmoWireMesh(
-    KineFilamentContext* ctx,
-    KineFilamentMesh* mesh,
-    const double* mat4,
-    float r, float g, float b,
-    float thickness,
-    float featureAngleDeg);
-
+	KineFilamentContext *ctx,
+	KineFilamentMesh *mesh,
+	const double *mat4,
+	float r, float g, float b,
+	float thickness,
+	float featureAngleDeg);
 
 KINE_API int Kine_Filament_CreateDecal(
 	KineFilamentContext *ctx,
@@ -883,7 +835,6 @@ KINE_API int Kine_Filament_CreateDecal(
 	float offsetStudsU, float offsetStudsV,
 	float studsPerTileU, float studsPerTileV,
 	bool culling, bool castShadows, bool receiveShadows);
-
 
 KINE_API int Kine_Filament_CreateMeshDecal(
 	KineFilamentContext *ctx, KineFilamentMesh *mesh, KineFilamentTex *texture);

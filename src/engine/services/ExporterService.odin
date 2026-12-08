@@ -2,11 +2,10 @@
 
 package services
 
-// wire:service global="ExporterService"
 
+import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
-import kineffi "../bindings"
 import enums "../enum"
 import fsutil "../fsutil"
 import serializer "../serializer"
@@ -24,18 +23,20 @@ ExporterService_Class := classes.Class_Info {
 }
 
 Export_Bake_Job :: struct {
-	folder:    string,
-	address:   string,
-	port:      u16,
-	game_name: string,
-	map_bytes: []u8,
-	kind:      Exporter_Kind,
-	platform:  Target_Platform,
-	options:   Exporter_Options,
-	message:   string,
-	progress:  f32,
-	ok:        bool,
-	done:      bool,
+	folder:      string,
+	address:     string,
+	port:        u16,
+	game_name:   string,
+	game_file:   string,
+	compression: Exporter_Compression,
+	map_bytes:   []u8,
+	kind:        Exporter_Kind,
+	platform:    Target_Platform,
+	options:     Exporter_Options,
+	message:     string,
+	progress:    f32,
+	ok:          bool,
+	done:        bool,
 }
 
 ExporterService :: struct {
@@ -48,8 +49,45 @@ ExporterService :: struct {
 	last_ok:       bool,
 }
 
-exporter_bake_run :: proc(t: ^thread.Thread) {
-	job := cast(^Export_Bake_Job)t.data
+Exporter_Compression :: enum {
+	Keep,
+	None,
+	Best,
+}
+
+
+exporter_job_load_game :: proc(job: ^Export_Bake_Job) -> (ok: bool, message: string) {
+	data, read_err := os.read_entire_file_from_path(job.game_file, context.allocator)
+	if read_err != nil {
+		return false, "could not read the exported kine file"
+	}
+	if job.compression == .Keep {
+		job.map_bytes = data
+		return true, ""
+	}
+	if job.progress < 0.02 {job.progress = 0.02}
+	repacked, repack_err := serializer.Repack_File_Data(
+		data,
+		19 if job.compression == .Best else 0,
+	)
+	delete(data)
+	defer serializer.Error_Delete(&repack_err)
+	if !serializer.Error_Is_None(repack_err) {
+		delete(repacked)
+		return false, "Could not apply export compression"
+	}
+	job.map_bytes = repacked
+	return true, ""
+}
+
+exporter_job_execute :: proc(job: ^Export_Bake_Job) {
+	if loaded, problem := exporter_job_load_game(job); !loaded {
+		job.ok = false
+		job.message = strings.clone(problem)
+		job.progress = 1
+		job.done = true
+		return
+	}
 	ok, message := Exporter_Bake(
 		job.folder,
 		job.address,
@@ -67,6 +105,26 @@ exporter_bake_run :: proc(t: ^thread.Thread) {
 	job.done = true
 }
 
+exporter_bake_run :: proc(t: ^thread.Thread) {
+	exporter_job_execute(cast(^Export_Bake_Job)t.data)
+}
+
+exporter_job_destroy :: proc(job: ^Export_Bake_Job) {
+	delete(job.platform.os_name)
+	delete(job.platform.arch_name)
+	delete(job.folder)
+	delete(job.address)
+	delete(job.game_name)
+	delete(job.game_file)
+	delete(job.map_bytes)
+	delete(job.options.output_name)
+	delete(job.options.icon_path)
+	delete(job.options.android_package)
+	for archive_path in job.options.native_extensions {delete(archive_path)}
+	delete(job.options.native_extensions)
+	free(job)
+}
+
 exporter_service_collect :: proc(service: ^ExporterService) {
 	worker := service.worker
 	if worker == nil {return}
@@ -81,15 +139,7 @@ exporter_service_collect :: proc(service: ^ExporterService) {
 	service.last_ok = job.ok
 	delete(service.last_message)
 	service.last_message = job.message
-	delete(job.folder)
-	delete(job.address)
-	delete(job.game_name)
-	delete(job.map_bytes)
-	delete(job.options.output_name)
-	delete(job.options.icon_path)
-	for archive_path in job.options.native_extensions {delete(archive_path)}
-	delete(job.options.native_extensions)
-	free(job)
+	exporter_job_destroy(job)
 	service.finished = true
 }
 
@@ -101,11 +151,12 @@ Exporter_Kind :: enum {
 }
 
 Exporter_Options :: struct {
-	output_name: string,
-	icon_path:   string,
-	console:     Export_Console,
-	clean:       bool,
+	output_name:       string,
+	icon_path:         string,
+	console:           Export_Console,
+	clean:             bool,
 	native_extensions: [dynamic]string,
+	android_package:   string,
 }
 
 exporter_output_name :: proc(
@@ -138,12 +189,16 @@ exporter_sync_native_extensions :: proc(
 	folder: string,
 	archives: []string,
 	platform: Target_Platform,
-) -> (bool, string) {
+) -> (
+	bool,
+	string,
+) {
 	extension_root, join_err := filepath.join([]string{folder, "extensions"}, context.allocator)
 	if join_err != nil {return false, "could not build the native extensions output path"}
 	defer delete(extension_root)
 	if len(archives) == 0 && !os.is_directory(extension_root) {return true, ""}
-	if err := fsutil.Make_Directory_All(extension_root); err != nil && !os.is_directory(extension_root) {
+	if err := fsutil.Make_Directory_All(extension_root);
+	   err != nil && !os.is_directory(extension_root) {
 		return false, "could not create the native extensions output directory"
 	}
 
@@ -169,7 +224,10 @@ exporter_sync_native_extensions :: proc(
 			if existing_id == manifest.id {duplicate = true; break}
 		}
 		if duplicate {
-			return false, fmt.aprintf("duplicate native extension id in export dependencies: %s", manifest.id)
+			return false, fmt.aprintf(
+				"duplicate native extension id in export dependencies: %s",
+				manifest.id,
+			)
 		}
 
 		target_library := ""
@@ -194,11 +252,7 @@ exporter_sync_native_extensions :: proc(
 			return false, fmt.aprintf("could not open native extension package %s", archive_path)
 		}
 		archive_valid := true
-		for library_path in ([]string{
-			manifest.windows_library,
-			manifest.macos_library,
-			manifest.linux_library,
-		}) {
+		for library_path in ([]string{manifest.windows_library, manifest.macos_library, manifest.linux_library}) {
 			if library_path != "" && !kineffi.Zip_Has_File(archive, library_path) {
 				archive_valid = false
 				break
@@ -233,16 +287,15 @@ exporter_sync_native_extensions :: proc(
 			if staged_error != "" {delete(staged_error)}
 			_ = os.remove_all(staging_dir)
 			delete(staging_dir)
-			return false, fmt.aprintf("extracted native extension %s has an invalid manifest", manifest.id)
+			return false, fmt.aprintf(
+				"extracted native extension %s has an invalid manifest",
+				manifest.id,
+			)
 		}
 		native_plugin_manifest_destroy(&staged_manifest)
 		if staged_error != "" {delete(staged_error)}
 
-		for library_path in ([]string{
-			manifest.windows_library,
-			manifest.macos_library,
-			manifest.linux_library,
-		}) {
+		for library_path in ([]string{manifest.windows_library, manifest.macos_library, manifest.linux_library}) {
 			if library_path == "" {continue}
 			resolved_library, library_join_err := filepath.join(
 				[]string{staging_dir, library_path},
@@ -251,7 +304,11 @@ exporter_sync_native_extensions :: proc(
 			if library_join_err != nil || !os.is_file(resolved_library) {
 				_ = os.remove_all(staging_dir)
 				delete(staging_dir)
-				return false, fmt.aprintf("extracted native extension %s is missing library %s", manifest.id, library_path)
+				return false, fmt.aprintf(
+					"extracted native extension %s is missing library %s",
+					manifest.id,
+					library_path,
+				)
 			}
 		}
 
@@ -269,22 +326,29 @@ exporter_sync_native_extensions :: proc(
 				_ = os.remove_all(staging_dir)
 				delete(staging_dir)
 				delete(destination_dir)
-				return false, fmt.aprintf("could not replace existing native extension %s: %v", manifest.id, err)
+				return false, fmt.aprintf(
+					"could not replace existing native extension %s: %v",
+					manifest.id,
+					err,
+				)
 			}
 		}
 		if err := os.rename(staging_dir, destination_dir); err != nil {
 			_ = os.remove_all(staging_dir)
 			delete(staging_dir)
 			delete(destination_dir)
-			return false, fmt.aprintf("could not install unpacked native extension %s: %v", manifest.id, err)
+			return false, fmt.aprintf(
+				"could not install unpacked native extension %s: %v",
+				manifest.id,
+				err,
+			)
 		}
 		delete(staging_dir)
 		delete(destination_dir)
 		append(&desired, strings.clone(manifest.id))
 	}
 
-	// Drop stale extension packages from previous exports, including the ZIP
-	// bundles produced by older Kinemium exporter versions.
+
 	entries, read_err := os.read_directory_by_path(extension_root, -1, context.allocator)
 	if read_err != nil {
 		return false, "could not verify the packaged native extension directory"
@@ -293,12 +357,17 @@ exporter_sync_native_extensions :: proc(
 	for entry in entries {
 		if entry.type == .Regular && strings.has_suffix(entry.name, ".zip") {
 			if err := os.remove(entry.fullpath); err != nil {
-				return false, fmt.aprintf("could not remove previous native extension archive %s", entry.name)
+				return false, fmt.aprintf(
+					"could not remove previous native extension archive %s",
+					entry.name,
+				)
 			}
 			continue
 		}
 		if !os.is_directory(entry.fullpath) {continue}
-		stale_manifest, manifest_ok, stale_error := native_plugin_directory_manifest(entry.fullpath)
+		stale_manifest, manifest_ok, stale_error := native_plugin_directory_manifest(
+			entry.fullpath,
+		)
 		if !manifest_ok {
 			if stale_error != "" {delete(stale_error)}
 			continue
@@ -334,7 +403,11 @@ exporter_prepare_native_extensions :: proc(
 	folder: string,
 	archives: []string,
 	platform: Target_Platform,
-) -> (extensions: [dynamic]Payload_Native_Extension, ok: bool, message: string) {
+) -> (
+	extensions: [dynamic]Payload_Native_Extension,
+	ok: bool,
+	message: string,
+) {
 	created_files: [dynamic]string
 	desired_ids: [dynamic]string
 	success := false
@@ -357,16 +430,29 @@ exporter_prepare_native_extensions :: proc(
 	} else if platform.os_name == "macos" || platform.os_name == "darwin" {
 		library_suffix = ".dylib"
 	} else if platform.os_name != "linux" {
-		return extensions, false, fmt.aprintf("native extensions are unsupported for target platform %s", platform.os_name)
+		if len(archives) == 0 {
+			success = true
+			return extensions, true, ""
+		}
+		return extensions, false, fmt.aprintf(
+			"native extensions are unsupported for target platform %s",
+			platform.os_name,
+		)
 	}
 
 	for archive_path in archives {
 		if archive_path == "" || !os.is_file(archive_path) {
-			return extensions, false, fmt.aprintf("native extension package does not exist: %s", archive_path)
+			return extensions, false, fmt.aprintf(
+				"native extension package does not exist: %s",
+				archive_path,
+			)
 		}
 		archive, archive_opened := kineffi.Zip_Open(archive_path)
 		if !archive_opened {
-			return extensions, false, fmt.aprintf("could not open native extension package %s", archive_path)
+			return extensions, false, fmt.aprintf(
+				"could not open native extension package %s",
+				archive_path,
+			)
 		}
 		manifest_bytes, manifest_read_ok := kineffi.Zip_Read_Limited(
 			archive,
@@ -375,7 +461,10 @@ exporter_prepare_native_extensions :: proc(
 		)
 		if !manifest_read_ok {
 			_ = kineffi.Zip_Close(archive)
-			return extensions, false, fmt.aprintf("native extension %s is missing a valid extension.json", archive_path)
+			return extensions, false, fmt.aprintf(
+				"native extension %s is missing a valid extension.json",
+				archive_path,
+			)
 		}
 		manifest, manifest_ok, manifest_error := native_plugin_parse_manifest(manifest_bytes)
 		if !manifest_ok {
@@ -428,7 +517,11 @@ exporter_prepare_native_extensions :: proc(
 		)
 		archive_closed := kineffi.Zip_Close(archive)
 		if !library_read_ok || !archive_closed {
-			message = fmt.aprintf("native extension %s is missing target library %s", manifest.id, target_library)
+			message = fmt.aprintf(
+				"native extension %s is missing target library %s",
+				manifest.id,
+				target_library,
+			)
 			if library_read_ok {delete(library_bytes)}
 			native_plugin_manifest_destroy(&manifest)
 			delete(manifest_bytes)
@@ -438,7 +531,10 @@ exporter_prepare_native_extensions :: proc(
 		library_name := fmt.aprintf("%s%s%s", library_prefix, manifest.id, library_suffix)
 		if !native_plugin_safe_library_path(library_name, library_suffix) ||
 		   len(library_name) > PAYLOAD_MAX_NATIVE_EXTENSION_NAME_BYTES {
-			message = fmt.aprintf("native extension id %q cannot be used as an exported library name", manifest.id)
+			message = fmt.aprintf(
+				"native extension id %q cannot be used as an exported library name",
+				manifest.id,
+			)
 			delete(library_name)
 			delete(library_bytes)
 			native_plugin_manifest_destroy(&manifest)
@@ -473,10 +569,16 @@ exporter_prepare_native_extensions :: proc(
 			delete(library_bytes)
 			native_plugin_manifest_destroy(&manifest)
 			delete(manifest_bytes)
-			return extensions, false, "native extension output path conflicts with an existing directory"
+			return extensions,
+				false,
+				"native extension output path conflicts with an existing directory"
 		}
 		if err := os.write_entire_file(destination, library_bytes); err != nil {
-			message = fmt.aprintf("could not write native extension library %s: %v", library_name, err)
+			message = fmt.aprintf(
+				"could not write native extension library %s: %v",
+				library_name,
+				err,
+			)
 			delete(destination)
 			delete(library_name)
 			delete(library_bytes)
@@ -488,10 +590,13 @@ exporter_prepare_native_extensions :: proc(
 		if platform.format != .PE {
 			_ = os.chmod(destination, transmute(os.Permissions)u32(0o755))
 		}
-		append(&extensions, Payload_Native_Extension{
-			manifest_json = strings.clone(string(manifest_bytes)),
-			library_name = strings.clone(library_name),
-		})
+		append(
+			&extensions,
+			Payload_Native_Extension {
+				manifest_json = strings.clone(string(manifest_bytes)),
+				library_name = strings.clone(library_name),
+			},
+		)
 		append(&desired_ids, strings.clone(manifest.id))
 		delete(library_name)
 		delete(library_bytes)
@@ -499,16 +604,21 @@ exporter_prepare_native_extensions :: proc(
 		delete(manifest_bytes)
 	}
 
-	// Remove the legacy package directory layout. The executable now owns the
-	// manifest metadata and all target libraries are siblings of the executable.
-	legacy_root, legacy_err := filepath.join([]string{folder, NATIVE_PLUGIN_EXTENSIONS_DIR}, context.allocator)
+
+	legacy_root, legacy_err := filepath.join(
+		[]string{folder, NATIVE_PLUGIN_EXTENSIONS_DIR},
+		context.allocator,
+	)
 	if legacy_err != nil {
 		return extensions, false, "could not construct the legacy native extension path"
 	}
 	if os.is_directory(legacy_root) {
 		if err := os.remove_all(legacy_root); err != nil {
 			delete(legacy_root)
-			return extensions, false, fmt.aprintf("could not remove the previous native extension directory: %v", err)
+			return extensions, false, fmt.aprintf(
+				"could not remove the previous native extension directory: %v",
+				err,
+			)
 		}
 	}
 	delete(legacy_root)
@@ -592,11 +702,8 @@ Exporter_Bake :: proc(
 	} else {
 		append(&targets, kind)
 	}
-	native_payload_extensions, extensions_ok, extensions_error := exporter_prepare_native_extensions(
-		folder,
-		options.native_extensions[:],
-		p,
-	)
+	native_payload_extensions, extensions_ok, extensions_error :=
+		exporter_prepare_native_extensions(folder, options.native_extensions[:], p)
 	defer exporter_payload_extensions_destroy(&native_payload_extensions)
 	if !extensions_ok {return false, extensions_error}
 
@@ -626,6 +733,7 @@ Exporter_Bake :: proc(
 			options.console,
 			options.icon_path,
 			native_payload_extensions[:],
+			options.android_package,
 		)
 		delete(destination)
 		if !exe_ok {
@@ -659,16 +767,8 @@ exporter_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Ren
 		service.worker = nil
 	}
 	if job := service.job; job != nil {
-		delete(job.folder)
-		delete(job.address)
-		delete(job.game_name)
-		delete(job.map_bytes)
-		delete(job.options.output_name)
-		delete(job.options.icon_path)
-		for archive_path in job.options.native_extensions {delete(archive_path)}
-		delete(job.options.native_extensions)
 		delete(job.message)
-		free(job)
+		exporter_job_destroy(job)
 		service.job = nil
 	}
 	delete(service.last_message)
@@ -819,23 +919,21 @@ exporter_service_namecall :: proc(
 				),
 				true
 		}
-		map_bytes, read_ok := os.read_entire_file_from_path(game_file, context.allocator)
-		if read_ok != nil {
+		if !os.is_file(game_file) {
 			return vm.RaiseError(
 					L,
 					"ExporterService:ExportExecutable could not read the exported kine file",
 				),
 				true
 		}
-		defer delete(map_bytes)
 		game_name := filepath.base(game_file)
 		options: Exporter_Options
 		defer exporter_native_extensions_destroy(&options.native_extensions)
-		map_data := map_bytes
-		defer if raw_data(map_data) != raw_data(map_bytes) {delete(map_data)}
+		compression := Exporter_Compression.Keep
 		if vm.IsTable(L, 9) {
 			options.output_name = exporter_string_option(L, "outputName")
 			options.icon_path = exporter_string_option(L, "icon")
+			options.android_package = exporter_string_option(L, "androidPackage")
 			if title := exporter_string_option(L, "title"); title != "" {
 				game_name = title
 			}
@@ -851,19 +949,17 @@ exporter_service_namecall :: proc(
 			options.native_extensions, valid_extensions = exporter_read_native_extensions(L, -1)
 			vm.Pop(L, 1)
 			if !valid_extensions {
-				return vm.RaiseError(L, "ExporterService nativeExtensions must be an array of at most 128 native extension package paths"), true
+				return vm.RaiseError(
+						L,
+						"ExporterService nativeExtensions must be an array of at most 128 native extension package paths",
+					),
+					true
 			}
-			compression := exporter_string_option(L, "compression")
-			if compression == "None" || compression == "Best" {
-				repack_err: serializer.Error
-				map_data, repack_err = serializer.Repack_File_Data(
-					map_bytes,
-					19 if compression == "Best" else 0,
-				)
-				defer serializer.Error_Delete(&repack_err)
-				if !serializer.Error_Is_None(repack_err) {
-					return vm.RaiseError(L, "Could not apply export compression"), true
-				}
+			switch exporter_string_option(L, "compression") {
+			case "None":
+				compression = .None
+			case "Best":
+				compression = .Best
 			}
 		}
 		exporter_service_collect(service)
@@ -875,33 +971,29 @@ exporter_service_namecall :: proc(
 		job.address = strings.clone(address)
 		job.port = u16(port)
 		job.game_name = strings.clone(game_name)
-		job.map_bytes = make([]u8, len(map_data))
-		copy(job.map_bytes, map_data)
+		job.game_file = strings.clone(game_file)
+		job.compression = compression
 		job.kind = kind
 		job.platform = platform
+
+
+		job.platform.os_name = strings.clone(platform.os_name)
+		job.platform.arch_name = strings.clone(platform.arch_name)
 		job.options = options
 		job.options.native_extensions = nil
 		job.options.output_name = strings.clone(options.output_name)
 		job.options.icon_path = strings.clone(options.icon_path)
+		job.options.android_package = strings.clone(options.android_package)
+		for archive_path in options.native_extensions {
+			append(&job.options.native_extensions, strings.clone(archive_path))
+		}
 		worker := thread.create(exporter_bake_run)
 		if worker == nil {
-			bake_ok, message := Exporter_Bake(
-				folder,
-				address,
-				u16(port),
-				game_name,
-				map_data,
-				kind,
-				platform,
-				options,
-			)
-			delete(job.folder)
-			delete(job.address)
-			delete(job.game_name)
-			delete(job.map_bytes)
-			delete(job.options.output_name)
-			delete(job.options.icon_path)
-			free(job)
+			exporter_job_execute(job)
+			bake_ok := job.ok
+			message := strings.clone(job.message, context.temp_allocator)
+			delete(job.message)
+			exporter_job_destroy(job)
 			if !bake_ok {
 				return vm.RaiseError(
 						L,
@@ -911,9 +1003,6 @@ exporter_service_namecall :: proc(
 			}
 			vm.PushString(L, message)
 			return 1, true
-		}
-		for archive_path in options.native_extensions {
-			append(&job.options.native_extensions, strings.clone(archive_path))
 		}
 		worker.data = job
 		thread.start(worker)

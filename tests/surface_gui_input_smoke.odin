@@ -178,8 +178,16 @@ end)
 
 	box.gui_object.visible = false
 	button.gui_object.visible = true
+	classes.Update_GUI_Layout(&environment.classes, 800, 600)
 
+	button_hit := classes.GuiObject_hit_test(&environment.classes, 400, 300)
+	if button_hit.surface != surface || button_hit.target != &button.gui_object {
+		panic("SurfaceGui button was not the topmost hit target after layout update")
+	}
 	engine_runtime.Environment_SetEvent(&environment, &script_vm, surface_gui_mouse_down(400, 300))
+	if !button.mouse1_down {
+		panic("SurfaceGui TextButton did not capture the mouse-down event")
+	}
 	engine_runtime.Environment_SetEvent(&environment, &script_vm, surface_gui_mouse_up(400, 300))
 
 	activated_type := vm.GetGlobal(script_vm.L, "activated")

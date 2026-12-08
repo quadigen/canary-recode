@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "core:time"
 
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
@@ -22,6 +23,7 @@ write_plugin_package :: proc(
 	version_dir, name, version, entrypoint, source, tags: string,
 	downloaded_at := i64(1),
 	manifest_type := "",
+	namespace := "smoke",
 ) -> bool {
 	metadata_dir, join_err := filepath.join(
 		[]string{version_dir, ".kinemium-package"},
@@ -101,7 +103,9 @@ write_plugin_package :: proc(
 
 	metadata := strings.concatenate(
 		{
-			`{"namespace":"smoke","name":"`,
+			`{"namespace":"`,
+			namespace,
+			`","name":"`,
 			name,
 			`","version":"`,
 			version,
@@ -136,6 +140,14 @@ main :: proc() {
 		_ = os.remove_all(version_dir)
 		delete(version_dir)
 	}
+	test_namespace := fmt.aprintf(
+		"smoke-%d",
+		time.to_unix_seconds(time.now()),
+		allocator = context.allocator,
+	)
+	defer delete(test_namespace)
+	plugin_id := fmt.aprintf("%s/pluginpkg", test_namespace, allocator = context.allocator)
+	defer delete(plugin_id)
 
 	expect(
 		write_plugin_package(
@@ -194,6 +206,9 @@ stored, storeError = plugin:SetSetting("distance", 25)
 assert(not stored and storeError ~= nil, "numeric step validation was bypassed")
 game:GetService("Plugin"):CreateToolbar("MarketplaceSmoke")`,
 			`"Plugin"`,
+			1,
+			"",
+			test_namespace,
 		),
 		"could not build the plugin package",
 	)
@@ -288,19 +303,28 @@ game:GetService("Plugin"):CreateToolbar("MarketplaceSmoke")`,
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 
-	settings_check, settings_check_error := vm.RunInternal(
-		&script_vm,
+	settings_check_source := fmt.aprintf(
 		`local plugin = game:GetService("Plugin")
 local settings = plugin:GetRegisteredSettings()
 assert(#settings == 3, "Luau plugin setting definitions were not registered")
-assert(plugin:GetPluginSetting("smoke/pluginpkg", "enabled") == false,
+assert(plugin:GetPluginSetting("%s", "enabled") == false,
        "the plugin setting value was not persisted")
-assert(plugin:GetPluginSetting("smoke/pluginpkg", "eventSeen") == false,
+assert(plugin:GetPluginSetting("%s", "eventSeen") == false,
        "SettingChanged callback did not keep the plugin identity")
-local stored, err = plugin:SetPluginSetting("smoke/pluginpkg", "enabled", true)
+local stored, err = plugin:SetPluginSetting("%s", "enabled", true)
 assert(stored, err)
-assert(plugin:GetPluginSetting("smoke/pluginpkg", "eventSeen") == true,
+assert(plugin:GetPluginSetting("%s", "eventSeen") == true,
        "Settings UI changes did not fire SettingChanged in the owning plugin context")`,
+		plugin_id,
+		plugin_id,
+		plugin_id,
+		plugin_id,
+		allocator = context.allocator,
+	)
+	defer delete(settings_check_source)
+	settings_check, settings_check_error := vm.RunInternal(
+		&script_vm,
+		settings_check_source,
 		"MarketplacePluginSettings",
 	)
 	expect(settings_check, settings_check_error)

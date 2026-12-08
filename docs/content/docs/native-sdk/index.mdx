@@ -10,11 +10,14 @@ The Kinemium Native SDK is the public C ABI for applications that embed the engi
 | `kinemium.h` | Engine context, handles, class/datatype registration, and GUI drawing API |
 | `kinemium_runtime.h` | Optional runtime `dlopen` / `LoadLibrary` function table |
 | `kinemium_game.h` | Optional native game-library entry point |
+| `kinemium_plugin.h` | Trusted in-process native-plugin entry point and lifecycle ABI |
+| `kinemium_worker_plugin.h` | Isolated worker-plugin entry point and host-service ABI |
 
 ## Documentation
 
 - [Embedding quickstart](/docs/native-sdk/getting-started)
 - [Runtime library loading](/docs/native-sdk/runtime-loading)
+- [Native plugins](/docs/native-sdk/native-plugins)
 - [Custom classes and services](/docs/native-sdk/classes-and-services)
 - [Custom GUI rendering](/docs/native-sdk/gui-rendering)
 - [Instance attributes, tags, and queries](/docs/native-sdk/instance-metadata)
@@ -25,6 +28,6 @@ The Kinemium Native SDK is the public C ABI for applications that embed the engi
 - [Signals and callbacks](/docs/native-sdk/signals-and-callbacks)
 - [Full API reference](/docs/native-sdk/reference)
 
-Include **`include/kinemium.h`** for the engine API. ABI version: **2.1**. The native API is for embedding the engine; plugins are authored in Luau and managed by the engine's plugin services.
+Include **`include/kinemium.h`** for the engine context and embedding functions. Trusted in-process plugins also include **`kinemium_plugin.h`**; isolated worker plugins use **`kinemium_worker_plugin.h`** and receive only manifest-granted host services. See [Native plugins](/docs/native-sdk/native-plugins) for the plugin ABI, build steps, packaging, and security model.
 
 Linux embedding and the shared-library exports are checked against the current source tree. Windows/macOS packaging and a frozen long-term ABI still require additional validation.

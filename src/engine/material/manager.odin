@@ -126,9 +126,15 @@ destroy_texture_decode :: proc(result: ^Texture_Decode) {
 	free(result)
 }
 
+
+revision: u64
+
+Revision :: proc "contextless" () -> u64 {return revision}
+
 publish_pbr_texture :: proc(entry: ^Material, result: ^Texture_Decode) {
 	tracy.ZoneNC("Builtin Material Texture Upload", 0xB48EAD)
 	entry.loaded = true
+	revision += 1
 	defer destroy_texture_decode(result)
 	if active_renderer == nil ||
 	   active_renderer.Filament == nil ||
@@ -173,22 +179,66 @@ set_material :: proc(material: enums.Material, config: Material_Config) {
 	}
 	materials[index] = material_from_config(config)
 	draw_params_valid[index] = false
+	revision += 1
 }
 
 when ODIN_OS == .JS {
-	foreign import web_renderer "kinemium_filament"
-	foreign web_renderer {
-		host_load_builtin_material :: proc "c" (ctx: ^kineffi.KineFilamentContext, material: i32) -> ^kineffi.KineFilamentTex ---
+
+
+	foreign import web_materials "kinemium_materials"
+	foreign web_materials {
+		host_request_builtin_material :: proc "c" (material: i32) -> bool ---
+	}
+
+	web_requested: [MATERIAL_COUNT]bool
+
+
+	Web_Builtin_Material_Ready :: proc(
+		material: i32,
+		albedo: rawptr,
+		albedo_width, albedo_height: i32,
+		normal: rawptr,
+		normal_width, normal_height: i32,
+		orm: rawptr,
+		orm_width, orm_height: i32,
+		height: rawptr,
+		height_width, height_height: i32,
+	) {
+		if material < 0 || int(material) >= MATERIAL_COUNT {return}
+		entry := &materials[material]
+		entry.loaded = true
+		draw_params_valid[material] = false
+		revision += 1
+		if active_renderer == nil || active_renderer.Filament == nil || albedo == nil {return}
+		entry.texture = kineffi.Kine_Filament_CreatePbrTexFromPixels(
+			active_renderer.Filament,
+			albedo_width,
+			albedo_height,
+			albedo_width * 4,
+			albedo,
+			normal_width,
+			normal_height,
+			normal_width * 4,
+			normal,
+			orm_width,
+			orm_height,
+			orm_width * 4,
+			orm,
+			height_width,
+			height_height,
+			height_width * 4,
+			height,
+			entry.height_scale,
+		)
 	}
 }
 
 load_texture :: proc(material: enums.Material, entry: ^Material) {
 	if entry.loaded || entry.decode_worker != nil || active_renderer == nil {return}
 	when ODIN_OS == .JS {
-		if active_renderer.Filament != nil {
-			entry.texture = host_load_builtin_material(active_renderer.Filament, i32(material))
-			entry.loaded = true
-		}
+		if active_renderer.Filament == nil || web_requested[int(material)] {return}
+		web_requested[int(material)] = true
+		if !host_request_builtin_material(i32(material)) {entry.loaded = true}
 		return
 	}
 	files := builtin_material_files(material)
@@ -308,11 +358,12 @@ shutdown :: proc(renderer_object: ^renderer.RendererObject) {
 		if entry.decode_worker != nil {destroy_texture_decode(take_texture_decode(&entry))}
 	}
 
+	revision += 1
 	if renderer_object != nil && renderer_object.Filament != nil {
 		for index in 0 ..< MATERIAL_COUNT {
 			entry := &materials[index]
 			if entry.texture != nil {
-				_ = kineffi.Kine_Filament_DestroyTex(renderer_object.Filament, entry.texture)
+				kineffi.Kine_Filament_DestroyTex(renderer_object.Filament, entry.texture)
 				entry.texture = nil
 			}
 		}

@@ -206,11 +206,11 @@ particle_emitter_turbulence_acceleration :: proc(
 	time := f64(emitter.simulation_time) * frequency
 	field := datatypes.Vector3 {
 		math.sin((position.y + position.z * 0.37) * frequency + time) *
-			math.cos((position.z - position.x * 0.19) * frequency - time * 0.5),
+		math.cos((position.z - position.x * 0.19) * frequency - time * 0.5),
 		math.sin((position.z + position.x * 0.31) * frequency + time * 1.3 + 2.1) *
-			math.cos((position.x - position.y * 0.23) * frequency - time * 0.7),
+		math.cos((position.x - position.y * 0.23) * frequency - time * 0.7),
 		math.sin((position.x + position.y * 0.29) * frequency + time * 0.7 + 4.2) *
-			math.cos((position.y - position.z * 0.17) * frequency - time * 1.1),
+		math.cos((position.y - position.z * 0.17) * frequency - time * 1.1),
 	}
 	magnitude := datatypes.Vec3_Magnitude(field)
 	if !(magnitude > 0.000001) {return {}}
@@ -319,7 +319,7 @@ particle_emitter_release_texture :: proc(emitter: ^ParticleEmitter, renderer: ^R
 	   renderer != nil &&
 	   renderer.Filament != nil &&
 	   renderer.Filament == emitter.texture_context {
-		_ = kineffi.Kine_Filament_DestroyTex(renderer.Filament, emitter.native_texture)
+		kineffi.Kine_Filament_DestroyTex(renderer.Filament, emitter.native_texture)
 	}
 	emitter.native_texture = nil
 	emitter.texture_context = nil
@@ -400,7 +400,23 @@ particle_emitter_channel :: proc(value: f32) -> u8 {
 	return u8(clamp(value, 0, 1) * 255 + 0.5)
 }
 
-ParticleEmitter_Render :: proc(registry: ^Registry, renderer: ^Renderer_Object) {
+ParticleEmitter_Uses_3D_Meshes :: proc(registry: ^Registry) -> bool {
+	if registry == nil {return false}
+	descriptor := Find_Class(registry, "ParticleEmitter")
+	if descriptor == nil {return false}
+	for object in descriptor.instances {
+		if object == nil || object.destroyed {continue}
+		emitter := cast(^ParticleEmitter)object
+		if emitter.is_3d && len(emitter.particles) > 0 {return true}
+	}
+	return false
+}
+
+ParticleEmitter_Render :: proc(
+	registry: ^Registry,
+	renderer: ^Renderer_Object,
+	mesh_3d: ^kineffi.KineFilamentMesh,
+) {
 	if renderer == nil || renderer.Filament == nil || !renderer.HasWorldToView {return}
 	descriptor := Find_Class(registry, "ParticleEmitter")
 	if descriptor == nil {return}
@@ -421,6 +437,7 @@ ParticleEmitter_Render :: proc(registry: ^Registry, renderer: ^Renderer_Object) 
 
 		grid := particle_emitter_grid(emitter.flipbook_layout)
 		clear(&emitter.draw_items)
+		clear(&emitter.mesh_draw_items)
 		for particle in emitter.particles {
 			age := particle.age / particle.lifetime
 			size, size_envelope := datatypes.NumberSequence_At(emitter.size, age)
@@ -431,6 +448,48 @@ ParticleEmitter_Render :: proc(registry: ^Registry, renderer: ^Renderer_Object) 
 			)
 			if !(size > 0) || math.is_inf(size) || alpha == 0 {continue}
 			tint := datatypes.ColorSequence_At(emitter.color, age)
+			if emitter.is_3d && mesh_3d != nil {
+				position := datatypes.Vec3_Add(
+					particle.position,
+					datatypes.Vec3_Multiply(back, f64(emitter.z_offset)),
+				)
+				scale := f32(size * 0.5)
+				append(
+					&emitter.mesh_draw_items,
+					kineffi.KineFilamentDrawItem {
+						mesh = mesh_3d,
+						tex = emitter.native_texture,
+						transform = {
+							scale,
+							0,
+							0,
+							f32(position.x),
+							0,
+							scale,
+							0,
+							f32(position.y),
+							0,
+							0,
+							scale,
+							f32(position.z),
+							0,
+							0,
+							0,
+							1,
+						},
+						r = f32(particle_emitter_channel(tint.R * emitter.brightness)) / 255,
+						g = f32(particle_emitter_channel(tint.G * emitter.brightness)) / 255,
+						b = f32(particle_emitter_channel(tint.B * emitter.brightness)) / 255,
+						param1 = 1,
+						param2 = 1,
+						transmission = f32(alpha) / 255,
+						materialKind = kineffi.KINE_MAT_PARTICLE,
+						flags = kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+						worldPosition = {position.x, position.y, position.z},
+					},
+				)
+				continue
+			}
 			billboard_right, billboard_up, billboard_back := right, up, back
 			switch emitter.orientation {
 			case .FacingCamera:
@@ -527,6 +586,13 @@ ParticleEmitter_Render :: proc(registry: ^Registry, renderer: ^Renderer_Object) 
 				0,
 				false,
 				false,
+			)
+		}
+		if len(emitter.mesh_draw_items) > 0 {
+			kineffi.Kine_Filament_DrawMeshList(
+				renderer.Filament,
+				raw_data(emitter.mesh_draw_items),
+				u32(len(emitter.mesh_draw_items)),
 			)
 		}
 	}

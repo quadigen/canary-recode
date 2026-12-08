@@ -207,12 +207,17 @@ preview.CurrentCamera.CFrame=CFrame.lookAt(Vector3.new(4,3,6),Vector3.zero)
 		ok, err = vm.Run(&script_vm, command, "preview_material"); assert(ok, err)
 		signature, coverage := capture_preview(&env, &script_vm, filament, compositor)
 		if material == "Wood" || material == "Brick" {
-			// Built-in textures are decoded on a worker and published during rendering.
+
 			started := time.tick_now()
-			for len(preview.items) == 1 && preview.items[0].tex == nil && time.tick_since(started) < 3 * time.Second {
+			for len(preview.items) == 1 &&
+			    preview.items[0].tex == nil &&
+			    time.tick_since(started) < 3 * time.Second {
 				signature, coverage = capture_preview(&env, &script_vm, filament, compositor)
 			}
-			assert(len(preview.items) == 1 && preview.items[0].tex != nil, "material texture was not submitted")
+			assert(
+				len(preview.items) == 1 && preview.items[0].tex != nil,
+				"material texture was not submitted",
+			)
 		}
 		fmt.printf("MATERIAL %s coverage=%d\n", material, coverage)
 		assert(coverage > 0, "preview material did not render")
@@ -221,6 +226,38 @@ preview.CurrentCamera.CFrame=CFrame.lookAt(Vector3.new(4,3,6),Vector3.zero)
 		assert(len(preview.items) == 1 && preview.items[0].mesh != nil)
 	}
 	assert(wood_signature != brick_signature, "Wood and Brick produced identical previews")
+	ok, err = vm.Run(
+		&script_vm,
+		`
+worldPart = Instance.new("Part", workspace)
+worldPart.Anchored = true
+worldPart.Size = Vector3.new(3, 3, 3)
+worldPart.CFrame = CFrame.new(0, 0, 0)
+worldPart.Color = Color3.new(0, 1, 0)
+worldCamera = Instance.new("Camera", workspace)
+worldCamera.CameraType = Enum.CameraType.Scriptable
+worldCamera.CFrame = CFrame.new(0, 0, 6)
+worldCamera.FieldOfView = 45
+preview.CurrentCamera = worldCamera
+		`,
+		"viewport_workspace_camera_setup",
+	)
+	assert(ok, err)
+	_, _ = capture_preview(&env, &script_vm, filament, compositor)
+	found_workspace_part := false
+	for item in preview.items {
+		if item.g > item.r + 0.5 && item.g > item.b + 0.5 {found_workspace_part = true}
+	}
+	assert(found_workspace_part, "external Workspace camera did not render Workspace parts")
+	vm.GetGlobal(script_vm.L, "worldCamera")
+	world_camera := cast(^classes.Camera)classes.Object_From_Argument(script_vm.L, -1)
+	vm.Pop(script_vm.L)
+	assert(
+		world_camera != nil &&
+		world_camera.viewport_width == 0 &&
+		world_camera.viewport_height == 0,
+		"ViewportFrame changed the external Workspace camera viewport dimensions",
+	)
 	ok, err = vm.Run(&script_vm, "preview.Visible=false", "hide_preview")
 	assert(ok, err)
 	surface := cast(^kineffi.KineSkiaSurface)kineffi.Kine_VulkanCompositor_BeginFrame(compositor)

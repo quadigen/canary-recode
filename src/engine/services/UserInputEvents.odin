@@ -121,15 +121,32 @@ user_input_fire :: proc(
 	signal: ^signals.Signal,
 	value: classes.InputObject_Value,
 	gui_processed: bool = false,
-) {
-	if signal == nil || service.signal_registry == nil {return}
+) -> bool {
+	if signal == nil || service.signal_registry == nil {return false}
 	input := classes.Push_InputObject(L, service.signal_registry, value)
-	if input == nil {return}
+	if input == nil {return false}
 	processed := context_action_dispatch(L, service.data_model, value, vm.StackTop(L))
-	vm.PushBoolean(L, processed || gui_processed || user_input_pointer_over_gui(service, value))
+	game_processed := processed || gui_processed || user_input_pointer_over_gui(service, value)
+	vm.PushBoolean(L, game_processed)
 	signals.Fire(L, signal, 2)
 	vm.Pop(L, 2)
 
+	classes.Destroy_Hierarchy(&input.object)
+	return game_processed
+}
+
+user_input_fire_touch_moved :: proc(
+	L: ^vm.State,
+	service: ^UserInputService,
+	value: classes.InputObject_Value,
+	game_processed: bool,
+) {
+	if service.touch_moved == nil || service.signal_registry == nil {return}
+	input := classes.Push_InputObject(L, service.signal_registry, value)
+	if input == nil {return}
+	vm.PushBoolean(L, game_processed)
+	signals.Fire(L, service.touch_moved, 2)
+	vm.Pop(L, 2)
 	classes.Destroy_Hierarchy(&input.object)
 }
 
@@ -241,9 +258,9 @@ user_input_service_step :: proc(service: ^UserInputService, L: ^vm.State, event:
 }
 
 user_input_handle_finger :: proc(L: ^vm.State, service: ^UserInputService, event: sdl3.Event) {
-	size := user_input_touch_size()
-	if size.x <= 0 || size.y <= 0 {return}
 	finger := event.tfinger
+	size := user_input_touch_size(finger.windowID)
+	if size.x <= 0 || size.y <= 0 {return}
 	x := finger.x * size.x
 	y := finger.y * size.y
 
@@ -278,10 +295,12 @@ user_input_handle_finger :: proc(L: ^vm.State, service: ^UserInputService, event
 				UserInputType  = .Touch,
 				UserInputState = .Change,
 				Position       = {f64(x), f64(y), 0},
+				Delta          = {f64(finger.dx * size.x), f64(finger.dy * size.y), 0},
 			}
 			append(&service.touches, UserInputTouch{id = finger.fingerID, value = value})
 			service.last_input_type = .Touch
-			user_input_fire(L, service, service.input_changed, value)
+			game_processed := user_input_fire(L, service, service.input_changed, value)
+			user_input_fire_touch_moved(L, service, value, game_processed)
 			return
 		}
 		value := service.touches[index].value
@@ -290,7 +309,8 @@ user_input_handle_finger :: proc(L: ^vm.State, service: ^UserInputService, event
 		value.Delta = {f64(finger.dx * size.x), f64(finger.dy * size.y), 0}
 		service.touches[index].value = value
 		service.last_input_type = .Touch
-		user_input_fire(L, service, service.input_changed, value)
+		game_processed := user_input_fire(L, service, service.input_changed, value)
+		user_input_fire_touch_moved(L, service, value, game_processed)
 	case .FINGER_UP, .FINGER_CANCELED:
 		index := user_input_touch_index(service, finger.fingerID)
 		if index < 0 {return}
@@ -308,8 +328,9 @@ user_input_touch_index :: proc(service: ^UserInputService, id: sdl3.FingerID) ->
 	return -1
 }
 
-user_input_touch_size :: proc() -> [2]f32 {
-	window := sdl3.GetKeyboardFocus()
+user_input_touch_size :: proc(window_id: sdl3.WindowID = 0) -> [2]f32 {
+	window := sdl3.GetWindowFromID(window_id)
+	if window == nil {window = sdl3.GetKeyboardFocus()}
 	if window == nil {window = sdl3.GetMouseFocus()}
 	if window == nil {return {}}
 	w, h: i32

@@ -1,6 +1,6 @@
-# justfile (Windows + Linux)
+                            
 
-# Windows uses PowerShell; Linux/macOS use just's default (sh).
+                                                               
 set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
 
 git_commit := `git rev-parse --short HEAD`
@@ -13,10 +13,10 @@ dll_ext := if os() == "windows" { "dll" } else { "so" }
 python  := if os() == "windows" { "python" } else { "python3" }
 resolve := if os() == "windows" { "Resolve-Path" } else { "realpath" }
 
-# MSVC-only linker flags; not applicable on Linux
+                                                 
 debug_linker := if os() == "windows" { '-extra-linker-flags:"/LTCG /IGNORE:4099"' } else { "" }
 
-gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { "" }
+gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { "" }
 
 default:
     @just --list
@@ -57,6 +57,8 @@ wasm-serve:
     @{{python}} -c "from pathlib import Path; assert Path('build/web/kinemium_engine.wasm').is_file(), 'Run just wasm successfully first'"
     {{python}} -m http.server 8000 --bind 127.0.0.1 --directory build/web
 
+                                                                          
+                                                               
 [windows]
 wasm-client address="" port="":
     & ./tools/build_wasm_client.ps1 -Address "{{address}}" -Port "{{port}}"
@@ -80,15 +82,15 @@ android:
 run: build
     ./build/kinemium{{exe}}
 
-# Use the sibling editor checkout directly while developing, without GitHub or the remote archive.
+                                                                                                  
 build-local-editor editor_dir="../kinemium-editor/internal":
     odin build src -o:speed -out:build/kinemium{{exe}} {{gns_linker}}
 
-# Select the editor at runtime, not at engine compilation.
+                                                          
 run-local-editor editor_dir="../kinemium-editor/internal": (build-local-editor editor_dir)
     {{python}} tools/run_local_editor.py "{{absolute_path(editor_dir)}}" "./build/kinemium{{exe}}"
 
-# Reuse an existing engine binary when changing only Luau editor code.
+                                                                      
 run-editor-source editor_dir="../kinemium-editor/internal":
     {{python}} tools/run_local_editor.py "{{absolute_path(editor_dir)}}" "./build/kinemium{{exe}}"
 
@@ -168,6 +170,7 @@ tests_services := '''
     template_platform_smoke
     platform_export_smoke
     singleplayer_export_smoke
+    exporter_async_smoke
     export_native_extension_bundle_smoke
     filesystem_copy_smoke
     datastore_smoke
@@ -253,7 +256,7 @@ tests_replication := '''
     part_velocity_smoke
 '''
 
-# Shared runner: runs each tests/<name>.odin and checks for PASSED in the output.
+                                                                                 
 [windows]
 _run-tests label tests:
     #!pwsh
@@ -262,10 +265,11 @@ _run-tests label tests:
     $failed = @()
     foreach ($t in $tests) {
         $output = (odin run "tests/$t.odin" -file 2>&1 | Out-String)
-        if ($output -match 'PASSED') {
+        $exitCode = $LASTEXITCODE
+        if ($exitCode -eq 0) {
             Write-Host "PASS  $t"
         } else {
-            Write-Host "FAIL  $t"
+            Write-Host "FAIL  $t (exit code $exitCode)"
             Write-Host $output
             $failed += $t
         }
@@ -280,8 +284,7 @@ _run-tests label tests:
     set -uo pipefail
     failed=()
     for t in $(printf '%s' '{{tests}}'); do
-        output=$(odin run "tests/$t.odin" -file {{gns_linker}} 2>&1)
-        if grep -q PASSED <<< "$output"; then
+        if output=$(odin run "tests/$t.odin" -file {{gns_linker}} 2>&1); then
             echo "PASS  $t"
         else
             echo "FAIL  $t"
@@ -295,21 +298,451 @@ _run-tests label tests:
     fi
 
 test:
+    #!/usr/bin/env bash
+    set +e
+    failed=0
+    run_suite() {
+        local name="$1"
+        shift
+        echo
+        echo "===== $name ====="
+        "$@"
+        local status=$?
+        if [ "$status" -eq 0 ]; then
+            echo "PASS: $name"
+        else
+            echo "FAIL: $name (exit code $status)"
+            failed=1
+        fi
+    }
+
+    run_suite "Python unit tests" {{python}} -m unittest discover -s tests -p 'test_*.py'
+    run_suite "Native plugin worker" {{python}} tests/native_plugin_worker_smoke.py
+    run_suite "TLS security regression" {{python}} tests/security_tls_smoke.py
+    run_suite "Porter content tests" just test-porter-content
+    run_suite "Native SDK C ABI compile test" just test-sdk-compile
+    run_suite "Native SDK C source checks" just test-sdk-sources
+    run_suite "Shader cache C++ unit test" just test-shader-cache
+    run_suite "Skia RTL C++ smoke test" just test-skia-rtl
+    run_suite "Odin root package tests" just test-odin-root-package
+    run_suite "Odin assetstore package tests" just test-assetstore-package
+    run_suite "All Odin package unit tests" just _run-odin-package-tests
+    run_suite "All standalone Odin smoke tests" just _run-all-smoke
+    if command -v xvfb-run >/dev/null 2>&1; then
+        run_suite "Imported visual rendering tests" xvfb-run -a just test-imported-visuals
+        run_suite "Lighting effect rendering tests" xvfb-run -a just test-lighting-effects
+        run_suite "Vulkan compositor tests" xvfb-run -a just test-compositor-smoke
+    else
+        run_suite "Imported visual rendering tests" just test-imported-visuals
+        run_suite "Lighting effect rendering tests" just test-lighting-effects
+        run_suite "Vulkan compositor tests" just test-compositor-smoke
+    fi
+    run_suite "Headless post-process test" just test-postprocess-smoke
+
+    if [ "$failed" -ne 0 ]; then
+        echo
+        echo "One or more test suites failed." >&2
+        exit 1
+    fi
+
+[windows]
+test:
+    #!pwsh
+    $failed = @()
+    function Invoke-TestSuite([string]$Name, [scriptblock]$Command) {
+        Write-Host ""
+        Write-Host "===== $Name ====="
+        & $Command
+        $code = $LASTEXITCODE
+        if ($null -eq $code) { $code = 0 }
+        if ($code -eq 0) {
+            Write-Host "PASS: $Name"
+        } else {
+            Write-Host "FAIL: $Name (exit code $code)"
+            $script:failed += $Name
+        }
+    }
+    Invoke-TestSuite "Python unit tests" { & {{python}} -m unittest discover -s tests -p 'test_*.py' }
+    Invoke-TestSuite "Native plugin worker" { & {{python}} tests/native_plugin_worker_smoke.py }
+    Invoke-TestSuite "TLS security regression" { & {{python}} tests/security_tls_smoke.py }
+    Invoke-TestSuite "Porter content tests" { just test-porter-content }
+    Invoke-TestSuite "Native SDK C ABI compile test" { just test-sdk-compile }
+    Invoke-TestSuite "Native SDK C source checks" { just test-sdk-sources }
+    Invoke-TestSuite "Shader cache C++ unit test" { just test-shader-cache }
+    Invoke-TestSuite "Skia RTL C++ smoke test" { just test-skia-rtl }
+    Invoke-TestSuite "Odin root package tests" { just test-odin-root-package }
+    Invoke-TestSuite "Odin assetstore package tests" { just test-assetstore-package }
+    Invoke-TestSuite "All Odin package unit tests" { just _run-odin-package-tests }
+    Invoke-TestSuite "All standalone Odin smoke tests" { just _run-all-smoke }
+    Invoke-TestSuite "Imported visual rendering tests" { just test-imported-visuals }
+    Invoke-TestSuite "Lighting effect rendering tests" { just test-lighting-effects }
+    Invoke-TestSuite "Compositor tests" { just test-compositor-smoke }
+    Invoke-TestSuite "Post-process tests" { just test-postprocess-smoke }
+    if ($failed.Count -gt 0) {
+        Write-Error "Test suites failed: $($failed -join ', ')"
+        exit 1
+    }
+
+test-odin-root-package:
     odin test src {{gns_linker}}
+
+test-assetstore-package:
     odin test src/engine/assetstore {{gns_linker}}
-    @just test-serializer
-    @just test-replication
-    @just test-services
-    @just test-gui
+
+                                                                                 
+[windows]
+_run-odin-package-tests:
+    #!pwsh
+    $failed = @()
+    $directories = Get-ChildItem -Path src -Recurse -File -Filter '*_test.odin' |
+        ForEach-Object { $_.Directory.FullName } |
+        Sort-Object -Unique
+    $compositor = [System.IO.Path]::GetFullPath('src/engine/renderer/compositor')
+    foreach ($directory in $directories) {
+        if ([System.IO.Path]::GetFullPath($directory) -eq $compositor) { continue }
+        Write-Host "TEST  $directory"
+        $output = & odin test $directory {{gns_linker}} 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            Write-Host "PASS  $directory"
+        } else {
+            Write-Host "FAIL  $directory"
+            Write-Host $output
+            $failed += $directory
+        }
+    }
+    if ($failed.Count -gt 0) {
+        throw "Odin package tests failed: $($failed -join ', ')"
+    }
+
+[unix]
+_run-odin-package-tests:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    failed=()
+    while IFS= read -r directory; do
+        [[ "$directory" == "src/engine/renderer/compositor" ]] && continue
+        echo "TEST  $directory"
+        if output=$(odin test "$directory" {{gns_linker}} 2>&1); then
+            echo "PASS  $directory"
+        else
+            echo "FAIL  $directory"
+            echo "$output"
+            failed+=("$directory")
+        fi
+    done < <(find src -type f -name '*_test.odin' -exec dirname {} \; | sort -u)
+    if [ "${#failed[@]}" -gt 0 ]; then
+        echo "Odin package tests failed: ${failed[*]}" >&2
+        exit 1
+    fi
+
+                                                                                         
+[windows]
+_run-all-smoke:
+    #!pwsh
+    $failed = @()
+    $skip = @{
+        gapfill_geometry_smoke = 'requires an installed GapFill package directory'
+        native_plugin_worker_loader_smoke = 'covered by the native-plugin-worker harness'
+        security_tls_smoke = 'covered by the TLS harness, which creates certificates'
+        billboard_gui_render_smoke = 'run by the visual-rendering suite'
+        cloth_render_smoke = 'run by the visual-rendering suite'
+        part_surface_render_smoke = 'run by the visual-rendering suite'
+        sky_render_smoke = 'run by the visual-rendering suite'
+        special_mesh_render_smoke = 'run by the visual-rendering suite'
+        advanced_lighting_smoke = 'run by the lighting-effects suite'
+        volumetric_lighting_smoke = 'run by the lighting-effects suite'
+        material_shader_render_smoke = 'run by the lighting-effects suite'
+        native_compositor_lifecycle_smoke = 'run by the compositor suite'
+        odin_compositor_smoke = 'run by the compositor suite'
+        postprocess_chain_headless_smoke = 'run by the headless post-process suite'
+    }
+    $tests = @(
+        Get-ChildItem -Path tests -File -Filter '*_smoke.odin'
+        Get-ChildItem -Path tests -File -Filter '*_test.odin'
+        Get-ChildItem -Path tests -File -Filter '*_audit.odin'
+        Get-ChildItem -Path tests -File -Filter '*_repro.odin'
+        'tests/advanced_lighting_serialization.odin'
+        'tests/datetime_calendar_unit.odin'
+        'tests/editor_animation_native_probe.odin'
+        'tests/probe_script_security.odin'
+        'tests/standalone_map_fixture.odin'
+        'tests/wicked_meadow_render.odin'
+        'tests/luau_debugger_editor_compile.odin'
+        'tests/reported_regressions.odin'
+        'tests/security_sandbox_vm.odin'
+        'tests/security_vm_capabilities.odin'
+        'tests/security_vm_sources.odin'
+        'tests/window_resize_editor_compile.odin'
+    ) | ForEach-Object {
+        if ($_ -is [System.IO.FileInfo]) { $_.FullName } else { [System.IO.Path]::GetFullPath($_) }
+    } | Sort-Object -Unique
+    New-Item -ItemType Directory -Force build/test-runners | Out-Null
+    & just test-native-plugin-loader-fixture
+    if ($LASTEXITCODE -ne 0) {
+        $failed += 'native_plugin_loader_fixture_build'
+    }
+    $editorInternal = [System.IO.Path]::GetFullPath('../kinemium-editor/internal')
+    $pluginPorts = [System.IO.Path]::GetFullPath('../kinemium-plugin-ports/builds/packages/community')
+    $argon = Get-ChildItem -Path (Join-Path $pluginPorts 'argon') -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    $azul = Get-ChildItem -Path (Join-Path $pluginPorts 'azul') -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    foreach ($file in $tests) {
+        $name = [System.IO.Path]::GetFileNameWithoutExtension($file)
+        $arguments = @()
+        if ($skip.ContainsKey($name)) {
+            Write-Host "SKIP  $name - $($skip[$name])"
+            continue
+        }
+        if ($name -eq 'character_animation_network_smoke') {
+            $model = Get-ChildItem -Path build -Recurse -File -Filter 'quad_skin.glb' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($model) { $arguments = @($model.FullName) } else { Write-Host "SKIP  $name - rigged GLB fixture not found"; continue }
+        }
+        if ($name -in @('luau_engine_api_smoke', 'project_sync_folder_mapping_smoke', 'terminal_editor_smoke', 'editor_animation_native_probe')) {
+            if (Test-Path $editorInternal) { $arguments = @($editorInternal) } else { Write-Host "SKIP  $name - sibling editor internal modules not found"; continue }
+        }
+        if ($name -eq 'native_plugin_loader_smoke') {
+            $plugin = Get-ChildItem -Path build/tests/native-plugin-loader-fixture/out -File -Filter '*native_plugin_loader_fixture*' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($plugin) { $arguments = @($plugin.FullName) } else { Write-Host "SKIP  $name - native plugin fixture build unavailable"; continue }
+        }
+        if ($name -eq 'sync_plugin_ports_smoke') {
+            if ($argon -and $azul) { $arguments = @($argon.FullName, $azul.FullName) } else { Write-Host "SKIP  $name - Argon/Azul plugin fixtures not found"; continue }
+        }
+        if ($arguments.Count -gt 0) {
+            $output = & odin run $file -file "-out:build/test-runners/$name{{exe}}" {{gns_linker}} -- @arguments 2>&1 | Out-String
+        } else {
+            $output = & odin run $file -file "-out:build/test-runners/$name{{exe}}" {{gns_linker}} 2>&1 | Out-String
+        }
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            Write-Host "PASS  $name"
+        } else {
+            Write-Host "FAIL  $name"
+            Write-Host $output
+            $failed += $name
+        }
+    }
+    if ($failed.Count -gt 0) {
+        throw "Odin smoke tests failed: $($failed -join ', ')"
+    }
+
+[unix]
+_run-all-smoke:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    failed=()
+    skipped=()
+    shopt -s nullglob
+    candidates=(tests/*_smoke.odin tests/*_test.odin tests/*_audit.odin tests/*_repro.odin
+        tests/advanced_lighting_serialization.odin
+        tests/datetime_calendar_unit.odin
+        tests/editor_animation_native_probe.odin
+        tests/probe_script_security.odin
+        tests/standalone_map_fixture.odin
+        tests/wicked_meadow_render.odin
+        tests/luau_debugger_editor_compile.odin
+        tests/reported_regressions.odin
+        tests/security_sandbox_vm.odin
+        tests/security_vm_capabilities.odin
+        tests/security_vm_sources.odin
+        tests/window_resize_editor_compile.odin)
+    mapfile -t tests < <(printf '%s\n' "${candidates[@]}" | sort -u)
+    mkdir -p build/test-runners
+    if ! just test-native-plugin-loader-fixture; then
+        echo "FAIL  native_plugin_loader_fixture_build"
+        failed+=("native_plugin_loader_fixture_build")
+    fi
+    editor_internal="../kinemium-editor/internal"
+    plugin_ports="../kinemium-plugin-ports/builds/packages/community"
+    argon="$(find "$plugin_ports/argon" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+    azul="$(find "$plugin_ports/azul" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+    for test_file in "${tests[@]}"; do
+        [[ -f "$test_file" ]] || continue
+        name="$(basename "$test_file" .odin)"
+        args=()
+        case "$name" in
+            gapfill_geometry_smoke) reason="requires an installed GapFill package directory" ;;
+            native_plugin_worker_loader_smoke) reason="covered by the native-plugin-worker harness" ;;
+            security_tls_smoke) reason="covered by the TLS harness, which creates certificates" ;;
+            billboard_gui_render_smoke|cloth_render_smoke|part_surface_render_smoke|sky_render_smoke|special_mesh_render_smoke) reason="run by the visual-rendering suite" ;;
+            advanced_lighting_smoke|volumetric_lighting_smoke|material_shader_render_smoke) reason="run by the lighting-effects suite" ;;
+            native_compositor_lifecycle_smoke|odin_compositor_smoke) reason="run by the compositor suite" ;;
+            postprocess_chain_headless_smoke) reason="run by the headless post-process suite" ;;
+            character_animation_network_smoke)
+                model="$(find build -type f -name quad_skin.glb -print -quit 2>/dev/null)"
+                if [[ -n "$model" ]]; then args=("$model"); reason=""
+                else reason="rigged GLB fixture not found"; fi ;;
+            luau_engine_api_smoke|project_sync_folder_mapping_smoke|terminal_editor_smoke|editor_animation_native_probe)
+                if [[ -d "$editor_internal" ]]; then args=("$editor_internal"); reason=""
+                else reason="sibling editor internal modules not found"; fi ;;
+            native_plugin_loader_smoke)
+                plugin="$(find build/tests/native-plugin-loader-fixture/out -type f -name '*native_plugin_loader_fixture*' -print -quit 2>/dev/null)"
+                if [[ -n "$plugin" ]]; then args=("$plugin"); reason=""
+                else echo "FAIL  $name - native plugin fixture build unavailable"; failed+=("$name"); continue; fi ;;
+            sync_plugin_ports_smoke)
+                if [[ -n "$argon" && -n "$azul" ]]; then args=("$argon" "$azul"); reason=""
+                else reason="Argon/Azul plugin fixtures not found"; fi ;;
+            *) reason="" ;;
+        esac
+        if [[ -n "$reason" ]]; then
+            echo "SKIP  $name - $reason"
+            skipped+=("$name")
+            continue
+        fi
+        echo "TEST  $name"
+        if [ "${#args[@]}" -gt 0 ]; then
+            if output=$(odin run "$test_file" -file -out:"build/test-runners/$name" {{gns_linker}} -- "${args[@]}" 2>&1); then
+                echo "PASS  $name"
+            else
+                echo "FAIL  $name"
+                echo "$output"
+                failed+=("$name")
+            fi
+        elif output=$(odin run "$test_file" -file -out:"build/test-runners/$name" {{gns_linker}} 2>&1); then
+            echo "PASS  $name"
+        else
+            echo "FAIL  $name"
+            echo "$output"
+            failed+=("$name")
+        fi
+    done
+    echo "Odin standalone tests: $((${#tests[@]} - ${#skipped[@]})) selected, ${#skipped[@]} skipped for external fixtures/special runners"
+    if [ "${#failed[@]}" -gt 0 ]; then
+        echo "Odin smoke tests failed: ${failed[*]}" >&2
+        exit 1
+    fi
+
+test-python:
+    {{python}} -m unittest discover -s tests -p 'test_*.py'
+
+test-web-crash-reporter:
+    {{python}} tests/web_crash_reporter_smoke.py
+
+                                                                             
+                                        
+test-web-export:
+    {{python}} tests/web_export_smoke.py
+
+                                                                       
+                                                                           
+                                                                              
+                                                      
+test-render-parity:
+    {{python}} tests/render_parity.py
+
+                                                                          
+                                                                           
+test-desktop-export *args:
+    {{python}} tests/desktop_export_launch.py {{args}}
+
+                                                                              
+                                                                             
+                  
+test-android-export *args:
+    {{python}} tests/android_export_smoke.py {{args}}
+
+                                                                            
+test-android-crashpad:
+    {{python}} tests/android_crashpad_smoke.py
+
+test-security-tls:
+    {{python}} tests/security_tls_smoke.py
+
+[unix]
+test-sdk-compile:
+    cc -std=c11 -Wall -Wextra -Werror -Iinclude -fsyntax-only tests/sdk/physics_api_compile.c
+
+[windows]
+test-sdk-compile:
+    cl /nologo /std:c11 /W4 /WX /Iinclude /Zs tests/sdk/physics_api_compile.c
+
+[unix]
+test-native-plugin-loader-fixture:
+    cmake -S tests/fixtures/native_plugin_loader -B build/tests/native-plugin-loader-fixture -DCMAKE_BUILD_TYPE=Release
+    cmake --build build/tests/native-plugin-loader-fixture --target native_plugin_loader_fixture --config Release --parallel 6
+
+[windows]
+test-native-plugin-loader-fixture:
+    cmake -S tests/fixtures/native_plugin_loader -B build/tests/native-plugin-loader-fixture -DCMAKE_BUILD_TYPE=Release
+    cmake --build build/tests/native-plugin-loader-fixture --target native_plugin_loader_fixture --config Release --parallel 6
+
+[unix]
+test-sdk-sources:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mapfile -t c_tests < <(find tests -type f -name '*.c' -print | sort)
+    cc -std=c11 -Wall -Wextra -Werror -Iinclude -Ivendor/build/_deps/sdl3-src/include -fsyntax-only "${c_tests[@]}"
+
+[windows]
+test-sdk-sources:
+    #!pwsh
+    $cTests = Get-ChildItem -Path tests -Recurse -File -Filter '*.c' | ForEach-Object { $_.FullName }
+    & cl /nologo /std:c11 /W4 /WX /Iinclude /Ivendor/build/_deps/sdl3-src/include /Zs $cTests
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+[unix]
+test-shader-cache:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    temp_dir="$(mktemp -d)"
+    trap 'rm -rf "$temp_dir"' EXIT
+    c++ -std=c++20 -Wall -Wextra -Werror -Wno-misleading-indentation tests/shader_cache_unit.cpp -o "$temp_dir/shader_cache_unit"
+    KINE_SHADER_CACHE_DIR="$temp_dir/cache" "$temp_dir/shader_cache_unit"
+
+[windows]
+test-shader-cache:
+    #!pwsh
+    $tempDir = Join-Path $env:TEMP "kinemium-shader-cache-$PID"
+    New-Item -ItemType Directory -Force $tempDir | Out-Null
+    try {
+        $env:KINE_SHADER_CACHE_DIR = Join-Path $tempDir 'cache'
+        $exe = Join-Path $tempDir 'shader_cache_unit.exe'
+        & cl /nologo /std:c++20 /EHsc /W4 /WX tests/shader_cache_unit.cpp "/Fe:$exe"
+        if ($LASTEXITCODE -ne 0) { throw "C++ shader-cache test compilation failed" }
+        & $exe
+        if ($LASTEXITCODE -ne 0) { throw "C++ shader-cache test failed" }
+    } finally {
+        Remove-Item Env:KINE_SHADER_CACHE_DIR -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $tempDir -ErrorAction SilentlyContinue
+    }
+
+test-skia-rtl:
+    cmake --build vendor/build --target kine_skia_rtl_smoke --config Release --parallel 6
+    ./vendor/build/bin/kine_skia_rtl_smoke{{exe}}
+
+[linux]
+test-compositor-smoke:
+    @just test-odin-compositor
+
+[windows]
+test-compositor-smoke:
+    odin test src/engine/renderer/compositor {{gns_linker}}
+    @just _run-tests "compositor" "native_compositor_lifecycle_smoke odin_compositor_smoke"
+
+[macos]
+test-compositor-smoke:
+    odin test src/engine/renderer/compositor {{gns_linker}}
+    @just _run-tests "compositor" "native_compositor_lifecycle_smoke odin_compositor_smoke"
+
+[linux]
+test-postprocess-smoke:
+    @just test-postprocess-chain-headless
+
+[windows]
+test-postprocess-smoke:
+    @just _run-tests "post-process" "postprocess_chain_headless_smoke"
+
+[macos]
+test-postprocess-smoke:
+    @just _run-tests "post-process" "postprocess_chain_headless_smoke"
 
 test-services: (_run-tests "service" tests_services)
 
 test-gui: (_run-tests "gui" tests_gui)
 
-# Native visual regressions require a Vulkan-capable display/device.
+                                                                    
 test-imported-visuals: (_run-tests "imported visuals" "sky_render_smoke billboard_gui_render_smoke special_mesh_render_smoke part_surface_render_smoke cloth_render_smoke")
 
-# Effects require a native Vulkan-capable display/device.
+                                                         
 test-lighting-effects: (_run-tests "lighting effects" "volumetric_lighting_smoke advanced_lighting_smoke material_shader_render_smoke")
 
 [linux]
@@ -332,13 +765,13 @@ test-serializer: (_run-tests "serializer" tests_serializer)
 
 test-replication: (_run-tests "replication" tests_replication)
 
-# Usage: just bench-surface-gui [elements] [frames]
+                                                   
 bench-surface-gui elements="1000" frames="120":
     odin run tests/surface_gui_bench.odin -file -- {{elements}} {{frames}}
 
-# ---------------------------------------------------------------------------
-# Checks / tooling
-# ---------------------------------------------------------------------------
+                                                                             
+                  
+                                                                             
 
 check:
     odin check src
@@ -440,9 +873,9 @@ deps-rebuild:
 
 all: deps build
 
-# Cross-platform isolated native extension worker (Linux, macOS, Windows).
+                                                                          
 native-plugin-worker:
     cmake --build vendor/build --target kinemium-native-plugin-worker --config Release
 
 test-native-plugin-worker:
-    python3 tests/native_plugin_worker_smoke.py
+    {{python}} tests/native_plugin_worker_smoke.py

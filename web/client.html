@@ -12,16 +12,16 @@
     <canvas id="skia-base"></canvas>
     <canvas id="skia-overlay"></canvas>
     <div id="startup"><div class="spinner"></div><strong>Kinemium Client</strong><span id="startup-status">Loading engine technologies…</span></div>
-    <div id="runtime-badge"><span></span><b id="runtime-value">Starting</b><small>Odin · Luau · Jolt · Skia · Babylon.js</small></div>
+    <div id="runtime-badge"><span></span><b id="runtime-value">Starting</b><small>Odin · Luau · Jolt · Skia · Filament</small></div>
   </main>
+  <script src="crash_reporter.js"></script>
   <script src="odin.js"></script>
   <script src="canvaskit/canvaskit.js"></script>
-  <script src="babylon/babylon.js"></script>
-  <script src="babylon_backend.js"></script>
+  <script src="webgl_bridge.js"></script>
   <script src="app.js"></script>
   <script type="module">
-    // The client connects to a native server using the build-time defaults or
-    // ?address=host&port=1234 appended to this page's URL.
+                                                                              
+                                                           
     const deadline = performance.now() + 30000;
     while (!document.documentElement.dataset.engineReady &&
            !document.documentElement.dataset.engineError &&

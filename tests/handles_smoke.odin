@@ -1,7 +1,5 @@
 package main
 
-import "core:fmt"
-import "core:math"
 import kineffi "../src/engine/bindings"
 import classes "../src/engine/classes"
 import datatypes "../src/engine/datatypes"
@@ -9,13 +7,15 @@ import enums "../src/engine/enum"
 import renderer "../src/engine/renderer"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
+import "core:math"
 
 STEP_DT :: f32(1.0 / 60.0)
 VIEWPORT_WIDTH :: i32(800)
 VIEWPORT_HEIGHT :: i32(600)
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)
@@ -125,7 +125,10 @@ assert(arc.Adornee == model, "ArcHandles.Adornee must round-trip a Model")
 	)
 
 	parent := classes.Part_Init()
-	parent.cframe = datatypes.CFrame_Add_Vector3(datatypes.CFrame_Angles(0, math.PI / 2, 0), {10, 20, 30})
+	parent.cframe = datatypes.CFrame_Add_Vector3(
+		datatypes.CFrame_Angles(0, math.PI / 2, 0),
+		{10, 20, 30},
+	)
 	attachment := classes.Attachment_Init()
 	attachment.parent = &parent.object
 	attachment.position = {1, 2, 3}
@@ -140,13 +143,24 @@ assert(arc.Adornee == model, "ArcHandles.Adornee must round-trip a Model")
 	y_axis :: kineffi.KINE_GIZMO_AXIS_Y
 	classes.handles_selection_apply_axis(selection, selection.pivot, x_axis, 2, .Movement)
 	expect_close(attachment.position.y, 4, "drag must follow the attachment's rotated X axis")
-	classes.handles_selection_apply_plane(selection, selection.pivot, x_axis, y_axis, -1, 3, .Movement)
+	classes.handles_selection_apply_plane(
+		selection,
+		selection.pivot,
+		x_axis,
+		y_axis,
+		-1,
+		3,
+		.Movement,
+	)
 	expect_close(attachment.position.x, -2, "plane drag must update local X")
 	expect_close(attachment.position.y, 3, "plane drag must update local Y")
 	expect_close(attachment.position.z, 3, "plane drag must preserve local Z")
-	assert(parent.cframe.x == 10 && attachment.orientation.z == 90, "moving must preserve the parent and orientation")
+	assert(
+		parent.cframe.x == 10 && attachment.orientation.z == 90,
+		"moving must preserve the parent and orientation",
+	)
 
-	// --- geometry ---------------------------------------------------------------
+
 	model, model_ok := classes.Push_New(&environment.classes, &script_vm, "Model")
 	assert(model_ok && model != nil)
 	vm.Pop(script_vm.L)
@@ -180,7 +194,7 @@ assert(arc.Adornee == model, "ArcHandles.Adornee must round-trip a Model")
 	expect_close(pivot.y, 0, "pivot y")
 	expect_close(pivot.z, 0, "pivot z")
 
-	// Move: every part translates by the delta.
+
 	classes.Handles_Apply_Model_Axis(model, pivot, kineffi.KINE_GIZMO_AXIS_X, 4, .Movement)
 	expect_close(part_origin(part_a).x, 4, "move must translate PartA")
 	expect_close(part_origin(part_b).x, 14, "move must translate PartB")
@@ -188,8 +202,7 @@ assert(arc.Adornee == model, "ArcHandles.Adornee must round-trip a Model")
 	reset_part(part_a, 0, 0, 0)
 	reset_part(part_b, 10, 0, 0)
 
-	// Rotate: 90 degrees about the model's Y axis revolves both parts around the
-	// pivot without moving the pivot itself.
+
 	rotate_pivot, _ := classes.Handles_Model_Pivot(model)
 	classes.Handles_Apply_Model_Axis(
 		model,
@@ -206,8 +219,7 @@ assert(arc.Adornee == model, "ArcHandles.Adornee must round-trip a Model")
 	reset_part(part_a, 0, 0, 0)
 	reset_part(part_b, 10, 0, 0)
 
-	// Resize: the model's extent along X grows by the delta, scaling part sizes
-	// and their offsets from the pivot together.
+
 	scale_pivot, _ := classes.Handles_Model_Pivot(model)
 	classes.Handles_Apply_Model_Axis(model, scale_pivot, kineffi.KINE_GIZMO_AXIS_X, 4, .Resize)
 	expect_close((cast(^classes.Part)part_a).size.x, 8.0 / 3.0, "scale must grow PartA size")
@@ -215,8 +227,7 @@ assert(arc.Adornee == model, "ArcHandles.Adornee must round-trip a Model")
 	expect_close(part_origin(part_a).x, -5.0 / 3.0, "scale must push PartA out")
 	expect_close(part_origin(part_b).x, 35.0 / 3.0, "scale must push PartB out")
 
-	// The Render_3D step must stay safe when a Handles adorns a Model even with no
-	// Filament context.
+
 	handles_object, handles_ok := classes.Push_New(&environment.classes, &script_vm, "Handles")
 	assert(handles_ok && handles_object != nil)
 	vm.Pop(script_vm.L)

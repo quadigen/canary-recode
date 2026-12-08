@@ -102,7 +102,7 @@ assert(terrain == Terrain, "the registered global alias must be the same service
 assert(game.terrain == nil, "the alias is a global, not a DataModel member")
 
 -- Roblox Terrain properties.
-assert(Terrain.Decoration == false)
+assert(Terrain.Decoration == true, "Decoration defaults enabled")
 assert(math.abs(Terrain.GrassLength - 0.1) < 1e-6)
 assert(Terrain.IsSmooth == true)
 local extents = Terrain.MaxExtents
@@ -113,12 +113,12 @@ assert(math.abs(Terrain.WaterTransparency - 0.3) < 1e-6)
 assert(math.abs(Terrain.WaterWaveSize - 1) < 1e-6)
 assert(math.abs(Terrain.WaterWaveSpeed - 10) < 1e-6)
 
-Terrain.Decoration = true
+Terrain.Decoration = false
 Terrain.GrassLength = 0.5
 Terrain.WaterColor = Color3.fromRGB(10, 20, 30)
 Terrain.WaterReflectance = 5
 Terrain.WaterTransparency = -1
-assert(Terrain.Decoration == true)
+assert(Terrain.Decoration == false)
 assert(math.abs(Terrain.GrassLength - 0.5) < 1e-6)
 assert(math.abs(Terrain.WaterReflectance - 1) < 1e-6, "reflectance clamps to 1")
 assert(math.abs(Terrain.WaterTransparency) < 1e-6, "transparency clamps to 0")

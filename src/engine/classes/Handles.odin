@@ -323,6 +323,7 @@ handles_resolve_selection :: proc(adornee: ^Object) -> (handles_selection, bool)
 handles_part_sync_position :: proc(part: ^Part) {
 	if part != nil {
 		part.position = datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z}
+		Render_Static_Part_Changed(part)
 	}
 }
 
@@ -785,6 +786,7 @@ handles_apply_axis_delta :: proc(part: ^Part, axis: i32, delta: f32, style: enum
 
 	local_axis := handles_axis_vector(axis)
 	world_axis := datatypes.CFrame_VectorToWorldSpace(part.cframe, local_axis)
+	defer Render_Static_Part_Changed(part)
 
 	switch style {
 	case .Movement:

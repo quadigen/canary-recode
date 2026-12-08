@@ -1,0 +1,30 @@
+---
+title: AutoExposureEffect
+description: Eye adaptation that adjusts exposure to the brightness on screen.
+---
+
+`AutoExposureEffect` measures the average brightness of each frame and adjusts the camera's exposure toward a target, the way eyes adapt between a dark interior and a sunny exterior. The adjustment happens before tone mapping, so highlights roll off naturally instead of clipping.
+
+Brightness is measured on the GPU and read back asynchronously, with the center of the screen weighted more. It eases toward the target at the configured speed. `Lighting.ExposureCompensation` still applies on top.
+
+## Example
+
+```lua
+local exposure = Instance.new("AutoExposureEffect")
+exposure.MinExposure = -2
+exposure.MaxExposure = 4
+exposure.Speed = 1.5
+exposure.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. Disabling restores the camera's original exposure. |
+| `Brightness` | number | 1 | 0–4 | Target average brightness. Higher values give a brighter image. |
+| `MinExposure` | number | -3 | -8–8 | Darkest adjustment allowed, in stops (EV). |
+| `MaxExposure` | number | 3 | -8–8 | Brightest adjustment allowed, in stops (EV). |
+| `Speed` | number | 1.5 | 0–20 | How quickly exposure adapts. 0 freezes the current exposure. |
+
+Exposure also applies to reflection probe captures, so reflections match the adapted image.

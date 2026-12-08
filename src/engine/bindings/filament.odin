@@ -6,12 +6,12 @@ import sdl3 "../platform"
 
 when ODIN_OS == .JS {
 
-	foreign import kine_filament "kinemium_filament"
+	foreign import kine_filament "../../../build/web-native/lib/kine_filament_web.o"
 
 
 } else when ODIN_OS == .Windows {
 
-	foreign import kine_filament {"../../../vendor/build/lib/kine_sdl3.lib", "../../../vendor/build/lib/kine_filament.lib", "../../../vendor/build/lib/kine_filament_filament-iblprefilter.lib", "../../../vendor/build/lib/kine_filament_matp.lib", "../../../vendor/build/lib/kine_filament_filamat.lib", "../../../vendor/build/lib/kine_filament_filament.lib", "../../../vendor/build/lib/kine_filament_backend.lib", "../../../vendor/build/lib/kine_filament_bluegl.lib", "../../../vendor/build/lib/kine_filament_bluevk.lib", "../../../vendor/build/lib/kine_filament_filabridge.lib", "../../../vendor/build/lib/kine_filament_filaflat.lib", "../../../vendor/build/lib/kine_filament_utils.lib", "../../../vendor/build/lib/kine_filament_geometry.lib", "../../../vendor/build/lib/kine_filament_smol-v.lib", "../../../vendor/build/lib/kine_filament_zstd.lib", "../../../vendor/build/lib/kine_filament_uberarchive.lib", "../../../vendor/build/lib/kine_filament_shaders.lib", "../../../vendor/build/lib/kine_assimp.lib", "../../../vendor/build/lib/kine_zlib.lib", "../../../vendor/build/lib/kine_ray.lib", "../../../vendor/build/lib/kine_vk.lib", "../../../vendor/build/lib/kine_skia.lib", "../../../vendor/build/lib/kine_skia_skiacore.lib", "../../../vendor/build/lib/kine_skia_svg.lib", "../../../vendor/build/lib/kine_skia_skshaper.lib", "../../../vendor/build/lib/kine_skia_skunicode_core.lib", "../../../vendor/build/lib/kine_skia_skunicode_icu.lib", "../../../vendor/build/lib/kine_vulkan_loader.lib", "system:advapi32.lib", "system:d2d1.lib", "system:delayimp.lib", "system:dwrite.lib", "system:dxgi.lib", "system:gdi32.lib", "system:imm32.lib", "system:ole32.lib", "system:oleaut32.lib", "system:opengl32.lib", "system:setupapi.lib", "system:shell32.lib", "system:shlwapi.lib", "system:user32.lib", "system:version.lib", "system:winmm.lib"}
+	foreign import kine_filament {"../../../vendor/build/lib/kine_sdl3.lib", "../../../vendor/build/lib/kine_filament.lib", "../../../vendor/build/lib/kine_filament_filament-iblprefilter.lib", "../../../vendor/build/lib/kine_filament_matp.lib", "../../../vendor/build/lib/kine_filament_filamat.lib", "../../../vendor/build/lib/kine_filament_filament.lib", "../../../vendor/build/lib/kine_filament_backend.lib", "../../../vendor/build/lib/kine_filament_bluegl.lib", "../../../vendor/build/lib/kine_filament_bluevk.lib", "../../../vendor/build/lib/kine_filament_filabridge.lib", "../../../vendor/build/lib/kine_filament_filaflat.lib", "../../../vendor/build/lib/kine_filament_utils.lib", "../../../vendor/build/lib/kine_filament_geometry.lib", "../../../vendor/build/lib/kine_filament_smol-v.lib", "../../../vendor/build/lib/kine_filament_zstd.lib", "../../../vendor/build/lib/kine_filament_uberarchive.lib", "../../../vendor/build/lib/kine_filament_shaders.lib", "../../../vendor/build/lib/kine_assimp.lib", "../../../vendor/build/lib/kine_zlib.lib", "../../../vendor/build/lib/kine_vk.lib", "../../../vendor/build/lib/kine_skia.lib", "../../../vendor/build/lib/kine_skia_skiacore.lib", "../../../vendor/build/lib/kine_skia_svg.lib", "../../../vendor/build/lib/kine_skia_skshaper.lib", "../../../vendor/build/lib/kine_skia_skunicode_core.lib", "../../../vendor/build/lib/kine_skia_skunicode_icu.lib", "../../../vendor/build/lib/kine_vulkan_loader.lib", "system:advapi32.lib", "system:d2d1.lib", "system:delayimp.lib", "system:dwrite.lib", "system:dxgi.lib", "system:gdi32.lib", "system:imm32.lib", "system:ole32.lib", "system:oleaut32.lib", "system:opengl32.lib", "system:setupapi.lib", "system:shell32.lib", "system:shlwapi.lib", "system:user32.lib", "system:version.lib", "system:winmm.lib"}
 
 
 } else when #config(KINE_ANDROID, false) {
@@ -30,12 +30,6 @@ when ODIN_OS == .JS {
 
 
 }
-
-
-KINE_RENDER_MODE_FILAMENT :: 1
-
-
-KINE_RENDER_MODE_RAY :: 2
 
 
 KineFilamentContext :: struct {}
@@ -181,20 +175,6 @@ KineFilamentDrawItem :: struct {
 }
 
 
-KineRayProperties :: struct {
-	maxTotalDepth:      i32,
-	maxDiffuseDepth:    i32,
-	maxSpecularDepth:   i32,
-	maxRefractionDepth: i32,
-	samplesPerFrame:    i32,
-	minSamples:         i32,
-	varianceThreshold:  f32,
-	exposure:           f32,
-	clampDirect:        f32,
-	clampIndirect:      f32,
-}
-
-
 KineFilamentWaterParams :: struct {
 	speed:              f32,
 	strength:           f32,
@@ -207,6 +187,13 @@ KineFilamentWaterParams :: struct {
 	absorptionB:        f32,
 	clearCoat:          f32,
 	clearCoatRoughness: f32,
+	ocean:              f32,
+	oceanWindSpeed:     f32,
+	oceanWindDirection: f32,
+	oceanChoppiness:    f32,
+	oceanPatch:         f32,
+	planarReflection:   f32,
+	planarHeight:       f32,
 }
 
 KINE_MAX_RENDER_WATER_COMPARTMENTS :: 32
@@ -214,9 +201,9 @@ KINE_WATER_MESH_RESOLUTION :: 40
 KINE_MAX_WATER_SPLASHES :: 16
 
 KineFilamentWaterSplash :: struct {
-    x, z: f32,
-    age: f32,
-    strength: f32,
+	x, z:     f32,
+	age:      f32,
+	strength: f32,
 }
 
 KineFilamentWaterCompartment :: struct {
@@ -303,6 +290,7 @@ KINE_MAT_FADE :: 14
 
 
 KINE_MAT_NEON_FADE :: 15
+KINE_MAT_FOLIAGE :: 16
 
 
 KINE_GIZMO_AXIS_NONE :: 0
@@ -400,30 +388,6 @@ foreign kine_filament {
 	Kine_Filament_Destroy :: proc(ctx: ^KineFilamentContext) ---
 
 
-	Kine_Filament_NewRay :: proc(ctx: ^KineFilamentContext, width: i32, height: i32) -> bool ---
-
-
-	Kine_Filament_DestroyRay :: proc(ctx: ^KineFilamentContext) ---
-
-
-	Kine_Filament_SetRenderMode :: proc(ctx: ^KineFilamentContext, mode: i32) -> bool ---
-
-
-	Kine_Filament_GetRenderMode :: proc(ctx: ^KineFilamentContext) -> i32 ---
-
-
-	Kine_Filament_HasRay :: proc(ctx: ^KineFilamentContext) -> bool ---
-
-
-	Kine_Filament_GetRayError :: proc() -> cstring ---
-
-
-	Kine_Ray_SetProperties :: proc(ctx: ^KineFilamentContext, properties: ^KineRayProperties) -> bool ---
-
-
-	Kine_Ray_GetProperties :: proc(ctx: ^KineFilamentContext, out: ^KineRayProperties) -> bool ---
-
-
 	Kine_Filament_CreateMesh :: proc(ctx: ^KineFilamentContext, shape: i32) -> ^KineFilamentMesh ---
 
 
@@ -440,12 +404,16 @@ foreign kine_filament {
 
 	Kine_Filament_SetWaterTime :: proc(ctx: ^KineFilamentContext, time: f32) ---
 
+	Kine_Filament_SetOceanField :: proc(ctx: ^KineFilamentContext, texels: [^]u16, size: i32, revision: u64) ---
+
 	Kine_Filament_SetWaterSplashes :: proc(ctx: ^KineFilamentContext, splashes: ^KineFilamentWaterSplash, count: i32) ---
 
 	Kine_Filament_SetUnderwater :: proc(ctx: ^KineFilamentContext, underwater: bool) ---
 
 
 	Kine_Filament_SetTerrainGrassOptions :: proc(ctx: ^KineFilamentContext, enabled: bool, density: f32, height: f32, visibleDistance: f32, windStrength: f32, materialLayerMask: u32) ---
+
+	Kine_Filament_SetGrassInteractors :: proc(ctx: ^KineFilamentContext, spheres: [^]f32, count: u32) ---
 
 
 	Kine_Filament_GetWaterParams :: proc(ctx: ^KineFilamentContext, out: ^KineFilamentWaterParams) -> bool ---
@@ -529,46 +497,46 @@ foreign kine_filament {
 	Kine_Filament_CreateSky :: proc(ctx: ^KineFilamentContext, r: f32, g: f32, b: f32, a: f32) ---
 
 
-	Kine_Filament_SetPostProcessing :: proc(ctx: ^KineFilamentContext, enabled: bool) -> i32 ---
+	Kine_Filament_SetPostProcessing :: proc(ctx: ^KineFilamentContext, enabled: bool) ---
 
 
-	Kine_Filament_SetBloom :: proc(ctx: ^KineFilamentContext, enabled: bool, strength: f32, resolution: i32, levels: i32, threshold: bool, lensFlare: bool) -> i32 ---
+	Kine_Filament_SetBloom :: proc(ctx: ^KineFilamentContext, enabled: bool, strength: f32, resolution: i32, levels: i32, threshold: bool, lensFlare: bool) ---
 
 
-	Kine_Filament_SetAmbientOcclusion :: proc(ctx: ^KineFilamentContext, enabled: bool, radius: f32, power: f32, intensity: f32, quality: i32, aoType: i32) -> i32 ---
+	Kine_Filament_SetAmbientOcclusion :: proc(ctx: ^KineFilamentContext, enabled: bool, radius: f32, power: f32, intensity: f32, quality: i32, aoType: i32) ---
 
 
-	Kine_Filament_SetAntiAliasing :: proc(ctx: ^KineFilamentContext, fxaa: bool, taa: bool, msaa: bool, sampleCount: i32) -> i32 ---
+	Kine_Filament_SetAntiAliasing :: proc(ctx: ^KineFilamentContext, fxaa: bool, taa: bool, msaa: bool, sampleCount: i32) ---
 
 
-	Kine_Filament_SetDynamicResolution :: proc(ctx: ^KineFilamentContext, enabled: bool, minScale: f32, maxScale: f32, quality: i32, sharpness: f32) -> i32 ---
+	Kine_Filament_SetDynamicResolution :: proc(ctx: ^KineFilamentContext, enabled: bool, minScale: f32, maxScale: f32, quality: i32, sharpness: f32) ---
 
 
-	Kine_Filament_SetDepthOfField :: proc(ctx: ^KineFilamentContext, enabled: bool, cocScale: f32, cocAspectRatio: f32, maxApertureDiameter: f32, maxForegroundCOC: i32, maxBackgroundCOC: i32) -> i32 ---
+	Kine_Filament_SetDepthOfField :: proc(ctx: ^KineFilamentContext, enabled: bool, cocScale: f32, cocAspectRatio: f32, maxApertureDiameter: f32, maxForegroundCOC: i32, maxBackgroundCOC: i32) ---
 
 
-	Kine_Filament_SetFocusDistance :: proc(ctx: ^KineFilamentContext, distance: f32) -> i32 ---
+	Kine_Filament_SetFocusDistance :: proc(ctx: ^KineFilamentContext, distance: f32) ---
 
 
-	Kine_Filament_SetVignette :: proc(ctx: ^KineFilamentContext, enabled: bool, midPoint: f32, roundness: f32, feather: f32, r: f32, g: f32, b: f32, a: f32) -> i32 ---
+	Kine_Filament_SetVignette :: proc(ctx: ^KineFilamentContext, enabled: bool, midPoint: f32, roundness: f32, feather: f32, r: f32, g: f32, b: f32, a: f32) ---
 
 
-	Kine_Filament_SetScreenSpaceReflections :: proc(ctx: ^KineFilamentContext, enabled: bool, thickness: f32, bias: f32, maxDistance: f32, stride: f32) -> i32 ---
+	Kine_Filament_SetScreenSpaceReflections :: proc(ctx: ^KineFilamentContext, enabled: bool, thickness: f32, bias: f32, maxDistance: f32, stride: f32) ---
 
 
-	Kine_Filament_SetColorGrading :: proc(ctx: ^KineFilamentContext, exposure: f32, contrast: f32, saturation: f32, vibrance: f32, temperature: f32, tint: f32) -> i32 ---
+	Kine_Filament_SetColorGrading :: proc(ctx: ^KineFilamentContext, exposure: f32, contrast: f32, saturation: f32, vibrance: f32, temperature: f32, tint: f32) ---
 
 
 	Kine_Filament_ClearColorGrading :: proc(ctx: ^KineFilamentContext) -> i32 ---
 
 
-	Kine_Filament_SetRenderQuality :: proc(ctx: ^KineFilamentContext, hdrQuality: i32) -> i32 ---
+	Kine_Filament_SetRenderQuality :: proc(ctx: ^KineFilamentContext, hdrQuality: i32) ---
 
 
-	Kine_Filament_SetDithering :: proc(ctx: ^KineFilamentContext, enabled: bool) -> i32 ---
+	Kine_Filament_SetDithering :: proc(ctx: ^KineFilamentContext, enabled: bool) ---
 
 
-	Kine_Filament_SetShadowOptions :: proc(ctx: ^KineFilamentContext, enabled: bool, shadowType: i32) -> i32 ---
+	Kine_Filament_SetShadowOptions :: proc(ctx: ^KineFilamentContext, enabled: bool, shadowType: i32) ---
 
 
 	Kine_Filament_SetSunShadowOptions :: proc(ctx: ^KineFilamentContext, mapSize: i32, cascades: i32, shadowFar: f32, shadowNearHint: f32, shadowFarHint: f32, stable: bool, contactShadows: bool) -> i32 ---
@@ -634,7 +602,7 @@ foreign kine_filament {
 	Kine_Filament_SetCameraDirection :: proc(ctx: ^KineFilamentContext, dx: f32, dy: f32, dz: f32) ---
 
 
-	Kine_Filament_DestroyMesh :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh) -> i32 ---
+	Kine_Filament_DestroyMesh :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh) ---
 
 
 	Kine_Filament_CreateTex :: proc(ctx: ^KineFilamentContext, tex: ^KineGLTextureInfo) -> i32 ---
@@ -739,7 +707,7 @@ foreign kine_filament {
 	Kine_Filament_CopyMeshDataIndices :: proc(meshData: ^KineFilamentMeshData, outIndices: ^u32, indexCapacity: i32) -> i32 ---
 
 
-	Kine_Filament_DestroyMeshData :: proc(meshData: ^KineFilamentMeshData) -> i32 ---
+	Kine_Filament_DestroyMeshData :: proc(meshData: ^KineFilamentMeshData) ---
 
 
 	Kine_Filament_DebugPrintPixel :: proc(ctx: ^KineFilamentContext) -> i32 ---
@@ -748,7 +716,7 @@ foreign kine_filament {
 	Kine_Filament_DestroyGizmo :: proc(ctx: ^KineFilamentContext, gizmo: ^KineFilamentGizmo) ---
 
 
-	Kine_Filament_DestroyTex :: proc(ctx: ^KineFilamentContext, tex: ^KineFilamentTex) -> i32 ---
+	Kine_Filament_DestroyTex :: proc(ctx: ^KineFilamentContext, tex: ^KineFilamentTex) ---
 
 
 	Kine_Filament_UpdateCustomMesh :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, vertexData: ^f32, vertexCount: i32) -> bool ---
@@ -757,10 +725,10 @@ foreign kine_filament {
 	Kine_Filament_DrawMeshEx :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, materialKind: i32, r: f32, g: f32, b: f32, param1: f32, param2: f32, param3: f32, transmission: f32, mat4: ^f32, castShadows: bool, receiveShadows: bool, culling: bool, tex: ^KineFilamentTex) -> i32 ---
 
 
-	Kine_Filament_DrawMeshList :: proc(ctx: ^KineFilamentContext, items: ^KineFilamentDrawItem, itemCount: u32) -> i32 ---
+	Kine_Filament_DrawMeshList :: proc(ctx: ^KineFilamentContext, items: ^KineFilamentDrawItem, itemCount: u32) ---
 
 
-	Kine_Filament_DrawMeshListVersioned :: proc(ctx: ^KineFilamentContext, items: ^KineFilamentDrawItem, itemCount: u32, streamId: u64, version: u64) -> i32 ---
+	Kine_Filament_DrawMeshListVersioned :: proc(ctx: ^KineFilamentContext, items: ^KineFilamentDrawItem, itemCount: u32, streamId: u64, version: u64) ---
 
 
 	Kine_Filament_DestroyInstanceBatch :: proc(batch: ^KineFilamentInstanceBatch) -> i32 ---
@@ -822,7 +790,7 @@ foreign kine_filament {
 
 	Kine_Filament_CreateTerrainMesh :: proc(ctx: ^KineFilamentContext, vertexData: ^f32, materialWeights: ^f32, vertexCount: i32, indices: ^u16, indexCount: i32) -> ^KineFilamentMesh ---
 
-	Kine_Filament_UploadTerrainField :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, samples: ^f32, sampleSize, sampleOrigin, boundsMin, boundsMax: ^i32, voxelSize, isoLevel: f32) -> bool ---
+	Kine_Filament_UploadTerrainField :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, samples: ^f32, layerSamples: ^f32, sampleSize, sampleOrigin, boundsMin, boundsMax: ^i32, voxelSize, isoLevel: f32) -> bool ---
 
 	Kine_Filament_CreateTerrainTextureSet :: proc(ctx: ^KineFilamentContext, layer0: ^KineFilamentTex, layer1: ^KineFilamentTex, layer2: ^KineFilamentTex, layer3: ^KineFilamentTex, layer4: ^KineFilamentTex, layer5: ^KineFilamentTex) -> ^KineFilamentTex ---
 
@@ -836,14 +804,15 @@ foreign kine_filament {
 	Kine_Filament_GetHeight :: proc(ctx: ^KineFilamentContext) -> i32 ---
 
 
-	Kine_Filament_SetSkyAtmosphere :: proc(ctx: ^KineFilamentContext, sunDirX: f32, sunDirY: f32, sunDirZ: f32, skyR: f32, skyG: f32, skyB: f32, horizonR: f32, horizonG: f32, horizonB: f32, groundR: f32, groundG: f32, groundB: f32, sunIntensity: f32) -> i32 ---
+	Kine_Filament_GetSkyboxRevision :: proc(ctx: ^KineFilamentContext) -> u64 ---
+	Kine_Filament_SetSkyAtmosphere :: proc(ctx: ^KineFilamentContext, sunDirX: f32, sunDirY: f32, sunDirZ: f32, skyR: f32, skyG: f32, skyB: f32, horizonR: f32, horizonG: f32, horizonB: f32, groundR: f32, groundG: f32, groundB: f32, sunIntensity: f32) ---
 
 
 	Kine_Filament_CreateSkyboxPixels :: proc(ctx: ^KineFilamentContext, size: i32, rgba: [^]u8, showSun: bool) -> i32 ---
 	Kine_Filament_CreateSkyboxCubemap :: proc(ctx: ^KineFilamentContext, texPosX: ^KineGLTextureInfo, texNegX: ^KineGLTextureInfo, texPosY: ^KineGLTextureInfo, texNegY: ^KineGLTextureInfo, texPosZ: ^KineGLTextureInfo, texNegZ: ^KineGLTextureInfo) -> i32 ---
 
 
-	Kine_Filament_SetSun :: proc(ctx: ^KineFilamentContext, sunDirX: f32, sunDirY: f32, sunDirZ: f32, sunIntensity: f32) -> i32 ---
+	Kine_Filament_SetSun :: proc(ctx: ^KineFilamentContext, sunDirX: f32, sunDirY: f32, sunDirZ: f32, sunIntensity: f32) ---
 
 
 	Kine_Filament_CreateLight :: proc(ctx: ^KineFilamentContext, px: f64, py: f64, pz: f64, cr: f32, cg: f32, cb: f32, intensity: f32, falloff: f32) -> i32 ---
@@ -852,31 +821,31 @@ foreign kine_filament {
 	Kine_Filament_CreateLightEx :: proc(ctx: ^KineFilamentContext, lightType: i32, px: f64, py: f64, pz: f64, dx: f32, dy: f32, dz: f32, cr: f32, cg: f32, cb: f32, intensity: f32, falloff: f32, innerConeRadians: f32, outerConeRadians: f32, castShadows: bool, enabled: bool) -> i32 ---
 
 
-	Kine_Filament_SetColorLight :: proc(ctx: ^KineFilamentContext, light: i32, r: f32, g: f32, b: f32) -> i32 ---
+	Kine_Filament_SetColorLight :: proc(ctx: ^KineFilamentContext, light: i32, r: f32, g: f32, b: f32) ---
 
 
-	Kine_Filament_SetIntensityLight :: proc(ctx: ^KineFilamentContext, light: i32, intensity: f32) -> i32 ---
+	Kine_Filament_SetIntensityLight :: proc(ctx: ^KineFilamentContext, light: i32, intensity: f32) ---
 
 
-	Kine_Filament_SetFalloffLight :: proc(ctx: ^KineFilamentContext, light: i32, falloff: f32) -> i32 ---
+	Kine_Filament_SetFalloffLight :: proc(ctx: ^KineFilamentContext, light: i32, falloff: f32) ---
 
 
-	Kine_Filament_SetPositionLight :: proc(ctx: ^KineFilamentContext, light: i32, x: f64, y: f64, z: f64) -> i32 ---
+	Kine_Filament_SetPositionLight :: proc(ctx: ^KineFilamentContext, light: i32, x: f64, y: f64, z: f64) ---
 
 
-	Kine_Filament_SetDirectionLight :: proc(ctx: ^KineFilamentContext, light: i32, x: f32, y: f32, z: f32) -> i32 ---
+	Kine_Filament_SetDirectionLight :: proc(ctx: ^KineFilamentContext, light: i32, x: f32, y: f32, z: f32) ---
 
 
-	Kine_Filament_SetConeLight :: proc(ctx: ^KineFilamentContext, light: i32, innerRadians: f32, outerRadians: f32) -> i32 ---
+	Kine_Filament_SetConeLight :: proc(ctx: ^KineFilamentContext, light: i32, innerRadians: f32, outerRadians: f32) ---
 
 
-	Kine_Filament_SetShadowLight :: proc(ctx: ^KineFilamentContext, light: i32, castShadows: bool) -> i32 ---
+	Kine_Filament_SetShadowLight :: proc(ctx: ^KineFilamentContext, light: i32, castShadows: bool) ---
 
 
-	Kine_Filament_SetEnabledLight :: proc(ctx: ^KineFilamentContext, light: i32, enabled: bool) -> i32 ---
+	Kine_Filament_SetEnabledLight :: proc(ctx: ^KineFilamentContext, light: i32, enabled: bool) ---
 
 
-	Kine_Filament_RemoveLight :: proc(ctx: ^KineFilamentContext, light: i32) -> i32 ---
+	Kine_Filament_RemoveLight :: proc(ctx: ^KineFilamentContext, light: i32) ---
 
 
 	Kine_Filament_CreateDecal :: proc(ctx: ^KineFilamentContext, width: f32, height: f32, texture: ^KineFilamentTex, offsetStudsU: f32, offsetStudsV: f32, studsPerTileU: f32, studsPerTileV: f32, culling: bool, castShadows: bool, receiveShadows: bool) -> i32 ---
@@ -894,7 +863,7 @@ foreign kine_filament {
 	Kine_Filament_SetDecalTiling :: proc(ctx: ^KineFilamentContext, decal: i32, width: f32, height: f32, offsetStudsU: f32, offsetStudsV: f32, studsPerTileU: f32, studsPerTileV: f32) -> i32 ---
 
 
-	Kine_Filament_RemoveDecal :: proc(ctx: ^KineFilamentContext, decal: i32) -> i32 ---
+	Kine_Filament_RemoveDecal :: proc(ctx: ^KineFilamentContext, decal: i32) ---
 
 
 	Kine_Filament_SetDecalTransform :: proc(ctx: ^KineFilamentContext, decal: i32, mat4: ^f64) -> i32 ---
@@ -924,6 +893,7 @@ KineViewportSettings :: struct {
 	reflections:                         [5]f32,
 	antialiasing:                        [4]f32,
 	dithering, quality:                  i32,
+	useWorldSkybox:                      i32,
 }
 
 
@@ -946,6 +916,7 @@ foreign kine_filament {
 
 
 	Kine_Filament_Viewport_Touch :: proc(viewport: ^KineFilamentViewport) ---
+	Kine_Filament_Viewport_HasWorldSkybox :: proc(viewport: ^KineFilamentViewport) -> bool ---
 
 
 	Kine_Filament_Viewport_Update :: proc(viewport: ^KineFilamentViewport, settings: ^KineViewportSettings, items: ^KineFilamentDrawItem, count: u32, version: u64) -> bool ---

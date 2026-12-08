@@ -1,0 +1,31 @@
+---
+title: VolumetricLightEffect
+description: Light from PointLights and SpotLights scattering in the air.
+---
+
+`VolumetricLightEffect` makes the air around `PointLight` and `SpotLight` objects glow, so lamps get a halo and spot lights show their cone. Up to eight lights are used each frame: the ones whose range reaches closest to the camera.
+
+Point lights use an exact analytic integral along each view ray, so their glow has no sampling noise. Spot lights are ray-marched inside their range, which is what `SampleCount` controls. The glow follows each light's `Brightness`, `Color`, `Range`, and cone.
+
+## Example
+
+```lua
+local glow = Instance.new("VolumetricLightEffect")
+glow.Intensity = 1
+glow.Density = 0.3
+glow.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. |
+| `Intensity` | number | 1 | 0–10 | Overall strength of the glow. |
+| `Density` | number | 0.3 | 0–1 | How hazy the air is. |
+| `MaxDistance` | number | 80 | 1–500 | Studs from the camera beyond which air does not glow. |
+| `SampleCount` | number | 16 | 4–48 | Ray-march steps through each spot light. |
+
+The glow stops at the first opaque surface along the view ray but is not shadowed by geometry between the light and the air. For sunlight in fog, use [`VolumetricFogEffect`](/docs/VolumetricFogEffect), which is shadowed.
+
+The fast editor viewport omits this effect.

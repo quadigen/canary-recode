@@ -1,25 +1,17 @@
 package main
 
-// Smoke test for the Highlight class. It covers the script-visible surface:
-// defaults, round-tripped properties, reflection, clone, Adornee resolution,
-// and that the Render_3D step is safe to run across frames.
-//
-// The headless environment here has no Filament context, so the step returns
-// early instead of drawing. What this test can prove is that nothing about the
-// draw path depends on state the script cannot observe, and that the property
-// contract holds; the rasterized result needs a real window to judge.
 
-import "core:fmt"
-import engine_runtime "../src/engine/runtime"
 import renderer "../src/engine/renderer"
+import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 STEP_DT :: f32(1.0 / 60.0)
 VIEWPORT_WIDTH :: i32(800)
 VIEWPORT_HEIGHT :: i32(600)
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)
@@ -36,7 +28,9 @@ main :: proc() {
 	view.HasViewportRect = true
 	view.ViewportRect = {0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT}
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local reflection = game:GetService("ReflectionService")
 local class = reflection:GetClass("Highlight")
 assert(class ~= nil, "ReflectionService must know the Highlight class")
@@ -54,9 +48,13 @@ for _, name in ipairs({
 }) do
 	assert(property_names[name], "Highlight must reflect the property " .. name)
 end
-`, "highlight_reflection")
+`,
+		"highlight_reflection",
+	)
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local part = Instance.new("Part")
 part.Name = "Target"
 part.Size = Vector3.new(4, 4, 4)
@@ -99,9 +97,13 @@ highlight.DepthMode = Enum.HighlightDepthMode.Occluded
 assert(highlight.DepthMode == Enum.HighlightDepthMode.Occluded, "DepthMode round trip failed")
 highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 assert(highlight.DepthMode == Enum.HighlightDepthMode.AlwaysOnTop, "DepthMode must round trip back")
-`, "highlight_properties")
+`,
+		"highlight_properties",
+	)
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local highlight = Instance.new("Highlight")
 highlight.FillTransparency = 0.1
 highlight.OutlineColor = Color3.new(1, 0, 0)
@@ -116,12 +118,14 @@ assert(clone.DepthMode == Enum.HighlightDepthMode.Occluded, "Clone must copy Dep
 assert(clone.ClassName == "Highlight", "wrong cloned class: " .. tostring(clone.ClassName))
 
 clone:Destroy()
-`, "highlight_clone")
+`,
+		"highlight_clone",
+	)
 
-	// A model adornee must walk descendants, and every depth-mode and
-	// transparency combination has to survive a frame without submitting
-	// anything malformed.
-	run_script(&script_vm, `
+
+	run_script(
+		&script_vm,
+		`
 local model = Instance.new("Model")
 model.Name = "HighlightedModel"
 model.Parent = game:GetService("Workspace")
@@ -167,13 +171,17 @@ highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 highlight.FillTransparency = 0.5
 highlight.OutlineTransparency = 0
 other.DepthMode = Enum.HighlightDepthMode.Occluded
-`, "highlight_model_setup")
+`,
+		"highlight_model_setup",
+	)
 
 	for _ in 0 ..< 4 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, STEP_DT)
 	}
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 -- A Highlight with neither Adornee nor Parent has nothing to draw and must stay
 -- harmless rather than reach into the whole DataModel.
 local orphan = Instance.new("Highlight")
@@ -190,7 +198,9 @@ doomed.Parent = doomed_model
 doomed.Adornee = doomed_model
 
 doomed_model:Destroy()
-`, "highlight_destroy")
+`,
+		"highlight_destroy",
+	)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, STEP_DT)
 

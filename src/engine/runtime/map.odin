@@ -1,11 +1,11 @@
 #+build !js
 package engine_runtime
 
+import services "../services"
+import vm "../vm"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import services "../services"
-import vm "../vm"
 
 Load_Map :: proc(environment: ^Environment, script_vm: ^vm.VM, path: string) -> bool {
 	if environment == nil || script_vm == nil || script_vm.L == nil || path == "" {return false}
@@ -24,25 +24,12 @@ Load_Map :: proc(environment: ^Environment, script_vm: ^vm.VM, path: string) -> 
 	}
 	defer delete(data)
 	if len(data) < 5 {
-		fmt.eprintf("Empty or invalid .kine map %s: expected a KINE header, received %d bytes\n", path, len(data))
+		fmt.eprintf(
+			"Empty or invalid .kine map %s: expected a KINE header, received %d bytes\n",
+			path,
+			len(data),
+		)
 		return false
 	}
 	return Load_Map_From_Data(environment, script_vm, data, path)
-}
-
-// Load_Map_From_Data restores a DataModel from an in-memory .KINE byte stream.
-// name is used in messages and suffix/version reporting.
-Load_Map_From_Data :: proc(
-	environment: ^Environment,
-	script_vm: ^vm.VM,
-	data: []u8,
-	name: string,
-) -> bool {
-	if environment == nil || script_vm == nil || script_vm.L == nil {return false}
-	if len(data) < 5 {
-		fmt.eprintf("Empty or invalid .kine map %s: expected a KINE header, received %d bytes\n", name, len(data))
-		return false
-	}
-
-	return services.Restore_Map(&environment.services, script_vm.L, data, name)
 }

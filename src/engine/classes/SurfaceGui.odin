@@ -92,7 +92,7 @@ surfacegui_destroy_renderable :: proc(gui: ^SurfaceGui, renderer: ^Renderer_Obje
 	}
 
 	if gui.native_decal >= 0 && renderer != nil && renderer.Filament != nil {
-		_ = kineffi.Kine_Filament_RemoveDecal(renderer.Filament, gui.native_decal)
+		kineffi.Kine_Filament_RemoveDecal(renderer.Filament, gui.native_decal)
 	}
 
 	gui.native_decal = -1
@@ -104,7 +104,7 @@ surfacegui_destroy_texture :: proc(gui: ^SurfaceGui, renderer: ^Renderer_Object)
 	}
 
 	if renderer != nil && renderer.Filament != nil {
-		_ = kineffi.Kine_Filament_DestroyTex(renderer.Filament, gui.native_texture)
+		kineffi.Kine_Filament_DestroyTex(renderer.Filament, gui.native_texture)
 	}
 
 	gui.native_texture = nil
@@ -259,20 +259,46 @@ surfacegui_draw_canvas :: proc(gui: ^SurfaceGui, ctx: ^Class_Step_Context, width
 	}
 	if shader.gui_transform[0] == 0 || shader.gui_transform[1] == 0 {return}
 
-	rect := guilib.Rect{width = width, height = height, bgTransparency = 1}
+	rect := guilib.Rect {
+		width          = width,
+		height         = height,
+		bgTransparency = 1,
+	}
 	surface := ctx.renderer.SkiaSurface
 	transformed := UIShader_Push_Transform(shader, surface, rect)
 	defer if transformed {guilib.restore(surface)}
-	layer := false
+
 	if shader.samples_content {
-		layer = UIShader_Apply(shader, ctx, rect, true)
-	} else {
+		if shader.samples_backdrop {
+
+
+			ScreenGui_RenderChildren(&gui.object, ctx)
+			kineffi.Kine_Skia_Surface_SetBackdropFromSurface(surface, surface)
+			kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
+		}
+		layer := UIShader_Apply(shader, ctx, rect, true)
+		ScreenGui_RenderChildren(&gui.object, ctx)
+		if layer {
+			guilib.restore(surface)
+			guilib.restore(surface)
+		}
+		if shader.samples_backdrop {
+			kineffi.Kine_Skia_Surface_ClearBackdrop(surface)
+		}
+		return
+	}
+
+	if shader.samples_backdrop {
+
+
+		ScreenGui_RenderChildren(&gui.object, ctx)
+		kineffi.Kine_Skia_Surface_SetBackdropFromSurface(surface, surface)
 		_ = UIShader_Apply(shader, ctx, rect, false)
+		kineffi.Kine_Skia_Surface_ClearBackdrop(surface)
+		return
 	}
-	defer if layer {
-		guilib.restore(surface)
-		guilib.restore(surface)
-	}
+
+	_ = UIShader_Apply(shader, ctx, rect, false)
 	ScreenGui_RenderChildren(&gui.object, ctx)
 }
 
@@ -466,7 +492,11 @@ surfacegui_screen_ray :: proc(
 	normalized_y := 1 - (local_y / height) * 2
 	tangent := f32(math.tan(math.to_radians(f64(CAMERA_FIELD_OF_VIEW_DEGREES)) * 0.5))
 	aspect := width / height
-	view := datatypes.Vector3{f64(normalized_x * aspect * tangent), f64(normalized_y * tangent), -1}
+	view := datatypes.Vector3 {
+		f64(normalized_x * aspect * tangent),
+		f64(normalized_y * tangent),
+		-1,
+	}
 
 	origin = datatypes.CFrame_Position(camera.CFrame)
 	direction = datatypes.Vec3_Unit(datatypes.CFrame_VectorToWorldSpace(camera.CFrame, view))
@@ -489,8 +519,10 @@ surfacegui_ray_face :: proc(
 		return
 	}
 
-	distance =
-		f32(datatypes.Vec3_Dot(datatypes.Vec3_Subtract(info.center, origin), info.normal) / denominator)
+	distance = f32(
+		datatypes.Vec3_Dot(datatypes.Vec3_Subtract(info.center, origin), info.normal) /
+		denominator,
+	)
 
 	if distance <= 0 {
 		return
@@ -569,7 +601,8 @@ surfacegui_hit_test :: proc(
 		if surface.max_distance > 0 {
 			info := part_face_info(part, surface.face, 0)
 			delta := datatypes.Vec3_Subtract(camera_position, info.center)
-			if datatypes.Vec3_Dot(delta, delta) > f64(surface.max_distance * surface.max_distance) {
+			if datatypes.Vec3_Dot(delta, delta) >
+			   f64(surface.max_distance * surface.max_distance) {
 				continue
 			}
 		}
@@ -634,8 +667,10 @@ surfacegui_needs_animation :: proc(object: ^Object) -> bool {
 
 		image: ^kineffi.KineSkiaImage
 		switch child.class {
-		case &ImageLabel_Class: image = (cast(^ImageLabel)child).stored_image
-		case &ImageButton_Class: image = (cast(^ImageButton)child).stored_image
+		case &ImageLabel_Class:
+			image = (cast(^ImageLabel)child).stored_image
+		case &ImageButton_Class:
+			image = (cast(^ImageButton)child).stored_image
 		}
 		if image != nil && kineffi.Kine_Skia_Image_IsAnimating(image) != 0 {return true}
 

@@ -81,11 +81,10 @@ log_service_fire_message_out :: proc(service: ^LogService, message: string) {
 	vm.Pop(L)
 }
 
-
 log_service_emit_tagged :: proc(tag, message: string) {
 	if tag == "ERROR" && playtest_pause_on_error && !playtest_paused {
 		playtest_paused = true
-		Telemetry_LogService_Output(
+		log_service_console_output(
 			"WARN",
 			"Paused on error. Press F6 in the playtest window to resume, or stop the playtest.",
 		)
@@ -101,7 +100,7 @@ log_service_emit_tagged :: proc(tag, message: string) {
 			line = line[:len(line) - 1]
 		}
 
-		Telemetry_LogService_Output(tag, line)
+		log_service_console_output(tag, line)
 		line_start = index + 1
 	}
 }
@@ -141,13 +140,13 @@ log_service_write :: proc(service: ^LogService, message: string, log_type: strin
 	}
 	switch log_type {
 	case "Info":
-		Telemetry_LogService_Output("INFO", message)
+		log_service_console_output("INFO", message)
 	case "Warn":
-		Telemetry_LogService_Output("WARN", message)
+		log_service_console_output("WARN", message)
 	case "Error":
-		Telemetry_LogService_Output("ERROR", message)
+		log_service_console_output("ERROR", message)
 	case:
-		Telemetry_LogService_Output("", message)
+		log_service_console_output("", message)
 	}
 }
 
@@ -162,7 +161,7 @@ log_service_report_runtime_error :: proc(owner: ^Service, message: string) {
 	if target.is_playtest() {
 		log_service_emit_tagged("ERROR", message)
 	} else {
-		Telemetry_LogService_Output("ERROR", message)
+		log_service_console_output("ERROR", message)
 	}
 }
 
@@ -267,11 +266,16 @@ log_service_get :: proc(
 			return true
 		}
 		switch key {
-		case "MessageCount": vm.PushNumber(L, f64(service.message_count))
-		case "HistoryGeneration": vm.PushNumber(L, f64(service.history_generation))
-		case "InfoCount": vm.PushNumber(L, f64(service.info_count))
-		case "WarningCount": vm.PushNumber(L, f64(service.warning_count))
-		case "ErrorCount": vm.PushNumber(L, f64(service.error_count))
+		case "MessageCount":
+			vm.PushNumber(L, f64(service.message_count))
+		case "HistoryGeneration":
+			vm.PushNumber(L, f64(service.history_generation))
+		case "InfoCount":
+			vm.PushNumber(L, f64(service.info_count))
+		case "WarningCount":
+			vm.PushNumber(L, f64(service.warning_count))
+		case "ErrorCount":
+			vm.PushNumber(L, f64(service.error_count))
 		}
 
 	case "MessageOut":

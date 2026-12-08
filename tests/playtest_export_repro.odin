@@ -1,23 +1,54 @@
 package main
 
-import "core:fmt"
-import engine_runtime "../src/engine/runtime"
 import classes "../src/engine/classes"
 import datatypes "../src/engine/datatypes"
+import engine_runtime "../src/engine/runtime"
+import serializer "../src/engine/serializer"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 instantiate_all_services :: proc(environment: ^engine_runtime.Environment) {
-	all := [?]string{
-		"CharacterService", "CollectionService", "ContentProvider", "DialogService",
-		"EditorService", "ExportService", "ExampleService", "HttpService", "Lighting",
-		"LocalizationService", "LogService", "LuauService", "Physics", "Players",
-		"PlaytestService", "Plugin", "PluginMarketplace", "ProfilerService", "Project",
-		"ReplicatedFirst", "ReplicatedStorage", "ReplicatorService", "RunService",
-		"ScriptContext", "Selection", "ServerScriptService", "ServerStorage",
-		"SoundService", "StarterGui", "StarterPack", "StarterPlayer",
-		"StudioThemeService", "TaskScheduler", "Terrain", "TextService", "TweenService",
-		"UpdateService", "UserInputService", "Workspace",
+	all := [?]string {
+		"CharacterService",
+		"CollectionService",
+		"ContentProvider",
+		"DialogService",
+		"EditorService",
+		"ExportService",
+		"ExampleService",
+		"HttpService",
+		"Lighting",
+		"LocalizationService",
+		"LogService",
+		"LuauService",
+		"Physics",
+		"Players",
+		"PlaytestService",
+		"Plugin",
+		"PluginMarketplace",
+		"ProfilerService",
+		"Project",
+		"ReplicatedFirst",
+		"ReplicatedStorage",
+		"ReplicatorService",
+		"RunService",
+		"ScriptContext",
+		"Selection",
+		"ServerScriptService",
+		"ServerStorage",
+		"SoundService",
+		"StarterGui",
+		"StarterPack",
+		"StarterPlayer",
+		"StudioThemeService",
+		"TaskScheduler",
+		"Terrain",
+		"TextService",
+		"TweenService",
+		"UpdateService",
+		"UserInputService",
+		"Workspace",
 	}
 	for name in all {
 		object := services.Ensure_Service(&environment.services, name)
@@ -54,7 +85,7 @@ main :: proc() {
 	engine_runtime.Environment_Init(&source, &source_vm)
 	instantiate_all_services(&source)
 
-	// User content: a part in Workspace.
+
 	part, part_ok := classes.Push_New(&source.classes, &source_vm, "Part")
 	assert(part_ok && part != nil)
 	classes.Set_Name(part, "MapMarker")
@@ -63,9 +94,7 @@ main :: proc() {
 	classes.Set_Parent(part, workspace)
 	vm.Pop(source_vm.L)
 
-	// Runtime scaffolding that must NOT leak into a map file: the editor mounts
-	// its Studio UI into CoreGui (a StarterGui-class service). Its read-only
-	// properties used to abort the whole playtest deserialize.
+
 	core_gui := services.Ensure_Service(&source.services, "CoreGui")
 	assert(core_gui != nil)
 	screen_gui, screen_gui_ok := classes.Push_New(&source.classes, &source_vm, "ScreenGui")
@@ -81,11 +110,22 @@ main :: proc() {
 	vm.Pop(source_vm.L)
 
 	fmt.println("exporting DataModel through ExportService...")
-	export_service := cast(^services.ExportService)services.Ensure_Service(&source.services, "ExportService")
+	export_service := cast(^services.ExportService)services.Ensure_Service(
+		&source.services,
+		"ExportService",
+	)
 	assert(export_service != nil)
-	ok := services.export_datamodel_to_file(export_service, source_vm.L, "build/playtest-export-repro.kine")
-	fmt.println("export_ok:", ok)
-	assert(ok)
+	export_err := services.export_datamodel_to_file(
+		export_service,
+		source_vm.L,
+		"build/playtest-export-repro.kine",
+	)
+	export_ok := serializer.Error_Is_None(export_err)
+	export_error_message := serializer.Error_String(export_err)
+	defer delete(export_error_message)
+	serializer.Error_Delete(&export_err)
+	fmt.println("export_ok:", export_ok, export_error_message)
+	assert(export_ok, export_error_message)
 
 	fmt.println("loading exported map...")
 	client_vm := vm.New()
@@ -97,7 +137,12 @@ main :: proc() {
 
 	loaded_workspace := services.Ensure_Service(&client.services, "Workspace")
 	loaded_marker := find_child_by_name(loaded_workspace, "MapMarker")
-	fmt.println("map marker present:", loaded_marker != nil, "marker x:", (cast(^classes.Part)loaded_marker).cframe.x)
+	fmt.println(
+		"map marker present:",
+		loaded_marker != nil,
+		"marker x:",
+		(cast(^classes.Part)loaded_marker).cframe.x,
+	)
 	assert(loaded_marker != nil)
 
 	loaded_starter_gui := services.Ensure_Service(&client.services, "StarterGui")

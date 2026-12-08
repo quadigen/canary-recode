@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Build and verify the native-plugin worker on the current desktop platform."""
 from __future__ import annotations
 
 import json
@@ -197,7 +196,7 @@ def run_protocol_smoke(worker: pathlib.Path, plugin: pathlib.Path) -> None:
                 else:
                     raise RuntimeError("settings_set sent an undeclared or malformed setting value")
             elif operation == 7:
-                # The fixture deliberately does not request the assets capability.
+                                                                                  
                 status, response_body = 1, b"missing capability"
             else:
                 raise RuntimeError(f"unexpected service operation {operation}")
@@ -208,8 +207,8 @@ def run_protocol_smoke(worker: pathlib.Path, plugin: pathlib.Path) -> None:
         if observed_operations != expected_operations:
             raise RuntimeError(f"service operation order mismatch: {observed_operations!r}")
 
-        # The worker has no socket permission. Its HttpService call must emit
-        # a broker request, wait for the host response, then finish the update.
+                                                                             
+                                                                               
         write_frame(process.stdin, b"\x01" + struct.pack("<d", 1 / 60) + b"http")
         request = read_frame(process.stdout)
         if len(request) < 13 or request[0] != 0x90:
@@ -249,8 +248,8 @@ def run_protocol_smoke(worker: pathlib.Path, plugin: pathlib.Path) -> None:
 
 
 def run_linux_loader_smoke(temp: pathlib.Path, worker: pathlib.Path, plugin: pathlib.Path) -> None:
-    # The Odin integration fixture currently uses Linux-specific build tags and
-    # linker flags. The C worker protocol itself is tested on all three OSes.
+                                                                               
+                                                                             
     extensions = temp / "extensions"
     package = extensions / "quadigen.worker-smoke"
     native_dir = package / "native"
@@ -277,15 +276,20 @@ def run_linux_loader_smoke(temp: pathlib.Path, worker: pathlib.Path, plugin: pat
     env["XDG_DATA_HOME"] = str(temp / "xdg-data")
     env["KINEMIUM_NATIVE_PLUGIN_WORKER"] = str(worker)
     vendor_lib = ROOT / "vendor/build/lib"
-    env["LD_LIBRARY_PATH"] = str(vendor_lib) + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    sdl3_lib = ROOT / "vendor/build/_deps/sdl3-build"
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        [str(vendor_lib), str(sdl3_lib), env.get("LD_LIBRARY_PATH", "")]
+    )
     linker = (
         f"-L{vendor_lib} "
-        f"-L{ROOT / 'vendor/build/_deps/sdl3-build'} "
+        f"-L{sdl3_lib} "
+        f"-Wl,-rpath,{vendor_lib} "
+        f"-Wl,-rpath,{sdl3_lib} "
         f"-Wl,-rpath,$ORIGIN/../vendor/build/lib "
         f"-Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build "
         f"-Wl,-rpath,$ORIGIN "
         f"-Wl,--export-dynamic-symbol=Kinemium_* "
-        f"-lstdc++ -lc++ -lc++abi"
+        f"-lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3"
     )
     subprocess.run([
         "odin", "run", "tests/native_plugin_worker_loader_smoke.odin",

@@ -316,6 +316,7 @@ Registry :: struct {
 	screen_gui_can_display:  proc(object: ^Object, data_model: rawptr) -> bool,
 	localize_text:           proc(data_model: rawptr, source: string, object: ^Object) -> string,
 	localization_revision:   u64,
+	render_static:           Render_Static_State,
 	pending_destroy:         [dynamic]Pending_Destroy,
 	step_snapshot:           class_step_snapshot,
 	tagged_objects:          map[^Object]bool,
@@ -580,7 +581,7 @@ descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_inde
 		   descriptor.registry.enums,
 		   key,
 		   value_index,
-		   ) {
+	   ) {
 		if (key == "Text" && Is_A_Class(object, &TextBox_Class)) ||
 		   (key == "CanvasPosition" && Is_A_Class(object, &ScrollingFrame_Class)) {
 			return true
@@ -1777,6 +1778,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_Animator(registry)
 	Register_ArcHandles(registry)
 	Register_Attachment(registry)
+	Register_Beam(registry)
 	Register_WaterCompartment(registry)
 	Register_Attachment2D(registry)
 	Register_BallSocketConstraint(registry)
@@ -1935,6 +1937,7 @@ Registry_Destroy :: proc(registry: ^Registry) {
 	}
 
 	delete(registry.classes_by_name)
+	delete(registry.render_static.dirty)
 	registry.classes_by_name = nil
 	for descriptor in registry.classes {
 		delete(descriptor.instances)

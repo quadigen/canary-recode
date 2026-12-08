@@ -49,7 +49,7 @@ KINE_MAX_SYMBOL_COUNT :: 1 << 20
 
 
 KINE_MAX_INSTANCE_DEPTH :: 256
-// class symbol + name symbol + archivable + unique ID + three count fields.
+
 KINE_MIN_INSTANCE_RECORD_BYTES :: 2 + 1 + 16 + 4 + 4 + 4
 KINE_MAX_TREE_BYTES :: 512 * 1024 * 1024
 KINE_MAX_STREAM_BYTES :: assetstore.MAX_ASSET_TOTAL_BYTES + KINE_MAX_TREE_BYTES
@@ -484,8 +484,8 @@ read_string :: proc(r: ^Reader) -> (string, bool) {
 
 
 read_symbol :: proc(r: ^Reader) -> (string, bool) {
-	// Symbol strings are views into the input buffer, which remains alive
-	// until deserialization completes. Repeated symbols need no per-instance copies.
+
+
 	if r.version < KINE_SYMBOL_VERSION {return read_string_view(r)}
 	start := r.pos
 	code, ok := read_var_u32(r)
@@ -1899,7 +1899,8 @@ read_class_property :: proc(
 property_is_instance_reference :: proc(object: ^classes.Object, property: string) -> bool {
 	if object.class == &classes.ObjectValue_Class && property == "Value" {return true}
 	if object.class == &classes.Cloth_Class {
-		if _, kind, ok := classes.Cloth_Pin_Property(property); ok && kind == .Attachment {return true}
+		if _, kind, ok := classes.Cloth_Pin_Property(property);
+		   ok && kind == .Attachment {return true}
 	}
 	if object.class == &classes.BillboardGui_Class &&
 	   (property == "Adornee" || property == "PlayerToHideFrom") {return true}
@@ -1919,7 +1920,8 @@ property_is_instance_reference :: proc(object: ^classes.Object, property: string
 	return(
 		(property == "Attachment0" || property == "Attachment1") &&
 		(object.class == &classes.Cloth_Class ||
-				classes.Is_A_Class(object, &classes.Constraint_Class)) \
+				classes.Is_A_Class(object, &classes.Constraint_Class) ||
+				object.class == &classes.Beam_Class) \
 	)
 }
 
@@ -2008,8 +2010,8 @@ write_instance :: proc(
 		property_count += 1
 	}
 	for property in properties {
-		// BrickColor is a derived palette view of Part.Color. Writing both
-		// lets the palette value overwrite the exact RGB color on load.
+
+
 		if classes.Is_A_Class(object, &classes.Part_Class) && property == "BrickColor" {
 			continue
 		}
@@ -2106,16 +2108,20 @@ write_instance :: proc(
 		cloth := cast(^classes.Cloth)object
 		for pin, i in cloth.pin_attachments {
 			if pin == nil {continue}
-			names := [3]string{
-				fmt.tprintf("PinAttachment%d", i + 1),
-				"", "",
-			}
+			names := [3]string{fmt.tprintf("PinAttachment%d", i + 1), "", ""}
 			if cloth.pin_offsets[i] != {} {names[1] = fmt.tprintf("PinOffset%d", i + 1)}
 			if cloth.pin_weights[i] != 1 {names[2] = fmt.tprintf("PinWeight%d", i + 1)}
 			for property in names {
 				if property == "" {continue}
-				if read_class_property(w, L, registry, object, descriptor, object.class.name, property) {property_count += 1}
-				else {report_skip(w, object, "property %q", property)}
+				if read_class_property(
+					w,
+					L,
+					registry,
+					object,
+					descriptor,
+					object.class.name,
+					property,
+				) {property_count += 1} else {report_skip(w, object, "property %q", property)}
 			}
 		}
 	}
@@ -2330,14 +2336,19 @@ read_instance :: proc(
 	}
 
 	if depth > KINE_MAX_INSTANCE_DEPTH {
-		return nil, reader_fail(r, .Malformed_Record, "instance hierarchy exceeds maximum depth of %d", KINE_MAX_INSTANCE_DEPTH)
+		return nil, reader_fail(
+			r,
+			.Malformed_Record,
+			"instance hierarchy exceeds maximum depth of %d",
+			KINE_MAX_INSTANCE_DEPTH,
+		)
 	}
 
 	class_name, ok := read_symbol(r)
 	if !ok {
 		return nil, reader_context(r, "while reading an instance's class name")
 	}
-	// class_name is a borrowed view into Reader.data.
+
 
 	object, object_ok := classes.Push_New(registry, &vm.VM{L = L}, class_name, false)
 	if !object_ok || object == nil {
@@ -2377,7 +2388,12 @@ read_instance :: proc(
 	archivable, archivable_ok := read_u8(r)
 	if !archivable_ok {
 		classes.Destroy_Hierarchy(object)
-		return nil, reader_context(r, "while reading the archivable flag of %s %q", class_name, object.name)
+		return nil, reader_context(
+			r,
+			"while reading the archivable flag of %s %q",
+			class_name,
+			object.name,
+		)
 	}
 	object.archivable = archivable != 0
 
@@ -2386,7 +2402,12 @@ read_instance :: proc(
 	index, o3 := read_u32(r)
 	if !o1 || !o2 || !o3 {
 		classes.Destroy_Hierarchy(object)
-		return nil, reader_context(r, "while reading the unique id of %s %q", class_name, object.name)
+		return nil, reader_context(
+			r,
+			"while reading the unique id of %s %q",
+			class_name,
+			object.name,
+		)
 	}
 	if !r.fresh_unique_ids {
 		object.unique_id = datatypes.UniqueId {
@@ -2412,20 +2433,36 @@ read_instance :: proc(
 	property_count, property_count_ok := read_u32(r)
 	if !property_count_ok {
 		classes.Destroy_Hierarchy(object)
-		return nil, reader_context(r, "while reading the property count of %s %q", class_name, object.name)
+		return nil, reader_context(
+			r,
+			"while reading the property count of %s %q",
+			class_name,
+			object.name,
+		)
 	}
 	for i in 0 ..< property_count {
 		key, ok := read_symbol(r)
 		if !ok {
 			classes.Destroy_Hierarchy(object)
-			return nil, reader_context(r, "while reading property %d name of %s %q", i, class_name, object.name)
+			return nil, reader_context(
+				r,
+				"while reading property %d name of %s %q",
+				i,
+				class_name,
+				object.name,
+			)
 		}
 		if key == "Tags" && r.pos < len(r.data) && r.data[r.pos] == u8(Value_Tag.String) {
 			r.pos += 1
 			tags, tags_ok := read_string(r)
 			if !tags_ok {
 				classes.Destroy_Hierarchy(object)
-				return nil, reader_context(r, "while reading tags of %s %q", class_name, object.name)
+				return nil, reader_context(
+					r,
+					"while reading tags of %s %q",
+					class_name,
+					object.name,
+				)
 			}
 			remaining := tags
 			for len(remaining) > 0 {
@@ -2443,7 +2480,12 @@ read_instance :: proc(
 			index, index_ok := read_u32(r)
 			if !index_ok {
 				classes.Destroy_Hierarchy(object)
-				return nil, reader_context(r, "while reading an instance reference of %s %q", class_name, object.name)
+				return nil, reader_context(
+					r,
+					"while reading an instance reference of %s %q",
+					class_name,
+					object.name,
+				)
 			}
 			append(
 				&r.instance_references,
@@ -2482,7 +2524,13 @@ read_instance :: proc(
 				   math.is_nan(y) ||
 				   math.is_inf(y) {
 					classes.Destroy_Hierarchy(object)
-					return nil, reader_fail(r, .Malformed_Record, "invalid 2D point in %s %q", class_name, object.name)
+					return nil, reader_fail(
+						r,
+						.Malformed_Record,
+						"invalid 2D point in %s %q",
+						class_name,
+						object.name,
+					)
 				}
 				append(&shape.points, datatypes.Vector2{x, y})
 			}
@@ -2490,7 +2538,13 @@ read_instance :: proc(
 		}
 		if !read_value(r, L, registry) {
 			classes.Destroy_Hierarchy(object)
-			return nil, reader_context(r, "while reading property %q of %s %q", key, class_name, object.name)
+			return nil, reader_context(
+				r,
+				"while reading property %q of %s %q",
+				key,
+				class_name,
+				object.name,
+			)
 		}
 		value_index := vm.StackTop(L)
 
@@ -2502,7 +2556,10 @@ read_instance :: proc(
 		if track_service {
 			if loaded_service_property_is_setting(key) {
 				entries := r.service_properties^[object]
-				append(&entries, Loaded_Service_Property{strings.clone(key), vm.RetainValue(L, value_index)})
+				append(
+					&entries,
+					Loaded_Service_Property{strings.clone(key), vm.RetainValue(L, value_index)},
+				)
 				r.service_properties^[object] = entries
 			}
 			vm.Pop(L)
@@ -2528,17 +2585,34 @@ read_instance :: proc(
 	attribute_count, attribute_count_ok := read_u32(r)
 	if !attribute_count_ok {
 		classes.Destroy_Hierarchy(object)
-		return nil, reader_context(r, "while reading the attribute count of %s %q", class_name, object.name)
+		return nil, reader_context(
+			r,
+			"while reading the attribute count of %s %q",
+			class_name,
+			object.name,
+		)
 	}
 	for i in 0 ..< attribute_count {
 		name, ok := read_symbol(r)
 		if !ok {
 			classes.Destroy_Hierarchy(object)
-			return nil, reader_context(r, "while reading attribute %d name of %s %q", i, class_name, object.name)
+			return nil, reader_context(
+				r,
+				"while reading attribute %d name of %s %q",
+				i,
+				class_name,
+				object.name,
+			)
 		}
 		if !read_value(r, L, registry) {
 			classes.Destroy_Hierarchy(object)
-			return nil, reader_context(r, "while reading attribute %q of %s %q", name, class_name, object.name)
+			return nil, reader_context(
+				r,
+				"while reading attribute %q of %s %q",
+				name,
+				class_name,
+				object.name,
+			)
 		}
 		applied, apply_err := apply_attribute(L, registry, object, name, vm.StackTop(L))
 		if !applied {
@@ -2561,7 +2635,12 @@ read_instance :: proc(
 	child_count, child_count_ok := read_u32(r)
 	if !child_count_ok {
 		classes.Destroy_Hierarchy(object)
-		return nil, reader_context(r, "while reading the child count of %s %q", class_name, object.name)
+		return nil, reader_context(
+			r,
+			"while reading the child count of %s %q",
+			class_name,
+			object.name,
+		)
 	}
 	remaining_bytes := len(r.data) - r.pos
 	if u64(child_count) > u64(remaining_bytes) / KINE_MIN_INSTANCE_RECORD_BYTES {
@@ -2574,13 +2653,11 @@ read_instance :: proc(
 			remaining_bytes,
 		)
 	}
-	// Each child record is decoded exactly once; reserve its parent slot array
-	// now instead of repeatedly reallocating it as siblings are attached. The
-	// reference index stores one pointer per instance, so reserve its known
-	// immediate-child lower bound at the same time.
+
+
 	reserve(&object.children, len(object.children) + int(child_count))
-	// Avoid defeating the global reference slice's normal geometric growth on
-	// deep, narrow trees; reserve eagerly only for meaningfully wide branches.
+
+
 	if r.version >= KINE_REFERENCE_VERSION && child_count >= 64 {
 		reserve(&r.instances, len(r.instances) + int(child_count))
 	}
@@ -2588,7 +2665,13 @@ read_instance :: proc(
 		child, ok := read_instance(r, L, registry, object, depth + 1)
 		if !ok {
 			classes.Destroy_Hierarchy(object)
-			return nil, reader_context(r, "while reading child %d of %s %q", i, class_name, object.name)
+			return nil, reader_context(
+				r,
+				"while reading child %d of %s %q",
+				i,
+				class_name,
+				object.name,
+			)
 		}
 		_ = child
 	}
@@ -3375,7 +3458,7 @@ Deserialize :: proc(
 		fresh_unique_ids   = fresh_unique_ids,
 	}
 	defer Error_Delete(&reader.err)
-	// Reader symbols borrow the input stream and therefore own no allocations.
+
 	defer delete(reader.symbols)
 
 	if !read_kine_header(&reader) {return nil, reader_take(&reader)}

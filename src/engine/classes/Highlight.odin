@@ -13,7 +13,7 @@ Highlight_Class := Class_Info {
 	parent = &Instance_Class,
 }
 
-// Workspace owns the primitive meshes it shares with Highlights.
+
 Highlight_Part_Mesh_Provider: proc(
 	data_model: rawptr,
 	ctx: ^kineffi.KineFilamentContext,
@@ -29,7 +29,7 @@ Highlight :: struct {
 	fill_transparency:    f64,
 	outline_color:        datatypes.Color3,
 	outline_transparency: f64,
-	line_thickness:        f32,
+	line_thickness:       f32,
 	meshes:               [11]^kineffi.KineFilamentMesh,
 	mesh_context:         ^kineffi.KineFilamentContext,
 }
@@ -66,7 +66,7 @@ highlight_destroy_meshes :: proc(highlight: ^Highlight) {
 	if highlight.mesh_context != nil {
 		for mesh in highlight.meshes {
 			if mesh != nil {
-				_ = kineffi.Kine_Filament_DestroyMesh(highlight.mesh_context, mesh)
+				kineffi.Kine_Filament_DestroyMesh(highlight.mesh_context, mesh)
 			}
 		}
 	}
@@ -298,7 +298,7 @@ highlight_part_mesh :: proc(
 			return mesh_part.native_mesh
 		}
 	}
-	// Cylinders use different geometry for the scene and highlight.
+
 	if part.shape != .Cylinder && Highlight_Part_Mesh_Provider != nil {
 		if mesh := Highlight_Part_Mesh_Provider(data_model, ctx, part.shape); mesh != nil {
 			return mesh
@@ -362,7 +362,10 @@ highlight_append_part_items :: proc(
 
 	if highlight.outline_transparency < 1.0 {
 		outline_width := HIGHLIGHT_OUTLINE_PIXELS * world_per_pixel
-		if Is_A_Class(&highlight.object, &SelectionBox_Class) {outline_width = highlight.line_thickness}
+		if Is_A_Class(
+			&highlight.object,
+			&SelectionBox_Class,
+		) {outline_width = highlight.line_thickness}
 		outline_kind := i32(kineffi.KINE_MAT_HIGHLIGHT_OUTLINE)
 		if highlight.depth_mode == .AlwaysOnTop {
 			outline_kind = kineffi.KINE_MAT_HIGHLIGHT_OUTLINE_TOP
@@ -473,11 +476,7 @@ highlight_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	items: [dynamic]kineffi.KineFilamentDrawItem
 	highlight_append_part(highlight, adornee, ctx, camera_position, have_camera, &items)
 	if len(items) > 0 {
-		_ = kineffi.Kine_Filament_DrawMeshList(
-			ctx.renderer.Filament,
-			raw_data(items),
-			u32(len(items)),
-		)
+		kineffi.Kine_Filament_DrawMeshList(ctx.renderer.Filament, raw_data(items), u32(len(items)))
 	}
 	delete(items)
 }

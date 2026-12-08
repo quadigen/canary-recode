@@ -199,7 +199,7 @@ Animation_Import_Clips :: proc(
 		}
 	}
 	if temporary == nil {return false}
-	defer _ = kineffi.Kine_Filament_DestroyMesh(ctx, temporary)
+	defer kineffi.Kine_Filament_DestroyMesh(ctx, temporary)
 
 	return kineffi.Kine_Filament_MeshImportAnimations(mesh, temporary) > 0
 }

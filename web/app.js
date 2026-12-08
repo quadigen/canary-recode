@@ -17,8 +17,7 @@
   let table = null;
   let CanvasKit = null;
   let defaultTypeface = null;
-  let surfaceSerial = 0;
-  const stats = window.__kinemiumStats = { surfaces: 0, draws2d: 0, babylonContexts: 0, meshes: 0, frames: 0 };
+  const stats = window.__kinemiumStats = { surfaces: 0, draws2d: 0, meshes: 0, frames: 0, materials: 0 };
 
   const dpr = () => Math.min(window.devicePixelRatio || 1, 2);
   const width = () => Math.max(1, Math.round(innerWidth * dpr()));
@@ -66,9 +65,8 @@
   addEventListener("keydown", e => { const scancode = scanCodes[e.code] || 0; keys.add(scancode); events.push({ type: 8, scancode, mods: mods(e), repeat: e.repeat }); });
   addEventListener("keyup", e => { const scancode = scanCodes[e.code] || 0; keys.delete(scancode); events.push({ type: 9, scancode, mods: mods(e) }); });
   addEventListener("keypress", e => { if (e.key.length === 1) events.push({ type: 10, text: e.key }); });
-  // Babylon cancels pointerdown's default action, which suppresses the
-  // compatibility mousedown/mouseup events. Consume native pointer events
-  // before the 3D renderer sees them, with one queue entry per actual event.
+                                                                         
+                                                                      
   const pointerButtons = new Map();
   const lastClicks = new Map();
   const mouseButton = button => [1, 2, 3, 4, 5][button] || 0;
@@ -88,7 +86,7 @@
       const clicks = pressed.get(b);
       pressed.delete(b);
       mouse.buttons &= ~(1 << (b - 1));
-      // Cancelled gestures release away from the GUI so they cannot activate it.
+                                                                                 
       events.push({type:13, ...(cancelled ? {x:-1,y:-1} : p), button:b, clicks});
     }
     if (!pressed.size) pointerButtons.delete(e.pointerId);
@@ -97,8 +95,8 @@
     if (!e.isPrimary) return;
     const p=updatePointer(e), dx=(e.movementX || 0)*dpr(), dy=(e.movementY || 0)*dpr();
     mouse.dx += dx; mouse.dy += dy;
-    // Pointer Events uses pointerdown/up for the first/last button only.
-    // A chorded mouse button change is reported via pointermove.
+                                                                         
+                                                                 
     if (e.pointerType === "mouse" && e.button >= 0 && e.button <= 4) {
       const b=mouseButton(e.button), mask=[1,4,2,8,16][e.button];
       const isDown=!!(e.buttons & mask), wasDown=pointerButtons.get(e.pointerId)?.has(b);
@@ -171,8 +169,8 @@
     , host_debug_phase: code => {stats.startup["native-"+code]=Math.round(performance.now()-bootStart);console.info("[Kinemium native]",code);}
   };
 
-  // File playback retains its existing behavior. Generated PCM uses an owned
-  // WAV Blob and a per-sound element so transport and cleanup remain independent.
+                                                                             
+                                                                                  
   const pcmSounds = new Map();
   let nextPcmId = 1;
   const audio = {
@@ -209,9 +207,9 @@
     host_pcm_seek: (id,v) => {const a=pcmSounds.get(id)?.element; if(a) {try {a.currentTime=v;} catch {}}},
   };
 
-  // Web project data is cached in memory for the synchronous Odin ABI and
-  // persisted in IndexedDB. A linked File System Access directory is the
-  // authoritative copy of project files; IndexedDB remains the offline cache.
+                                                                          
+                                                                         
+                                                                              
   const WEB_PROJECTS_KEY = "kinemium.web.projects";
   const WEB_PROJECTS_PREFIX = "kinemium://projects";
   const WEB_STORAGE_DB = "kinemium-web-filesystem";
@@ -474,7 +472,7 @@
       try {
         const parent = await directoryAtPath(linkedProjectDirectory, parts.join("/"), false);
         await parent.removeEntry(name, { recursive: false });
-      } catch { /* Missing or non-empty directories are left untouched. */ }
+      } catch {                                                            }
       syncedTextFiles.delete(path);
       syncedBinaryFiles.delete(path);
       binaryFiles.delete(path);
@@ -788,19 +786,19 @@
     }
   };
 
-  // Browser WebSocket transport. Browsers cannot open the raw UDP socket ENet
-  // uses, so the engine's client transport talks to a native server over a
-  // WebSocket on the same port. Each connection is identified by a small integer
-  // handle; inbound messages are queued as whole frames so the engine can size
-  // its buffer before copying.
+                                                                              
+                                                                           
+                                                                                 
+                                                                               
+                               
   const sockets = new Map();
   let nextSocketId = 1;
   const net = {
     host_net_connect: urlPtr => {
-      // The engine only ever builds ws://host:port, but a full address
-      // (https://host) is how you join through a TLS reverse proxy or tunnel.
-      // Rebuild the URL from the page query so the scheme/port are correct, and
-      // so an https page can open a wss:// socket.
+                                                                       
+                                                                              
+                                                                                
+                                                   
       let url = cstr(urlPtr);
       try {
         const query = new URLSearchParams(location.search);
@@ -853,10 +851,10 @@
     }
   };
 
-  // The native engine imports more of the Skia/Filament surface than this shell
-  // implements yet. Missing entries resolve to a no-op so the module stays
-  // instantiable; the real implementations defined above take precedence, so
-  // wrapping a module is safe to keep as features are filled in.
+                                                                                
+                                                                           
+                                                                             
+                                                                 
   const withStubs = module => new Proxy(module, {
     get: (target, key) => (key in target ? target[key] : (..._args) => 0)
   });
@@ -889,20 +887,20 @@
     if(face){const id=handle(typefaces,face);builtinFontHandles.set(name,id);pinnedFaces.add(id);}
   };
   const measure = (font, text) => { if (!font || !text) return 0; const glyphs = font.getGlyphIDs(text); if (!glyphs || !glyphs.length) return 0; const widths = font.getGlyphWidths(glyphs); let w = 0; for (let i = 0; i < widths.length; i++) w += widths[i]; return w; };
-  // Fonts and glyph-advance widths are requested hundreds of times per frame by
-  // the text layout pass. Reuse Font objects and memoize widths; both Font
-  // construction and getGlyphWidths cross into CanvasKit's own wasm module.
+                                                                                
+                                                                           
+                                                                            
   const fontCache = new Map(), widthCache = new Map();
   const fontFor = (face, id, size) => { const k = id + "|" + size; let f = fontCache.get(k); if (!f) { f = new CanvasKit.Font(face, size); fontCache.set(k, f); } return f; };
   const measureCached = (face, id, size, str) => { const k = id + "|" + size + "|" + str; let w = widthCache.get(k); if (w === undefined) { w = measure(fontFor(face, id, size), str); if (widthCache.size > 20000) widthCache.clear(); widthCache.set(k, w); } return w; };
   const paint = (r, g, b, a, stroke = 0) => { const p = new CanvasKit.Paint(); p.setAntiAlias(true); p.setColor(CanvasKit.Color(r, g, b, a)); if (stroke > 0) { p.setStyle(CanvasKit.PaintStyle.Stroke); p.setStrokeWidth(stroke); } return p; };
-  // Shape/text primitives are drawn with fill/stroke paints that are rebuilt
-  // every frame (dozens of rounded panels, borders, labels). Allocating and
-  // freeing a CanvasKit.Paint per draw crosses into CanvasKit's wasm heap and
-  // dominated the 2D frame budget, so cache paints by colour+stroke and reuse
-  // them. These paints are never mutated after creation, so sharing is safe;
-  // the few call sites that do mutate (blur/mask filters) still allocate via
-  // paint() directly.
+                                                                             
+                                                                            
+                                                                              
+                                                                              
+                                                                             
+                                                                             
+                      
   const paintCache = new Map();
   const getPaint = (r, g, b, a, stroke) => { const k = r + "|" + g + "|" + b + "|" + a + "|" + stroke; let p = paintCache.get(k); if (!p) { p = paint(r, g, b, a, stroke); paintCache.set(k, p); } return p; };
   const withPaint = (rgba, stroke, fn) => fn(getPaint(rgba[0], rgba[1], rgba[2], rgba[3], stroke));
@@ -911,13 +909,13 @@
   const rect = (x, y, w, h) => CanvasKit.XYWHRect(x, y, w, h);
   const roundRect = (x, y, w, h, rx, ry) => CanvasKit.RRectXY(rect(x, y, w, h), rx, ry);
 
-  // CanvasKit's MakeImageFromEncoded only decodes raster formats (PNG/JPEG/WebP/
-  // GIF). Nearly every built-in UI icon is an SVG, and the engine hands those
-  // bytes to the same entry point, so an encoded-only decode returns null and
-  // leaves the label blank. SVG payloads are rasterized through the browser
-  // (createImageBitmap) and handed back as a CanvasKit image. That decode is
-  // async, so LoadFromMemory returns a placeholder handle that the draw path
-  // picks up once the bitmap resolves.
+                                                                                 
+                                                                              
+                                                                              
+                                                                            
+                                                                             
+                                                                             
+                                       
   const looksLikeSvg = bytes => {
     const limit = Math.min(bytes.length, 1024);
     for (let i = 0; i + 3 < limit; i++) {
@@ -932,9 +930,9 @@
     };
     const blob = new Blob([bytes], { type: "image/svg+xml" });
     const toImage = source => { try { return CanvasKit.MakeImageFromCanvasImageSource(source); } catch { return null; } };
-    // createImageBitmap rejects on SVG in some builds (headless with no raster
-    // backend, for one), so a failed decode falls back to an <img> element,
-    // which rasterizes SVG through the document's own renderer.
+                                                                               
+                                                                            
+                                                                
     const viaElement = () => {
       const url = URL.createObjectURL(blob);
       const image = new Image();
@@ -1038,48 +1036,85 @@
     return id;
   };
 
+                                                                                   
+                                                                        
+  const captureBackdrop = s => {
+    if (s.backdrop || s.backdropSource == null) return s.backdrop;
+    const source = surf(s.backdropSource);
+    s.backdropSource = null;
+    let temporarySurface = null, worldImage = null, sourceImage = null;
+    try {
+      temporarySurface = s.surface.makeSurface({ width: s.w, height: s.h, alphaType: CanvasKit.AlphaType.Premul,
+        colorType: CanvasKit.ColorType.RGBA_8888, colorSpace: CanvasKit.ColorSpace.SRGB }) || CanvasKit.MakeSurface(s.w, s.h);
+      if (!temporarySurface) return null;
+      const c = temporarySurface.getCanvas();
+      c.clear(CanvasKit.Color(0, 0, 0, 0));
+      try { worldImage = CanvasKit.MakeLazyImageFromTextureSource(worldEl); }
+      catch { try { worldImage = CanvasKit.MakeImageFromCanvasImageSource(worldEl); } catch (error) { console.warn("Backdrop world snapshot", error); } }
+      if (worldImage) {
+        c.drawImageRectOptions(worldImage, rect(0, 0, worldImage.width(), worldImage.height()), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None);
+      }
+      sourceImage = source?.surface.makeImageSnapshot();
+      if (sourceImage) c.drawImageRectOptions(sourceImage, rect(0, 0, source.w, source.h), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None);
+      temporarySurface.flush();
+      s.backdrop = temporarySurface.makeImageSnapshot();
+    } catch (error) {
+      console.warn("Backdrop capture", error);
+    } finally {
+      worldImage?.delete?.();
+      sourceImage?.delete?.();
+      temporarySurface?.delete?.();
+    }
+    return s.backdrop;
+  };
   const skia = {
-    // Prefer a GPU-backed surface: the software raster surface re-rasterizes
-    // every panel/border/label on the CPU each frame, which dominated the 2D
-    // frame budget. Fall back to software only when WebGL is unavailable.
-    Kine_Skia_Surface_Create: (w, h) => { const el = (surfaceSerial++ % 2 === 0) ? baseEl : overlayEl; el.width = w; el.height = h; const s = CanvasKit.MakeWebGLCanvasSurface(el) || CanvasKit.MakeSWCanvasSurface(el); stats.surfaces++; return handle(surfaces, { surface: s, canvas: s.getCanvas(), el, w, h }); },
-    Kine_Skia_Surface_Destroy: id => { const s = surf(id); if (s) { s.backdrop?.delete?.(); s.surface.delete(); surfaces.delete(id); } },
+                                                                             
+                                                                             
+                                                                          
+                                                                                 
+    Kine_Skia_Surface_CreateWindow: (w, h, layer) => { const el = layer === 0 ? baseEl : overlayEl; el.width = w; el.height = h;
+                                                                                        
+      if (layer === 0 && (worldEl.width !== w || worldEl.height !== h)) { worldEl.width = w; worldEl.height = h; }
+      const s = CanvasKit.MakeWebGLCanvasSurface(el) || CanvasKit.MakeSWCanvasSurface(el); stats.surfaces++; return handle(surfaces, { surface: s, canvas: s.getCanvas(), el, w, h }); },
+                                                                    
+    Kine_Skia_Surface_Create: (w, h) => { const s = CanvasKit.MakeSurface(Math.max(1, w), Math.max(1, h)); if (!s) return 0;
+      stats.surfaces++; return handle(surfaces, { surface: s, canvas: s.getCanvas(), el: null, w, h }); },
+    Kine_Skia_Surface_Destroy: id => { const s = surf(id); if (s) { s.backdrop?.delete?.(); s.surface.delete(); if (s.pixels) wasm.kine_heap_free?.(s.pixels); surfaces.delete(id); } },
     Kine_Skia_Surface_GetWidth: id => surf(id)?.w || 0, Kine_Skia_Surface_GetHeight: id => surf(id)?.h || 0,
+                                                                              
+                                                                             
+                                                                                 
     Kine_Skia_Surface_SetBackdropFromSurface: (id, sourceId) => {
-      const s = surf(id), source = surf(sourceId);
-      if (!s || !source) return;
+      const s = surf(id);
+      if (!s) return;
       s.backdrop?.delete?.();
       s.backdrop = null;
-      let temporarySurface = null, worldImage = null, sourceImage = null;
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = s.w; canvas.height = s.h;
-        temporarySurface = CanvasKit.MakeSWCanvasSurface(canvas);
-        if (!temporarySurface) return;
-        const c = temporarySurface.getCanvas();
-        c.clear(CanvasKit.Color(0, 0, 0, 0));
-        try { worldImage = CanvasKit.MakeImageFromCanvasImageSource(worldEl); } catch (error) { console.warn("Backdrop world snapshot", error); }
-        if (worldImage) {
-          c.drawImageRectOptions(worldImage, rect(0, 0, worldImage.width(), worldImage.height()), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None);
-        }
-        sourceImage = source.surface.makeImageSnapshot();
-        if (sourceImage) c.drawImageRectOptions(sourceImage, rect(0, 0, source.w, source.h), rect(0, 0, s.w, s.h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None);
-        temporarySurface.flush();
-        s.backdrop = temporarySurface.makeImageSnapshot();
-      } catch (error) {
-        console.warn("Backdrop capture", error);
-      } finally {
-        worldImage?.delete?.();
-        sourceImage?.delete?.();
-        temporarySurface?.delete?.();
-      }
+      s.backdropSource = sourceId;
     },
     Kine_Skia_Surface_ClearBackdrop: id => {
       const s = surf(id);
-      if (s) { s.backdrop?.delete?.(); s.backdrop = null; }
+      if (s) { s.backdrop?.delete?.(); s.backdrop = null; s.backdropSource = null; }
     },
-    Kine_Skia_Surface_GetRowBytes: id => (surf(id)?.w || 0) * 4, Kine_Skia_Surface_GetPixels: () => 0,
-    Kine_Skia_Surface_Flush: id => { const t = performance.now(); surf(id)?.surface.flush(); stats.flushMs = performance.now() - t; },
+                                                                              
+                                                                            
+                                                                           
+    Kine_Skia_Surface_GetRowBytes: id => (surf(id)?.w || 0) * 4,
+    Kine_Skia_Surface_GetPixels: id => {
+      const s = surf(id);
+      if (!s || !wasm?.kine_heap_alloc) return 0;
+      const size = s.w * s.h * 4;
+      if (!s.pixels) { s.pixels = wasm.kine_heap_alloc(size, 16); s.pixelsStale = true; }
+      if (!s.pixels) return 0;
+      if (s.pixelsStale) {
+        const data = s.canvas.readPixels(0, 0, { width: s.w, height: s.h, colorType: CanvasKit.ColorType.RGBA_8888,
+          alphaType: CanvasKit.AlphaType.Premul, colorSpace: CanvasKit.ColorSpace.SRGB });
+        if (!data) return 0;
+        heap8().set(data.subarray(0, size), s.pixels);
+        s.pixelsStale = false;
+      }
+      return s.pixels;
+    },
+    Kine_Skia_Surface_Flush: id => { const t = performance.now(); const s = surf(id); s?.surface.flush(); if (s) s.pixelsStale = true; stats.flushMs = performance.now() - t; },
     Kine_Skia_Surface_Clear: (id, r, g, b, a) => { const t = performance.now(); surf(id)?.canvas.clear(CanvasKit.Color(r, g, b, a)); stats.clearMs = performance.now() - t; },
     Kine_Skia_Surface_DrawRect: (id, x, y, w, h, r, g, b, a, sw) => { stats.draws2d++; withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawRect(rect(x, y, w, h), p)); },
     Kine_Skia_Surface_DrawRoundRect: (id, x, y, w, h, rx, ry, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawRRect(roundRect(x, y, w, h, rx, ry), p)),
@@ -1101,7 +1136,7 @@
       if (!s || !c) return;
       let ownedSnapshot = false;
       try {
-        const snapshot = s.backdrop || (ownedSnapshot = true, s.surface.makeImageSnapshot());
+        const snapshot = captureBackdrop(s) || (ownedSnapshot = true, s.surface.makeImageSnapshot());
         if (!snapshot) throw Error("Backdrop snapshot unavailable");
         const filter = CanvasKit.ImageFilter.MakeBlur(Math.max(0, blur), Math.max(0, blur), CanvasKit.TileMode.Decal, null);
         const p = new CanvasKit.Paint();
@@ -1126,7 +1161,7 @@
       const z = Math.max(1, Number.isFinite(zoom) && zoom > 0 ? zoom : 1);
       let ownedSnapshot = false;
       try {
-        const snapshot = s.backdrop || (ownedSnapshot = true, s.surface.makeImageSnapshot());
+        const snapshot = captureBackdrop(s) || (ownedSnapshot = true, s.surface.makeImageSnapshot());
         if (snapshot) {
           const filter = blur > 0 ? CanvasKit.ImageFilter.MakeBlur(blur, blur, CanvasKit.TileMode.Decal, null) : null;
           const p = new CanvasKit.Paint();
@@ -1147,7 +1182,7 @@
       if (!s || !c) return;
       let ownedSnapshot = false;
       try {
-        const snapshot = s.backdrop || (ownedSnapshot = true, s.surface.makeImageSnapshot());
+        const snapshot = captureBackdrop(s) || (ownedSnapshot = true, s.surface.makeImageSnapshot());
         if (!snapshot) return;
         const z = Math.max(1, Number.isFinite(zoom) ? zoom : 1);
         const sourceW = w / z, sourceH = h / z;
@@ -1312,18 +1347,54 @@
         s.canvas.drawImageRectOptions(image, rect(0, 0, w, h), rect(x, y, dstW, dstH), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
         p.delete(); image.delete(); stats.pixelUploads = (stats.pixelUploads || 0) + 1;
       }
-    }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const data = surf(id)?.surface.readPixels(x, y, { width: 1, height: 1 }); if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
+    }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const data = surf(id)?.canvas.readPixels(x, y, { width: 1, height: 1 }); if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
     Kine_Skia_RuntimeShader_Create: src => handle(shaders, { source: cstr(src) }), Kine_Skia_RuntimeShader_Destroy: id => shaders.delete(id), Kine_Skia_RuntimeShader_SetUniform: () => 1,
     Kine_Skia_RuntimeShader_GetLastError: () => 0, Kine_Skia_Surface_DrawRuntimeShaderRect: () => { }
   };
 
-  // Keep the existing Odin import ABI; GPU work is handled by Babylon.js.
-  let renderer3D;
+                                                                         
+                                                                              
+  let webgl = null, materialManifest = {};
+  const decodeMaterialImage = async url => {
+    const response = await fetch(url);
+    if (!response.ok) throw Error(`${url}: ${response.status}`);
+    const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    bitmap.close();
+    return { pixels, width: canvas.width, height: canvas.height };
+  };
+  const materials = {
+                                                                               
+                                                                        
+    host_request_builtin_material: material => {
+      const paths = materialManifest[material];
+      if (!paths?.albedo) return 0;
+      const channels = ["albedo", "normal", "orm", "height"];
+      Promise.all(channels.map(channel => paths[channel] ? decodeMaterialImage(paths[channel]).catch(error => { console.warn("Material texture", error); return null; }) : null))
+        .then(images => {
+          const args = [], pointers = [];
+          for (const image of images) {
+            if (!image) { args.push(0, 0, 0); continue; }
+            const pointer = wasm.kine_web_gl_alloc(image.pixels.length);
+            heap8().set(image.pixels, pointer);
+            pointers.push(pointer);
+            args.push(pointer, image.width, image.height);
+          }
+          wasm.web_builtin_material_ready(material, ...args, wasm.default_context_ptr());
+          for (const pointer of pointers) wasm.kine_web_gl_free(pointer);
+          stats.materials++;
+        });
+      return 1;
+    },
+  };
 
-  // Emscripten setjmp/longjmp + C++ exception runtime. Luau and Jolt use C++
-  // exceptions that unwind across indirect calls; the wasm references these
-  // helpers from `env`, so the browser shell must implement the full handshake
-  // (exception metadata, tempRet0 selector, invoke_* catch trampolines).
+                                                                             
+                                                                            
+                                                                               
+                                                                         
   const EH = (() => {
     const u8 = () => new Int8Array(memory.buffer);
     const u32 = () => new Uint32Array(memory.buffer);
@@ -1398,6 +1469,17 @@
       __cxa_find_matching_catch_2: () => findMatchingCatch([]),
       __cxa_find_matching_catch_3: a0 => findMatchingCatch([a0]),
       __cxa_find_matching_catch_4: (a0, a1) => findMatchingCatch([a0, a1]),
+      __cxa_find_matching_catch_5: (a0, a1, a2) => findMatchingCatch([a0, a1, a2]),
+      __cxa_rethrow: () => {
+        const info = exceptionCaught.pop();
+        if (!info) throw new Error("no exception to rethrow");
+        const ptr = info.excPtr;
+        if (!info.get_rethrown()) { exceptionCaught.push(info); info.set_rethrown(true); info.set_caught(false); uncaughtExceptionCount++; }
+        exceptionLast = ptr;
+        throw ptr;
+      },
+      __cxa_uncaught_exceptions: () => uncaughtExceptionCount,
+      llvm_eh_typeid_for: type => type,
       __resumeException: ptr => { if (!exceptionLast) exceptionLast = ptr; throw exceptionLast; },
       _emscripten_throw_longjmp: () => { throw Infinity; },
       invoke_v: index => invoke(false, index, []),
@@ -1411,9 +1493,28 @@
     };
   })();
 
+                                                                          
+  const viewportDraw = (surface, texture, atlasSize, sx, sy, sw, sh, x, y, w, h, r, g, b, opacity) => {
+    const s = surf(surface);
+    if (!s || !webgl || w <= 0 || h <= 0) return;
+    const source = webgl.readTextureRegion(texture, sx, sy, sw, sh);
+    if (!source) return;
+    const image = CanvasKit.MakeImageFromCanvasImageSource(source);
+    if (!image) return;
+    const p = paint(255, 255, 255, Math.max(0, Math.min(1, opacity)));
+    if (r !== 1 || g !== 1 || b !== 1) p.setColorFilter(CanvasKit.ColorFilter.MakeBlend(CanvasKit.Color(r * 255, g * 255, b * 255, 1), CanvasKit.BlendMode.Modulate));
+    s.canvas.drawImageRectOptions(image, rect(0, 0, sw, sh), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+    p.delete(); image.delete();
+  };
+  const emscriptenPrint = method => p => { const text = cstr(p); if (text.trim()) console[method](text.trimEnd()); };
   const env = new Proxy({}, {
     get: (_, name) => {
       if (name in EH) return EH[name];
+      if (webgl && name in webgl.api) return webgl.api[name];
+      if (name === "emscripten_out") return emscriptenPrint("log");
+      if (name === "emscripten_err") return emscriptenPrint("warn");
+      if (name === "kine_web_viewport_draw") return viewportDraw;
+      if (String(name).startsWith("Kine_Skia_") && name in skia) return skia[name];
       if (name === "emscripten_get_now" || name === "emscripten_date_now") return () => performance.now();
       if (name === "emscripten_get_heap_max") return () => memory.buffer.byteLength;
       if (name === "emscripten_resize_heap") return requested => { try { memory.grow(Math.max(0, Math.ceil((requested - memory.buffer.byteLength) / 65536))); return 1; } catch { return 0; } };
@@ -1421,33 +1522,50 @@
       return () => 0;
     }
   });
-  const wasi = { fd_close: () => 0, fd_seek: () => 0, fd_write: (fd, iovs, count, written) => { let total = 0, out = ""; const dv = heap32(); for (let i = 0; i < count; i++) { const p = dv.getUint32(iovs + i * 8, true), n = dv.getUint32(iovs + i * 8 + 4, true); out += decoder.decode(heap8().subarray(p, p + n)); total += n; } if (written) dv.setUint32(written, total, true); if (out.trim()) console.log(out.trimEnd()); return 0; } };
+                                                                         
+  for (const name of ["__syscall_stat64", "__syscall_lstat64", "__syscall_newfstatat", "__syscall_fstat64", "__syscall_mkdirat", "__syscall_chdir", "__syscall_unlinkat", "__syscall_rmdir", "__syscall_readlinkat", "__syscall_getcwd"]) EH[name] = () => -44;
+  const wasi = { environ_sizes_get: (count, size) => { heap32().setUint32(count, 0, true); heap32().setUint32(size, 0, true); return 0; }, environ_get: () => 0, fd_close: () => 0, fd_seek: () => 0, fd_write: (fd, iovs, count, written) => { let total = 0, out = ""; const dv = heap32(); for (let i = 0; i < count; i++) { const p = dv.getUint32(iovs + i * 8, true), n = dv.getUint32(iovs + i * 8 + 4, true); out += decoder.decode(heap8().subarray(p, p + n)); total += n; } if (written) dv.setUint32(written, total, true); if (out.trim()) console.log(out.trimEnd()); return 0; } };
 
   async function start() {
     await initializeBrowserFilesystem();
     await phase("Loading CanvasKit");
     const engineFetch = fetch("kinemium_engine.wasm");
-    // Begin compiling as soon as bytes arrive, in parallel with UI setup.
+                                                                          
     const compiled = engineFetch.then(response=>{if(!response.ok)throw Error("WASM download: "+response.status);return WebAssembly.compileStreaming(response);});
     compiled.catch(()=>{});
+                                                                              
+                                                 
+    const gameFile = document.querySelector('meta[name="kinemium-game"]')?.content;
+    const gameFetch = gameFile
+      ? fetch(gameFile).then(response => { if (!response.ok) throw Error(`Game download: ${response.status}`); return response.arrayBuffer(); })
+      : Promise.resolve(null);
+    gameFetch.catch(() => {});
     const manifestFetch = fetch("material-manifest.json").then(r=>r.ok?r.json():{}).catch(()=>({}));
     CanvasKit = await CanvasKitInit({ locateFile: f => `canvaskit/${f}` });
     defaultTypeface = CanvasKit.Typeface.MakeFreeTypeFaceFromData(await (await fetch("fonts/Roboto.ttf")).arrayBuffer());
     await phase("Loading core fonts");
     await Promise.all(["Montserrat-Regular.ttf","JetBrainsMono-Regular.ttf","RobotoMono-Regular.ttf"].map(name=>preloadFont(name).catch(error=>console.warn(error))));
-    await phase("Loading Babylon.js renderer");
-    if (!globalThis.BABYLON || !globalThis.createKinemiumBabylonBackend) throw new Error("Babylon.js renderer bundle is missing");
-    renderer3D = createKinemiumBabylonBackend({
-      B: BABYLON, canvas: worldEl, heap8, heap32, stats, materialManifest: await manifestFetch,
-      createViewportImage: (pixels, width, height) => skia.Kine_Skia_Image_CreateFromRGBA(pixels, width, height),
-      destroyViewportImage: image => skia.Kine_Skia_Image_Destroy(image),
-      drawViewportImage: (surface, image, x, y, width, height, r, g, b, opacity) =>
-        skia.Kine_Skia_Surface_DrawImageHandle(surface, image, x, y, width, height, r, g, b, opacity),
-    });
+    await phase("Creating WebGL 2 context");
+    if (!globalThis.createKinemiumWebGL) throw new Error("webgl_bridge.js is missing");
+    webgl = createKinemiumWebGL({ canvas: worldEl, memory: () => memory, alloc: size => wasm.kine_web_gl_alloc(size) });
+    stats.renderer = `Filament on WebGL 2 (${webgl.gl.getParameter(webgl.gl.VERSION)})`;
+    materialManifest = await manifestFetch;
     await phase("starting-odin-luau-jolt");
     const memoryInterface = new odin.WasmMemoryInterface();
     let imports = odin.setupDefaultImports(memoryInterface, null, memoryInterface.memory);
-    imports = { ...imports, kinemium_platform: withStubs(platform), kinemium_skia: withStubs(skia), kinemium_filament: withStubs(renderer3D), kinemium_audio: withStubs(audio), kinemium_storage: withStubs(storage), kinemium_net: withStubs(net), env, wasi_snapshot_preview1: wasi };
+                                                                                     
+                                             
+    if (/[?&]skiaprofile\b/.test(location.search)) {
+      const profile = window.__kinemiumSkiaProfile = {};
+      for (const [name, fn] of Object.entries(skia)) {
+        if (typeof fn !== "function") continue;
+        skia[name] = (...args) => {
+          const t = performance.now();
+          try { return fn(...args); } finally { const entry = profile[name] ??= [0, 0]; entry[0]++; entry[1] += performance.now() - t; }
+        };
+      }
+    }
+    imports = { ...imports, kinemium_platform: withStubs(platform), kinemium_skia: withStubs(skia), kinemium_materials: withStubs(materials), kinemium_audio: withStubs(audio), kinemium_storage: withStubs(storage), kinemium_net: withStubs(net), env, wasi_snapshot_preview1: wasi };
     await phase("Downloading and compiling WebAssembly");
     const module = await compiled;
     await phase("Instantiating WebAssembly");
@@ -1455,12 +1573,23 @@
     wasm = instance.exports; memory = wasm.memory; table = wasm.__indirect_function_table;
     memoryInterface.setExports(wasm); memoryInterface.setMemory(memory);
     await phase("Initializing native libraries");
-    // wasm-ld must not wrap every exported function with C++ constructors.
-    // Run them exactly once before starting Luau/Jolt/Odin.
+                                                                           
+                                                            
     wasm.__wasm_call_ctors?.();
     await phase("Starting Odin runtime");
     wasm._start();
     const context = wasm.default_context_ptr();
+    const game = await gameFetch;
+    if (game) {
+      await phase("Loading game");
+      const pointer = wasm.web_payload_alloc(game.byteLength, context);
+      new Uint8Array(memory.buffer, pointer, game.byteLength).set(new Uint8Array(game));
+      if (!wasm.web_payload_commit(context)) throw Error("The game file is damaged or from an incompatible Kinemium version");
+      document.documentElement.dataset.gameLoaded = "true";
+    }
+    try {
+      globalThis.KinemiumCrash?.configure(JSON.parse(memoryInterface.loadCstring(wasm.crash_report_config(context))));
+    } catch (error) { console.warn("Crash reporting unavailable", error); }
     await phase("odin-context-ready");
     await phase("luau-vm-ready");
     await phase("installing-engine-environment");
@@ -1471,14 +1600,14 @@
     await new Promise(resolve => requestAnimationFrame(resolve));
     wasm.initialize_scripts(context);
     await phase("studio-luau-modules-ready");
-    await phase("creating-skia-and-babylon");
+    await phase("creating-skia-and-filament");
     await new Promise(resolve => requestAnimationFrame(resolve));
     if (!wasm.initialize_renderer(context)) throw Error("Renderer initialization failed");
     await phase("engine-ready");
     runtimeEl.textContent = stats.renderer || "Running in browser"; document.documentElement.dataset.engineReady = "true";
     let then = performance.now();
-    const frame = now => { try { stats.frameCalls = (stats.frameCalls || 0) + 1; const t0 = performance.now(); for(const id of pendingFontNotifications){wasm.web_font_ready?.(id,context);} pendingFontNotifications.clear(); const keep = wasm.step(Math.min((now - then) / 1000, .1), context); stats.stepMs = performance.now() - t0; if (now - then > 0) stats.fps = Math.round(1000 / (now - then)); then = now; if (keep) requestAnimationFrame(frame); else wasm._end(); } catch (error) { console.error("Kinemium frame trap", error?.stack || error); document.documentElement.dataset.engineError = "true"; runtimeEl.textContent = "Frame failed"; statusEl.textContent = error.message; } };
+    const frame = now => { try { stats.frameCalls = (stats.frameCalls || 0) + 1; const t0 = performance.now(); for(const id of pendingFontNotifications){wasm.web_font_ready?.(id,context);} pendingFontNotifications.clear(); const keep = wasm.step(Math.min((now - then) / 1000, .1), context); stats.stepMs = performance.now() - t0; if (now - then > 0) stats.fps = Math.round(1000 / (now - then)); then = now; if (keep) requestAnimationFrame(frame); else wasm._end(); } catch (error) { console.error("Kinemium frame trap", error?.stack || error); globalThis.KinemiumCrash?.report(error, "frame"); document.documentElement.dataset.engineError = "true"; runtimeEl.textContent = "Frame failed"; statusEl.textContent = error.message; } };
     requestAnimationFrame(frame);
   }
-  start().catch(error => { console.error(error); runtimeEl.textContent = "Startup failed"; statusEl.textContent = error.message; statusEl.style.color = "#ff7088"; document.documentElement.dataset.engineError = "true"; });
+  start().catch(error => { console.error(error); globalThis.KinemiumCrash?.report(error, "startup"); runtimeEl.textContent = "Startup failed"; statusEl.textContent = error.message; statusEl.style.color = "#ff7088"; document.documentElement.dataset.engineError = "true"; });
 })();

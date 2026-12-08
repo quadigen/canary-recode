@@ -425,14 +425,14 @@ replication_ws_flush_connection :: proc(conn: ^Replication_Ws_Connection) {
 	sent := 0
 	for sent < len(conn.write_buffer) {
 		count, err := net.send_tcp(conn.socket, conn.write_buffer[sent:])
+
+
+		if count > 0 {sent += count}
 		if err != nil {
-
-
 			if err != .Would_Block {break}
 			break
 		}
 		if count == 0 {break}
-		sent += count
 	}
 	if sent > 0 {
 		remaining := len(conn.write_buffer) - sent

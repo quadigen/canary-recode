@@ -11,9 +11,9 @@ when ODIN_OS == .JS {
 	physics_stop_cloth_workers :: proc(service: ^Physics) {}
 } else {
 	Cloth_Physics_Workers :: struct {
-		worker: ^thread.Thread,
+		worker:          ^thread.Thread,
 		ready, finished: sync.Sema,
-		stopping: bool,
+		stopping:        bool,
 	}
 
 	physics_cloth_worker :: proc(data: rawptr) {
@@ -35,15 +35,15 @@ when ODIN_OS == .JS {
 			return
 		}
 		state := &service.cloth_workers
-		if state.worker == nil {
+		if state.worker == nil && thread.IS_SUPPORTED {
 			state.worker = thread.create_and_start_with_data(service, physics_cloth_worker)
 		}
 		if state.worker == nil {
 			for job in service.cloth_jobs {physics_step_cloth(job)}
 			return
 		}
-		// Attachment transforms and rigid contacts stay on the physics thread.
-		// These jobs only read/write their own prepared cloth buffers.
+
+
 		sync.post(&state.ready, 1)
 		for i := 0; i < len(service.cloth_jobs); i += 2 {
 			physics_step_cloth(service.cloth_jobs[i])

@@ -108,18 +108,20 @@ shader.Source = [[
 
 The backdrop is a captured image, not a live reference to every individual GUI object beneath the panel. When no usable backdrop is available, samples can be transparent.
 
+When a `UIShader` is a direct child of a `SurfaceGui`, it runs against that SurfaceGui's offscreen canvas. A `content` input filters the rendered canvas contents. For a `backdrop` input, the current SurfaceGui canvas is snapshotted and supplied to the shader; it does not sample the 3D scene behind the physical surface.
+
 ## Transforming UI from Luau
 
 `guiTransform` is a special value that lets you scale and offset the rendered UI through the shader. It works independently of whether your SkSL source declares a matching uniform.
 
 ```lua
--- Scale X, scale Y, offset X, offset Y.
+                                        
 shader:SetUniform("guiTransform", {1.05, 1.05, 0, -6})
 
 local transform = shader:GetUniform("guiTransform")
 print(transform[1], transform[2])
 
--- Restore the original transform.
+                                  
 shader:SetUniform("guiTransform", nil)
 ```
 

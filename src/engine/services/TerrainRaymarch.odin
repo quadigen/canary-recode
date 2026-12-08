@@ -5,6 +5,7 @@ import "core:math"
 
 Terrain_Raymarch_Brick :: struct {
 	samples:                [][4]f32,
+	layers:                 [][8]f32,
 	size, origin:           [3]i32,
 	bounds_min, bounds_max: [3]i32,
 }
@@ -94,6 +95,7 @@ terrain_build_raymarch_brick :: proc(
 	start_y := int(brick.origin.y) + TERRAIN_CACHE_PAD
 	start_z := int(brick.origin.z) + TERRAIN_CACHE_PAD
 	brick.samples = make([][4]f32, nx * ny * nz)
+	brick.layers = make([][8]f32, nx * ny * nz)
 	for z in 0 ..< nz {
 		for y in 0 ..< ny {
 			for x in 0 ..< nx {
@@ -108,6 +110,9 @@ terrain_build_raymarch_brick :: proc(
 					rgb[0] * occ,
 					rgb[1] * occ,
 					rgb[2] * occ,
+				}
+				if occ > 0 {
+					brick.layers[(z * ny + y) * nx + x][int(cache.material_layers[i] & 7)] = occ
 				}
 			}
 		}

@@ -35,6 +35,11 @@ All properties are read/write.
 | ClearCoat | 1 | Clear coat amount, 0–1. |
 | ClearCoatRoughness | 0.04 | Clear coat roughness, 0–1. |
 | Absorption | Color3.new(0.35, 0.09, 0.04) | RGB absorption coefficients. |
+| Ocean | false | Replaces the hand-tuned waves with a wind-driven FFT ocean. |
+| WindSpeed | 10 | Ocean wind speed in studs per second, 0.5–40. Sets the wave height and the size of the swells. |
+| WindDirection | 30 | Direction the ocean waves travel, in degrees (0 = +X, 90 = +Z). |
+| Choppiness | 1 | How sharp ocean crests are, 0–3. 0 gives rolling swells. |
+| PlanarReflections | false | Mirrors the scene in the water surface. |
 
 Numeric optical settings are clamped to the indicated ranges. Water has no additional methods or events. See [Terrain](/docs/services/Terrain) and [Part](/docs/Part) for creating water geometry.
 
@@ -44,7 +49,32 @@ Numeric optical settings are clamped to the indicated ranges. Water has no addit
 
 Wave speed and strength affect the animated surface and water behavior. You can change the optical properties independently of the wave settings.
 
-The renderer uses animated wave shading and foam, but `Water` doesn't simulate a full ocean. Add actual water geometry to see the result, and test your settings in the full rendered viewport.
+By default the renderer uses six hand-tuned waves. Add actual water geometry to see the result, and test your settings in the full rendered viewport.
+
+## Ocean waves
+
+Set `Ocean` to `true` for an FFT ocean (Tessendorf's method). A wind-driven Phillips spectrum is synthesized every frame with fast Fourier transforms into a 64×64 tiling displacement field. Its tile is about twelve times the longest wave the wind supports. Wave height follows the wind: the significant wave height is about `0.21 × WindSpeed² / 9.81` studs, scaled by `Strength` and `Height` relative to their defaults. `Speed` still scales time.
+
+Crests that fold over, where the surface's horizontal motion compresses it, produce foam. A second, smaller, rotated lookup of the same field hides tiling in the shading.
+
+The field is computed on the CPU and the renderer uploads that same field, so buoyancy, splashes, and the camera's underwater test follow the waves exactly as drawn.
+
+```lua
+local water = Instance.new("Water")
+water.Ocean = true
+water.WindSpeed = 12
+water.WindDirection = 45
+water.Choppiness = 1.2
+water.Parent = workspace
+```
+
+## Planar reflections
+
+`PlanarReflections` renders the scene mirrored in the water each frame, at half resolution. Unlike screen-space reflections, it shows objects that are off screen. Waves and ripples distort the reflection, and Fresnel blending makes it strongest at grazing angles.
+
+The mirror plane is the top of the water Part under (or nearest to) the camera; water at other heights does not use it. Geometry below the water is clipped from the mirrored view, so the seabed never covers the reflection. The cost is roughly a half-resolution redraw of the opaque scene, without shadows.
+
+**Current limitation:** terrain water does not provide a mirror plane, so planar reflections only appear on water Parts.
 
 Fast-moving unanchored rigid bodies and character controllers create a splash when they enter a water volume. The impact produces expanding surface ripples and a short-lived foam ring; the renderer keeps up to 16 recent impacts visible for roughly 2.5 seconds. Slow contact, anchored parts, and characters or objects that start already submerged do not create entry splashes.
 
@@ -69,7 +99,7 @@ local cabin = Instance.new("WaterCompartment")
 cabin.Name = "Cabin"
 cabin.Size = Vector3.new(8, 4, 16)
 cabin.CFrame = CFrame.new(0, 2.5, 0)
--- Optional. Remove this line for a box.
+                                        
 cabin.MeshId = "project://assets/cabin-interior.glb"
 cabin.Parent = hullPart
 ```

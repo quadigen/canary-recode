@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import tempfile
 
-from build import ROOT
 
 
 def compile_hlsl(source, output, *, dxc=None, entry="main", profile="cs_6_0", includes=(), defines=()):
@@ -13,8 +12,9 @@ def compile_hlsl(source, output, *, dxc=None, entry="main", profile="cs_6_0", in
     output = Path(output).resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
-    bundled = ROOT / "vendor/Ray/third-party/dxc/linux/dxc"
-    executable = dxc or shutil.which("dxc") or bundled
+    executable = dxc or shutil.which("dxc")
+    if executable is None:
+        raise FileNotFoundError("DXC not found: install DXC or pass --dxc")
     executable = Path(executable).resolve()
     if not executable.is_file():
         raise FileNotFoundError(f"DXC not found: {executable}")

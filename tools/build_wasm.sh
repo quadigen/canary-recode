@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unix counterpart to build_wasm.ps1. All native archives target wasm32.
+                                                                        
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
@@ -16,7 +16,7 @@ esac
 sdk="${EMSDK:-$repo/.tools/emsdk}"
 if ! command -v emcc >/dev/null || ! command -v emcmake >/dev/null; then
   if [[ -f "$sdk/emsdk_env.sh" && -x "$sdk/upstream/emscripten/emcc" ]]; then
-    # EMSDK's environment script is not necessarily nounset-safe.
+                                                                 
     set +u
     source "$sdk/emsdk_env.sh"
     set -u
@@ -35,7 +35,7 @@ if [[ ! -f "$runtime" ]]; then echo "Odin JS runtime not found: $runtime" >&2; e
 native="$repo/build/web-native"
 lib="$native/lib"
 mkdir -p "$lib" "$output"
-# Use cached native dependency source checkouts when present (not host binaries).
+                                                                                 
 cmake_args=()
 for dep in jolt vhacd recastnavigation; do
   path="$repo/vendor/build/_deps/$dep-src"
@@ -54,13 +54,15 @@ emcc -r -Wl,--whole-archive "$lib/libJoltWrapper.a" -Wl,--no-whole-archive \
   "$lib/libJolt.a" -o "$lib/kine_jolt_web.o"
 emcc -r -Wl,--whole-archive "$lib/libRecastWrapper.a" -Wl,--no-whole-archive \
   "$lib/libRecast.a" "$lib/libDetour.a" -o "$lib/kine_recast_web.o"
+                                                                           
+bash "$repo/tools/build_web_filament.sh"
 for source in luacode_link lualib_link lexer_link webview_link web_allocator; do
   name="kine_$source"
   [[ "$source" == web_allocator ]] && name=web_allocator
   emcc -c "$repo/cmake/web-native/$source.c" -o "$lib/$name.o"
 done
 
-# Build the exact JS-exception runtime variants used by the custom host.
+                                                                        
 version="$(emcc --version)"
 if [[ ! "$version" =~ ([0-9]+)\.[0-9]+\.[0-9]+ ]]; then
   echo "Could not determine Emscripten version" >&2
@@ -88,8 +90,8 @@ for symbol in setThrew _emscripten_tempret_set _emscripten_tempret_get __cxa_inc
   flags+=("--export=$symbol")
   [[ "$symbol" == _emscripten_tempret_get ]] || flags+=("--undefined=$symbol")
 done
-for symbol in malloc free calloc realloc posix_memalign strcmp; do flags+=("--wrap=$symbol"); done
-# Linker flags use relative paths to avoid splitting repository paths with spaces.
+for symbol in malloc free calloc realloc posix_memalign aligned_alloc memalign strcmp; do flags+=("--wrap=$symbol"); done
+                                                                                  
 flags+=(build/web-native/lib/web_allocator.o)
 for name in "${runtime_names[@]}"; do flags+=("build/web-native/lib/$name.a"); done
 args=(build src -target:js_wasm32 -o:speed "-define:BUILD_TARGET=$target" "-out:$output/kinemium_engine.wasm" "-extra-linker-flags:${flags[*]}")
@@ -105,26 +107,23 @@ elif [[ "$target" == editor ]]; then
 fi
 [[ -z "$address" ]] || args+=("-define:KINE_ADDRESS=$address")
 [[ -z "$port" ]] || args+=("-define:KINE_PORT=$port")
+                                                                        
+[[ -z "${KINEMIUM_SENTRY_RELEASE:-}" ]] || args+=("-define:KINEMIUM_SENTRY_RELEASE=$KINEMIUM_SENTRY_RELEASE")
+                                                                             
+[[ -z "${KINEMIUM_SENTRY_DSN:-}" ]] || args+=("-define:KINEMIUM_SENTRY_DSN=$KINEMIUM_SENTRY_DSN")
 odin "${args[@]}"
 
 canvaskit="$repo/.cache/web-deps/node_modules/canvaskit-wasm/bin"
 if [[ ! -f "$canvaskit/canvaskit.js" || ! -f "$canvaskit/canvaskit.wasm" ]]; then
   npm install --prefix "$repo/.cache/web-deps" --no-save --package-lock=false --ignore-scripts canvaskit-wasm@0.42.0
 fi
-babylon="$repo/.cache/babylon-web/node_modules/babylonjs"
-if [[ ! -f "$babylon/babylon.js" ]] || ! node -e 'process.exit(require(process.argv[1]).version==="9.37.1"?0:1)' "$babylon/package.json"; then
-  npm install --prefix "$repo/.cache/babylon-web" --no-save --package-lock=false --ignore-scripts babylonjs@9.37.1
-fi
-mkdir -p "$output/canvaskit" "$output/babylon" "$output/fonts"
+rm -rf "$output/babylon" "$output/babylon_backend.js"
+mkdir -p "$output/canvaskit" "$output/fonts"
 cp "$repo/web/$page" "$output/index.html"
 [[ "$page" == index.html ]] || cp "$repo/web/$page" "$output/$page"
-cp "$repo/web/app.css" "$repo/web/app.js" "$repo/web/babylon_backend.js" "$output/"
+cp "$repo/web/app.css" "$repo/web/app.js" "$repo/web/webgl_bridge.js" "$repo/web/crash_reporter.js" "$output/"
 cp "$runtime" "$output/odin.js"
 cp "$canvaskit/canvaskit.js" "$canvaskit/canvaskit.wasm" "$output/canvaskit/"
-cp "$babylon/babylon.js" "$output/babylon/"
-for notice in license.md NOTICE.md; do
-  [[ ! -f "$babylon/$notice" ]] || cp "$babylon/$notice" "$output/babylon/"
-done
 cp "$repo/src/engine/assets/fonts/Roboto-VariableFont_wdth_wght.ttf" "$output/fonts/Roboto.ttf"
 python3 "$repo/tools/stage_web_assets.py" "$output"
 echo "KINEMIUM_WASM_BUILD_PASSED $output/kinemium_engine.wasm"

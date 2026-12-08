@@ -1,0 +1,116 @@
+---
+title: Exporting Games
+description: Turn a .kine game into a Windows, Linux, macOS, web or Android build players can run.
+---
+
+`ExporterService` turns a saved `.kine` game into a build players can run without the editor. The export takes a **runtime template** (a Kinemium runtime built for the target platform) and adds the game to it. Exports for Windows, Linux and macOS add the game to the end of the executable. Web exports put it next to the page, and Android exports put it inside the APK.
+
+```lua
+                                                                                           
+ExporterService:ExportExecutable("Singleplayer", "/home/me/Exports", "", 0, "/home/me/MyGame.kine",
+    "android", "", { title = "My Game", androidPackage = "com.example.mygame" })
+```
+
+In the editor, the **Export Game** window does this for you. Each platform has its own page, and **General** holds the game type and the server address and port that Client + Server exports connect to. For Web and Android, a Client + Server export makes only the client, so give them your server's public address or domain, not `127.0.0.1`. On the Android page, set a **Package Name** for each game and keep it the same for every update.
+
+From a script, `ExportExecutable` requires the Internals capability, which the editor has. The target is `Singleplayer`, `Client`, `Server` or `Both` (a server and a client). Leave the platform out to export for the machine you are on.
+
+## Platforms
+
+| Platform | `os`, `arch` | Output | Targets |
+| --- | --- | --- | --- |
+| Windows | `windows`, `x86_64` | `MyGame.exe` and its DLLs | all |
+| Linux | `linux`, `x86_64` or `arm64` | `MyGame` and its shared libraries | all |
+| macOS | `macos`, `arm64` or `x86_64` | `MyGame` and its dylibs | all |
+| Web | `web` (or `emscripten`), `wasm32` | a `MyGame` folder to upload to a web host | Singleplayer, Client |
+| Android | `android` (the architecture is ignored) | `MyGame.apk` for arm64 and x86-64 devices | Singleplayer, Client |
+
+A browser or a phone can't host the game server. For a multiplayer game, export the server for Windows, Linux or macOS and the clients for any platform.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `outputName` | File or folder name of the export. Defaults to `KinemiumGame`, `KinemiumClient` or `KinemiumServer`. |
+| `title` | The game's name: the window title, the web page title and the Android app name. |
+| `androidPackage` | Android application ID, such as `com.example.mygame`. Defaults to `dev.kinemium.game.<title>`. |
+| `icon` | Executable icon (Windows only). |
+| `console` | Show a console window (Windows only). |
+| `clean` | Remove older exports from the output folder. |
+| `nativeExtensions` | Native extension packages to ship with the game (Windows, Linux and macOS). |
+| `compression` | `None` or `Best` to recompress the game. |
+
+## Runtime templates
+
+The exporter downloads templates from the latest Kinemium release and caches them in the user data folder (`Kinemium/Templates`). With no network, it uses a cached template. Failing that, it uses a template you built yourself:
+
+- Windows, Linux and macOS: `build/kinemium-client` and `build/kinemium-server` (with the platform's extension), for the platform you are on.
+- Web: `build/web-client`, made by `bash tools/build_wasm.sh client` (or `tools/build_wasm.ps1 -OutputDirectory build/web-client -BuildTarget client -Shell client.html`).
+- Android: `build/kinemium-client.apk` or the Gradle output `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+| Environment variable | Effect |
+| --- | --- |
+| `KINEMIUM_LOCAL_TEMPLATES=1` | Use your own builds only, never a download. |
+| `KINEMIUM_TEMPLATE_DIR` | A folder of templates with their release names, such as `kinemium-client-macos-arm64`. |
+| `KINEMIUM_ANDROID_TEMPLATE` | The Kinemium Android APK to export with. |
+| `KINEMIUM_ANDROID_SIGNING_KEY` | The Android signing key file to use (see below). |
+
+The exporter checks that a template can run the export and asks for an updated one if it can't. For example, Android needs a template that can read the game from the APK.
+
+## Web
+
+A web export is a static site: `index.html`, the engine (`kinemium_engine.wasm`), the CanvasKit runtime and the WebGL 2 bridge for the Filament renderer, and the game in `game.kinepayload`. Upload the folder to any web host (GitHub Pages, itch.io, Netlify, your own server). It must be served over HTTP, because opening `index.html` from disk does not work. To try it locally:
+
+```bash
+python3 -m http.server --directory /home/me/Exports/MyGame 8000
+                                 
+```
+
+A web client connects to the address and port you exported it with.
+
+## Android
+
+An Android export is the Kinemium Android app rewritten into your game's own app:
+
+- **Application ID:** the game gets its own ID (`androidPackage`), so several games install side by side. Everything else in the manifest that was named after the template's ID moves with it, such as task affinities, permissions and provider authorities.
+- **App name:** the game's `title`.
+- **Startup:** the game is stored in the APK at `assets/kinemium/game.kinepayload`, and the app opens straight into it.
+- **Native libraries:** they stay uncompressed and 16 KB aligned, so the app runs on 4 KB and 16 KB page devices.
+- **Version:** the app keeps the template's version code. Exports are never debuggable, even from a debug template.
+- **Signature:** the export is signed with APK Signature Scheme v2, which Android 11 (the minimum Kinemium supports) and later require.
+
+### Signing key
+
+On the first Android export, Kinemium creates a signing key and saves it in the user data folder:
+
+| System | Key file |
+| --- | --- |
+| Windows | `%APPDATA%\Kinemium\android-signing.key` |
+| Linux | `~/.local/share/Kinemium/android-signing.key` |
+| macOS | `~/Library/Application Support/Kinemium/android-signing.key` |
+
+Every later export uses the same key. **Back this file up and keep it private.** Android only installs an update to an app if the update has the same signature, so if you lose the key, players have to uninstall the game before they can install a new version. To share one key between computers or a build server, copy the file and point `KINEMIUM_ANDROID_SIGNING_KEY` at it.
+
+### Installing
+
+Copy the APK to the phone and open it. Android asks you to allow installs from that app (the browser or file manager) the first time. With USB debugging on, `adb install MyGame.apk` also works.
+
+Exports are APKs for sideloading and stores that accept APKs (itch.io, F-Droid style repositories, your own site). Google Play needs an Android App Bundle, which the exporter does not make.
+
+## macOS
+
+macOS exports are plain executables with their dylibs, like Linux exports. Two things are different on a Mac:
+
+- **The game is added after the template's code signature.** macOS still runs the executable (Apple Silicon requires every executable to be signed, and the template's ad-hoc signature still covers the code), but `codesign --verify --strict` reports the extra data.
+- **Gatekeeper blocks downloaded apps that are not notarized.** The first time players open the game, macOS refuses. They can right-click it and choose **Open**, or use **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine MyGame`. Notarizing requires an Apple Developer account and an `.app` bundle, which the exporter does not make.
+
+You don't need a Mac to check that macOS exports work. Every CI build exports a small game with the macOS templates it just built and runs it on Apple Silicon and Intel runners (the "Export and launch a game (macOS)" step). Its log includes what `codesign` reports.
+
+## Testing
+
+| Command | What it checks |
+| --- | --- |
+| `just test-desktop-export` | Exports a single-player game for this machine and runs it headless. Pass `--template-dir <folder>` to use other templates. |
+| `just test-web-export` | Exports a web game from `build/web-client` and plays it in headless Chromium. |
+| `just test-android-export` | Exports two Android games and checks them with `apksigner`, `zipalign` and `aapt2`. With an emulator or device connected, it also installs them side by side. |
+| `just test-android-export --template app-debug.apk` | Also exports a real Kinemium Android build, launches it on the device and waits for the game to start. |

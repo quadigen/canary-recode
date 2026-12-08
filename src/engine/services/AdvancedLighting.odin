@@ -170,7 +170,7 @@ lighting_apply_advanced :: proc(
 		k.Kine_Filament_SetAdvancedEffect(
 			ctx,
 			1,
-			value.enabled && !fast_viewport,
+			value.enabled && !fast_viewport && service.quality_preset != .Low,
 			&values[0],
 			i32(len(values)),
 		)

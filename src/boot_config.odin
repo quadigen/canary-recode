@@ -3,15 +3,15 @@ package main
 
 import "core:fmt"
 import "core:path/filepath"
-import serializer "engine/serializer"
-import vm "engine/vm"
 import engine_runtime "engine/runtime"
+import serializer "engine/serializer"
 import services "engine/services"
+import vm "engine/vm"
 
 CONFIG_ADDRESS :: #config(KINE_ADDRESS, "")
-CONFIG_PORT    :: #config(KINE_PORT, 0)
-CONFIG_MODE    :: #config(KINE_MODE, "")
-CONFIG_EMBED   :: #config(KINE_EMBED, "")
+CONFIG_PORT :: #config(KINE_PORT, 0)
+CONFIG_MODE :: #config(KINE_MODE, "")
+CONFIG_EMBED :: #config(KINE_EMBED, "")
 
 when CONFIG_EMBED != "" {
 	EMBEDDED_MAP_BYTES: []u8 = #load(CONFIG_EMBED)
@@ -45,13 +45,14 @@ load_game_map :: proc(
 	script_vm: ^vm.VM,
 	options: Startup_Options,
 ) -> bool {
+	loaded := true
 	if options.map_path != "" {
-		return engine_runtime.Load_Map(environment, script_vm, options.map_path)
+		loaded = engine_runtime.Load_Map(environment, script_vm, options.map_path)
+	} else if data, name, ok := embedded_map(); ok {
+		loaded = engine_runtime.Load_Map_From_Data(environment, script_vm, data, name)
 	}
-	if data, name, ok := embedded_map(); ok {
-		return engine_runtime.Load_Map_From_Data(environment, script_vm, data, name)
-	}
-	return true
+	if loaded {services.DataModel_Mark_Loaded(environment.services.data_model)}
+	return loaded
 }
 load_client_asset_bundle :: proc() -> bool {
 	payload, ok := self_payload()
@@ -65,7 +66,10 @@ load_client_asset_bundle :: proc() -> bool {
 	return true
 }
 
-load_game_library :: proc(environment: ^engine_runtime.Environment, options: Startup_Options) -> bool {
+load_game_library :: proc(
+	environment: ^engine_runtime.Environment,
+	options: Startup_Options,
+) -> bool {
 	if options.game_library == "" {return true}
 	path, path_err := filepath.abs(options.game_library)
 	if path_err != nil {
@@ -73,7 +77,12 @@ load_game_library :: proc(environment: ^engine_runtime.Environment, options: Sta
 		return false
 	}
 	defer delete(path)
-	if err := engine_runtime.Game_Load(&environment.game_library, &environment.native_context, path, options.mode); err != "" {
+	if err := engine_runtime.Game_Load(
+		&environment.game_library,
+		&environment.native_context,
+		path,
+		options.mode,
+	); err != "" {
 		fmt.eprintf("Could not start game library %q: %s\n", path, err)
 		delete(err)
 		return false

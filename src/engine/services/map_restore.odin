@@ -1,4 +1,3 @@
-#+build !js
 package services
 
 import assetstore "../assetstore"
@@ -80,8 +79,7 @@ Restore_Map :: proc(
 	clear_editor_selection(registry, L)
 	classes.Object_Replace_Metadata(L, root, &registry.data_model.object)
 
-	// Services are singletons selected by class. Prefer the canonical name if
-	// a file contains both it and a renamed copy of the same service.
+
 	saved_services: map[string]^classes.Object
 	defer delete(saved_services)
 	for source in root.children {
@@ -138,14 +136,12 @@ Restore_Map :: proc(
 	}
 	classes.Destroy_Hierarchy(root)
 
-	// Terrain is restored after the tree, so the grid that goes in is the one this
-	// file describes rather than whatever the previous map left behind.
+
 	cell_count := 0
 	terrain_object := Ensure_Service(registry, "Terrain")
 	if terrain_object != nil {
-		// The service holds the renderer object it was built with, which is the
-		// one its chunk meshes belong to. Clearing it through any other renderer
-		// would free meshes the live one still points at.
+
+
 		terrain := cast(^Terrain)terrain_object
 		if Terrain_Read_Kine_Table(terrain, terrain.renderer, &terrain_table) {
 			cell_count = len(terrain_table.cells)
@@ -159,5 +155,6 @@ Restore_Map :: proc(
 		instance_count,
 		cell_count,
 	)
+	DataModel_Mark_Loaded(registry.data_model)
 	return true
 }

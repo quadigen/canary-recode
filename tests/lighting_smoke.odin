@@ -231,9 +231,10 @@ main :: proc() {
 	assert(lighting.BloomEffect.Enabled == true, "BloomEffect must default enabled")
 	assert(lighting.ColorCorrectionEffect.Enabled == true,
 		"ColorCorrectionEffect must default enabled")
-	assert(lighting.SunRaysEffect.Enabled == true, "SunRaysEffect must default enabled")
 	assert(lighting.SSAOEffect.Enabled == true, "SSAOEffect must default enabled")
 	assert(lighting.Atmosphere.Enabled == true, "Atmosphere must default enabled")
+
+	assert(lighting.SunRaysEffect.Enabled == true, "SunRaysEffect must default enabled")
 
 	-- Both of these blur the whole frame, so shipping them on would make every
 	-- fresh place an unreadable smear.
@@ -265,8 +266,9 @@ main :: proc() {
 		assert(effect ~= nil, "Lighting must ship a default " .. name)
 		assert(effect.ClassName == name,
 			"default " .. name .. " has the wrong class: " .. tostring(effect.ClassName))
-		assert(effect.Enabled == (name == "ScreenSpaceReflectionsEffect"),
-			name .. " has the wrong default enabled state")
+		-- All of these ship disabled (advanced_lighting_smoke asserts the same
+		-- for ScreenSpaceReflectionsEffect).
+		assert(effect.Enabled == false, name .. " has the wrong default enabled state")
 	end
 
 	-- No anti-aliasing mode is on until a script asks for one.

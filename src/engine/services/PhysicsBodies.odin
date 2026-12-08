@@ -356,19 +356,28 @@ physics_load_mesh_data :: proc(
 	[dynamic]u32,
 	bool,
 ) {
-	return physics_load_mesh_asset(classes.MeshPart_Source_Path(mesh_part), mesh_part.mesh_index, "Physics collision mesh")
+	return physics_load_mesh_asset(
+		classes.MeshPart_Source_Path(mesh_part),
+		mesh_part.mesh_index,
+		"Physics collision mesh",
+	)
 }
 
-physics_load_mesh_asset :: proc(uri: string, mesh_index: u32, subject: string) -> (
-	[]kineffi.JPH_Vec3, [dynamic]u32, bool,
+physics_load_mesh_asset :: proc(
+	uri: string,
+	mesh_index: u32,
+	subject: string,
+) -> (
+	[]kineffi.JPH_Vec3,
+	[dynamic]u32,
+	bool,
 ) {
 	data: ^kineffi.KineFilamentMeshData
 	when ODIN_OS != .JS {
 		hint := assetstore.Format_Hint(uri)
 		defer delete(hint)
-		// glTF commonly references sibling .bin and image files. Assimp cannot
-		// resolve those dependencies from an in-memory blob, so load it from the
-		// materialized path below where relative references remain available.
+
+
 		if hint != "gltf" {
 			if bytes, found := assetstore.Resolve_Bytes(uri); found && len(bytes) > 0 {
 				c_hint := strings.clone_to_cstring(hint)
@@ -394,7 +403,7 @@ physics_load_mesh_asset :: proc(uri: string, mesh_index: u32, subject: string) -
 	if data == nil {
 		return nil, nil, false
 	}
-	defer _ = kineffi.Kine_Filament_DestroyMeshData(data)
+	defer kineffi.Kine_Filament_DestroyMeshData(data)
 	vertex_count := kineffi.Kine_Filament_GetMeshDataVertexCount(data)
 	index_count := kineffi.Kine_Filament_GetMeshDataIndexCount(data)
 	if vertex_count <= 0 || index_count < 3 || index_count % 3 != 0 {
@@ -661,14 +670,13 @@ physics_remote_owned :: proc(
 
 
 physics_part_material_properties :: proc(part: ^classes.Part) -> enums.Material_Properties {
-	// Inline the small catalog lookup here. Returning Material_Properties from
-	// the imported helper is miscompiled by the current Odin nightly as a
-	// recursive call to this function (stack overflow in optimized builds).
-	properties := enums.Material_Properties{
-		density = 1,
-		friction = 0.3,
-		restitution = 0.1,
-		friction_weight = 1,
+
+
+	properties := enums.Material_Properties {
+		density            = 1,
+		friction           = 0.3,
+		restitution        = 0.1,
+		friction_weight    = 1,
 		restitution_weight = 1,
 	}
 	if enums.Material_Is_Valid(int(part.material)) {
@@ -863,13 +871,10 @@ physics_create_body :: proc(
 }
 
 
-physics_update_body_material :: proc(
-	service: ^Physics,
-	body: ^Physics_Body,
-	part: ^classes.Part,
-) {
+physics_update_body_material :: proc(service: ^Physics, body: ^Physics_Body, part: ^classes.Part) {
 	if service == nil || body == nil || part == nil {return}
-	custom_changed := body.has_custom_physical_properties != part.has_custom_physical_properties ||
+	custom_changed :=
+		body.has_custom_physical_properties != part.has_custom_physical_properties ||
 		body.custom_physical_properties != part.custom_physical_properties
 	if body.material == part.material && !custom_changed {return}
 	properties := physics_part_material_properties(part)

@@ -26,7 +26,6 @@
     "MemoryStoreService",
     "MessagingService",
     "PathfindingService",
-    "Pathtracer",
     "Physics",
     "PhysicsService",
     "Players",

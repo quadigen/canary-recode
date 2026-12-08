@@ -1,4 +1,4 @@
-﻿package classes
+package classes
 
 import kineffi "../bindings"
 import datatypes "../datatypes"
@@ -27,6 +27,11 @@ Water :: struct {
 	absorption:         datatypes.Color3,
 	clearCoat:          f32,
 	clearCoatRoughness: f32,
+	ocean:              bool,
+	windSpeed:          f32,
+	windDirection:      f32,
+	choppiness:         f32,
+	planarReflections:  bool,
 }
 
 WATER_DEFAULT_HEIGHT :: f32(1.75)
@@ -48,6 +53,11 @@ Water_Init :: proc() -> Water {
 		absorption = datatypes.Color3{R = 0.35, G = 0.09, B = 0.04},
 		clearCoat = 1.0,
 		clearCoatRoughness = 0.04,
+		ocean = false,
+		windSpeed = 10,
+		windDirection = 30,
+		choppiness = 1,
+		planarReflections = false,
 	}
 }
 
@@ -82,6 +92,11 @@ Water_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.clearCoatRoughness = src.clearCoatRoughness
 	dst.absorption = src.absorption
 	dst.adornee = src.adornee
+	dst.ocean = src.ocean
+	dst.windSpeed = src.windSpeed
+	dst.windDirection = src.windDirection
+	dst.choppiness = src.choppiness
+	dst.planarReflections = src.planarReflections
 }
 
 Water_get :: proc(
@@ -120,6 +135,16 @@ Water_get :: proc(
 		vm.PushNumber(L, f64(water.clearCoat))
 	case "ClearCoatRoughness":
 		vm.PushNumber(L, f64(water.clearCoatRoughness))
+	case "Ocean":
+		vm.PushBoolean(L, water.ocean)
+	case "WindSpeed":
+		vm.PushNumber(L, f64(water.windSpeed))
+	case "WindDirection":
+		vm.PushNumber(L, f64(water.windDirection))
+	case "Choppiness":
+		vm.PushNumber(L, f64(water.choppiness))
+	case "PlanarReflections":
+		vm.PushBoolean(L, water.planarReflections)
 	case "Absorption":
 		if datatype_registry == nil {
 			return false
@@ -169,6 +194,17 @@ Water_set :: proc(
 		water.clearCoat = math.clamp(f32(vm.ArgNumber(L, value_index)), 0, 1)
 	case "ClearCoatRoughness":
 		water.clearCoatRoughness = math.clamp(f32(vm.ArgNumber(L, value_index)), 0, 1)
+	case "Ocean":
+		water.ocean = vm.ArgBoolean(L, value_index)
+	case "WindSpeed":
+		water.windSpeed = math.clamp(f32(vm.ArgNumber(L, value_index)), 0.5, 40)
+	case "WindDirection":
+		direction := math.mod(f32(vm.ArgNumber(L, value_index)), 360)
+		water.windDirection = direction < 0 ? direction + 360 : direction
+	case "Choppiness":
+		water.choppiness = math.clamp(f32(vm.ArgNumber(L, value_index)), 0, 3)
+	case "PlanarReflections":
+		water.planarReflections = vm.ArgBoolean(L, value_index)
 	case "Absorption":
 		if datatype_registry == nil {
 			return false
@@ -209,6 +245,11 @@ Water_Render_Params :: proc(water: ^Water) -> kineffi.KineFilamentWaterParams {
 		absorptionB = water.absorption.B,
 		clearCoat = water.clearCoat,
 		clearCoatRoughness = water.clearCoatRoughness,
+		ocean = water.ocean ? 1 : 0,
+		oceanWindSpeed = water.windSpeed,
+		oceanWindDirection = water.windDirection,
+		oceanChoppiness = water.choppiness,
+		planarReflection = water.planarReflections ? 1 : 0,
 	}
 
 }
@@ -237,6 +278,11 @@ Register_Water :: proc(registry: ^Registry) {
 			"ClearCoat",
 			"ClearCoatRoughness",
 			"Absorption",
+			"Ocean",
+			"WindSpeed",
+			"WindDirection",
+			"Choppiness",
+			"PlanarReflections",
 		},
 	)
 }

@@ -19,11 +19,11 @@ KineSkiaRuntimeShader :: struct {}
 KineSkiaTypeface :: struct {}
 
 KineSkiaParticleDraw :: struct {
-	src_x, src_y, src_width, src_height: f32,
+	src_x, src_y, src_width, src_height:         f32,
 	x, y, half_size, scale_x, scale_y, rotation: f32,
-	red, green, blue, opacity: f32,
-	blend_mode: i32,
-	brightness: f32,
+	red, green, blue, opacity:                   f32,
+	blend_mode:                                  i32,
+	brightness:                                  f32,
 }
 
 KineSkiaVulkanBackend :: struct {
@@ -131,7 +131,7 @@ foreign kine_skia {
 	Kine_Skia_RuntimeShader_SetUniform :: proc(shader: ^KineSkiaRuntimeShader, name: cstring, values: ^f32, valueCount: i32) -> bool ---
 	Kine_Skia_Surface_DrawRuntimeShaderRect :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x: f32, y: f32, width: f32, height: f32) ---
 	Kine_Skia_RuntimeShader_GetLastError :: proc() -> cstring ---
-	Kine_Skia_UIShader_Create :: proc(sksl: cstring, samplesContent: ^bool) -> ^KineSkiaRuntimeShader ---
+	Kine_Skia_UIShader_Create :: proc(sksl: cstring, samplesContent, samplesBackdrop: ^bool) -> ^KineSkiaRuntimeShader ---
 	Kine_Skia_Surface_DrawUIShader :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x, y, width, height: f32, backgroundColor: ^f32) -> bool ---
 	Kine_Skia_Surface_BeginUIShader :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x, y, width, height: f32, backgroundColor: ^f32, sampleRadius: f32) -> bool ---
 
@@ -193,8 +193,18 @@ foreign kine_skia {
 	Kine_Skia_Surface_DrawImageRect :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, alpha: u8) ---
 
 
+	Kine_Skia_Surface_DrawImageScaled :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8) ---
 	Kine_Skia_Surface_DrawImageScaledEx :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8, blendMode: i32, brightness: f32) ---
 	Kine_Skia_Surface_DrawParticleBatch :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, draws: ^KineSkiaParticleDraw, drawCount: uintptr) ---
+}
+
+when ODIN_OS == .JS {
+	@(default_calling_convention = "c")
+	foreign kine_skia {
+
+
+		Kine_Skia_Surface_CreateWindow :: proc(width: i32, height: i32, layer: i32) -> ^KineSkiaSurface ---
+	}
 }
 
 when ODIN_OS != .JS {

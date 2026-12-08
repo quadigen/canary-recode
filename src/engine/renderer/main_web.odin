@@ -105,8 +105,8 @@ resize_surfaces :: proc(width, height: i32) {
 	if web_state.base_surface != nil {kineffi.Kine_Skia_Surface_Destroy(web_state.base_surface)}
 	if web_state.overlay_surface !=
 	   nil {kineffi.Kine_Skia_Surface_Destroy(web_state.overlay_surface)}
-	web_state.base_surface = kineffi.Kine_Skia_Surface_Create(width, height)
-	web_state.overlay_surface = kineffi.Kine_Skia_Surface_Create(width, height)
+	web_state.base_surface = kineffi.Kine_Skia_Surface_CreateWindow(width, height, 0)
+	web_state.overlay_surface = kineffi.Kine_Skia_Surface_CreateWindow(width, height, 1)
 	if web_state.renderer != nil && web_state.renderer.Filament != nil {
 		kineffi.Kine_Filament_Resize(web_state.renderer.Filament, width, height)
 		kineffi.Kine_Filament_SetCameraPerspective(
@@ -129,7 +129,7 @@ init :: proc(window_name: string, width, height: i32, renderer: ^RendererObject)
 	window := sdl3.CreateWindow(name, frame_width, frame_height, sdl3.WINDOW_RESIZABLE)
 	_ = sdl3.GetWindowSizeInPixels(window, &frame_width, &frame_height)
 	filament := kineffi.Kine_Filament_CreateForSDLWindow(window, frame_width, frame_height)
-	if filament == nil {panic("Failed to create Babylon.js web renderer")}
+	if filament == nil {panic("Failed to create the Filament WebGL 2 renderer")}
 
 	renderer.Filament = filament
 	renderer.Ready = true
@@ -185,7 +185,7 @@ frame :: proc(delta_time: f64) -> bool {
 
 	if renderer.Draw3D != nil {renderer.Draw3D(renderer.UserData, renderer.Filament, dt)}
 	apply_viewport_rect(renderer)
-	// Clear the final viewport once, before publishing the base canvas.
+
 	if renderer.RenderFilament && renderer.HasViewportRect {
 		rect := renderer.ViewportRect
 		surface := web_state.base_surface
@@ -201,14 +201,18 @@ frame :: proc(delta_time: f64) -> bool {
 		kineffi.Kine_Skia_Surface_Restore(surface)
 	}
 	kineffi.Kine_Skia_Surface_Flush(web_state.base_surface)
-	kineffi.Kine_Filament_Viewport_RenderFrame(
-		renderer.Filament,
-		dt,
-		renderer.RenderFilament && renderer.HasViewportRect,
-	)
+
+	world_3d := renderer.RenderFilament && renderer.HasViewportRect
+	rendered_3d := world_3d || kineffi.Kine_Filament_Viewport_HasWork(renderer.Filament)
+	if rendered_3d {
+		kineffi.Kine_Filament_Viewport_RenderFrame(renderer.Filament, dt, world_3d)
+	}
 
 	kineffi.Kine_Skia_Surface_Clear(web_state.overlay_surface, 0, 0, 0, 0)
-	kineffi.Kine_Skia_Surface_SetBackdropFromSurface(web_state.overlay_surface, web_state.base_surface)
+	kineffi.Kine_Skia_Surface_SetBackdropFromSurface(
+		web_state.overlay_surface,
+		web_state.base_surface,
+	)
 	renderer.SkiaSurface = web_state.overlay_surface
 	if renderer.DrawOverlay !=
 	   nil {renderer.DrawOverlay(renderer.UserData, web_state.overlay_surface, width, height, dt)}

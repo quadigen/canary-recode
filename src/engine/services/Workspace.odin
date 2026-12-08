@@ -59,10 +59,21 @@ Workspace :: struct {
 	global_wind:                 datatypes.Vector3,
 	current_camera:              ^classes.Camera,
 	finished_replicating:        ^signals.Signal,
-	draw_items:                  [dynamic]kineffi.KineFilamentDrawItem,
+	dynamic_stream:              Workspace_Draw_Stream,
+	static_streams:              map[[3]i32]^Workspace_Draw_Stream,
+	stale_cells:                 [dynamic][3]i32,
+	draw_frame:                  u64,
+	dynamic_objects:             [dynamic]^classes.Object,
+	scratch_surfaces:            [dynamic]kineffi.KineFilamentDrawItem,
+	cache_valid:                 bool,
+	cache_promote:               bool,
+	cache_material_revision:     u64,
+	cache_hidden_character:      ^classes.Object,
+	cache_filament:              ^kineffi.KineFilamentContext,
+	cache_rebuild_frame:         u64,
+	cache_rebuilds:              u64,
+	cache_refreshes:             u64,
 	draw_version:                u64,
-	draw_hash:                   u64,
-	draw_hash_valid:             bool,
 	enable_3d:                   bool,
 	cull_parts:                  bool,
 	max_draw_distance:           f32,
@@ -98,6 +109,7 @@ workspace_construct :: proc(
 	workspace.dimension = enums.Dimension.D3
 	workspace.max_draw_distance = 0
 	workspace.lod_distance = 0
+	workspace.dynamic_stream.id = WORKSPACE_STREAM_ID
 	return &workspace.object
 }
 
@@ -195,8 +207,8 @@ workspace_meshpart_mesh :: proc(
 
 	hint := assetstore.Format_Hint(mesh_path)
 	defer delete(hint)
-	// A .gltf may reference external .bin buffers and image files. Materialize
-	// it with its relative sidecars and let Assimp resolve them from disk.
+
+
 	if hint != "gltf" {
 		if data, found := assetstore.Resolve_Bytes(mesh_path); found && len(data) > 0 {
 			if shared := classes.Shared_Mesh_Acquire(ctx, mesh_path, part.mesh_index, 0, true);
@@ -352,19 +364,60 @@ workspace_editable_meshpart_mesh :: proc(
 	return part.native_mesh
 }
 
+Workspace_Render_Kind :: enum u8 {
+	Unclassified = 0,
+	Other,
+	ViewportFrame,
+	Cloth,
+	SoftBody,
+	Beam,
+	Rope,
+	Part,
+	MeshPart,
+}
+
+
+workspace_render_kind :: #force_inline proc(object: ^classes.Object) -> Workspace_Render_Kind {
+	class := object.class
+	if class == nil {return .Other}
+	if class.render_kind != 0 {return Workspace_Render_Kind(class.render_kind)}
+	return workspace_classify(object)
+}
+
+workspace_classify :: #force_no_inline proc(object: ^classes.Object) -> Workspace_Render_Kind {
+	kind := Workspace_Render_Kind.Other
+	switch {
+	case classes.Is_A_Class(object, &classes.ViewportFrame_Class):
+		kind = .ViewportFrame
+	case classes.Is_A_Class(object, &classes.Cloth_Class):
+		kind = .Cloth
+	case classes.Is_A_Class(object, &classes.SoftBody_Class):
+		kind = .SoftBody
+	case classes.Is_A_Class(object, &classes.Beam_Class):
+		kind = .Beam
+	case classes.Is_A_Class(object, &classes.RopeConstraint_Class):
+		kind = .Rope
+	case classes.Is_A_Class(object, &classes.MeshPart_Class):
+		kind = .MeshPart
+	case classes.Is_A_Class(object, &classes.Part_Class):
+		kind = .Part
+	}
+	object.class.render_kind = u8(kind)
+	return kind
+}
+
 workspace_has_parts :: proc(object: ^classes.Object) -> bool {
 	if object == nil {return false}
 	for child in object.children {
-		if child == nil ||
-		   child.destroyed ||
-		   classes.Is_A_Class(child, &classes.ViewportFrame_Class) {continue}
-		if classes.Is_A_Class(child, &classes.Part_Class) ||
-		   classes.Is_A_Class(child, &classes.Cloth_Class) ||
-		   classes.Is_A_Class(child, &classes.SoftBody_Class) ||
-		   classes.Is_A_Class(child, &classes.RopeConstraint_Class) ||
-		   workspace_has_parts(child) {
+		if child == nil || child.destroyed {continue}
+		switch workspace_render_kind(child) {
+		case .ViewportFrame:
+			continue
+		case .Part, .MeshPart, .Cloth, .SoftBody, .Rope, .Beam:
 			return true
+		case .Unclassified, .Other:
 		}
+		if workspace_has_parts(child) {return true}
 	}
 	return false
 }
@@ -513,6 +566,29 @@ Workspace_Draw_Params :: struct {
 	lod_distance_sq:   f32,
 	lod_mesh:          ^kineffi.KineFilamentMesh,
 	hash:              u64,
+	dynamic_stream:    ^Workspace_Draw_Stream,
+	last_cell_min:     [3]f64,
+	last_stream:       ^Workspace_Draw_Stream,
+}
+
+WORKSPACE_HASH_SEED :: u64(1469598103934665603)
+
+
+WORKSPACE_STREAM_CELL_SIZE :: f64(1024)
+WORKSPACE_STREAM_IDLE_FRAMES :: u64(300)
+
+Workspace_Draw_Stream :: struct {
+	id:              u64,
+	items:           [dynamic]kineffi.KineFilamentDrawItem,
+	hash:            u64,
+	submitted_hash:  u64,
+	version:         u64,
+	submitted:       bool,
+	last_frame:      u64,
+	verify_sum:      u64,
+	entries:         [dynamic]Workspace_Static_Entry,
+	surfaces:        [dynamic]kineffi.KineFilamentDrawItem,
+	surface_garbage: int,
 }
 
 workspace_hash_f32 :: proc(hash: u64, value: f32) -> u64 {
@@ -530,6 +606,161 @@ workspace_distance_squared :: proc(a, b: datatypes.Vector3) -> f32 {
 	return f32(dx * dx + dy * dy + dz * dz)
 }
 
+workspace_cell_stream_id :: proc(cell: [3]i32) -> u64 {
+	id := workspace_hash_u64(WORKSPACE_STREAM_ID, u64(u32(cell.x)))
+	id = workspace_hash_u64(id, u64(u32(cell.y)))
+	id = workspace_hash_u64(id, u64(u32(cell.z)))
+	if id == 0 || id == WORKSPACE_STREAM_ID {id ~= 0x9E3779B97F4A7C15}
+	return id
+}
+
+workspace_part_stream :: proc(
+	workspace: ^Workspace,
+	part: ^classes.Part,
+	params: ^Workspace_Draw_Params,
+) -> ^Workspace_Draw_Stream {
+	if !part.anchored {return params.dynamic_stream}
+	position := [3]f64{part.cframe.x, part.cframe.y, part.cframe.z}
+
+
+	if params.last_stream != nil {
+		offset := position - params.last_cell_min
+		if offset.x >= 0 &&
+		   offset.x < WORKSPACE_STREAM_CELL_SIZE &&
+		   offset.y >= 0 &&
+		   offset.y < WORKSPACE_STREAM_CELL_SIZE &&
+		   offset.z >= 0 &&
+		   offset.z < WORKSPACE_STREAM_CELL_SIZE {
+			return params.last_stream
+		}
+	}
+	LIMIT :: f64(1 << 30)
+	scaled := position * (1.0 / WORKSPACE_STREAM_CELL_SIZE)
+	if !(abs(scaled.x) < LIMIT && abs(scaled.y) < LIMIT && abs(scaled.z) < LIMIT) {
+		return params.dynamic_stream
+	}
+	cell := [3]i32{i32(math.floor(scaled.x)), i32(math.floor(scaled.y)), i32(math.floor(scaled.z))}
+	stream, found := workspace.static_streams[cell]
+	if !found {
+		stream = new(Workspace_Draw_Stream)
+		stream.id = workspace_cell_stream_id(cell)
+		stream.hash = WORKSPACE_HASH_SEED
+		workspace.static_streams[cell] = stream
+	}
+	params.last_cell_min = {f64(cell.x), f64(cell.y), f64(cell.z)} * WORKSPACE_STREAM_CELL_SIZE
+	params.last_stream = stream
+	return stream
+}
+
+workspace_stream_submit :: proc(
+	workspace: ^Workspace,
+	stream: ^Workspace_Draw_Stream,
+	filament: ^kineffi.KineFilamentContext,
+) {
+	if len(stream.items) == 0 {
+		if !stream.submitted {return}
+		workspace.draw_version += 1
+		stream.version = workspace.draw_version
+		stream.submitted = false
+		if filament != nil {
+			kineffi.Kine_Filament_DrawMeshListVersioned(
+				filament,
+				nil,
+				0,
+				stream.id,
+				stream.version,
+			)
+		}
+		return
+	}
+	stream.last_frame = workspace.draw_frame
+	hash := workspace_hash_u64(stream.hash, u64(len(stream.items)))
+	if !stream.submitted || hash != stream.submitted_hash {
+		workspace.draw_version += 1
+		stream.version = workspace.draw_version
+		stream.submitted_hash = hash
+		stream.submitted = true
+	}
+	if filament != nil {
+		kineffi.Kine_Filament_DrawMeshListVersioned(
+			filament,
+			raw_data(stream.items),
+			u32(len(stream.items)),
+			stream.id,
+			stream.version,
+		)
+	}
+}
+
+workspace_streams_reset :: proc(workspace: ^Workspace) {
+	clear(&workspace.dynamic_stream.items)
+	workspace.dynamic_stream.hash = WORKSPACE_HASH_SEED
+	workspace.dynamic_stream.verify_sum = 0
+	for _, stream in workspace.static_streams {
+		clear(&stream.items)
+		stream.hash = WORKSPACE_HASH_SEED
+		stream.verify_sum = 0
+	}
+}
+
+workspace_streams_submit :: proc(workspace: ^Workspace, filament: ^kineffi.KineFilamentContext) {
+	workspace_stream_submit(workspace, &workspace.dynamic_stream, filament)
+	clear(&workspace.stale_cells)
+	for cell, stream in workspace.static_streams {
+		workspace_stream_submit(workspace, stream, filament)
+		if len(stream.items) == 0 &&
+		   len(stream.entries) == 0 &&
+		   workspace.draw_frame - stream.last_frame > WORKSPACE_STREAM_IDLE_FRAMES {
+			append(&workspace.stale_cells, cell)
+		}
+	}
+	for cell in workspace.stale_cells {
+		stream := workspace.static_streams[cell]
+		delete_key(&workspace.static_streams, cell)
+		delete(stream.items)
+		delete(stream.entries)
+		delete(stream.surfaces)
+		free(stream)
+	}
+}
+
+workspace_streams_destroy :: proc(workspace: ^Workspace) {
+	delete(workspace.dynamic_stream.items)
+	delete(workspace.dynamic_objects)
+	delete(workspace.scratch_surfaces)
+	for _, stream in workspace.static_streams {
+		delete(stream.items)
+		delete(stream.entries)
+		delete(stream.surfaces)
+		free(stream)
+	}
+	delete(workspace.static_streams)
+	delete(workspace.stale_cells)
+}
+
+
+Workspace_Draw_Item_Count :: proc(workspace: ^Workspace) -> int {
+	count := len(workspace.dynamic_stream.items)
+	for _, stream in workspace.static_streams {count += len(stream.items)}
+	return count
+}
+
+
+Workspace_Draw_Items :: proc(
+	workspace: ^Workspace,
+	allocator := context.temp_allocator,
+) -> [dynamic]kineffi.KineFilamentDrawItem {
+	items := make(
+		[dynamic]kineffi.KineFilamentDrawItem,
+		0,
+		Workspace_Draw_Item_Count(workspace),
+		allocator,
+	)
+	for _, stream in workspace.static_streams {append(&items, ..stream.items[:])}
+	append(&items, ..workspace.dynamic_stream.items[:])
+	return items
+}
+
 workspace_set_3d_state :: proc(state: bool, workspace: ^Workspace) {
 	registry := cast(^DataModel)workspace.data_model
 	if registry != nil && registry.registry.classes.renderer != nil {
@@ -538,26 +769,619 @@ workspace_set_3d_state :: proc(state: bool, workspace: ^Workspace) {
 	}
 }
 
-workspace_append_draw_items :: proc(
+
+Workspace_Static_Entry :: struct {
+	part:          ^classes.Part,
+	center:        datatypes.Vector3,
+	radius:        f64,
+	hash:          u64,
+	lod_hash:      u64,
+	surface_first: i32,
+	surface_count: i32,
+	has_item:      bool,
+	has_lod:       bool,
+	cast_shadow:   bool,
+	item:          kineffi.KineFilamentDrawItem,
+	lod_item:      kineffi.KineFilamentDrawItem,
+}
+
+
+Workspace_Part_State :: struct {
+	part:            ^classes.Part,
+	is_meshpart:     bool,
+	special:         ^classes.SpecialMesh,
+	special_tex:     ^kineffi.KineFilamentTex,
+	variant:         ^classes.MaterialVariant,
+	cframe:          datatypes.CFrame,
+	size:            datatypes.Vector3,
+	render_size:     datatypes.Vector3,
+	render_material: ^materials.Material,
+	material_kind:   i32,
+	param1:          f32,
+	param2:          f32,
+	param3:          f32,
+	transmission:    f32,
+}
+
+WORKSPACE_PROMOTE_INTERVAL :: u64(30)
+
+
+Workspace_Verify_Static_Cache := false
+
+workspace_verify_cache :: proc() -> bool {
+	@(static) checked: bool
+	@(static) enabled: bool
+	if Workspace_Verify_Static_Cache {return true}
+	if !checked {
+		checked = true
+		enabled = workspace_env_flag("KINE_WORKSPACE_VERIFY_CACHE")
+	}
+	return enabled
+}
+
+
+workspace_part_cacheable :: proc(
+	part: ^classes.Part,
+	is_meshpart: bool,
+	params: ^Workspace_Draw_Params,
+) -> bool {
+	return(
+		!is_meshpart &&
+		part.anchored &&
+		len(part.material_variant) == 0 &&
+		classes.SpecialMesh_Find(&part.object) == nil &&
+		!replication_part_awaiting_transform(params.replicator, part) \
+	)
+}
+
+workspace_part_item :: proc(
+	workspace: ^Workspace,
+	renderer: ^classes.Renderer_Object,
+	state: ^Workspace_Part_State,
+	mesh_in: ^kineffi.KineFilamentMesh,
+) -> (
+	item: kineffi.KineFilamentDrawItem,
+	hash: u64,
+) {
+	mesh := mesh_in
+	cframe := state.cframe
+	render_size := state.render_size
+	size := state.size
+	part := state.part
+	material_kind := state.material_kind
+	param3 := state.param3
+
+	if mesh != nil && mesh == workspace.cylinder_mesh {
+		cframe = datatypes.CFrame_Mul_CFrame(
+			cframe,
+			datatypes.CFrame{r00 = 0, r01 = 1, r10 = -1, r11 = 0, r22 = 1},
+		)
+		render_size = {size.y, size.x, size.z}
+	}
+
+	draw_texture := state.render_material.texture
+	mesh_texture: ^kineffi.KineFilamentTex = nil
+	if mesh != nil && material_kind == kineffi.KINE_MAT_DEFAULT {
+		mesh_texture = kineffi.Kine_Filament_GetMeshTexture(mesh)
+		if mesh_texture != nil {
+			draw_texture = mesh_texture
+			param3 = 1.0
+		}
+	}
+	if state.special_tex != nil {
+		mesh_texture = state.special_tex
+		draw_texture = state.special_tex
+		param3 = 1
+	}
+
+	when ODIN_OS != .JS {
+		if material_kind == kineffi.KINE_MAT_DEFAULT &&
+		   state.render_material.texture != nil &&
+		   mesh_texture == nil &&
+		   !state.is_meshpart {
+			param3 = -0.25
+		}
+	} else {
+		if material_kind == kineffi.KINE_MAT_DEFAULT &&
+		   state.render_material.texture != nil &&
+		   mesh_texture == nil {
+			param3 = f32(max(1.0, max(size.x, max(size.y, size.z)) / 4.0))
+		}
+	}
+
+	shader: ^kineffi.KineFilamentShader
+	shader_revision: u64
+	if state.variant != nil && renderer.Filament != nil {
+		classes.MaterialVariant_Prepare(state.variant, renderer.Filament)
+		shader, shader_revision = state.variant.filament_shader, state.variant.revision
+	}
+	item = kineffi.KineFilamentDrawItem {
+		shader        = shader,
+		mesh          = mesh,
+		tex           = draw_texture,
+		transform     = {
+			f32(cframe.r00 * render_size.x),
+			f32(cframe.r01 * render_size.y),
+			f32(cframe.r02 * render_size.z),
+			f32(cframe.x),
+			f32(cframe.r10 * render_size.x),
+			f32(cframe.r11 * render_size.y),
+			f32(cframe.r12 * render_size.z),
+			f32(cframe.y),
+			f32(cframe.r20 * render_size.x),
+			f32(cframe.r21 * render_size.y),
+			f32(cframe.r22 * render_size.z),
+			f32(cframe.z),
+			0,
+			0,
+			0,
+			1,
+		},
+		r             = part.color.R,
+		g             = part.color.G,
+		b             = part.color.B,
+		param1        = state.param1,
+		param2        = state.param2,
+		param3        = param3,
+		transmission  = state.transmission,
+		materialKind  = material_kind,
+		flags         = workspace_part_flags(part) | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+		worldPosition = {cframe.x, cframe.y, cframe.z},
+	}
+	if state.special != nil {
+		item.r *= f32(state.special.vertex_color.x)
+		item.g *= f32(state.special.vertex_color.y)
+		item.b *= f32(state.special.vertex_color.z)
+	}
+
+	hash = WORKSPACE_HASH_SEED
+	hash = workspace_hash_u64(hash, u64(uintptr(shader)))
+	hash = workspace_hash_u64(hash, shader_revision)
+	hash = workspace_hash_u64(hash, u64(uintptr(mesh)))
+	hash = workspace_hash_u64(hash, u64(uintptr(draw_texture)))
+	for i in 0 ..< 16 {hash = workspace_hash_f32(hash, item.transform[i])}
+	for v in item.worldPosition {hash = workspace_hash_u64(hash, transmute(u64)v)}
+	hash = workspace_hash_f32(hash, item.r)
+	hash = workspace_hash_f32(hash, item.g)
+	hash = workspace_hash_f32(hash, item.b)
+	hash = workspace_hash_f32(hash, item.param1)
+	hash = workspace_hash_f32(hash, item.param2)
+	hash = workspace_hash_f32(hash, item.param3)
+	hash = workspace_hash_f32(hash, item.transmission)
+	hash = workspace_hash_u64(hash, u64(item.materialKind))
+	hash = workspace_hash_u64(hash, u64(item.flags))
+	return
+}
+
+
+workspace_build_part :: proc(
+	workspace: ^Workspace,
+	part: ^classes.Part,
+	is_meshpart: bool,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+	surfaces: ^[dynamic]kineffi.KineFilamentDrawItem,
+) -> (
+	entry: Workspace_Static_Entry,
+) {
+	entry.part = part
+	entry.surface_first = i32(len(surfaces))
+	if part.transparency >= 1.0 || replication_part_awaiting_transform(params.replicator, part) {
+		return
+	}
+
+	state := Workspace_Part_State {
+		part        = part,
+		is_meshpart = is_meshpart,
+		cframe      = part.cframe,
+		size        = part.size,
+	}
+	mesh: ^kineffi.KineFilamentMesh
+	if is_meshpart {
+		mesh = workspace_meshpart_mesh(cast(^classes.MeshPart)part, renderer.Filament)
+	}
+	state.render_size = datatypes.Vector3 {
+		state.size.x * 0.5,
+		state.size.y * 0.5,
+		state.size.z * 0.5,
+	}
+	special := classes.SpecialMesh_Find(&part.object)
+	shape := part.shape
+	if special != nil && !is_meshpart {
+		state.special = special
+		mesh, state.special_tex = classes.SpecialMesh_Geometry(special, renderer.Filament)
+		state.cframe = datatypes.CFrame_Add_Vector3(
+			state.cframe,
+			datatypes.CFrame_VectorToWorldSpace(state.cframe, special.offset),
+		)
+		switch special.mesh_type {
+		case .FileMesh:
+			state.render_size = special.scale
+		case .Sphere:
+			shape = .Ball
+		case .Cylinder:
+			shape = .Cylinder
+		case .Wedge, .RightAngleRamp:
+			shape = .Wedge
+		case .CornerWedge:
+			shape = .CornerWedge
+		case .Pyramid:
+			shape = .Pyramid
+		case .Head:
+			shape = .Ball
+		case .Brick, .Torso, .Prism, .ParallelRamp:
+			shape = .Block
+		}
+		if special.mesh_type != .FileMesh {
+			state.size = {
+				state.size.x * special.scale.x,
+				state.size.y * special.scale.y,
+				state.size.z * special.scale.z,
+			}
+			state.render_size = datatypes.Vec3_Multiply(state.size, 0.5)
+		}
+	}
+
+	render_material, material_params := materials.Lookup(part.material)
+	state.render_material = render_material
+	state.material_kind = material_params.kind
+	state.param1 = material_params.param1
+	state.param2 = material_params.param2
+	state.param3 = material_params.param3
+	state.transmission = material_params.transmission
+	if state.material_kind == kineffi.KINE_MAT_GLASS {
+		state.transmission = f32(part.transparency)
+	}
+	is_water := state.material_kind == kineffi.KINE_MAT_WATER
+	if is_water {
+		mesh = workspace_water_mesh(workspace, renderer.Filament, state.size)
+		state.render_size = state.size
+	}
+
+	center := datatypes.Vector3{state.cframe.x, state.cframe.y, state.cframe.z}
+	radius := 0.5 * datatypes.Vec3_Magnitude(state.size) + f64(WORKSPACE_CULL_MARGIN)
+	if (is_meshpart || special != nil) && mesh != nil {
+		local_center, half_extent: [3]f32
+		if kineffi.Kine_Filament_GetMeshBounds(mesh, &local_center[0], &half_extent[0]) {
+			rs := state.render_size
+			center = datatypes.CFrame_PointToWorldSpace(
+				state.cframe,
+				{
+					f64(local_center[0]) * rs.x,
+					f64(local_center[1]) * rs.y,
+					f64(local_center[2]) * rs.z,
+				},
+			)
+			radius =
+				datatypes.Vec3_Magnitude(
+					datatypes.Vector3 {
+						f64(half_extent[0]) * rs.x,
+						f64(half_extent[1]) * rs.y,
+						f64(half_extent[2]) * rs.z,
+					},
+				) +
+				f64(WORKSPACE_CULL_MARGIN)
+		}
+	}
+	state.variant = classes.MaterialVariant_Find(part.signal_registry, part.material_variant)
+	if state.variant != nil {
+		radius += f64(abs(state.variant.height_scale) + state.variant.displacement_bounds)
+	}
+
+	if mesh == nil && !is_water {
+		mesh = workspace_part_mesh(workspace, renderer.Filament, shape)
+	}
+
+	entry.center = center
+	entry.radius = radius
+	entry.cast_shadow = part.castshadow
+	entry.has_item = true
+	item_hash: u64
+	entry.item, item_hash = workspace_part_item(workspace, renderer, &state, mesh)
+	lod_item_hash := item_hash
+	if !is_meshpart && special == nil && !is_water {
+		entry.has_lod = true
+		lod_mesh := workspace_part_mesh(workspace, renderer.Filament, .Block)
+		entry.lod_item, lod_item_hash = workspace_part_item(workspace, renderer, &state, lod_mesh)
+	}
+
+	surface_hash := WORKSPACE_HASH_SEED
+	if !is_meshpart &&
+	   special == nil &&
+	   shape == .Block &&
+	   state.material_kind == kineffi.KINE_MAT_DEFAULT &&
+	   part.transparency == 0 {
+
+
+		saved := params.hash
+		params.hash = surface_hash
+		workspace_append_part_surfaces(
+			workspace,
+			renderer.Filament,
+			part,
+			entry.item,
+			surfaces,
+			params,
+		)
+		surface_hash = params.hash
+		params.hash = saved
+	}
+	entry.surface_count = i32(len(surfaces)) - entry.surface_first
+	entry.hash = workspace_hash_u64(item_hash, surface_hash)
+	entry.lod_hash = workspace_hash_u64(lod_item_hash, surface_hash)
+	return
+}
+
+workspace_entry_visible :: proc(
+	entry: ^Workspace_Static_Entry,
+	params: ^Workspace_Draw_Params,
+) -> (
+	visible: bool,
+	distance_sq: f32,
+) {
+	center, radius := entry.center, entry.radius
+	distance_sq = workspace_distance_squared(center, params.eye)
+	draw_distance := f64(params.max_distance) + radius
+	within_draw_distance :=
+		params.max_distance <= 0 || f64(distance_sq) <= draw_distance * draw_distance
+	visible = within_draw_distance
+	if visible &&
+	   params.frustum != nil &&
+	   !Workspace_Frustum_Contains_Sphere(params.frustum, center, f32(radius)) {
+		visible = false
+	}
+	if !visible && params.reflection_radius > 0 {
+		capture_radius := f64(params.reflection_radius) + radius
+		visible =
+			f64(workspace_distance_squared(center, params.reflection_center)) <=
+			capture_radius * capture_radius
+	}
+	if !visible && within_draw_distance && entry.cast_shadow && params.sun_caster_radius > 0 {
+		caster_radius := f64(params.sun_caster_radius) + radius
+		visible =
+			f64(workspace_distance_squared(center, params.sun_caster_center)) <=
+			caster_radius * caster_radius
+	}
+	return
+}
+
+workspace_emit_entry :: proc(
+	stream: ^Workspace_Draw_Stream,
+	entry: ^Workspace_Static_Entry,
+	surfaces: []kineffi.KineFilamentDrawItem,
+	params: ^Workspace_Draw_Params,
+) {
+	if !entry.has_item {return}
+	visible, distance_sq := workspace_entry_visible(entry, params)
+	if !visible {return}
+	use_lod :=
+		entry.has_lod &&
+		params.lod_mesh != nil &&
+		params.lod_distance_sq > 0 &&
+		distance_sq > params.lod_distance_sq
+	hash := entry.hash
+	if use_lod {
+		append(&stream.items, entry.lod_item)
+		hash = entry.lod_hash
+	} else {
+		append(&stream.items, entry.item)
+	}
+	if entry.surface_count > 0 {
+		first := int(entry.surface_first)
+		append(&stream.items, ..surfaces[first:first + int(entry.surface_count)])
+	}
+	stream.hash = workspace_hash_u64(stream.hash, hash)
+	stream.verify_sum += hash
+}
+
+workspace_cache_part :: proc(
+	workspace: ^Workspace,
+	part: ^classes.Part,
+	is_meshpart: bool,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+	epoch: u64,
+) {
+	if !workspace_part_cacheable(part, is_meshpart, params) {
+		append(&workspace.dynamic_objects, &part.object)
+		return
+	}
+	stream := workspace_part_stream(workspace, part, params)
+	if stream == params.dynamic_stream {
+		append(&workspace.dynamic_objects, &part.object)
+		return
+	}
+	entry := workspace_build_part(workspace, part, false, renderer, params, &stream.surfaces)
+	part.render_epoch = epoch
+	part.render_queued = 0
+	part.render_slot = i32(len(stream.entries))
+	part.render_cell = stream
+	append(&stream.entries, entry)
+}
+
+workspace_cache_walk :: proc(
 	workspace: ^Workspace,
 	object: ^classes.Object,
 	renderer: ^classes.Renderer_Object,
-	items: ^[dynamic]kineffi.KineFilamentDrawItem,
 	params: ^Workspace_Draw_Params,
+	epoch: u64,
 ) {
 	for child in object.children {
-		if child == nil ||
-		   child.destroyed ||
-		   classes.Is_A_Class(child, &classes.ViewportFrame_Class) {continue}
+		if child == nil || child.destroyed {continue}
+		kind := workspace_render_kind(child)
+		if kind == .ViewportFrame || child == params.hidden_character {continue}
+		switch kind {
+		case .Cloth, .SoftBody, .Beam, .Rope:
+			append(&workspace.dynamic_objects, child)
+		case .Part, .MeshPart:
+			workspace_cache_part(
+				workspace,
+				cast(^classes.Part)child,
+				kind == .MeshPart,
+				renderer,
+				params,
+				epoch,
+			)
+		case .Unclassified, .Other, .ViewportFrame:
+		}
+		workspace_cache_walk(workspace, child, renderer, params, epoch)
+	}
+}
 
-		if params != nil && child == params.hidden_character {continue}
+workspace_cache_rebuild :: proc(
+	workspace: ^Workspace,
+	state: ^classes.Render_Static_State,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+) {
+	tracy.ZoneNC("WS Static Cache Rebuild", 0xB48EAD)
+	state.epoch += 1
+	if state.epoch == 0 {state.epoch = 1}
+	state.invalid = false
+	clear(&state.dirty)
+	clear(&workspace.dynamic_objects)
+	for _, stream in workspace.static_streams {
+		clear(&stream.entries)
+		clear(&stream.surfaces)
+		stream.surface_garbage = 0
+	}
+	workspace_cache_walk(workspace, &workspace.object, renderer, params, state.epoch)
+	workspace.cache_valid = true
+	workspace.cache_material_revision = materials.Revision()
+	workspace.cache_hidden_character = params.hidden_character
+	workspace.cache_filament = renderer.Filament
+	workspace.cache_rebuild_frame = workspace.draw_frame
+	workspace.cache_promote = false
+	workspace.cache_rebuilds += 1
+}
 
-		if classes.Is_A_Class(child, &classes.Cloth_Class) {
-			workspace_append_cloth(workspace, cast(^classes.Cloth)child, renderer, items, params)
-		} else if classes.Is_A_Class(child, &classes.SoftBody_Class) {
-			workspace_append_softbody(cast(^classes.SoftBody)child, renderer, items, params)
-		} else if classes.Is_A_Class(child, &classes.RopeConstraint_Class) {
-			rope := cast(^classes.RopeConstraint)child
+
+workspace_cache_refresh_part :: proc(
+	workspace: ^Workspace,
+	part: ^classes.Part,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+) -> bool {
+	if part.destroyed ||
+	   workspace_render_kind(&part.object) != .Part ||
+	   !workspace_part_cacheable(part, false, params) {
+		return false
+	}
+	old := cast(^Workspace_Draw_Stream)part.render_cell
+	slot := int(part.render_slot)
+	if old == nil || slot < 0 || slot >= len(old.entries) || old.entries[slot].part != part {
+		return false
+	}
+	stream := workspace_part_stream(workspace, part, params)
+	if stream == params.dynamic_stream {return false}
+
+	old.surface_garbage += int(old.entries[slot].surface_count)
+	entry := workspace_build_part(workspace, part, false, renderer, params, &stream.surfaces)
+	if stream == old {
+		old.entries[slot] = entry
+	} else {
+		last := len(old.entries) - 1
+		if slot != last {
+			old.entries[slot] = old.entries[last]
+			old.entries[slot].part.render_slot = i32(slot)
+		}
+		pop(&old.entries)
+		part.render_slot = i32(len(stream.entries))
+		part.render_cell = stream
+		append(&stream.entries, entry)
+	}
+	part.render_queued = 0
+	workspace.cache_refreshes += 1
+	return stream.surface_garbage <= max(1024, len(stream.surfaces) / 2)
+}
+
+
+workspace_cache_update :: proc(
+	workspace: ^Workspace,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+	force_rebuild: bool,
+) -> bool {
+	registry := workspace.signal_registry
+	fallback: classes.Render_Static_State
+	state := registry != nil ? &registry.render_static : &fallback
+	defer if registry == nil {delete(fallback.dirty)}
+
+	rebuild :=
+		force_rebuild ||
+		!workspace.cache_valid ||
+		state.invalid ||
+		materials.Revision() != workspace.cache_material_revision ||
+		params.hidden_character != workspace.cache_hidden_character ||
+		renderer.Filament != workspace.cache_filament ||
+		(workspace.cache_promote &&
+				workspace.draw_frame - workspace.cache_rebuild_frame >= WORKSPACE_PROMOTE_INTERVAL)
+	if !rebuild {
+		for part in state.dirty {
+			if !workspace_cache_refresh_part(workspace, part, renderer, params) {
+				rebuild = true
+				break
+			}
+		}
+		clear(&state.dirty)
+	}
+	if rebuild {workspace_cache_rebuild(workspace, state, renderer, params)}
+
+	if len(workspace.dynamic_objects) > 0 {return true}
+	for _, stream in workspace.static_streams {
+		if len(stream.entries) > 0 {return true}
+	}
+	return false
+}
+
+workspace_emit_dynamic :: proc(
+	workspace: ^Workspace,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+) {
+	dynamic_stream := params.dynamic_stream
+	for object in workspace.dynamic_objects {
+		if object.destroyed {continue}
+		switch workspace_render_kind(object) {
+		case .Cloth:
+			params.hash = dynamic_stream.hash
+			workspace_append_cloth(
+				workspace,
+				cast(^classes.Cloth)object,
+				renderer,
+				&dynamic_stream.items,
+				params,
+			)
+			dynamic_stream.hash = params.hash
+		case .SoftBody:
+			params.hash = dynamic_stream.hash
+			workspace_append_softbody(
+				cast(^classes.SoftBody)object,
+				renderer,
+				&dynamic_stream.items,
+				params,
+			)
+			dynamic_stream.hash = params.hash
+		case .Beam:
+			beam := cast(^classes.Beam)object
+			camera_frame := datatypes.CFrame_Identity
+			if camera := cast(^classes.Camera)renderer.ActiveCamera; camera != nil {
+				camera_frame = camera.CFrame
+			}
+			if item, ok := classes.Beam_Draw_Item(
+				beam,
+				&workspace.object,
+				renderer.Filament,
+				camera_frame,
+				workspace.water_time,
+			); ok {
+				hash := workspace_hash_u64(dynamic_stream.hash, u64(uintptr(item.mesh)))
+				hash = workspace_hash_u64(hash, u64(uintptr(item.tex)))
+				dynamic_stream.hash = workspace_hash_u64(hash, beam.mesh_revision)
+				append(&dynamic_stream.items, item)
+			}
+		case .Rope:
+			rope := cast(^classes.RopeConstraint)object
 			if item, ok := classes.RopeConstraint_Draw_Item(
 				rope,
 				&workspace.object,
@@ -565,290 +1389,90 @@ workspace_append_draw_items :: proc(
 			); ok {
 				fabric, _ := materials.Lookup(.Fabric)
 				item.tex = fabric.texture
-				if params != nil {
-					params.hash = workspace_hash_u64(params.hash, u64(uintptr(item.mesh)))
-					params.hash = workspace_hash_u64(params.hash, u64(uintptr(item.tex)))
-					params.hash = workspace_hash_u64(params.hash, rope.mesh_revision)
-				}
-				append(items, item)
+				hash := workspace_hash_u64(dynamic_stream.hash, u64(uintptr(item.mesh)))
+				hash = workspace_hash_u64(hash, u64(uintptr(item.tex)))
+				dynamic_stream.hash = workspace_hash_u64(hash, rope.mesh_revision)
+				append(&dynamic_stream.items, item)
 			}
-		} else if classes.Is_A_Class(child, &classes.Part_Class) {
-			part := cast(^classes.Part)child
-			mesh: ^kineffi.KineFilamentMesh
-			is_meshpart := classes.Is_A_Class(child, &classes.MeshPart_Class)
-			if part.transparency >= 1.0 ||
-			   replication_part_awaiting_transform(params.replicator, part) {
-				workspace_append_draw_items(workspace, child, renderer, items, params)
-				continue
+		case .Part, .MeshPart:
+			part := cast(^classes.Part)object
+			is_meshpart := workspace_render_kind(object) == .MeshPart
+			stream := workspace_part_stream(workspace, part, params)
+			clear(&workspace.scratch_surfaces)
+			entry := workspace_build_part(
+				workspace,
+				part,
+				is_meshpart,
+				renderer,
+				params,
+				&workspace.scratch_surfaces,
+			)
+			workspace_emit_entry(stream, &entry, workspace.scratch_surfaces[:], params)
+			if stream != dynamic_stream && workspace_part_cacheable(part, is_meshpart, params) {
+				workspace.cache_promote = true
 			}
-
-			if is_meshpart {
-				mesh = workspace_meshpart_mesh(cast(^classes.MeshPart)child, renderer.Filament)
-			}
-			cframe := part.cframe
-			size := part.size
-			render_size := datatypes.Vector3{size.x * 0.5, size.y * 0.5, size.z * 0.5}
-			special := classes.SpecialMesh_Find(child)
-			special_tex: ^kineffi.KineFilamentTex
-			shape := part.shape
-			if special != nil && !is_meshpart {
-				mesh, special_tex = classes.SpecialMesh_Geometry(special, renderer.Filament)
-				cframe = datatypes.CFrame_Add_Vector3(
-					cframe,
-					datatypes.CFrame_VectorToWorldSpace(cframe, special.offset),
-				)
-				switch special.mesh_type {
-				case .FileMesh:
-					render_size = special.scale
-				case .Sphere:
-					shape = .Ball
-				case .Cylinder:
-					shape = .Cylinder
-				case .Wedge, .RightAngleRamp:
-					shape = .Wedge
-				case .CornerWedge:
-					shape = .CornerWedge
-				case .Pyramid:
-					shape = .Pyramid
-				case .Head:
-					shape = .Ball
-				case .Brick, .Torso, .Prism, .ParallelRamp:
-					shape = .Block
-				}
-				if special.mesh_type != .FileMesh {
-					size = {
-						size.x * special.scale.x,
-						size.y * special.scale.y,
-						size.z * special.scale.z,
-					}
-					render_size = datatypes.Vec3_Multiply(size, 0.5)
-				}
-			}
-
-
-			render_material, material_params := materials.Lookup(part.material)
-			material_kind := material_params.kind
-			param1 := material_params.param1
-			param2 := material_params.param2
-			param3 := material_params.param3
-			transmission := material_params.transmission
-
-			if material_kind == kineffi.KINE_MAT_GLASS {
-				transmission = f32(part.transparency)
-			}
-
-			if material_kind == kineffi.KINE_MAT_WATER {
-				mesh = workspace_water_mesh(workspace, renderer.Filament, size)
-				render_size.x = size.x
-				render_size.y = size.y
-				render_size.z = size.z
-			}
-
-			center := datatypes.Vector3{cframe.x, cframe.y, cframe.z}
-			radius := 0.5 * datatypes.Vec3_Magnitude(size) + f64(WORKSPACE_CULL_MARGIN)
-			if (is_meshpart || special != nil) && mesh != nil {
-
-
-				local_center, half_extent: [3]f32
-				if kineffi.Kine_Filament_GetMeshBounds(mesh, &local_center[0], &half_extent[0]) {
-					center = datatypes.CFrame_PointToWorldSpace(
-						cframe,
-						{
-							f64(local_center[0]) * render_size.x,
-							f64(local_center[1]) * render_size.y,
-							f64(local_center[2]) * render_size.z,
-						},
-					)
-					radius =
-						datatypes.Vec3_Magnitude(
-							datatypes.Vector3 {
-								f64(half_extent[0]) * render_size.x,
-								f64(half_extent[1]) * render_size.y,
-								f64(half_extent[2]) * render_size.z,
-							},
-						) +
-						f64(WORKSPACE_CULL_MARGIN)
-				}
-			}
-			variant := classes.MaterialVariant_Find(child.signal_registry, part.material_variant)
-			if variant != nil {
-				radius += f64(abs(variant.height_scale) + variant.displacement_bounds)
-			}
-
-			visible := true
-			distance_sq: f32
-			if params != nil {
-				distance_sq = workspace_distance_squared(center, params.eye)
-				draw_distance := f64(params.max_distance) + radius
-				within_draw_distance :=
-					params.max_distance <= 0 || f64(distance_sq) <= draw_distance * draw_distance
-				visible = within_draw_distance
-				if visible &&
-				   params.frustum != nil &&
-				   !Workspace_Frustum_Contains_Sphere(params.frustum, center, f32(radius)) {
-					visible = false
-				}
-
-
-				if !visible && params.reflection_radius > 0 {
-					capture_radius := f64(params.reflection_radius) + radius
-					visible =
-						f64(workspace_distance_squared(center, params.reflection_center)) <=
-						capture_radius * capture_radius
-				}
-				if !visible &&
-				   within_draw_distance &&
-				   part.castshadow &&
-				   params.sun_caster_radius > 0 {
-					caster_radius := f64(params.sun_caster_radius) + radius
-					visible =
-						f64(workspace_distance_squared(center, params.sun_caster_center)) <=
-						caster_radius * caster_radius
-				}
-			}
-
-			if visible {
-				if mesh == nil && material_kind != kineffi.KINE_MAT_WATER {
-					mesh = workspace_part_mesh(workspace, renderer.Filament, shape)
-
-					if shape == .Cylinder && mesh != nil {render_size = size}
-				}
-
-				if params != nil &&
-				   params.lod_mesh != nil &&
-				   params.lod_distance_sq > 0 &&
-				   !is_meshpart &&
-				   special == nil &&
-				   material_kind != kineffi.KINE_MAT_WATER &&
-				   distance_sq > params.lod_distance_sq {
-					mesh = params.lod_mesh
-				}
-
-				draw_texture := render_material.texture
-				mesh_texture: ^kineffi.KineFilamentTex = nil
-				if mesh != nil && material_kind == kineffi.KINE_MAT_DEFAULT {
-					mesh_texture = kineffi.Kine_Filament_GetMeshTexture(mesh)
-					if mesh_texture != nil {
-						draw_texture = mesh_texture
-
-
-						param3 = 1.0
-					}
-				}
-
-				if special_tex !=
-				   nil {mesh_texture = special_tex; draw_texture = special_tex; param3 = 1}
-
-
-				when ODIN_OS != .JS {
-					if material_kind == kineffi.KINE_MAT_DEFAULT &&
-					   render_material.texture != nil &&
-					   mesh_texture == nil &&
-					   !is_meshpart {
-						param3 = -0.25
-					}
-				} else {
-					if material_kind == kineffi.KINE_MAT_DEFAULT &&
-					   render_material.texture != nil &&
-					   mesh_texture == nil {
-						param3 = f32(max(1.0, max(size.x, max(size.y, size.z)) / 4.0))
-					}
-				}
-
-				shader: ^kineffi.KineFilamentShader
-				shader_revision: u64
-				if variant != nil && renderer.Filament != nil {
-					classes.MaterialVariant_Prepare(variant, renderer.Filament)
-					shader, shader_revision = variant.filament_shader, variant.revision
-				}
-				item := kineffi.KineFilamentDrawItem {
-					shader        = shader,
-					mesh          = mesh,
-					tex           = draw_texture,
-					transform     = {
-						f32(cframe.r00 * render_size.x),
-						f32(cframe.r01 * render_size.y),
-						f32(cframe.r02 * render_size.z),
-						f32(cframe.x),
-						f32(cframe.r10 * render_size.x),
-						f32(cframe.r11 * render_size.y),
-						f32(cframe.r12 * render_size.z),
-						f32(cframe.y),
-						f32(cframe.r20 * render_size.x),
-						f32(cframe.r21 * render_size.y),
-						f32(cframe.r22 * render_size.z),
-						f32(cframe.z),
-						0,
-						0,
-						0,
-						1,
-					},
-					r             = part.color.R,
-					g             = part.color.G,
-					b             = part.color.B,
-					param1        = param1,
-					param2        = param2,
-					param3        = param3,
-					transmission  = transmission,
-					materialKind  = material_kind,
-					flags         = workspace_part_flags(
-						part,
-					) | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
-					worldPosition = {cframe.x, cframe.y, cframe.z},
-				}
-
-
-				if special != nil {
-					item.r *= f32(special.vertex_color.x)
-					item.g *= f32(special.vertex_color.y)
-					item.b *= f32(special.vertex_color.z)
-				}
-				if params != nil {
-					params.hash = workspace_hash_u64(params.hash, u64(uintptr(shader)))
-					params.hash = workspace_hash_u64(params.hash, shader_revision)
-					params.hash = workspace_hash_u64(params.hash, u64(uintptr(mesh)))
-					params.hash = workspace_hash_u64(params.hash, u64(uintptr(draw_texture)))
-					for i in 0 ..< 16 {
-						params.hash = workspace_hash_f32(params.hash, item.transform[i])
-					}
-					for v in item.worldPosition {params.hash = workspace_hash_u64(params.hash, transmute(u64)v)}
-					params.hash = workspace_hash_f32(params.hash, item.r)
-					params.hash = workspace_hash_f32(params.hash, item.g)
-					params.hash = workspace_hash_f32(params.hash, item.b)
-					params.hash = workspace_hash_f32(params.hash, item.param1)
-					params.hash = workspace_hash_f32(params.hash, item.param2)
-					params.hash = workspace_hash_f32(params.hash, item.param3)
-					params.hash = workspace_hash_f32(params.hash, item.transmission)
-					params.hash = workspace_hash_u64(params.hash, u64(item.materialKind))
-					params.hash = workspace_hash_u64(params.hash, u64(item.flags))
-				}
-
-				append(items, item)
-				if !is_meshpart && special == nil && shape == .Block &&
-				   material_kind == kineffi.KINE_MAT_DEFAULT && part.transparency == 0 {
-					workspace_append_part_surfaces(workspace, renderer.Filament, part, item, items, params)
-				}
-			}
+		case .Unclassified, .Other, .ViewportFrame:
 		}
-
-		workspace_append_draw_items(workspace, child, renderer, items, params)
 	}
 }
 
-workspace_clear_draw_items :: proc(workspace: ^Workspace, renderer: ^classes.Renderer_Object) {
-	if !workspace.draw_hash_valid && len(workspace.draw_items) == 0 {return}
-	clear(&workspace.draw_items)
-	workspace.draw_version += 1
-	workspace.draw_hash_valid = false
-	if renderer != nil && renderer.Filament != nil {
-		_ = kineffi.Kine_Filament_DrawMeshListVersioned(
-			renderer.Filament,
-			nil,
-			0,
-			WORKSPACE_STREAM_ID,
-			workspace.draw_version,
-		)
+workspace_emit_frame :: proc(
+	workspace: ^Workspace,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+) {
+	workspace_streams_reset(workspace)
+	for _, stream in workspace.static_streams {
+		for &entry in stream.entries {
+			workspace_emit_entry(stream, &entry, stream.surfaces[:], params)
+		}
 	}
+	workspace_emit_dynamic(workspace, renderer, params)
+}
+
+Workspace_Verify_Record :: struct {
+	count: int,
+	sum:   u64,
+}
+
+
+workspace_verify_frame :: proc(
+	workspace: ^Workspace,
+	renderer: ^classes.Renderer_Object,
+	params: ^Workspace_Draw_Params,
+) {
+	cached := make(map[u64]Workspace_Verify_Record, context.temp_allocator)
+	cached[workspace.dynamic_stream.id] = {
+		len(workspace.dynamic_stream.items),
+		workspace.dynamic_stream.verify_sum,
+	}
+	for _, stream in workspace.static_streams {
+		cached[stream.id] = {len(stream.items), stream.verify_sum}
+	}
+	workspace_cache_update(workspace, renderer, params, true)
+	workspace_emit_frame(workspace, renderer, params)
+	check :: proc(cached: map[u64]Workspace_Verify_Record, stream: ^Workspace_Draw_Stream) {
+		before := cached[stream.id] or_else Workspace_Verify_Record{}
+		if before.count != len(stream.items) || before.sum != stream.verify_sum {
+			fmt.eprintfln(
+				"[Workspace] static draw cache diverged on stream %x: cached %d items (%x), fresh %d items (%x)",
+				stream.id,
+				before.count,
+				before.sum,
+				len(stream.items),
+				stream.verify_sum,
+			)
+			panic("Workspace static draw cache diverged from a fresh walk")
+		}
+	}
+	check(cached, &workspace.dynamic_stream)
+	for _, stream in workspace.static_streams {check(cached, stream)}
+}
+
+workspace_clear_draw_items :: proc(workspace: ^Workspace, renderer: ^classes.Renderer_Object) {
+	workspace.draw_frame += 1
+	workspace_streams_reset(workspace)
+	workspace_streams_submit(workspace, renderer != nil ? renderer.Filament : nil)
 }
 
 workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Context) {
@@ -860,10 +1484,6 @@ workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 	tracy.ZoneNC("Workspace Render 3D", 0xB48EAD)
 	z := profiling.Begin("Workspace Render 3D", 0xB48EAD)
 	if ctx.renderer.Filament == nil {return}
-	if !workspace_has_parts(object) {
-		workspace_clear_draw_items(workspace, ctx.renderer)
-		return
-	}
 
 	{
 		tracy.ZoneNC("WS Mesh Setup", 0x9CDCFE)
@@ -875,12 +1495,11 @@ workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 		tc := tracy.ZoneNC("WS Collect Draw Items", 0xB48EAD)
 		collect := profiling.Begin("WS Collect Draw Items", 0xB48EAD)
 
-		items := &workspace.draw_items
-		clear(items)
+		workspace.draw_frame += 1
 
 		params := Workspace_Draw_Params {
-			hash       = 1469598103934665603,
-			replicator = cast(^ReplicatorService)Service_Get_Service(
+			dynamic_stream = &workspace.dynamic_stream,
+			replicator     = cast(^ReplicatorService)Service_Get_Service(
 				&workspace.service,
 				"ReplicatorService",
 			),
@@ -948,31 +1567,20 @@ workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 		}
 
 		workspace_set_3d_state(workspace.enable_3d, workspace)
-		workspace_append_draw_items(workspace, object, ctx.renderer, items, &params)
-		tracy.ZoneValue(tc, u64(len(items^)))
-
-		if len(items^) > 0 {
-			ts := tracy.ZoneNC("WS Filament Submit", 0xC678DD)
-			submit := profiling.Begin("WS Filament Submit", 0xC678DD)
-			tracy.ZoneValue(ts, u64(len(items^)))
-
-			hash := workspace_hash_u64(params.hash, u64(len(items^)))
-			if !workspace.draw_hash_valid || hash != workspace.draw_hash {
-				workspace.draw_version += 1
-				workspace.draw_hash = hash
-				workspace.draw_hash_valid = true
-			}
-
-			_ = kineffi.Kine_Filament_DrawMeshListVersioned(
-				ctx.renderer.Filament,
-				raw_data(items^),
-				u32(len(items^)),
-				WORKSPACE_STREAM_ID,
-				workspace.draw_version,
-			)
-		} else {
-			workspace_clear_draw_items(workspace, ctx.renderer)
+		if !workspace_cache_update(workspace, ctx.renderer, &params, false) {
+			workspace_streams_reset(workspace)
+			workspace_streams_submit(workspace, ctx.renderer.Filament)
+			return
 		}
+		workspace_emit_frame(workspace, ctx.renderer, &params)
+		if workspace_verify_cache() {workspace_verify_frame(workspace, ctx.renderer, &params)}
+		item_count := Workspace_Draw_Item_Count(workspace)
+		tracy.ZoneValue(tc, u64(item_count))
+
+		ts := tracy.ZoneNC("WS Filament Submit", 0xC678DD)
+		submit := profiling.Begin("WS Filament Submit", 0xC678DD)
+		tracy.ZoneValue(ts, u64(item_count))
+		workspace_streams_submit(workspace, ctx.renderer.Filament)
 	}
 }
 
@@ -1313,22 +1921,27 @@ workspace_namecall :: proc(
 	case "GetUnloadedRegions":
 		return workspace_stream_list(L, workspace), true
 	case "FindPartOnRayWithIgnoreList", "FindPartOnRay":
-		if datatype_registry == nil {return vm.RaiseError(L, "datatype registry is unavailable"), true}
+		if datatype_registry ==
+		   nil {return vm.RaiseError(L, "datatype registry is unavailable"), true}
 		ray := datatypes.Arg_Ray(L, 2, datatype_registry)
 		params := datatypes.RaycastParams_New()
 		params.LegacyFilterSet = true
 		params.FilterType = .Exclude
 		if method == "FindPartOnRayWithIgnoreList" && vm.IsTable(L, 3) {
 			if !datatypes.read_instance_references(L, 3, &params.FilterDescendantsInstances) {
-				return vm.RaiseError(L, "invalid ignore list for FindPartOnRayWithIgnoreList"), true
+				return vm.RaiseError(L, "invalid ignore list for FindPartOnRayWithIgnoreList"),
+					true
 			}
 		} else if method == "FindPartOnRay" && !vm.IsNoneOrNil(L, 3) {
 			binding := vm.UserdataBindingOf(L, 3)
 			if binding != nil && binding.name == "Instance" {
-				append(&params.FilterDescendantsInstances, datatypes.Raycast_Instance_Reference {
-					object = vm.UserdataValue(L, 3),
-					lua_ref = vm.RetainValue(L, 3),
-				})
+				append(
+					&params.FilterDescendantsInstances,
+					datatypes.Raycast_Instance_Reference {
+						object = vm.UserdataValue(L, 3),
+						lua_ref = vm.RetainValue(L, 3),
+					},
+				)
 			}
 		}
 		defer datatypes.release_instance_references(L, &params.FilterDescendantsInstances)
@@ -1342,7 +1955,11 @@ workspace_namecall :: proc(
 			return 4, true
 		}
 		result, hit := Physics_Raycast(
-			physics, object, ray.Origin, ray.Direction, &params,
+			physics,
+			object,
+			ray.Origin,
+			ray.Direction,
+			&params,
 			synchronize = !vm.ThreadIsParallel(L),
 		)
 		if !hit {
@@ -1555,13 +2172,13 @@ workspace_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_O
 			workspace.water_grid_mesh,
 		}
 		for texture in workspace.surface_textures {
-			if texture != nil {_ = kineffi.Kine_Filament_DestroyTex(renderer.Filament, texture)}
+			if texture != nil {kineffi.Kine_Filament_DestroyTex(renderer.Filament, texture)}
 		}
 		for mesh in meshes {
-			if mesh != nil {_ = kineffi.Kine_Filament_DestroyMesh(renderer.Filament, mesh)}
+			if mesh != nil {kineffi.Kine_Filament_DestroyMesh(renderer.Filament, mesh)}
 		}
 	}
-	delete(workspace.draw_items)
+	workspace_streams_destroy(workspace)
 	for region in workspace.streamed_regions {
 		delete(region.name)
 		delete(region.payload)

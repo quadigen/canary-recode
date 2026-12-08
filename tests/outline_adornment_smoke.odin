@@ -1,6 +1,5 @@
 package main
 
-import "core:fmt"
 import k "../src/engine/bindings"
 import classes "../src/engine/classes"
 import datatypes "../src/engine/datatypes"
@@ -8,108 +7,131 @@ import enums "../src/engine/enum"
 import renderer "../src/engine/renderer"
 import runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 expect_close :: proc(value, expected: f32, label: string) {
-    assert(abs(value - expected) < 0.0001, label)
+	assert(abs(value - expected) < 0.0001, label)
 }
 
 test_outline_draw_path :: proc() {
-    highlight := classes.Highlight_Init()
-    part := classes.Part {
-        cframe = datatypes.CFrame_Identity,
-        size = datatypes.Vector3{4, 2, 6},
-    }
-    mesh: k.KineFilamentMesh
-    ctx := classes.Class_Step_Context{viewport_height = 720}
-    camera := datatypes.Vector3{0, 0, 10}
-    items: [dynamic]k.KineFilamentDrawItem
-    defer delete(items)
+	highlight := classes.Highlight_Init()
+	part := classes.Part {
+		cframe = datatypes.CFrame_Identity,
+		size   = datatypes.Vector3{4, 2, 6},
+	}
+	mesh: k.KineFilamentMesh
+	ctx := classes.Class_Step_Context {
+		viewport_height = 720,
+	}
+	camera := datatypes.Vector3{0, 0, 10}
+	items: [dynamic]k.KineFilamentDrawItem
+	defer delete(items)
 
-    highlight.fill_transparency = 1
-    highlight.outline_transparency = 0.25
-    highlight.outline_color = datatypes.Color3{0.2, 0.7, 0.9}
-    highlight.depth_mode = enums.HighlightDepthMode.Occluded
+	highlight.fill_transparency = 1
+	highlight.outline_transparency = 0.25
+	highlight.outline_color = datatypes.Color3{0.2, 0.7, 0.9}
+	highlight.depth_mode = enums.HighlightDepthMode.Occluded
 
-    classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
-    assert(len(items) == 1, "outline-only highlight should queue one draw")
-    assert(items[0].materialKind == k.KINE_MAT_HIGHLIGHT_OUTLINE, "occluded outline must use the native outline path")
-    expect_close(items[0].r, 0.2, "outline red")
-    expect_close(items[0].g, 0.7, "outline green")
-    expect_close(items[0].b, 0.9, "outline blue")
-    expect_close(items[0].transmission, 0.75, "outline alpha")
-    assert(items[0].param1 > 0, "outline must have positive width")
+	classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
+	assert(len(items) == 1, "outline-only highlight should queue one draw")
+	assert(
+		items[0].materialKind == k.KINE_MAT_HIGHLIGHT_OUTLINE,
+		"occluded outline must use the native outline path",
+	)
+	expect_close(items[0].r, 0.2, "outline red")
+	expect_close(items[0].g, 0.7, "outline green")
+	expect_close(items[0].b, 0.9, "outline blue")
+	expect_close(items[0].transmission, 0.75, "outline alpha")
+	assert(items[0].param1 > 0, "outline must have positive width")
 
-    clear(&items)
-    highlight.depth_mode = .AlwaysOnTop
-    classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
-    assert(len(items) == 1 && items[0].materialKind == k.KINE_MAT_HIGHLIGHT_OUTLINE_TOP,
-        "always-on-top outline must use the top-depth outline material")
+	clear(&items)
+	highlight.depth_mode = .AlwaysOnTop
+	classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
+	assert(
+		len(items) == 1 && items[0].materialKind == k.KINE_MAT_HIGHLIGHT_OUTLINE_TOP,
+		"always-on-top outline must use the top-depth outline material",
+	)
 
-    clear(&items)
-    highlight.outline_transparency = 1
-    highlight.fill_transparency = 0.5
-    classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
-    assert(len(items) == 1 && items[0].materialKind == k.KINE_MAT_HIGHLIGHT_FILL_TOP,
-        "invisible outline should leave fill-only rendering unchanged")
+	clear(&items)
+	highlight.outline_transparency = 1
+	highlight.fill_transparency = 0.5
+	classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
+	assert(
+		len(items) == 1 && items[0].materialKind == k.KINE_MAT_HIGHLIGHT_FILL_TOP,
+		"invisible outline should leave fill-only rendering unchanged",
+	)
 
-    clear(&items)
-    highlight.outline_transparency = 0
-    classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
-    assert(len(items) == 2 && items[0].materialKind == k.KINE_MAT_HIGHLIGHT_OUTLINE_TOP &&
-        items[1].materialKind == k.KINE_MAT_HIGHLIGHT_FILL_TOP,
-        "visible fill and outline must use separate render paths")
+	clear(&items)
+	highlight.outline_transparency = 0
+	classes.highlight_append_part_items(&highlight, &part, &mesh, &ctx, camera, true, &items)
+	assert(
+		len(items) == 2 &&
+		items[0].materialKind == k.KINE_MAT_HIGHLIGHT_OUTLINE_TOP &&
+		items[1].materialKind == k.KINE_MAT_HIGHLIGHT_FILL_TOP,
+		"visible fill and outline must use separate render paths",
+	)
 }
 
 test_box_meshpart_outline :: proc() {
-    native_mesh: k.KineFilamentMesh
-    filament: k.KineFilamentContext
-    other_filament: k.KineFilamentContext
-    mesh_part := classes.MeshPart_Init()
-    mesh_part.part.size = {4, 2, 6}
-    mesh_part.part.cframe = datatypes.CFrame_Identity
-    mesh_part.part.cframe.x = 12
-    mesh_part.part.cframe.y = -3
-    mesh_part.part.cframe.z = 8
-    mesh_part.native_mesh = &native_mesh
-    mesh_part.native_context = &filament
+	native_mesh: k.KineFilamentMesh
+	filament: k.KineFilamentContext
+	other_filament: k.KineFilamentContext
+	mesh_part := classes.MeshPart_Init()
+	mesh_part.part.size = {4, 2, 6}
+	mesh_part.part.cframe = datatypes.CFrame_Identity
+	mesh_part.part.cframe.x = 12
+	mesh_part.part.cframe.y = -3
+	mesh_part.part.cframe.z = 8
+	mesh_part.native_mesh = &native_mesh
+	mesh_part.native_context = &filament
 
-    color := datatypes.Color3{0.15, 0.4, 0.9}
-    item, ready := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &filament, color)
-    assert(ready, "loaded MeshPart must produce an outline draw item")
-    assert(item.mesh == &native_mesh, "outline must use the visible MeshPart geometry, not a box")
-    assert(item.materialKind == k.KINE_MAT_OUTLINE_MASK,
-        "MeshPart outline must use the isolated silhouette mask, never the full-surface hull")
-    assert(item.param1 == 1, "silhouette mask must be fully present")
-    assert(item.param2 >= 1 && item.param2 <= 6, "silhouette must be a thin screen-space outline")
-    assert(item.flags & k.KINE_FILAMENT_DRAW_WORLD_POSITION != 0)
-    expect_close(item.transform[0], 2, "mesh X scale")
-    expect_close(item.transform[5], 1, "mesh Y scale")
-    expect_close(item.transform[10], 3, "mesh Z scale")
-    expect_close(item.transform[3], 12, "mesh translation X")
-    expect_close(item.transform[7], -3, "mesh translation Y")
-    expect_close(item.transform[11], 8, "mesh translation Z")
-    expect_close(item.r, color.R, "mesh outline red")
-    expect_close(item.g, color.G, "mesh outline green")
-    expect_close(item.b, color.B, "mesh outline blue")
-    expect_close(item.transmission, 1, "mesh outline opacity")
-    assert(item.param1 > 0)
+	color := datatypes.Color3{0.15, 0.4, 0.9}
+	item, ready := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &filament, color)
+	assert(ready, "loaded MeshPart must produce an outline draw item")
+	assert(item.mesh == &native_mesh, "outline must use the visible MeshPart geometry, not a box")
+	assert(
+		item.materialKind == k.KINE_MAT_OUTLINE_MASK,
+		"MeshPart outline must use the isolated silhouette mask, never the full-surface hull",
+	)
+	assert(item.param1 == 1, "silhouette mask must be fully present")
+	assert(item.param2 >= 1 && item.param2 <= 6, "silhouette must be a thin screen-space outline")
+	assert(item.flags & k.KINE_FILAMENT_DRAW_WORLD_POSITION != 0)
+	expect_close(item.transform[0], 2, "mesh X scale")
+	expect_close(item.transform[5], 1, "mesh Y scale")
+	expect_close(item.transform[10], 3, "mesh Z scale")
+	expect_close(item.transform[3], 12, "mesh translation X")
+	expect_close(item.transform[7], -3, "mesh translation Y")
+	expect_close(item.transform[11], 8, "mesh translation Z")
+	expect_close(item.r, color.R, "mesh outline red")
+	expect_close(item.g, color.G, "mesh outline green")
+	expect_close(item.b, color.B, "mesh outline blue")
+	expect_close(item.transmission, 1, "mesh outline opacity")
+	assert(item.param1 > 0)
 
-    _, stale := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &other_filament, color)
-    assert(!stale, "cannot render a mesh from another renderer context")
-    mesh_part.native_mesh = nil
-    _, missing := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &filament, color)
-    assert(!missing, "unloaded meshes must not fall back to an unrelated box outline")
+	_, stale := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &other_filament, color)
+	assert(!stale, "cannot render a mesh from another renderer context")
+	mesh_part.native_mesh = nil
+	_, missing := classes.BoxHandleAdornment_Mesh_Outline_Item(&mesh_part, &filament, color)
+	assert(!missing, "unloaded meshes must not fall back to an unrelated box outline")
 
-    // CSG unions inherit MeshPart and must take this same mesh silhouette path.
-    union_part := classes.MeshPart_Init()
-    union_part.part.object.class = &classes.UnionOperation_Class
-    union_part.native_mesh = &native_mesh
-    union_part.native_context = &filament
-    assert(classes.Is_A(&union_part.part.object, "MeshPart"),
-        "CSG UnionOperation must be recognized as MeshPart")
-    union_item, union_ready := classes.BoxHandleAdornment_Mesh_Outline_Item(&union_part, &filament, color)
-    assert(union_ready && union_item.materialKind == k.KINE_MAT_OUTLINE_MASK,
-        "union adornments must use mesh silhouette masks instead of box or solid overlays")
+
+	union_part := classes.MeshPart_Init()
+	union_part.part.object.class = &classes.UnionOperation_Class
+	union_part.native_mesh = &native_mesh
+	union_part.native_context = &filament
+	assert(
+		classes.Is_A(&union_part.part.object, "MeshPart"),
+		"CSG UnionOperation must be recognized as MeshPart",
+	)
+	union_item, union_ready := classes.BoxHandleAdornment_Mesh_Outline_Item(
+		&union_part,
+		&filament,
+		color,
+	)
+	assert(
+		union_ready && union_item.materialKind == k.KINE_MAT_OUTLINE_MASK,
+		"union adornments must use mesh silhouette masks instead of box or solid overlays",
+	)
 }
 
 test_box_cloth_outline :: proc() {
@@ -117,14 +139,14 @@ test_box_cloth_outline :: proc() {
 	other_filament: k.KineFilamentContext
 	mesh: k.KineFilamentMesh
 	cloth := classes.Cloth {
-		object = classes.Object_Init(&classes.Cloth_Class),
-		enabled = true,
-		initialized = true,
-		segments_x = 10,
-		segments_y = 10,
+		object            = classes.Object_Init(&classes.Cloth_Class),
+		enabled           = true,
+		initialized       = true,
+		segments_x        = 10,
+		segments_y        = 10,
 		simulation_origin = {100, 200, 300},
-		mesh = &mesh,
-		mesh_context = &filament,
+		mesh              = &mesh,
+		mesh_context      = &filament,
 	}
 	classes.Cloth_Ensure_Grid(&cloth)
 	defer classes.cloth_free_grid(&cloth)
@@ -142,7 +164,11 @@ test_box_cloth_outline :: proc() {
 	expect_close(f32(item.worldPosition[1]), 202, "cloth world origin Y")
 	expect_close(f32(item.worldPosition[2]), 303, "cloth world origin Z")
 	assert(item.r == color.R && item.g == color.G && item.b == color.B)
-	_, wrong_context := classes.BoxHandleAdornment_Cloth_Outline_Item(&cloth, &other_filament, color)
+	_, wrong_context := classes.BoxHandleAdornment_Cloth_Outline_Item(
+		&cloth,
+		&other_filament,
+		color,
+	)
 	assert(!wrong_context)
 	cloth.enabled = false
 	_, disabled := classes.BoxHandleAdornment_Cloth_Outline_Item(&cloth, &filament, color)
@@ -150,16 +176,16 @@ test_box_cloth_outline :: proc() {
 }
 
 test_script_properties :: proc() {
-    script_vm := vm.New()
-    env: runtime.Environment
-    view: renderer.RendererObject
-    runtime.Environment_Init(&env, &script_vm, &view)
-    defer {
-        vm.Close(&script_vm)
-        runtime.Environment_Destroy(&env)
-    }
+	script_vm := vm.New()
+	env: runtime.Environment
+	view: renderer.RendererObject
+	runtime.Environment_Init(&env, &script_vm, &view)
+	defer {
+		vm.Close(&script_vm)
+		runtime.Environment_Destroy(&env)
+	}
 
-    source := `
+	source := `
 local reflection = game:GetService("ReflectionService")
 local reflected = {}
 for _, property in reflection:GetPropertiesOfClass("BoxHandleAdornment") do
@@ -199,8 +225,8 @@ selectionBox.Parent = workspace
 selectionBox.Adornee = boxShape
 print("OUTLINE_ADORNMENT_SCRIPT_PROPERTIES_PASSED")
 `
-    ok, err := vm.Run(&script_vm, source, "outline_adornment_smoke")
-    assert(ok, err)
+	ok, err := vm.RunInternal(&script_vm, source, "outline_adornment_smoke")
+	assert(ok, err)
 }
 
 test_handle_adornment_adornee_cleanup :: proc() {
@@ -241,7 +267,11 @@ test_handle_adornment_adornee_cleanup :: proc() {
 	cone := cast(^classes.ConeHandleAdornment)cone_object
 	cone.adornee = target
 
-	cylinder_object, cylinder_ok := classes.Push_New(&env.classes, &script_vm, "CylinderHandleAdornment")
+	cylinder_object, cylinder_ok := classes.Push_New(
+		&env.classes,
+		&script_vm,
+		"CylinderHandleAdornment",
+	)
 	assert(cylinder_ok && cylinder_object != nil)
 	vm.Pop(script_vm.L)
 	cylinder := cast(^classes.CylinderHandleAdornment)cylinder_object
@@ -258,10 +288,10 @@ test_handle_adornment_adornee_cleanup :: proc() {
 }
 
 main :: proc() {
-    test_outline_draw_path()
-    test_box_meshpart_outline()
-    test_box_cloth_outline()
-    test_script_properties()
-    test_handle_adornment_adornee_cleanup()
-    fmt.println("OUTLINE_ADORNMENT_SMOKE_PASSED")
+	test_outline_draw_path()
+	test_box_meshpart_outline()
+	test_box_cloth_outline()
+	test_script_properties()
+	test_handle_adornment_adornee_cleanup()
+	fmt.println("OUTLINE_ADORNMENT_SMOKE_PASSED")
 }

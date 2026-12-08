@@ -2,6 +2,7 @@
 package platform
 
 Window :: struct {}
+WindowID :: u32
 Cursor :: struct {
 	kind: SystemCursor,
 }
@@ -231,6 +232,7 @@ MouseWheelEvent :: struct {
 	x, y, mouse_x, mouse_y: f32,
 }
 TouchFingerEvent :: struct {
+	windowID:               WindowID,
 	fingerID:               FingerID,
 	touchID:                u64,
 	x, y, dx, dy, pressure: f32,
@@ -375,6 +377,10 @@ PollEvent :: proc(event: ^Event) -> bool {
 
 GetTicksNS :: proc() -> u64 {return host_now_ns()}
 Delay :: proc(milliseconds: u32) {}
+GetWindowFromID :: proc(window_id: WindowID) -> ^Window {
+	_ = window_id
+	return &window
+}
 GetKeyboardFocus :: proc() -> ^Window {return host_focused() ? &window : nil}
 GetMouseFocus :: proc() -> ^Window {return host_focused() ? &window : nil}
 GetWindowDisplayScale :: proc(value: ^Window) -> f32 {return host_dpi_scale()}
@@ -411,13 +417,13 @@ gui_cursor_override_active: bool
 gui_cursor_override_kind: SystemCursor
 
 Set_GUI_Cursor_Override :: proc(enabled: bool, kind: SystemCursor = .DEFAULT) {
-    gui_cursor_override_active = enabled
-    gui_cursor_override_kind = kind
-    Set_GUI_Cursor(enabled ? kind : .DEFAULT)
+	gui_cursor_override_active = enabled
+	gui_cursor_override_kind = kind
+	Set_GUI_Cursor(enabled ? kind : .DEFAULT)
 }
 
 Set_GUI_Cursor :: proc(kind: SystemCursor) {
-    kind_to_use := gui_cursor_override_active ? gui_cursor_override_kind : kind
+	kind_to_use := gui_cursor_override_active ? gui_cursor_override_kind : kind
 	if gui_cursor_kind == kind_to_use {return}
 	host_set_cursor(i32(kind_to_use))
 	gui_cursor_kind = kind_to_use

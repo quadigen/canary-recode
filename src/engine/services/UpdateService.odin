@@ -5,11 +5,11 @@ package services
 
 import tracy "../util/odin-tracy"
 
-import "core:crypto/sha2"
 import "core:bytes"
-import "core:io"
+import "core:crypto/sha2"
 import json "core:encoding/json"
 import "core:fmt"
+import "core:io"
 import "core:os"
 import "core:path/filepath"
 import "core:strconv"
@@ -44,14 +44,14 @@ UpdateService_Class := classes.Class_Info {
 }
 
 UpdateService :: struct {
-	using service:      Service,
-	cached:             UpdateReport,
-	cached_valid:       bool,
-	cache_mutex:        sync.Mutex,
-	cached_time:        i64,
-	apply_mutex:        sync.Mutex,
-	apply:              UpdateApply,
-	stage_mutex:        sync.Mutex,
+	using service: Service,
+	cached:        UpdateReport,
+	cached_valid:  bool,
+	cache_mutex:   sync.Mutex,
+	cached_time:   i64,
+	apply_mutex:   sync.Mutex,
+	apply:         UpdateApply,
+	stage_mutex:   sync.Mutex,
 }
 
 UpdateApply :: struct {
@@ -297,7 +297,9 @@ update_strip_v :: proc(version: string) -> string {
 	return strings.clone(version)
 }
 
-Update_Release_Is_Newer :: proc(latest_version, current_version, release_commit, current_commit: string) -> bool {
+Update_Release_Is_Newer :: proc(
+	latest_version, current_version, release_commit, current_commit: string,
+) -> bool {
 	if len(release_commit) >= 40 && release_commit == current_commit {
 		return false
 	}
@@ -396,12 +398,26 @@ update_curl_get_release :: proc(url: string) -> (body: string, status: int, ok: 
 		return "", 0, false
 	}
 	state, output, errors, exec_error := os.process_exec(
-		os.Process_Desc{command = []string{
-			"curl", "--fail", "--silent", "--show-error", "--location",
-			"--proto", "=https", "--proto-redir", "=https",
-			"--connect-timeout", "15", "--max-time", "45",
-			"--header", "Accept: application/vnd.github+json", url,
-		}},
+		os.Process_Desc {
+			command = []string {
+				"curl",
+				"--fail",
+				"--silent",
+				"--show-error",
+				"--location",
+				"--proto",
+				"=https",
+				"--proto-redir",
+				"=https",
+				"--connect-timeout",
+				"15",
+				"--max-time",
+				"45",
+				"--header",
+				"Accept: application/vnd.github+json",
+				url,
+			},
+		},
 		context.allocator,
 	)
 	defer delete(output)
@@ -412,11 +428,21 @@ update_curl_get_release :: proc(url: string) -> (body: string, status: int, ok: 
 	return strings.clone(string(output)), 200, true
 }
 
-update_curl_download_release :: proc(url: string, service: ^UpdateService) -> (body: string, ok: bool) {
+update_curl_download_release :: proc(
+	url: string,
+	service: ^UpdateService,
+) -> (
+	body: string,
+	ok: bool,
+) {
 	if !strings.has_prefix(url, "https://github.com/quadigen/canary-recode/releases/download/") {
 		return "", false
 	}
-	temp_dir, dir_error := os.make_directory_temp("", "kinemium-curl-download-*", context.allocator)
+	temp_dir, dir_error := os.make_directory_temp(
+		"",
+		"kinemium-curl-download-*",
+		context.allocator,
+	)
 	if dir_error != nil {return "", false}
 	defer {
 		_ = os.remove_all(temp_dir)
@@ -426,16 +452,33 @@ update_curl_download_release :: proc(url: string, service: ^UpdateService) -> (b
 	if archive == "" {return "", false}
 	defer delete(archive)
 
-	process, start_error := os.process_start(os.Process_Desc{
-		command = []string{
-			"curl", "--fail", "--silent", "--show-error", "--location",
-			"--proto", "=https", "--proto-redir", "=https",
-			"--connect-timeout", "15", "--max-time", "1200",
-			"--retry", "2", "--retry-delay", "2",
-			"--output", archive, url,
+	process, start_error := os.process_start(
+		os.Process_Desc {
+			command = []string {
+				"curl",
+				"--fail",
+				"--silent",
+				"--show-error",
+				"--location",
+				"--proto",
+				"=https",
+				"--proto-redir",
+				"=https",
+				"--connect-timeout",
+				"15",
+				"--max-time",
+				"1200",
+				"--retry",
+				"2",
+				"--retry-delay",
+				"2",
+				"--output",
+				archive,
+				url,
+			},
+			stderr = os.stderr,
 		},
-		stderr = os.stderr,
-	})
+	)
 	if start_error != nil {return "", false}
 	finished := false
 	successful := false
@@ -481,7 +524,6 @@ update_http_get :: proc(url: string) -> (body: string, status: int, ok: bool) {
 		if fallback, fallback_status, fallback_ok := update_curl_get_release(url); fallback_ok {
 			return fallback, fallback_status, true
 		}
-		Telemetry_Report("update", "UPDATE_CHECK_FAILED", "warning")
 		return "", 0, false
 	}
 	defer http_client.response_destroy(&response)
@@ -644,8 +686,11 @@ Update_Ensure_Executable :: proc(path: string) -> bool {
 		if info.type != .Regular {return false}
 		if permission_err := os.chmod(path, transmute(os.Permissions)u32(0o755));
 		   permission_err != nil {
-			fmt.eprintf("[UpdateService] cannot make the staged engine executable at %s: %v\n",
-				path, permission_err)
+			fmt.eprintf(
+				"[UpdateService] cannot make the staged engine executable at %s: %v\n",
+				path,
+				permission_err,
+			)
 			return false
 		}
 		return true
@@ -703,11 +748,17 @@ update_apply_set_downloaded :: proc(service: ^UpdateService, downloaded: i64) {
 update_read_asset_progress :: proc(
 	response: ^http_client.Response,
 	service: ^UpdateService,
-) -> (string, bool) {
+) -> (
+	string,
+	bool,
+) {
 	length_string, has_length := http.headers_get_unsafe(response.headers, "content-length")
 	transfer, has_transfer := http.headers_get_unsafe(response.headers, "transfer-encoding")
 	if !has_length || has_transfer && strings.contains(transfer, "chunked") {
-		body, allocated, body_error := http_client.response_body(response, allocator = context.allocator)
+		body, allocated, body_error := http_client.response_body(
+			response,
+			allocator = context.allocator,
+		)
 		if body_error != nil {return "", false}
 		defer http_client.body_destroy(body, allocated, context.allocator)
 		if plaintext, ok := body.(http_client.Body_Plain); ok {
@@ -748,7 +799,13 @@ update_read_asset_progress :: proc(
 	return strings.clone(bytes.buffer_to_string(&buffer)), true
 }
 
-update_download_asset :: proc(url: string, service: ^UpdateService = nil) -> (body: string, ok: bool) {
+update_download_asset :: proc(
+	url: string,
+	service: ^UpdateService = nil,
+) -> (
+	body: string,
+	ok: bool,
+) {
 	when ODIN_OS == .Linux || ODIN_OS == .Darwin {
 		if downloaded, downloaded_ok := update_curl_download_release(url, service); downloaded_ok {
 			return downloaded, true
@@ -865,7 +922,10 @@ update_service_stage_to_dir :: proc(service: ^UpdateService, report: UpdateRepor
 	}
 	defer delete(pending_executable)
 	if !Update_Ensure_Executable(pending_executable) {
-		fmt.eprintln("[UpdateService] staged engine could not be made runnable:", pending_executable)
+		fmt.eprintln(
+			"[UpdateService] staged engine could not be made runnable:",
+			pending_executable,
+		)
 		return false
 	}
 
@@ -1437,7 +1497,10 @@ update_service_apply_thread_main :: proc(t: ^thread.Thread) {
 	report := update_service_snapshot_release(service)
 	defer update_report_destroy(&report)
 	if !report.available || len(report.asset_url) == 0 {
-		update_apply_fail(service, "no cached release is available; restart the editor to check again")
+		update_apply_fail(
+			service,
+			"no cached release is available; restart the editor to check again",
+		)
 		return
 	}
 

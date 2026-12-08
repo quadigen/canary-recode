@@ -12,10 +12,7 @@ probe_internal_studio_capability :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	vm.PushBoolean(
 		L,
-		vm.ThreadHasSecurityCapability(
-			L,
-			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
-		),
+		vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
 	)
 	return 1
 }
@@ -67,16 +64,12 @@ assert(not pcall(function() renderer.Pool.new("2d", function() end) end), "rende
 assert(not pcall(function() renderer.Hook.new("Afterstep", function() end) end), "renderer.Hook.new is available to game code")
 assert(not pcall(function() renderer:SetViewportRect(0, 0, 320, 240) end), "renderer viewport API is available to game code")
 
--- A number of public services had their own GetService method, bypassing
--- DataModel:GetService's security check.
-local pathtracer = game:GetService("Pathtracer")
+-- Public service GetService methods must respect DataModel security checks.
 assert(game:FindFirstChild("Project") == nil, "FindFirstChild exposed an internal service")
 assert(game:FindFirstChild("TaskScheduler") == nil, "FindFirstChild exposed TaskScheduler")
 for _, child in ipairs(game:GetChildren()) do
     assert(child.Name ~= "Project" and child.Name ~= "TaskScheduler", "GetChildren exposed an internal service")
 end
-assert(pathtracer:GetService("Project") == nil, "Pathtracer.GetService bypassed service security")
-assert(pathtracer:GetService("ProfilerService") == nil, "Pathtracer.GetService bypassed service security")
 local example = game:GetService("ExampleService")
 assert(example:GetService("Project") == nil, "ExampleService.GetService bypassed service security")
 local logs = game:GetService("LogService")
@@ -94,8 +87,7 @@ logs:Info("normal game logging remains available")
 		panic("security host API regression")
 	}
 
-	// A callback registered by normal game code must not inherit the
-	// Internal Studio capability from the thread that invokes it.
+
 	ok, err = vm.RunWithSecurityCapabilities(
 		&state,
 		`local callback = Instance.new("BindableFunction")
@@ -221,8 +213,7 @@ end), "source-write API ignored its dedicated capability")
 		panic("security Studio-only host API regression")
 	}
 
-	// The services are now instantiated, so verify instance traversal cannot
-	// retrieve them through DataModel children instead of GetService.
+
 	ok, err = vm.RunWithSecurityCapabilities(
 		&state,
 		`local internal_names = {"Project", "TaskScheduler", "PlaytestService", "ExportService", "ScriptEditorService"}
@@ -242,14 +233,8 @@ end`,
 		panic("internal service instance traversal bypassed security")
 	}
 
-	// A script environment must not expose a writable parent thread globals
-	// table through getfenv/getmetatable. _G remains shared and writable.
-	script_object, script_ok := classes.Push_New(
-		&environment.classes,
-		&state,
-		"Script",
-		false,
-	)
+
+	script_object, script_ok := classes.Push_New(&environment.classes, &state, "Script", false)
 	if !script_ok || script_object == nil {
 		panic("could not create script object for environment security test")
 	}
@@ -319,10 +304,7 @@ assert(not playtest_ok, tostring(playtest_error))`,
 		panic("retained internal service reference bypassed capability checks")
 	}
 
-	plugin_capabilities := vm.ThreadSecurityAddCapability(
-		vm.THREAD_SECURITY_NONE,
-		i64(23),
-	)
+	plugin_capabilities := vm.ThreadSecurityAddCapability(vm.THREAD_SECURITY_NONE, i64(23))
 	ok, err = vm.RunWithSecurityCapabilities(
 		&state,
 		`assert(game:GetService("Selection") ~= nil, "plugin Selection API is unavailable")
@@ -367,8 +349,7 @@ assert(string.find(script.Source, "-- source write", 1, true))`,
 		panic("ScriptEditorService dedicated capabilities regression")
 	}
 
-	// Server-only Script source must not be sent to clients merely because
-	// the Script is parented under a replicated root such as Workspace.
+
 	source_script_object, source_script_ok := classes.Push_New(
 		&environment.classes,
 		&state,
@@ -430,7 +411,7 @@ assert(string.find(script.Source, "-- source write", 1, true))`,
 		"ModuleScript source was hidden from clients that can require it",
 	)
 
-	// BindToClose must restore the capabilities of each registering script.
+
 	ok, err = vm.Run(
 		&state,
 		`game:BindToClose(function()

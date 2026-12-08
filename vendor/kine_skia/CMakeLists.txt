@@ -6,9 +6,9 @@ include(ExternalProject)
 
 option(KINE_SKIA_PREBUILT "Use downloaded Skia release libraries and their feature definitions" OFF)
 
-# -----------------------------------------------------------------------------
-# Options
-# -----------------------------------------------------------------------------
+                                                                               
+         
+                                                                               
 
 option(
     KINE_BUILD_SHARED
@@ -112,9 +112,9 @@ set(
     "Path to Skia headers"
 )
 
-# -----------------------------------------------------------------------------
-# Backend
-# -----------------------------------------------------------------------------
+                                                                               
+         
+                                                                               
 
 string(
     TOUPPER
@@ -135,9 +135,9 @@ if(
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Determine whether we're using prebuilts
-# -----------------------------------------------------------------------------
+                                                                               
+                                         
+                                                                               
 
 set(KINE_SKIA_PREBUILT_LIBRARY_PROVIDED OFF)
 
@@ -145,9 +145,9 @@ if(KINE_SKIA_LIBRARY)
     set(KINE_SKIA_PREBUILT_LIBRARY_PROVIDED ON)
 endif()
 
-# -----------------------------------------------------------------------------
-# Wrapper
-# -----------------------------------------------------------------------------
+                                                                               
+         
+                                                                               
 
 if(KINE_SKIA_BUILD_SHARED)
     set(KINE_SKIA_LIBRARY_TYPE SHARED)
@@ -162,9 +162,9 @@ add_library(
     src/kine_skia.cpp
 )
 
-# The public Odin archive is generated from the aggregate KinemiumLibs target.
-# Keep the wrapper archive distinct so incremental aggregation never consumes
-# its own previous output through the kine_skia compatibility hard link.
+                                                                              
+                                                                             
+                                                                        
 set_target_properties(kine_skia PROPERTIES OUTPUT_NAME "kine_skia_component")
 
 target_compile_features(
@@ -224,9 +224,9 @@ if(MSVC)
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Skia paths
-# -----------------------------------------------------------------------------
+                                                                               
+            
+                                                                               
 
 if(KINE_SKIA_DIR)
     set(
@@ -266,9 +266,9 @@ if(NOT KINE_SKIA_INCLUDE_DIR)
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Resolve library locations
-# -----------------------------------------------------------------------------
+                                                                               
+                           
+                                                                               
 
 if(KINE_SKIA_PREBUILT_LIBRARY_PROVIDED)
     get_filename_component(
@@ -318,9 +318,9 @@ if(NOT KINE_SKIA_SKUNICODE_ICU_LIBRARY)
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Imported Skia libraries
-# -----------------------------------------------------------------------------
+                                                                               
+                         
+                                                                               
 
 if(KINE_SKIA_PREBUILT)
     if(NOT KINE_SKIA_PREBUILT_LIBRARY_PROVIDED)
@@ -374,9 +374,9 @@ kine_skia_import_library(
     "${KINE_SKIA_SKUNICODE_ICU_LIBRARY}"
 )
 
-# -----------------------------------------------------------------------------
-# Vulkan
-# -----------------------------------------------------------------------------
+                                                                               
+        
+                                                                               
 
 if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
     find_package(
@@ -394,9 +394,9 @@ if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
     endif()
 endif()
 
-# -----------------------------------------------------------------------------
-# Download/build Skia
-# -----------------------------------------------------------------------------
+                                                                               
+                     
+                                                                               
 
 if(
     NOT KINE_SKIA_DIR
@@ -417,9 +417,9 @@ if(
         COMPONENTS Interpreter
     )
 
-    # -------------------------------------------------------------------------
-    # GN configuration
-    # -------------------------------------------------------------------------
+                                                                               
+                      
+                                                                               
 
     set(
         KINE_SKIA_GN_ARGS
@@ -428,15 +428,15 @@ if(
         "is_official_build=false"
         "is_component_build=false"
 
-        # Ganesh
+                
         "skia_enable_ganesh=true"
 
-        # SVG
+             
         "skia_enable_svg=true"
         "skia_use_expat=true"
         "skia_use_system_expat=false"
 
-        # SVG text shaping
+                          
         "skia_enable_skshaper=true"
 
         "skia_use_harfbuzz=true"
@@ -445,17 +445,17 @@ if(
         "skia_use_icu=true"
         "skia_use_system_icu=false"
 
-        # Fonts
+               
         "skia_use_freetype=true"
         "skia_use_system_freetype2=false"
 
-        # Not needed
+                    
         "skia_use_dng_sdk=false"
     )
 
-    # -------------------------------------------------------------------------
-    # GPU backend
-    # -------------------------------------------------------------------------
+                                                                               
+                 
+                                                                               
 
     if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
         list(
@@ -483,9 +483,9 @@ if(
         )
     endif()
 
-    # -------------------------------------------------------------------------
-    # CRT / PIC
-    # -------------------------------------------------------------------------
+                                                                               
+               
+                                                                               
 
     if(WIN32)
         list(
@@ -512,9 +512,9 @@ if(
         KINE_SKIA_GN_ARGS_STRING
     )
 
-    # -------------------------------------------------------------------------
-    # Ninja
-    # -------------------------------------------------------------------------
+                                                                               
+           
+                                                                               
 
     find_program(
         KINE_SKIA_NINJA
@@ -548,9 +548,9 @@ if(
         )
     endif()
 
-    # -------------------------------------------------------------------------
-    # ExternalProject
-    # -------------------------------------------------------------------------
+                                                                               
+                     
+                                                                               
 
     ExternalProject_Add(
         kine_skia_external
@@ -576,9 +576,9 @@ if(
         CONFIGURE_COMMAND
             git config core.longpaths true
 
-            # Strip the 'dawn' external from DEPS before syncing.
-            # We build with skia_use_dawn=false so dawn is never needed,
-            # but its Tint test-suite has paths >260 chars that break Windows.
+                                                                 
+                                                                        
+                                                                              
             COMMAND
                 "${Python3_EXECUTABLE}"
                 -c
@@ -604,9 +604,9 @@ if(
                 "out/${KINE_SKIA_BUILD_NAME}"
                 "--args=${KINE_SKIA_GN_ARGS_STRING}"
 
-        # These are separate complete static libraries in Skia.
-        #
-        # Do not build/link only svg.lib.
+                                                               
+         
+                                         
         BUILD_COMMAND
             "${KINE_SKIA_NINJA_COMMAND}"
             "-C"
@@ -659,9 +659,9 @@ if(
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Headers
-# -----------------------------------------------------------------------------
+                                                                               
+         
+                                                                               
 
 target_include_directories(
     kine_skia
@@ -679,20 +679,20 @@ if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Skia linkage
-#
-# Skia's module targets are separate complete static libraries when
-# is_component_build=false. They must therefore all be linked into the wrapper.
-#
-# Order matters especially on Unix:
-#
-#   SVG
-#    -> SkShaper
-#       -> SkUnicode ICU
-#          -> SkUnicode Core
-#             -> Skia
-# -----------------------------------------------------------------------------
+                                                                               
+              
+ 
+                                                                   
+                                                                               
+ 
+                                   
+ 
+       
+                
+                        
+                            
+                     
+                                                                               
 
 target_link_libraries(
     kine_skia
@@ -705,9 +705,9 @@ target_link_libraries(
         kine_skia_skiacore
 )
 
-# -----------------------------------------------------------------------------
-# Vulkan
-# -----------------------------------------------------------------------------
+                                                                               
+        
+                                                                               
 
 if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
     target_compile_definitions(
@@ -734,9 +734,9 @@ elseif(KINE_SKIA_BACKEND_UPPER STREQUAL "OPENGL")
     )
 endif()
 
-# -----------------------------------------------------------------------------
-# Platform libraries
-# -----------------------------------------------------------------------------
+                                                                               
+                    
+                                                                               
 
 if(WIN32)
     if(KINE_SKIA_PREBUILT)
@@ -809,3 +809,25 @@ else()
             m
     )
 endif()
+
+
+                                                                             
+add_executable(
+    kine_skia_rtl_smoke EXCLUDE_FROM_ALL
+    "${CMAKE_CURRENT_LIST_DIR}/../../tests/skia_rtl_smoke.cpp"
+)
+target_link_libraries(kine_skia_rtl_smoke PRIVATE kine_skia)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(KINE_FONTCONFIG QUIET IMPORTED_TARGET fontconfig)
+        if(TARGET PkgConfig::KINE_FONTCONFIG)
+            target_link_libraries(kine_skia_rtl_smoke PRIVATE PkgConfig::KINE_FONTCONFIG)
+        endif()
+    endif()
+endif()
+set_target_properties(
+    kine_skia_rtl_smoke
+    PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+)

@@ -292,8 +292,13 @@ KINE_SKIA_API const char *Kine_Skia_RuntimeShader_GetLastError(void) {
 }
 
 KINE_SKIA_API KineSkiaRuntimeShader *Kine_Skia_UIShader_Create(
-	const char *sksl, bool *samplesContent) {
-	*samplesContent = false;
+	const char *sksl, bool *samplesContent, bool *samplesBackdrop) {
+	if (samplesContent) *samplesContent = false;
+	if (samplesBackdrop) *samplesBackdrop = false;
+	if (!samplesContent || !samplesBackdrop) {
+		kine_skia_shader_error = "UIShader output flags must not be null";
+		return nullptr;
+	}
 	std::unique_ptr<KineSkiaRuntimeShader> shader(Kine_Skia_RuntimeShader_Create(sksl));
 	if (!shader) {
 		return nullptr;
@@ -314,6 +319,7 @@ KINE_SKIA_API KineSkiaRuntimeShader *Kine_Skia_UIShader_Create(
 		return nullptr;
 	}
 	*samplesContent = shader->effect->findChild("content") != nullptr;
+	*samplesBackdrop = shader->effect->findChild("backdrop") != nullptr;
 	return shader.release();
 }
 

@@ -42,7 +42,10 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 	for entity in service.entity_list {
 		if entity.object == nil || entity.object.destroyed {continue}
 		if entity.object.class == &classes.Cloth_Class {
-			if replication_interpolate_cloth(cast(^classes.Cloth)entity.object, delta_time) {changed = true}
+			if replication_interpolate_cloth(
+				cast(^classes.Cloth)entity.object,
+				delta_time,
+			) {changed = true}
 			continue
 		}
 		if !classes.Is_A(entity.object, "Part") {continue}
@@ -69,6 +72,7 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 			changed = changed || part.cframe != latest.frame
 			part.cframe = latest.frame
 			part.position = datatypes.CFrame_Position(latest.frame)
+			classes.Render_Static_Part_Changed(part)
 			entity.frame_seeded = false
 			entity.render_correction = {}
 			entity.dr_age = 0
@@ -149,7 +153,11 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 					entity.last_velocity = datatypes.Vector3{0, 0, 0}
 				} else if dt_ticks > 0 {
 					inv := f32(clock_rate) / dt_ticks
-					entity.last_velocity = datatypes.Vector3{dx * f64(inv), dy * f64(inv), dz * f64(inv)}
+					entity.last_velocity = datatypes.Vector3 {
+						dx * f64(inv),
+						dy * f64(inv),
+						dz * f64(inv),
+					}
 				}
 			}
 			entity.last_frame = frame
@@ -159,8 +167,8 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 
 			entity.dr_age += delta_time
 			if latest.has_velocity && max_age > 0 {
-				// Predict from the latest authoritative pose, not yesterday's
-				// predicted pose. Bound both time and travel to avoid runaway.
+
+
 				age := clamp(f32((target - f64(latest.tick)) / clock_rate), 0, max_age)
 				entity.dr_age = age
 				entity.last_velocity = latest.linear_velocity
@@ -211,10 +219,13 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 			entity.render_correction = {-dx, -dy, -dz}
 		}
 
-		// Decay the prediction error independently of the moving target.
+
 		if entity.render_correction != (datatypes.Vector3{}) {
 			decay := math.exp(-CORRECTION_DECAY_RATE * delta_time)
-			entity.render_correction = datatypes.Vec3_Multiply(entity.render_correction, f64(decay))
+			entity.render_correction = datatypes.Vec3_Multiply(
+				entity.render_correction,
+				f64(decay),
+			)
 			if datatypes.Vec3_Magnitude_Squared(entity.render_correction) < 1e-6 {
 				entity.render_correction = {}
 			}
@@ -223,5 +234,6 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 		changed = changed || part.cframe != frame
 		part.cframe = frame
 		part.position = datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z}
+		classes.Render_Static_Part_Changed(part)
 	}
 }

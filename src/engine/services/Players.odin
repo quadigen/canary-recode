@@ -248,6 +248,7 @@ player_namecall :: proc(
 		previous := root.cframe
 		root.cframe = frame
 		root.position = datatypes.Vector3{frame.x, frame.y, frame.z}
+		classes.Render_Static_Part_Changed(root)
 		character_delta := datatypes.CFrame_Mul_CFrame(frame, datatypes.CFrame_Inverse(previous))
 		for child in player.character.children {
 			if child == nil ||
@@ -257,6 +258,7 @@ player_namecall :: proc(
 			part := cast(^classes.Part)child
 			part.cframe = datatypes.CFrame_Mul_CFrame(character_delta, part.cframe)
 			part.position = datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z}
+			classes.Render_Static_Part_Changed(part)
 		}
 		when ODIN_OS != .JS {
 			_, yaw, _ := datatypes.CFrame_ToEulerAnglesYXZ(frame)

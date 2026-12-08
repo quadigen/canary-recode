@@ -5,6 +5,8 @@ material {
     blending : transparent,
     refractionMode : screenspace,
     refractionType : solid,
+                                                                          
+    postLightingBlending : transparent,
     instanced : true,
     requires : [ uv0 ],
     variables : [ waterPlaneHeight ],
@@ -31,14 +33,23 @@ material {
         { type : bool,   name : pinEdges },
         { type : bool,   name : hasContactDepth },
         { type : sampler2d, name : contactDepth },
-        // Declared so the renderer's per-batch setup can set them: see
-        // kine_apply_material_params's KINE_MAT_WATER branch. Filament treats
-        // setParameter() on an undeclared name as a precondition violation
-        // (utils::PreConditionPanic -> std::terminate), so a name set in C++
-        // must exist here or drawing water aborts the process.
+                                                                       
+                                                                              
+                                                                           
+                                                                             
+                                                               
         { type : float3, name : absorption },
         { type : float,  name : clearCoat },
-        { type : float,  name : clearCoatRoughness }
+        { type : float,  name : clearCoatRoughness },
+                                                                         
+        { type : bool,   name : oceanEnabled },
+        { type : float,  name : oceanPatch },
+        { type : sampler2d, name : oceanMap },
+                                                                           
+        { type : bool,   name : planarEnabled },
+        { type : float,  name : planarHeight },
+        { type : mat4,   name : planarClipFromWorld },
+        { type : sampler2d, name : planarMap }
     ]
 }
 
@@ -54,17 +65,23 @@ vertex {
         waterWaveWarp(p, scale, warped, gradient);
         material.waterPlaneHeight = vec4(material.worldPosition.y, 0.0, 0.0, 0.0);
         vec3 displacement = vec3(0.0);
-        int count = int(clamp(materialParams.octaves,1.0,6.0));
-        for (int i=0;i<count;++i) {
-            vec2 d;
-            float k, amplitude, horizontal, phase;
-            waterWave(i, warped, time, scale, d, k, amplitude, horizontal, phase);
-            float s = sin(phase), c = cos(phase);
-            displacement += vec3(d.x*horizontal*c,amplitude*s,d.y*horizontal*c);
+        if (materialParams.oceanEnabled) {
+                                                                            
+                                          
+            displacement = textureLod(materialParams_oceanMap, p / materialParams.oceanPatch, 0.0).xyz;
+        } else {
+            int count = int(clamp(materialParams.octaves,1.0,6.0));
+            for (int i=0;i<count;++i) {
+                vec2 d;
+                float k, amplitude, horizontal, phase;
+                waterWave(i, warped, time, scale, d, k, amplitude, horizontal, phase);
+                float s = sin(phase), c = cos(phase);
+                displacement += vec3(d.x*horizontal*c,amplitude*s,d.y*horizontal*c);
+            }
         }
         if (materialParams.pinEdges) {
-            // Adjacent Parts can have different vertex spacing. Their outer
-            // edges must meet even when the meshes cannot resolve the same waves.
+                                                                            
+                                                                                  
             mat4 model = getWorldFromModelMatrix();
             vec2 size = vec2(length(model[0].xyz), length(model[2].xyz));
             vec2 edge = min(material.uv0, 1.0 - material.uv0) * size;
@@ -80,8 +97,8 @@ fragment {
     #include "kine_water_wicked.glsl"
 
     mat2 waterPixelFootprint(vec3 position) {
-        // Project a pixel onto the level water plane. Derivatives of the
-        // displaced mesh jump at triangle edges, especially at grazing angles.
+                                                                         
+                                                                               
         mat4 worldFromView = getWorldFromViewMatrix();
         mat4 clipFromView = getClipFromViewMatrix();
         vec2 pixel = 2.0 * getResolution().zw / abs(vec2(clipFromView[0][0], clipFromView[1][1]));
@@ -101,6 +118,22 @@ fragment {
     float waterWaveVisibility(mat2 footprint, vec2 phaseGradient) {
         vec2 phaseWidth = abs(phaseGradient * footprint);
         return 1.0 - smoothstep(0.65, 2.8, phaseWidth.x + phaseWidth.y);
+    }
+
+                                                                             
+                                                                      
+    vec3 oceanSurfaceNormal(vec2 p, out float fold) {
+        float texel = 1.0 / float(textureSize(materialParams_oceanMap, 0).x);
+        vec2 uv = p / materialParams.oceanPatch;
+        float spacing = materialParams.oceanPatch * texel;
+        vec3 left = texture(materialParams_oceanMap, uv - vec2(texel, 0.0)).xyz;
+        vec3 right = texture(materialParams_oceanMap, uv + vec2(texel, 0.0)).xyz;
+        vec3 down = texture(materialParams_oceanMap, uv - vec2(0.0, texel)).xyz;
+        vec3 up = texture(materialParams_oceanMap, uv + vec2(0.0, texel)).xyz;
+        fold = texture(materialParams_oceanMap, uv).w;
+        vec3 tangentX = vec3(2.0 * spacing, 0.0, 0.0) + (right - left);
+        vec3 tangentZ = vec3(0.0, 0.0, 2.0 * spacing) + (up - down);
+        return normalize(cross(tangentZ, tangentX));
     }
 
     vec3 waterSurfaceNormal(vec2 p, float time, float scale, mat2 footprint, out float crest) {
@@ -129,7 +162,7 @@ fragment {
     }
 
     vec2 waterRipples(vec2 p, float time, mat2 footprint) {
-        // Slow coherent flow breaks up straight wave bands without textures.
+                                                                             
         vec2 flow = vec2(waterNoise(p*0.48+vec2(time*0.025,0.0)).x,
                          waterNoise(p*0.48+vec2(7.3,2.8-time*0.02)).x);
         p += (flow-0.5)*2.2;
@@ -155,7 +188,7 @@ fragment {
         mat4 clipFromWorld = getClipFromWorldMatrix();
         mat4 worldFromClip = getWorldFromClipMatrix();
         vec4 center = clipFromWorld * vec4(position, 1.0);
-        // Map the main view's padded projection to the unpadded depth capture.
+                                                                               
         vec2 logicalUv = getNormalizedViewportCoord().xy;
         vec2 logicalScale = abs(vec2(dFdx(logicalUv.x), dFdy(logicalUv.y))) * getResolution().xy;
         const vec2 offsets[5] = vec2[](vec2(0, 0), vec2(0.65, 0), vec2(-0.65, 0),
@@ -193,7 +226,7 @@ fragment {
             float mesh = materialParams.compartmentMeshes[i];
             if (mesh == 0.0) discard;
             if (mesh > 0.0) {
-                // Keep this layout in sync with KINE_WATER_MESH_RESOLUTION.
+                                                                            
                 const int resolution = 40;
                 ivec3 voxel = clamp(ivec3((local * 0.5 + 0.5) * float(resolution)),
                                     ivec3(0), ivec3(resolution - 1));
@@ -201,9 +234,9 @@ fragment {
                 if (texelFetch(materialParams_compartmentAtlas, at, 0).r > 0.5) discard;
             }
         }
-        // Sample along the view ray on the original water plane. Coarse or
-        // overlapping displaced triangles can otherwise shift a highlight
-        // sideways at their edges, even when the wave function is continuous.
+                                                                           
+                                                                          
+                                                                              
         float elevation = abs(view.y);
         float toPlane = (variable_waterPlaneHeight.x - position.y) * sign(view.y) / max(elevation, 0.01);
         position += view * toPlane * smoothstep(0.01, 0.08, elevation);
@@ -212,11 +245,23 @@ fragment {
         vec2 p = wavePosition / scale;
         vec2 detail = waterRipples(p, time, footprint / scale);
         float crest;
-        vec3 waveNormal = waterSurfaceNormal(wavePosition, time, scale, footprint, crest);
+        vec3 waveNormal;
+        if (materialParams.oceanEnabled) {
+            float fold;
+            waveNormal = oceanSurfaceNormal(wavePosition, fold);
+                                                                             
+            vec2 rotated = mat2(0.8, -0.6, 0.6, 0.8) * wavePosition * 2.7 + vec2(31.0, 17.0);
+            float smallFold;
+            vec3 detailNormal = oceanSurfaceNormal(rotated, smallFold);
+            waveNormal = normalize(waveNormal + vec3(detailNormal.x, 0.0, detailNormal.z) * 0.35);
+            crest = clamp((1.0 - min(fold, smallFold * 0.5 + 0.5)) * 1.4, 0.0, 1.0);
+        } else {
+            waveNormal = waterSurfaceNormal(wavePosition, time, scale, footprint, crest);
+        }
         float rippleStrength = min(materialParams.strength * materialParams.height, 2.0);
 
-        // Recent object impacts travel outward as expanding rings. Events are
-        // supplied by the physics step as world XZ, age, and impact strength.
+                                                                              
+                                                                              
         vec2 splashNormal = vec2(0.0);
         float splashFoam = 0.0;
         for (int i = 0; i < materialParams.splashCount; ++i) {
@@ -228,8 +273,8 @@ fragment {
             float strength = splash.w;
             float expansion = age * (7.0 + strength * 3.0);
             float width = 0.22 + age * 0.20;
-            // Keep the impact subtle as it ages, then fade it smoothly to zero
-            // before the physics event reaches its 2.5-second lifetime limit.
+                                                                               
+                                                                              
             float lifetimeFade = 1.0 - smoothstep(1.5, 2.5, age);
             float envelope = exp(-age * 1.05) * lifetimeFade * strength;
             float ringDistance = distanceToImpact - expansion;
@@ -252,7 +297,7 @@ fragment {
                 length(position - getWorldCameraPosition()));
         vec3 wickedNormal = normalize(vec3(-wicked.x, 1.7, -wicked.y));
         N = normalize(mix(N, wickedNormal, 0.36 * (1.0 - wicked.w)));
-        // Filament consumes normal in prepareMaterial, so assign it first.
+                                                                           
         material.normal = transpose(getWorldTangentFrame())*N;
         material.clearCoatNormal = material.normal;
         prepareMaterial(material);
@@ -278,8 +323,8 @@ fragment {
         waterColor *= mix(0.84, 1.16, variation);
         material.baseColor = vec4(mix(waterColor, vec3(0.62, 0.80, 0.88), foam), instanceColor.a);
 
-        // A broad reflection of the bright horizon makes the bends in the
-        // surface readable between the much sharper sun glints.
+                                                                          
+                                                                
         float grazing = pow(1.0 - saturate(dot(N, view)), 3.0);
         float reflectedElevation = getWorldReflectedVector().y;
         float horizon = smoothstep(-0.12, 0.04, reflectedElevation);
@@ -297,5 +342,24 @@ fragment {
         material.absorption = materialParams.absorption;
         material.clearCoat = materialParams.clearCoat*(1.0-foam);
         material.clearCoatRoughness = materialParams.clearCoatRoughness;
+
+        if (materialParams.planarEnabled) {
+                                                                              
+                                                          
+            vec3 planar = vec3(world.x, materialParams.planarHeight, world.z) +
+                    vec3(N.x, 0.0, N.z) * 1.4;
+            vec4 clip = materialParams.planarClipFromWorld * vec4(planar, 1.0);
+            if (clip.w > 0.0) {
+                vec2 uv = uvToRenderTargetUV(clip.xy / clip.w * 0.5 + 0.5);
+                vec2 edge = smoothstep(vec2(0.0), vec2(0.04), uv) * smoothstep(vec2(0.0), vec2(0.04), 1.0 - uv);
+                float nearPlane = 1.0 - smoothstep(1.5, 4.0, abs(world.y - materialParams.planarHeight));
+                float facing = clamp(dot(N, view), 0.0, 1.0);
+                float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+                float weight = fresnel * (1.0 - foam) * edge.x * edge.y * nearPlane *
+                        (1.0 - smoothstep(0.1, 0.5, material.roughness));
+                vec3 reflected = textureLod(materialParams_planarMap, uv, 0.0).rgb;
+                material.postLightingColor = vec4(reflected * weight, weight);
+            }
+        }
     }
 }

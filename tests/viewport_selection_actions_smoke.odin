@@ -21,10 +21,16 @@ main :: proc() {
 	}
 
 	source, file_error := os.read_entire_file(
-		"../kinemium-editor/internal/viewport_selection_actions.luau",
+		"kinemium-editor/internal/viewport_selection_actions.luau",
 		context.allocator,
 	)
-	assert(file_error == nil)
+	if file_error != nil {
+		source, file_error = os.read_entire_file(
+			"../kinemium-editor/internal/viewport_selection_actions.luau",
+			context.allocator,
+		)
+	}
+	assert(file_error == nil, "could not locate editor viewport-selection actions")
 	defer delete(source)
 	prolog := `
 local Selection = game:GetService("Selection")

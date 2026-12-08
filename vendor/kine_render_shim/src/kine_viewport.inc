@@ -47,6 +47,7 @@ struct KineFilamentViewport {
     KineFilamentContext *ctx = nullptr;
     KineViewportPage *page = nullptr;
     Scene *scene = nullptr;
+    Skybox *skybox = nullptr;
     View *historyView = nullptr;
     uint8_t historyWarmup = 0;
     Scene *copyScene = nullptr;
@@ -389,6 +390,9 @@ KINE_API void Kine_Filament_Viewport_Begin(KineFilamentContext *ctx) {
 }
 KINE_API bool Kine_Filament_Viewport_IsValid(KineFilamentViewport *vp, KineFilamentContext *ctx) {return vp && vp->ctx == ctx && ctx;}
 KINE_API void Kine_Filament_Viewport_Touch(KineFilamentViewport *vp) {if (vp) vp->requested = true;}
+KINE_API bool Kine_Filament_Viewport_HasWorldSkybox(const KineFilamentViewport *vp) {
+    return vp && vp->ctx && vp->skybox && vp->skybox == vp->ctx->skybox;
+}
 KINE_API KineFilamentMesh *Kine_Filament_Viewport_Primitive(KineFilamentContext *ctx,int shape) {
     if(!ctx || !ctx->engine)return nullptr;
     if(!ctx->viewportPool)ctx->viewportPool=new KineViewportPool();
@@ -460,6 +464,12 @@ KINE_API bool Kine_Filament_Viewport_Update(KineFilamentViewport *vp, const Kine
             .geometry(0,RenderableManager::PrimitiveType::TRIANGLES,proxy->vb,proxy->ib,0,3)
             .culling(false).castShadows(true).receiveShadows(false).build(*ctx->engine,vp->shadowBoundsEntity);
         vp->scene->addEntity(vp->shadowBoundsEntity);
+    }
+    Skybox *targetSkybox = adjusted.useWorldSkybox ? ctx->skybox : nullptr;
+    if (vp->skybox != targetSkybox) {
+        vp->scene->setSkybox(targetSkybox);
+        vp->skybox = targetSkybox;
+        vp->dirty = true;
     }
     if (!vp->initialized || scratchChanged) {
     vp->copyMaterial->setParameter("source",vp->scratch->color,TextureSampler(TextureSampler::MinFilter::LINEAR,TextureSampler::MagFilter::LINEAR));
@@ -745,10 +755,26 @@ KINE_API void Kine_Filament_Viewport_RenderFrameWithCpuWork(KineFilamentContext 
 KINE_API void Kine_Filament_Viewport_RenderFrame(KineFilamentContext *ctx, float dt, bool world) {
     Kine_Filament_Viewport_RenderFrameWithCpuWork(ctx, dt, world, nullptr, nullptr);
 }
+#if defined(__EMSCRIPTEN__)
+                                                                           
+                                                                          
+extern "C" void kine_web_viewport_draw(KineSkiaSurface *surface, unsigned int texture, int atlasSize,
+        int sx, int sy, int sw, int sh, float x, float y, float w, float h,
+        float r, float g, float b, float opacity);
+#endif
 KINE_API void Kine_Filament_Viewport_Draw(KineFilamentViewport *vp, KineSkiaSurface *surface,
         float x, float y, float w, float h, float r, float g, float b, float opacity) {
     if (!vp || !vp->ready || !vp->page || !surface || opacity <= 0) return;
     auto &p = *vp->page;
+#if defined(__EMSCRIPTEN__)
+    {
+        int columns = KINE_VP_ATLAS_SIZE/p.cell;
+        int sx = (vp->slot%columns)*p.cell, sy = (vp->slot/columns)*p.cell;
+        kine_web_viewport_draw(surface, p.glTexture, KINE_VP_ATLAS_SIZE, sx, sy, vp->renderedWidth, vp->renderedHeight,
+            x, y, w, h, r, g, b, opacity);
+        return;
+    }
+#endif
     if (!p.image) {
 #if KINE_FILAMENT_USE_VULKAN
         auto *compositor = reinterpret_cast<KineVulkanCompositor *>(vp->ctx->vulkanCompositor);

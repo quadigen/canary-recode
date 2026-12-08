@@ -29,6 +29,9 @@ part.CFrame = CFrame.new(3, 4, 5)
 local attachment = Instance.new("Attachment", part)
 attachment.Position = Vector3.new(1, 0, 0)
 emitter = Instance.new("ParticleEmitter", attachment)
+assert(not emitter.Is3D)
+emitter.Is3D = true
+assert(emitter.Is3D)
 emitter.Enabled = false
 emitter.EmissionDirection = Enum.NormalId.Front
 emitter.Speed = NumberRange.new(2)
@@ -41,7 +44,10 @@ emitter.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
 
 local clone = emitter:Clone()
 assert(clone:IsA("ParticleEmitter"))
+assert(clone.Is3D)
 assert(clone.Speed.Min == 2 and clone.Size.Keypoints[1].Value == 2)
+clone.Is3D = false
+assert(emitter.Is3D and not clone.Is3D)
 clone.Size = NumberSequence.new(9)
 assert(emitter.Size.Keypoints[1].Value == 2)
 clone:Destroy()
@@ -54,6 +60,7 @@ assert(emitter.Orientation == Enum.ParticleOrientation.VelocityParallel)
 assert(emitter.Shape == Enum.ParticleEmitterShape.Box)
 local other = emitter:Clone()
 assert(other.Orientation == emitter.Orientation and other.ShapeStyle == emitter.ShapeStyle)
+assert(other.Is3D)
 other:Destroy()
 emitter:Emit(3)
 `,
@@ -119,7 +126,7 @@ physicsEmitter:Emit(1)
 local physicsClone = physicsEmitter:Clone()
 assert(physicsClone.GravityScale == 1 and physicsClone.Buoyancy == 0.5)
 physicsClone:Destroy()
-` ,
+`,
 	)
 	vm.GetGlobal(script_vm.L, "fluidEmitter")
 	fluid_emitter := cast(^classes.ParticleEmitter)classes.Object_From_Argument(script_vm.L, -1)

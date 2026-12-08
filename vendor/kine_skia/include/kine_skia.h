@@ -152,7 +152,7 @@ KINE_SKIA_API bool Kine_Skia_Surface_DrawUIShaderScaled(
 	float resolutionScale);
 
 KINE_SKIA_API KineSkiaRuntimeShader *Kine_Skia_UIShader_Create(
-	const char *sksl, bool *samplesContent);
+	const char *sksl, bool *samplesContent, bool *samplesBackdrop);
 KINE_SKIA_API bool Kine_Skia_Surface_DrawUIShader(
 	KineSkiaSurface *surface, KineSkiaRuntimeShader *shader,
 	float x, float y, float width, float height, const float *backgroundColor);

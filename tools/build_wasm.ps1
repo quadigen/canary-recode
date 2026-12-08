@@ -11,8 +11,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $outputPath = Join-Path $repoRoot $OutputDirectory
 $nativeBuild = Join-Path $repoRoot "build/web-native"
 $nativeLib = Join-Path $nativeBuild "lib"
-# Emscripten 7 ships native Windows .exe launchers instead of .bat files.
-# Keep support for older SDKs while resolving every tool from the same SDK.
+                                                                         
+                                                                           
 function Find-EmscriptenTool([string]$Root, [string]$Name) {
     foreach ($extension in @(".exe", ".bat", ".cmd")) {
         $candidate = Join-Path $Root "upstream/emscripten/$Name$extension"
@@ -54,11 +54,21 @@ if ($LASTEXITCODE -ne 0 -or !$cacheRoot) { throw "Could not locate Emscripten ca
 $systemLib = Join-Path $cacheRoot "sysroot/lib/wasm32-emscripten"
 New-Item -ItemType Directory -Force $outputPath, $nativeBuild, $nativeLib | Out-Null
 
-# Build the real native engine dependencies for wasm32 and combine each wrapper
-# with its implementation so Odin consumes normal relocatable wasm objects.
+                                                                               
+                                                                           
 & $emcmake cmake -S (Join-Path $repoRoot "cmake/web-native") -B $nativeBuild -G Ninja -DCMAKE_BUILD_TYPE=Release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cmake --build $nativeBuild --config Release --target kine_luau JoltWrapper RecastWrapper libzstd_static
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+                                                               
+                                                                          
+$bash = "bash"
+if ($IsWindows) {
+    $gitBash = Join-Path $env:ProgramFiles "Git/bin/bash.exe"
+    if (Test-Path -LiteralPath $gitBash) { $bash = $gitBash }
+}
+& $bash (Join-Path $repoRoot "tools/build_web_filament.sh")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $emcc -r "-Wl,--whole-archive" (Join-Path $nativeLib "libkine_luau.a") "-Wl,--no-whole-archive" `
@@ -90,15 +100,15 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $emcc -c (Join-Path $repoRoot "cmake/web-native/web_allocator.c") -o (Join-Path $nativeLib "web_allocator.o")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# Explicitly build the non-threaded JS-exception runtime used by Odin's
-# custom browser host. A default em++ link may select noexcept archives.
+                                                                       
+                                                                        
 $versionText = (& $emcc --version | Select-Object -First 1)
 if ($LASTEXITCODE -ne 0 -or $versionText -notmatch '\b(\d+)\.\d+\.\d+\b') {
     throw "Could not determine Emscripten version: $versionText"
 }
 $runtimeNames = @("libc++", "libc++abi", "libc")
 if ([int]$matches[1] -ge 7) {
-    # Emscripten 7 split compiler_rt into builtins and low-level runtime.
+                                                                         
     $runtimeNames += @("libemcc", "libclang_rt.builtins")
 } else {
     $runtimeNames += "libcompiler_rt"
@@ -122,14 +132,14 @@ $linkFlags = @(
     "--undefined=__cxa_can_catch", "--undefined=__cxa_get_exception_ptr",
     "--undefined=emscripten_stack_get_current", "--undefined=_emscripten_stack_restore",
     "--wrap=malloc", "--wrap=free", "--wrap=calloc", "--wrap=realloc",
-    "--wrap=posix_memalign", "--wrap=strcmp", "build/web-native/lib/web_allocator.o"
+    "--wrap=posix_memalign", "--wrap=aligned_alloc", "--wrap=memalign", "--wrap=strcmp", "build/web-native/lib/web_allocator.o"
 )
 $linkFlags += @($runtimeArchives | ForEach-Object { "build/web-native/lib/$_" })
 $linkFlags = $linkFlags -join " "
 
-# Embed the editor UI for the browser. The Web target cannot fetch the desktop
-# editor ZIP at runtime, so pack a kinemium-editor checkout's internal tree into
-# the binary at compile time. A client build never embeds the editor.
+                                                                              
+                                                                                
+                                                                     
 $editorModules = if ($env:KINEMIUM_EDITOR_MODULES) { $env:KINEMIUM_EDITOR_MODULES } else {
     Join-Path (Split-Path -Parent $repoRoot) "kinemium-editor/internal"
 }
@@ -151,6 +161,8 @@ if ($BuildTarget -eq "editor" -and (Test-Path -LiteralPath $editorModules)) {
 }
 if ($ClientAddress) { $odinArguments += "-define:KINE_ADDRESS=$ClientAddress" }
 if ($ClientPort) { $odinArguments += "-define:KINE_PORT=$ClientPort" }
+                                                                        
+if ($env:KINEMIUM_SENTRY_RELEASE) { $odinArguments += "-define:KINEMIUM_SENTRY_RELEASE=$($env:KINEMIUM_SENTRY_RELEASE)" }
 
 Push-Location $repoRoot
 try {
@@ -158,14 +170,15 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally { Pop-Location }
 
-# Stage the desktop shell and official CanvasKit/Babylon.js browser distributions.
+                                                                                    
 Copy-Item -LiteralPath (Join-Path $repoRoot "web/$Shell") -Destination (Join-Path $outputPath "index.html") -Force
 if ($Shell -ne "index.html") {
     Copy-Item -LiteralPath (Join-Path $repoRoot "web/$Shell") -Destination $outputPath -Force
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot "web/app.css") -Destination $outputPath -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "web/app.js") -Destination $outputPath -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot "web/babylon_backend.js") -Destination $outputPath -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "web/crash_reporter.js") -Destination $outputPath -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "web/webgl_bridge.js") -Destination $outputPath -Force
 Copy-Item -LiteralPath $odinRuntime -Destination (Join-Path $outputPath "odin.js") -Force
 
 $canvasKitRoot = Join-Path $repoRoot ".cache/web-deps/node_modules/canvaskit-wasm/bin"
@@ -182,31 +195,12 @@ New-Item -ItemType Directory -Force $fontOutput | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot "src/engine/assets/fonts/Roboto-VariableFont_wdth_wght.ttf") `
     -Destination (Join-Path $fontOutput "Roboto.ttf") -Force
 
-# Pin and stage the browser renderer locally, so the shipped web runtime
-# doesn't request a CDN or require the native Filament material compiler.
-$babylonVersion = "9.37.1"
-$babylonCache = Join-Path $repoRoot ".cache/babylon-web"
-$babylonRoot = Join-Path $babylonCache "node_modules/babylonjs"
-$babylonPackage = Join-Path $babylonRoot "package.json"
-$installedVersion = if (Test-Path -LiteralPath $babylonPackage) {
-    (Get-Content -LiteralPath $babylonPackage -Raw | ConvertFrom-Json).version
-} else { "" }
-if ($installedVersion -ne $babylonVersion -or !(Test-Path -LiteralPath (Join-Path $babylonRoot "babylon.js"))) {
-    npm install --prefix $babylonCache --no-save --package-lock=false --ignore-scripts "babylonjs@$babylonVersion"
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-$babylonOutput = Join-Path $outputPath "babylon"
-New-Item -ItemType Directory -Force $babylonOutput | Out-Null
-Copy-Item -LiteralPath (Join-Path $babylonRoot "babylon.js") -Destination $babylonOutput -Force
-foreach ($notice in @("license.md", "NOTICE.md")) {
-    if (Test-Path -LiteralPath (Join-Path $babylonRoot $notice)) {
-        Copy-Item -LiteralPath (Join-Path $babylonRoot $notice) -Destination $babylonOutput -Force
+                                                               
+foreach ($legacy in @("filament", "babylon", "babylon_backend.js")) {
+    $legacyPath = Join-Path $outputPath $legacy
+    if (Test-Path -LiteralPath $legacyPath) {
+        Remove-Item -LiteralPath $legacyPath -Recurse -Force
     }
-}
-# Existing output directories may contain the legacy web backend.
-$legacyRenderer = Join-Path $outputPath "filament"
-if (Test-Path -LiteralPath $legacyRenderer) {
-    Remove-Item -LiteralPath $legacyRenderer -Recurse -Force
 }
 
 python (Join-Path $repoRoot "tools/stage_web_assets.py") $outputPath

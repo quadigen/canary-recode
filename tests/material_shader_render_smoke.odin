@@ -3,6 +3,7 @@ package main
 import k "../src/engine/bindings"
 import classes "../src/engine/classes"
 import renderer "../src/engine/renderer"
+import native_compositor "../src/engine/renderer/compositor"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -11,13 +12,14 @@ import "core:time"
 import sdl "vendor:sdl3"
 
 run :: proc(script_vm: ^vm.VM, source: string) {
-	ok, err := vm.Run(script_vm, source, "material_shader_render_smoke")
+	ok, err := vm.RunInternal(script_vm, source, "material_shader_render_smoke")
 	assert(ok, err)
 }
 
 render_assets_pending :: proc(env: ^engine_runtime.Environment) -> bool {
 	for object in classes.Find_Class(&env.classes, "MaterialVariant").instances {
-		if !object.destroyed && (cast(^classes.MaterialVariant)object).compile_job != nil {return true}
+		if !object.destroyed &&
+		   (cast(^classes.MaterialVariant)object).compile_job != nil {return true}
 	}
 	for object in classes.Find_Class(&env.classes, "PostProcess").instances {
 		if !object.destroyed && (cast(^classes.PostProcess)object).compile_job != nil {return true}
@@ -66,7 +68,10 @@ main :: proc() {
 		sdl.WINDOW_VULKAN | sdl.WINDOW_HIDDEN,
 	)
 	assert(window != nil); defer sdl.DestroyWindow(window)
+	window_id := u32(sdl.GetWindowID(window))
+	assert(native_compositor.Register_Swapchain(window_id))
 	filament := k.Kine_Filament_CreateForVulkanCompositorWindow(window, 320, 240)
+	native_compositor.Unregister_Swapchain(window_id)
 	assert(filament != nil); defer k.Kine_Filament_Destroy(filament)
 	renderer_object := renderer.RendererObject {
 		Filament = filament,
@@ -137,7 +142,8 @@ variant.Color = Color3.new(1,0,0)
 	preview_red := capture(&env, &script_vm, 50, 50)
 	assert(preview_red[0] > preview_red[1] + 50, "viewport custom material did not render")
 	workspace := cast(^services.Workspace)services.Ensure_Service(&env.services, "Workspace")
-	assert(len(workspace.draw_items) > 0 && workspace.draw_items[0].shader != nil)
+	ws_items := services.Workspace_Draw_Items(workspace)
+	assert(len(ws_items) > 0 && ws_items[0].shader != nil)
 	run(&script_vm, `variant.Color = Color3.new(0,1,0)`)
 	green := capture(&env, &script_vm)
 	assert(green[1] > green[0] + 50, "live material uniform update failed")
@@ -183,7 +189,9 @@ fragment { void material(inout MaterialInputs material) {
 ]]
 `,
 	)
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 local postUniforms = Instance.new("PostProcess")
 postUniforms:SetUniform("edgeThreshold", {0.125, 0.25})
 assert(#postUniforms:GetUniforms().edgeThreshold == 2)
@@ -205,7 +213,8 @@ materialUniforms:SetUniform("customStrength", 0.5)
 assert(materialUniforms:GetUniforms().customStrength == 0.5)
 assert(materialUniforms:RemoveUniform("customStrength"))
 materialUniforms:Destroy()
-`)
+`,
+	)
 	inverted := capture(&env, &script_vm)
 	assert(
 		inverted[0] > inverted[1] + 50 && inverted[2] > inverted[1] + 50,
@@ -241,13 +250,16 @@ inactive:Destroy()
 	run(&script_vm, `effect.Enabled = true`)
 	inverted = capture(&env, &script_vm)
 	assert(inverted[0] > inverted[1] + 50)
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 effect.Priority = 10
 second = effect:Clone()
 second.Priority = 20
 second.Parent = workspace
 assert(second.Priority == 20)
-`)
+`,
+	)
 	green = capture(&env, &script_vm)
 	assert(green[1] > green[0] + 50, "two chained inversions must restore scene color")
 	run(&script_vm, `second:Destroy()`)

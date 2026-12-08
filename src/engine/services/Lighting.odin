@@ -27,6 +27,9 @@ NIGHT_SKY_COLOR :: datatypes.Color3{0.012, 0.018, 0.048}
 NIGHT_HORIZON_COLOR :: datatypes.Color3{0.030, 0.038, 0.075}
 NIGHT_GROUND_COLOR :: datatypes.Color3{0.010, 0.012, 0.020}
 
+
+LIGHTING_WICKED_SATURATION :: 0.94
+
 Lighting :: struct {
 	using service:                  Service,
 	sun_rays_distance:              f32,
@@ -92,7 +95,7 @@ Lighting_Default_Effects :: []struct {
 	{"BloomEffect", "BloomEffect", true},
 	{"ColorCorrectionEffect", "ColorCorrectionEffect", true},
 	{"DepthOfFieldEffect", "DepthOfFieldEffect", false},
-	{"SunRaysEffect", "SunRaysEffect", false},
+	{"SunRaysEffect", "SunRaysEffect", true},
 	{"SSAOEffect", "SSAOEffect", true},
 	{"BlurEffect", "BlurEffect", false},
 	{"AntiAliasingEffect", "AntiAliasingEffect", false},
@@ -101,7 +104,7 @@ Lighting_Default_Effects :: []struct {
 	{"VignetteEffect", "VignetteEffect", false},
 	{"ScreenSpaceReflectionsEffect", "ScreenSpaceReflectionsEffect", false},
 	{"ReflectionProbeEffect", "ReflectionProbeEffect", false},
-	{"SSGIEffect", "SSGIEffect", false},
+	{"SSGIEffect", "SSGIEffect", true},
 	{"FogEffect", "FogEffect", false},
 	{"VolumetricFogEffect", "VolumetricFogEffect", false},
 	{"ChromaticAberrationEffect", "ChromaticAberrationEffect", false},
@@ -494,7 +497,8 @@ Lighting_construct :: proc(
 	service.sun_color = datatypes.Color3{1.0, 0.98, 0.95}
 	service.global_shadows = true
 	service.shadow_softness = 0.0
-	service.exposure_compensation = 0.0
+
+	service.exposure_compensation = 0.4
 	service.quality_preset = .Custom
 	service.dynamic_resolution = true
 	service.adaptive_shadow_resolution = true
@@ -658,7 +662,8 @@ Lighting_Apply :: proc(
 	preset := Lighting_Get_Quality_Settings(service)
 	custom := service.quality_preset == .Custom
 
-	if clouds := effects.clouds; !fast_viewport && service.quality_preset != .Low && clouds != nil && clouds.enabled {
+	if clouds := effects.clouds;
+	   !fast_viewport && service.quality_preset != .Low && clouds != nil && clouds.enabled {
 		when ODIN_OS != .JS {kineffi.Kine_Filament_SetCloudResolutionScale(filament, custom ? clouds.resolution_scale : preset.cloud_scale)}
 		kineffi.Kine_Filament_SetCloudShadowOptions(
 			filament,
@@ -744,7 +749,7 @@ Lighting_Apply :: proc(
 		service.sky_hash = sky_hash
 	}
 	if !service.sky_uploaded {
-		_ = kineffi.Kine_Filament_SetSkyAtmosphere(
+		kineffi.Kine_Filament_SetSkyAtmosphere(
 			filament,
 			f32(profile.direction.x),
 			f32(profile.direction.y),
@@ -761,7 +766,7 @@ Lighting_Apply :: proc(
 			f32(profile.intensity),
 		)
 	} else {
-		_ = kineffi.Kine_Filament_SetSun(
+		kineffi.Kine_Filament_SetSun(
 			filament,
 			f32(profile.direction.x),
 			f32(profile.direction.y),
@@ -771,7 +776,7 @@ Lighting_Apply :: proc(
 	}
 
 
-	_ = kineffi.Kine_Filament_SetShadowOptions(
+	kineffi.Kine_Filament_SetShadowOptions(
 		filament,
 		service.global_shadows && !fast_viewport && service.quality_preset != .Low,
 		preset.shadow_filter,
@@ -818,7 +823,7 @@ Lighting_Apply :: proc(
 
 
 	when ODIN_OS != .JS {kineffi.Kine_Filament_SetAdaptiveShadowResolution(filament, preset.adaptive_shadows)}
-	_ = kineffi.Kine_Filament_SetDynamicResolution(
+	kineffi.Kine_Filament_SetDynamicResolution(
 		filament,
 		preset.dynamic_resolution,
 		preset.min_scale,
@@ -829,7 +834,7 @@ Lighting_Apply :: proc(
 
 
 	if bloom != nil {
-		_ = kineffi.Kine_Filament_SetBloom(
+		kineffi.Kine_Filament_SetBloom(
 			filament,
 			bloom.enabled && !fast_viewport,
 			f32(max(0.0, bloom.intensity)),
@@ -841,7 +846,7 @@ Lighting_Apply :: proc(
 	} else if blur != nil {
 
 
-		_ = kineffi.Kine_Filament_SetBloom(
+		kineffi.Kine_Filament_SetBloom(
 			filament,
 			blur.enabled && !fast_viewport,
 			f32(blur.size / 100),
@@ -851,11 +856,11 @@ Lighting_Apply :: proc(
 			false,
 		)
 	} else {
-		_ = kineffi.Kine_Filament_SetBloom(filament, false, 0, 256, 5, true, false)
+		kineffi.Kine_Filament_SetBloom(filament, false, 0, 256, 5, true, false)
 	}
 
 	if ao != nil {
-		_ = kineffi.Kine_Filament_SetAmbientOcclusion(
+		kineffi.Kine_Filament_SetAmbientOcclusion(
 			filament,
 			ao.enabled && !fast_viewport && service.quality_preset != .Low,
 			f32(ao.radius),
@@ -865,12 +870,12 @@ Lighting_Apply :: proc(
 			i32(ao.ao_type),
 		)
 	} else {
-		_ = kineffi.Kine_Filament_SetAmbientOcclusion(filament, false, 0.3, 1, 1, 2, 0)
+		kineffi.Kine_Filament_SetAmbientOcclusion(filament, false, 0.3, 1, 1, 2, 0)
 	}
 
 	if dof != nil {
 		options := classes.DepthOfFieldEffect_Render_Options(dof)
-		_ = kineffi.Kine_Filament_SetDepthOfField(
+		kineffi.Kine_Filament_SetDepthOfField(
 			filament,
 			options[0] > 0 && !fast_viewport,
 			options[1],
@@ -879,29 +884,31 @@ Lighting_Apply :: proc(
 			i32(options[4]),
 			i32(options[5]),
 		)
-		_ = kineffi.Kine_Filament_SetFocusDistance(filament, options[3])
+		kineffi.Kine_Filament_SetFocusDistance(filament, options[3])
 	} else {
-		_ = kineffi.Kine_Filament_SetDepthOfField(filament, false, 0, 1, 0, 0, 0)
+		kineffi.Kine_Filament_SetDepthOfField(filament, false, 0, 1, 0, 0, 0)
 	}
 
 
 	night_lift := (1.0 - f64(profile.daylight)) * 0.15
 	if color != nil && color.enabled && !fast_viewport {
-		_ = kineffi.Kine_Filament_SetColorGrading(
+		kineffi.Kine_Filament_SetColorGrading(
 			filament,
 			f32(color.brightness + service.exposure_compensation + night_lift),
 			f32(1 + color.contrast),
-			f32(1 + color.saturation),
+			f32((1 + color.saturation) * LIGHTING_WICKED_SATURATION),
 			1,
 			0,
 			0,
 		)
-	} else if service.exposure_compensation != 0.0 || night_lift > 0.0 {
-		_ = kineffi.Kine_Filament_SetColorGrading(
+	} else if service.exposure_compensation != 0.0 ||
+	   night_lift > 0.0 ||
+	   LIGHTING_WICKED_SATURATION != 1.0 {
+		kineffi.Kine_Filament_SetColorGrading(
 			filament,
 			f32(service.exposure_compensation + night_lift),
 			1,
-			1,
+			LIGHTING_WICKED_SATURATION,
 			1,
 			0,
 			0,
@@ -943,7 +950,7 @@ Lighting_Apply :: proc(
 
 
 	if antialiasing != nil && antialiasing.enabled && !fast_viewport {
-		_ = kineffi.Kine_Filament_SetAntiAliasing(
+		kineffi.Kine_Filament_SetAntiAliasing(
 			filament,
 			antialiasing.fxaa,
 			antialiasing.taa,
@@ -951,25 +958,28 @@ Lighting_Apply :: proc(
 			i32(antialiasing.sample_count),
 		)
 	} else {
-		_ = kineffi.Kine_Filament_SetAntiAliasing(filament, false, false, false, 1)
+		kineffi.Kine_Filament_SetAntiAliasing(filament, false, false, false, 1)
 	}
 
 	if dithering != nil {
-		_ = kineffi.Kine_Filament_SetDithering(filament, dithering.enabled && !fast_viewport)
+		kineffi.Kine_Filament_SetDithering(filament, dithering.enabled && !fast_viewport)
 	} else {
-		_ = kineffi.Kine_Filament_SetDithering(filament, false)
+		kineffi.Kine_Filament_SetDithering(filament, false)
 	}
 
 	if custom && quality != nil && quality.enabled {
-		_ = kineffi.Kine_Filament_SetRenderQuality(filament, i32(quality.quality))
+		kineffi.Kine_Filament_SetRenderQuality(filament, i32(quality.quality))
 	} else {
-		_ = kineffi.Kine_Filament_SetRenderQuality(filament, preset.hdr_quality)
+		kineffi.Kine_Filament_SetRenderQuality(filament, preset.hdr_quality)
 	}
 
 
 	if reflections := effects.reflections;
-	   reflections != nil && reflections.enabled && !fast_viewport && service.quality_preset != .Low {
-		_ = kineffi.Kine_Filament_SetScreenSpaceReflections(
+	   reflections != nil &&
+	   reflections.enabled &&
+	   !fast_viewport &&
+	   service.quality_preset != .Low {
+		kineffi.Kine_Filament_SetScreenSpaceReflections(
 			filament,
 			true,
 			f32(reflections.thickness),
@@ -978,11 +988,11 @@ Lighting_Apply :: proc(
 			f32(reflections.stride),
 		)
 	} else {
-		_ = kineffi.Kine_Filament_SetScreenSpaceReflections(filament, false, 0.5, 0.05, 10.0, 0.5)
+		kineffi.Kine_Filament_SetScreenSpaceReflections(filament, false, 0.5, 0.05, 10.0, 0.5)
 	}
 
 	if vignette != nil && vignette.enabled && !fast_viewport {
-		_ = kineffi.Kine_Filament_SetVignette(
+		kineffi.Kine_Filament_SetVignette(
 			filament,
 			true,
 			f32(vignette.midpoint),
@@ -994,10 +1004,10 @@ Lighting_Apply :: proc(
 			f32(1.0 - vignette.transparency),
 		)
 	} else {
-		_ = kineffi.Kine_Filament_SetVignette(filament, false, 0.5, 0.4, 0.5, 0, 0, 0, 0)
+		kineffi.Kine_Filament_SetVignette(filament, false, 0.5, 0.4, 0.5, 0, 0, 0, 0)
 	}
 
-	_ = kineffi.Kine_Filament_SetPostProcessing(filament, true)
+	kineffi.Kine_Filament_SetPostProcessing(filament, true)
 	lighting_apply_advanced(service, filament, fast_viewport)
 	if fast_viewport {
 		kineffi.Kine_Filament_SetDynamicResolution(filament, true, 0.5, 0.5, 0, 0)

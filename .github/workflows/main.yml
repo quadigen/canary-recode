@@ -70,7 +70,7 @@ jobs:
           release: latest
       - name: Show Odin version
         run: odin version
-      # Git tree IDs include pinned submodule commits without walking vendor/**.
+                                                                                
       - name: Calculate dependency fingerprints
         id: dependency-hash
         shell: bash
@@ -457,7 +457,7 @@ jobs:
         shell: bash
         run: |
           openssl_lib="$(brew --prefix openssl@3)/lib"
-          # odin-http links -lssl.3 and -lcrypto.3 on macOS.
+                                                            
           for library in ssl crypto; do
             archive="$openssl_lib/lib$library.a"
             test -s "$archive"
@@ -467,6 +467,19 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: python3 tools/build_linux_cxx_runtime.py --output-dir vendor/build/lib
+      - name: Resolve crash report release
+        shell: bash
+        run: |
+                                                                             
+                                                                           
+                                                          
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            release="$GITHUB_REF_NAME"
+          else
+            release="$(printf 'v1.19.5-dev.%010d' "$GITHUB_RUN_NUMBER")"
+          fi
+          echo "KINEMIUM_SENTRY_RELEASE=$release" >> "$GITHUB_ENV"
+          echo "Crash reports from this build use Sentry release $release"
       - name: Check Odin source
         run: odin check src
       - name: Build Kinemium (Windows)
@@ -488,6 +501,8 @@ jobs:
           }
           & odin build src `
             -o:speed `
+            -debug `
+            "-define:KINEMIUM_SENTRY_RELEASE=$env:KINEMIUM_SENTRY_RELEASE" `
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" `
             @versionDefine `
             -define:BUILD_TARGET=editor `
@@ -501,12 +516,14 @@ jobs:
             throw "SDL3.dll was not found next to the Odin SDK: $sdl3Dll"
           }
           Copy-Item -LiteralPath $sdl3Dll -Destination "dist/${{ matrix.folder }}/SDL3.dll"
-          # Ship GameNetworkingSockets and all of its vcpkg runtime dependencies.
+                                                                                 
           Copy-Item -Path (Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin/*.dll') -Destination "dist/${{ matrix.folder }}/" -Force
           $flavor_ext = "${{ matrix.template_ext }}"
           foreach ($flavor in @('server', 'client')) {
             & odin build src `
               -o:speed `
+              -debug `
+              "-define:KINEMIUM_SENTRY_RELEASE=$env:KINEMIUM_SENTRY_RELEASE" `
               -out:"dist/${{ matrix.folder }}/kinemium-$flavor-${{ matrix.template_os }}-${{ matrix.template_arch }}$flavor_ext" `
               @versionDefine `
               -define:BUILD_TARGET=$flavor `
@@ -559,6 +576,8 @@ jobs:
           fi
           odin build src \
             -o:speed \
+            -debug \
+            -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" \
             "${version_define[@]}" \
             -define:BUILD_TARGET=editor \
@@ -584,6 +603,8 @@ jobs:
           for flavor in server client; do
             odin build src \
               -o:speed \
+              -debug \
+              -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
               -out:"dist/${{ matrix.folder }}/kinemium-${flavor}-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
               "${version_define[@]}" \
               -define:BUILD_TARGET="$flavor" \
@@ -635,6 +656,8 @@ jobs:
           fi
           odin build src \
             -o:speed \
+            -debug \
+            -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" \
             "${version_define[@]}" \
             -define:BUILD_TARGET=editor \
@@ -649,6 +672,8 @@ jobs:
           for flavor in server client; do
             odin build src \
               -o:speed \
+              -debug \
+              -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
               -out:"dist/${{ matrix.folder }}/kinemium-${flavor}-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
               "${version_define[@]}" \
               -define:BUILD_TARGET="$flavor" \
@@ -658,6 +683,17 @@ jobs:
               -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
+                                                                          
+                                                                             
+                                                  
+      - name: Export and launch a game (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          KINEMIUM_SENTRY_DSN: ''
+        run: |
+          python3 tests/desktop_export_launch.py --template-dir "dist/${{ matrix.folder }}" \
+            --linker-flags "-extra-linker-flags:\"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${VULKAN_SDK}/lib\""
       - name: Build Kinemium debug (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -700,6 +736,52 @@ jobs:
             cp -L "dist/${{ matrix.folder }}"/lib*.dylib "dist-debug/${{ matrix.folder }}/"
           fi
           python3 tools/stage_runtime_libraries.py "${runtime_args[@]}" --directory "dist-debug/${{ matrix.folder }}"
+      - name: Upload debug symbols to Sentry
+        continue-on-error: true
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG || 'kinemium-engine' }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT || 'engine' }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dist="dist/${{ matrix.folder }}"
+          symbols="symbols/${{ matrix.folder }}"
+          mkdir -p "$symbols"
+          ext="${{ matrix.template_ext }}"
+          executables=(
+            "$dist/${{ matrix.executable }}"
+            "$dist/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"
+            "$dist/kinemium-client-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"
+          )
+                                                            
+          for file in "$dist"/*.pdb "$dist"/*.dSYM; do
+            mv "$file" "$symbols/"
+          done
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            for exe in "${executables[@]}"; do
+              name="$(basename "$exe")"
+              if [[ ! -d "$symbols/$name.dSYM" ]]; then
+                dsymutil "$exe" -o "$symbols/$name.dSYM" || echo "::warning::dsymutil failed for $name"
+              fi
+            done
+          fi
+          if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
+            echo "::notice::SENTRY_AUTH_TOKEN is not set; skipping the debug symbol upload"
+            exit 0
+          fi
+          if [[ -z "${SENTRY_PROJECT:-}" ]]; then
+            echo "::warning::The SENTRY_PROJECT repository variable is not set; skipping the debug symbol upload"
+            exit 0
+          fi
+          org_args=()
+          if [[ -n "${SENTRY_ORG:-}" ]]; then org_args=(--org "$SENTRY_ORG"); fi
+                                                                             
+          npx --yes @sentry/cli@2 debug-files upload ${org_args[@]+"${org_args[@]}"} \
+            --project "$SENTRY_PROJECT" \
+            "${executables[@]}" "$symbols"
+          echo "Uploaded debug symbols for $KINEMIUM_SENTRY_RELEASE"
       - name: Strip Linux executables
         if: runner.os == 'Linux'
         shell: bash
@@ -780,7 +862,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           release: latest
-      # Git tree IDs include pinned submodule commits without walking vendor/**.
+                                                                                
       - name: Calculate dependency fingerprints
         id: dependency-hash
         shell: bash
@@ -833,9 +915,9 @@ jobs:
         with:
           path: |
             .cache/web-deps
-            .cache/babylon-web
-          key: web-runtime-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_wasm.ps1') }}
-      # Restore exact native input matches only; CMake still reconfigures and builds.
+            ~/.cache/kinemium-filament-web
+          key: web-runtime-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_wasm.ps1', 'tools/build_web_filament.sh') }}
+                                                                                     
       - name: Cache WebAssembly native build
         uses: actions/cache@v5
         with:
@@ -849,6 +931,16 @@ jobs:
           path: build/editor-source
           persist-credentials: false
           fetch-depth: 1
+      - name: Resolve crash report release
+        shell: bash
+        run: |
+                                                                  
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            release="$GITHUB_REF_NAME"
+          else
+            release="$(printf 'v1.19.5-dev.%010d' "$GITHUB_RUN_NUMBER")"
+          fi
+          echo "KINEMIUM_SENTRY_RELEASE=$release" >> "$GITHUB_ENV"
       - name: Check Web Odin source
         shell: pwsh
         run: |
@@ -872,6 +964,22 @@ jobs:
           name: web
           path: build/web
           if-no-files-found: error
+                                                                              
+                                                                  
+      - name: Build Kinemium Web client runtime (export template)
+        shell: pwsh
+        run: |
+          & './tools/build_wasm.ps1' -OutputDirectory build/web-client -BuildTarget client -Shell client.html
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath 'build/web-client/kinemium_engine.wasm')) {
+            throw 'the web client kinemium_engine.wasm was not built'
+          }
+      - name: Upload web client artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: web-client
+          path: build/web-client
+          if-no-files-found: error
   android:
     if: github.ref != 'refs/heads/release'
     name: Android (arm64 + x86-64)
@@ -891,7 +999,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           release: latest
-      # Git tree IDs include pinned submodule commits without walking vendor/**.
+                                                                                
       - name: Calculate dependency fingerprints
         id: dependency-hash
         shell: bash
@@ -1034,8 +1142,8 @@ jobs:
             build/vcpkg-binary-cache
             build/vcpkg-installed
           key: ${{ steps.android-deps.outputs.cache-primary-key }}
-      # Only dependency/native work trees, never the Odin application objects or APK.
-      # Exact matches avoid restoring CMake metadata for different source revisions.
+                                                                                     
+                                                                                    
       - name: Cache Android native build trees
         uses: actions/cache@v5
         with:
@@ -1088,7 +1196,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          for folder in windows_x86-64 linux_x86-64 linux_arm64 macos_arm64 macos_x86-64 web android; do
+          for folder in windows_x86-64 linux_x86-64 linux_arm64 macos_arm64 macos_x86-64 web web-client android; do
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
               --jq '.artifacts[].name' | grep -Fxq "$folder"; then
               mkdir -p "release/$folder"
@@ -1128,8 +1236,8 @@ jobs:
         if: steps.package.outputs.has_assets == 'true'
         shell: bash
         env:
-          # Use a repository-scoped PAT when organization/repository policy
-          # restricts GITHUB_TOKEN from creating releases.
+                                                                           
+                                                          
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           TAG: ${{ steps.package.outputs.tag }}
         run: |

@@ -17,8 +17,8 @@ main :: proc() {
 	script_vm := vm.New()
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm, nil, .Editor)
-
 	source := `
+local plugin = game:GetService("Plugin")
 local patchTime = DateTime.now():FormatLocalTime("LTS", "en-us")
 assert(patchTime:match("^%d%d?:%d%d:%d%d [AP]M$"), patchTime)
 

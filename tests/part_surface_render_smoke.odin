@@ -2,6 +2,7 @@ package main
 
 import k "../src/engine/bindings"
 import renderer "../src/engine/renderer"
+import native_compositor "../src/engine/renderer/compositor"
 import runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -32,18 +33,32 @@ render :: proc(env: ^runtime.Environment, v: ^vm.VM) {
 main :: proc() {
 	assert(sdl.Init({.VIDEO}))
 	defer sdl.Quit()
-	window := sdl.CreateWindow("Part surface smoke", 320, 240, sdl.WINDOW_VULKAN | sdl.WINDOW_HIDDEN)
+	window := sdl.CreateWindow(
+		"Part surface smoke",
+		320,
+		240,
+		sdl.WINDOW_VULKAN | sdl.WINDOW_HIDDEN,
+	)
 	assert(window != nil)
 	defer sdl.DestroyWindow(window)
+	window_id := u32(sdl.GetWindowID(window))
+	assert(native_compositor.Register_Swapchain(window_id))
 	ctx := k.Kine_Filament_CreateForVulkanCompositorWindow(window, 320, 240)
+	native_compositor.Unregister_Swapchain(window_id)
 	assert(ctx != nil)
 	defer k.Kine_Filament_Destroy(ctx)
-	view := renderer.RendererObject{Filament = ctx, HasViewportRect = true, ViewportRect = {0, 0, 320, 240}}
+	view := renderer.RendererObject {
+		Filament        = ctx,
+		HasViewportRect = true,
+		ViewportRect    = {0, 0, 320, 240},
+	}
 	v := vm.New()
 	env: runtime.Environment
 	runtime.Environment_Init(&env, &v, &view)
 	defer {vm.Close(&v); runtime.Environment_Destroy(&env)}
-	run(&v, `
+	run(
+		&v,
+		`
 workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
 workspace.CurrentCamera.CFrame = CFrame.lookAt(Vector3.new(6, 6, 8), Vector3.zero)
 p = Instance.new("Part", workspace)
@@ -54,24 +69,26 @@ p.TopSurface = Enum.SurfaceType.Studs
 p.BottomSurface = Enum.SurfaceType.Inlet
 p.FrontSurface = Enum.SurfaceType.Glue
 p.BackSurface = Enum.SurfaceType.Universal
-`)
+`,
+	)
 	ws := cast(^services.Workspace)services.Ensure_Service(&env.services, "Workspace")
 	render(&env, &v)
-	assert(len(ws.draw_items) == 5)
-	for item in ws.draw_items[1:] {
+	items := services.Workspace_Draw_Items(ws)
+	assert(len(items) == 5)
+	for item in items[1:] {
 		assert(item.mesh == ws.surface_mesh && item.tex != nil && item.param3 == -1)
-		assert(item.r == ws.draw_items[0].r && item.g == ws.draw_items[0].g)
+		assert(item.r == items[0].r && item.g == items[0].g)
 	}
 	for texture in ws.surface_textures {assert(texture != nil)}
 	version := ws.draw_version
 	run(&v, `p.TopSurface = Enum.SurfaceType.Smooth; p.Size = Vector3.new(8, 2, 6)`)
 	render(&env, &v)
-	assert(len(ws.draw_items) == 4 && ws.draw_version > version)
+	assert(services.Workspace_Draw_Item_Count(ws) == 4 && ws.draw_version > version)
 	run(&v, `p.TopSurface = Enum.SurfaceType.Inlet`)
 	render(&env, &v)
-	assert(len(ws.draw_items) == 5)
+	assert(services.Workspace_Draw_Item_Count(ws) == 5)
 	run(&v, `p:Destroy()`)
 	render(&env, &v)
-	assert(len(ws.draw_items) == 0)
+	assert(services.Workspace_Draw_Item_Count(ws) == 0)
 	fmt.println("PART_SURFACE_RENDER_SMOKE_PASSED")
 }

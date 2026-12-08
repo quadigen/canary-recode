@@ -70,8 +70,8 @@ set_target_properties(kine_render_shim kine_filament_shim kine_skia kine_gl_comp
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
 )
 
-# Odin emits one ELF object per package for Android.  Link those objects here
-# through CMake so the complete static dependency graph is resolved as a group.
+                                                                             
+                                                                               
 set(KINE_ODIN_OBJECT_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build/android" CACHE PATH "Directory containing Odin Android objects")
 set(KINE_ANDROID_JNI_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build/android-jni/arm64-v8a" CACHE PATH "APK JNI output directory")
 set(KINE_ANDROID_VENDOR_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build/android-vendor" CACHE PATH "NDK-built Odin vendor archives")
@@ -85,10 +85,10 @@ endif()
 
 list(PREPEND CMAKE_PREFIX_PATH "${KINE_ANDROID_VCPKG_DIR}")
 
-# vcpkg's GameNetworkingSockets port relocates the upstream config from
-# lib/cmake/GameNetworkingSockets into share/gamenetworkingsockets. Resolve
-# the actual config file instead of relying on one case-sensitive folder path;
-# this also supports an un-fixed upstream install layout.
+                                                                       
+                                                                           
+                                                                              
+                                                         
 set(_KINE_GNS_CONFIG_FILE "")
 set(_KINE_GNS_CONFIG_DIRS
     "${KINE_ANDROID_VCPKG_DIR}/share/gamenetworkingsockets"
@@ -107,7 +107,7 @@ foreach(_KINE_GNS_DIR IN LISTS _KINE_GNS_CONFIG_DIRS)
     endif()
 endforeach()
 
-# Handle package-manager layouts that add an intermediate triplet/port folder.
+                                                                              
 if(NOT _KINE_GNS_CONFIG_FILE)
     file(GLOB_RECURSE _KINE_GNS_CONFIG_CANDIDATES LIST_DIRECTORIES FALSE
         "${KINE_ANDROID_VCPKG_DIR}/*GameNetworkingSocketsConfig.cmake"
@@ -127,16 +127,16 @@ get_filename_component(GameNetworkingSockets_DIR "${_KINE_GNS_CONFIG_FILE}" DIRE
 set(GameNetworkingSockets_DIR "${GameNetworkingSockets_DIR}" CACHE PATH "Android GameNetworkingSockets package config" FORCE)
 message(STATUS "Android GameNetworkingSockets config: ${_KINE_GNS_CONFIG_FILE}")
 
-# GameNetworkingSocketsConfig.cmake calls find_dependency(Protobuf) without
-# CONFIG. In an Android NDK cross-build CMake therefore selects its built-in
-# FindProtobuf.cmake module, which searches the host/NDK environment instead of
-# the vcpkg target triplet. Prime the vcpkg config package and prefer config
-# mode while GameNetworkingSockets resolves its transitive dependencies.
+                                                                           
+                                                                            
+                                                                               
+                                                                            
+                                                                        
 set(Protobuf_DIR "${KINE_ANDROID_VCPKG_DIR}/share/protobuf" CACHE PATH
     "Protobuf CMake package for the current Android vcpkg triplet" FORCE)
-# Protobuf 36 exports absl:: and utf8_range:: usage requirements. This
-# sub-build uses the Android NDK toolchain rather than vcpkg's toolchain, so
-# explicitly prime both dependency package locations from the triplet prefix.
+                                                                      
+                                                                            
+                                                                             
 set(absl_DIR "${KINE_ANDROID_VCPKG_DIR}/share/absl" CACHE PATH
     "Abseil CMake package for the current Android vcpkg triplet" FORCE)
 set(utf8_range_DIR "${KINE_ANDROID_VCPKG_DIR}/share/utf8_range" CACHE PATH
@@ -156,9 +156,9 @@ if(NOT EXISTS "${Protobuf_DIR}/protobuf-config.cmake"
     )
 endif()
 
-# The Android vcpkg triplet also contains static OpenSSL archives. Since
-# this build uses the NDK toolchain directly (rather than the vcpkg toolchain),
-# provide the target paths explicitly for CMake's built-in FindOpenSSL module.
+                                                                        
+                                                                               
+                                                                              
 set(OPENSSL_ROOT_DIR "${KINE_ANDROID_VCPKG_DIR}" CACHE PATH
     "OpenSSL root for the current Android vcpkg triplet" FORCE)
 set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL
@@ -178,9 +178,12 @@ if(NOT EXISTS "${OPENSSL_INCLUDE_DIR}/openssl/ssl.h"
     )
 endif()
 
+                                                                               
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_crashpad" kine_crashpad)
+
 set(_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG "${CMAKE_FIND_PACKAGE_PREFER_CONFIG}")
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG TRUE)
-# Protobuf's exported targets reference these packages at import time.
+                                                                      
 find_package(absl CONFIG REQUIRED)
 find_package(utf8_range CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
@@ -221,10 +224,10 @@ if(KINE_ODIN_OBJECTS)
         kine_skia
         JoltWrapper
         Jolt
-        # Supplies the RCN_* C API for PathfindingService. It has to be listed
-        # here rather than relying on the foreign import in recast.odin, because
-        # CMake links the prebuilt Odin objects and never passes Odin's foreign
-        # libraries to the linker.
+                                                                              
+                                                                                
+                                                                               
+                                  
         RecastWrapper
         kine_luau
         Luau.CodeGen
@@ -235,6 +238,7 @@ if(KINE_ODIN_OBJECTS)
         Luau.Common
         KinemiumLibs
         kine_networking
+        ${KINE_CRASHPAD_ARCHIVES}
         rocksdb
         libzstd_static
         miniz
@@ -268,9 +272,15 @@ if(KINE_ODIN_OBJECTS)
         android log EGL GLESv3 vulkan dl aaudio OpenSLES m
     )
     target_link_options(kinemium_android PRIVATE "LINKER:--no-undefined")
+                                                                           
+                                                           
+    add_dependencies(kinemium_android kine_crashpad_trampoline)
     add_custom_command(TARGET kinemium_android POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:SDL3-shared>"
             "${KINE_ANDROID_JNI_DIR}/libSDL3.so"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:kine_crashpad_trampoline>"
+            "${KINE_ANDROID_JNI_DIR}/libcrashpad_handler_trampoline.so"
     )
 endif()

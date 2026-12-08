@@ -5,8 +5,8 @@ package services
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
-import vm "../vm"
 import serializer "../serializer"
+import vm "../vm"
 import "core:crypto/sha2"
 import "core:encoding/json"
 import "core:fmt"
@@ -271,10 +271,14 @@ web_project_path_is_safe :: proc(path: string) -> bool {
 	if len(path) == 0 || strings.contains(path, "\\") || strings.contains(path, "\x00") {
 		return false
 	}
-	if strings.contains(path, "/../") || strings.has_prefix(path, "../") ||
-	   strings.has_suffix(path, "/..") || path == ".." ||
-	   strings.contains(path, "/./") || strings.has_prefix(path, "./") ||
-	   strings.has_suffix(path, "/.") || path == "." {
+	if strings.contains(path, "/../") ||
+	   strings.has_prefix(path, "../") ||
+	   strings.has_suffix(path, "/..") ||
+	   path == ".." ||
+	   strings.contains(path, "/./") ||
+	   strings.has_prefix(path, "./") ||
+	   strings.has_suffix(path, "/.") ||
+	   path == "." {
 		return false
 	}
 	return true
@@ -321,11 +325,16 @@ web_project_is_directory :: proc(service: ^Web_Project_Service, path: string) ->
 
 web_project_name_is_valid :: proc(name: string) -> bool {
 	if len(name) == 0 || name == "." || name == ".." {return false}
-	if strings.contains(name, "/") || strings.contains(name, "\\") ||
-	   strings.contains(name, ":") || strings.contains(name, "\x00") ||
-	   strings.contains(name, "*") || strings.contains(name, "?") ||
-	   strings.contains(name, "\"") || strings.contains(name, "<") ||
-	   strings.contains(name, ">") || strings.contains(name, "|") {
+	if strings.contains(name, "/") ||
+	   strings.contains(name, "\\") ||
+	   strings.contains(name, ":") ||
+	   strings.contains(name, "\x00") ||
+	   strings.contains(name, "*") ||
+	   strings.contains(name, "?") ||
+	   strings.contains(name, "\"") ||
+	   strings.contains(name, "<") ||
+	   strings.contains(name, ">") ||
+	   strings.contains(name, "|") {
 		return false
 	}
 	return true
@@ -335,7 +344,10 @@ web_project_create_entry :: proc(
 	service: ^Web_Project_Service,
 	parent, name: string,
 	directory: bool,
-) -> (string, bool) {
+) -> (
+	string,
+	bool,
+) {
 	base := web_path_normalize(parent)
 	if !web_project_is_directory(service, base) || !web_project_name_is_valid(name) {
 		return "", false
@@ -386,7 +398,8 @@ web_project_delete_path :: proc(service: ^Web_Project_Service, path: string) -> 
 
 web_project_has_preserved_entries :: proc(service: ^Web_Project_Service, path: string) -> bool {
 	for &file in service.files {
-		if file.type == "File" && file.preserve &&
+		if file.type == "File" &&
+		   file.preserve &&
 		   (file.path == path || web_path_is_child_of(file.path, path)) {
 			return true
 		}
@@ -394,12 +407,16 @@ web_project_has_preserved_entries :: proc(service: ^Web_Project_Service, path: s
 	return false
 }
 
-web_project_relocate_path :: proc(service: ^Web_Project_Service, source, destination: string) -> bool {
+web_project_relocate_path :: proc(
+	service: ^Web_Project_Service,
+	source, destination: string,
+) -> bool {
 	from := web_path_normalize(source)
 	to := web_path_normalize(destination)
 	if !web_project_path_within_project(service, from) ||
 	   !web_project_path_within_project(service, to) ||
-	   from == to || web_path_is_child_of(to, from) ||
+	   from == to ||
+	   web_path_is_child_of(to, from) ||
 	   web_project_path_exists(service, to) {
 		return false
 	}
@@ -429,12 +446,19 @@ web_project_relocate_path :: proc(service: ^Web_Project_Service, source, destina
 	return true
 }
 
-web_project_copy_path :: proc(service: ^Web_Project_Service, source, destination_parent: string) -> (string, bool) {
+web_project_copy_path :: proc(
+	service: ^Web_Project_Service,
+	source, destination_parent: string,
+) -> (
+	string,
+	bool,
+) {
 	from := web_path_normalize(source)
 	parent := web_path_normalize(destination_parent)
 	if !web_project_path_within_project(service, from) ||
 	   !web_project_is_directory(service, parent) ||
-	   parent == from || web_path_is_child_of(parent, from) {
+	   parent == from ||
+	   web_path_is_child_of(parent, from) {
 		return "", false
 	}
 	name := web_path_name(from)
@@ -461,12 +485,15 @@ web_project_copy_path :: proc(service: ^Web_Project_Service, source, destination
 	for &file in service.files {
 		if file.path == from || web_path_is_child_of(file.path, from) {
 			suffix := file.path[len(from):]
-			append(&copies, Web_File_Record {
-				path = strings.concatenate({to, suffix}),
-				type = strings.clone(file.type),
-				content = strings.clone(file.content),
-				preserve = file.preserve,
-			})
+			append(
+				&copies,
+				Web_File_Record {
+					path = strings.concatenate({to, suffix}),
+					type = strings.clone(file.type),
+					content = strings.clone(file.content),
+					preserve = file.preserve,
+				},
+			)
 		}
 	}
 	if len(copies) == 0 {delete(copies); delete(to); return "", false}
@@ -500,12 +527,15 @@ web_project_set_binary_file :: proc(service: ^Web_Project_Service, path: string)
 			return true
 		}
 	}
-	append(&service.files, Web_File_Record{
-		path = strings.clone(normalized),
-		type = "File",
-		content = "",
-		preserve = true,
-	})
+	append(
+		&service.files,
+		Web_File_Record {
+			path = strings.clone(normalized),
+			type = "File",
+			content = "",
+			preserve = true,
+		},
+	)
 	web_project_save(service)
 	return true
 }
@@ -788,7 +818,6 @@ web_plugin_marketplace_namecall :: proc(
 	return 0, false
 }
 
-// ---- DialogService ----
 
 Web_DialogService_Class := classes.Class_Info {
 	name   = "DialogService",
@@ -842,7 +871,6 @@ web_dialog_namecall :: proc(
 	return 0, false
 }
 
-// ---- Filesystem ----
 
 Web_Filesystem_Class := classes.Class_Info {
 	name   = "Filesystem",
@@ -1012,7 +1040,10 @@ web_filesystem_namecall :: proc(
 		return 1, true
 	case "DeleteFile":
 		path := vm.ArgString(L, 2)
-		vm.PushBoolean(L, !web_project_is_directory(project, path) && web_project_delete_path(project, path))
+		vm.PushBoolean(
+			L,
+			!web_project_is_directory(project, path) && web_project_delete_path(project, path),
+		)
 		return 1, true
 	case "RenamePath":
 		path := web_path_normalize(vm.ArgString(L, 2))
@@ -1046,7 +1077,6 @@ web_filesystem_namecall :: proc(
 	return 0, false
 }
 
-// ---- PlaytestService ----
 
 Web_PlaytestService_Class := classes.Class_Info {
 	name   = "PlaytestService",
@@ -1099,7 +1129,6 @@ web_playtest_namecall :: proc(
 	return 0, false
 }
 
-// ---- HttpService ----
 
 Web_HttpService_Class := classes.Class_Info {
 	name   = "HttpService",
@@ -1170,7 +1199,6 @@ web_http_namecall :: proc(
 	return 0, false
 }
 
-// ---- ExportService ----
 
 Web_ExportService_Class := classes.Class_Info {
 	name   = "ExportService",
@@ -1181,7 +1209,10 @@ Web_ExportService :: struct {
 	using service: Service,
 }
 
-web_export_content_service_filter :: proc(parent: ^classes.Object, object: ^classes.Object) -> bool {
+web_export_content_service_filter :: proc(
+	parent: ^classes.Object,
+	object: ^classes.Object,
+) -> bool {
 	if object == nil || object.class == nil {return true}
 	if parent == nil || !classes.Is_A(parent, "DataModel") {return false}
 	if !classes.Is_A(object, "Service") {return false}
@@ -1210,10 +1241,14 @@ web_export_namecall :: proc(
 	datatypes: ^datatypes.Registry,
 	enums: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	if method != "ExportToDownload" {return 0, false}
 	if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
-		return vm.RaiseError(L, "ExportService:ExportToDownload requires Internals capability"), true
+		return vm.RaiseError(L, "ExportService:ExportToDownload requires Internals capability"),
+			true
 	}
 	service := cast(^Web_ExportService)object
 	model := cast(^DataModel)service.data_model
@@ -1221,7 +1256,9 @@ web_export_namecall :: proc(
 		return vm.RaiseError(L, "ExportService has no DataModel registry"), true
 	}
 	name := vm.ArgOptionalString(L, 2, "KinemiumProject.kine")
-	if name == "" || strings.contains(name, "/") || strings.contains(name, "\\") ||
+	if name == "" ||
+	   strings.contains(name, "/") ||
+	   strings.contains(name, "\\") ||
 	   strings.contains(name, "\\x00") {
 		return vm.RaiseError(L, "ExportService:ExportToDownload expects a file name"), true
 	}
@@ -1271,12 +1308,6 @@ web_export_construct :: proc(
 	return &service.object
 }
 
-// ---- ExporterService ----
-//
-// The export panel (internal/exporter.luau) fetches this at load time. Baking a
-// native executable needs the desktop host toolchain, so the browser build only
-// provides the object so startup succeeds; ExportExecutable reports that the
-// target is unavailable.
 
 Web_ExporterService_Class := classes.Class_Info {
 	name   = "ExporterService",
@@ -1333,10 +1364,6 @@ web_exporter_namecall :: proc(
 	return 0, false
 }
 
-// ---- TemplateService ----
-//
-// Only fetched (never called) by the export panel at load time; a bare object is
-// enough to satisfy game:GetService("TemplateService").
 
 Web_TemplateService_Class := classes.Class_Info {
 	name   = "TemplateService",
@@ -1356,10 +1383,6 @@ web_template_construct :: proc(
 	return &service.object
 }
 
-// ---- UpdateService ----
-//
-// The browser build does not self-update; IsUpdateAvailable always reports no
-// update so the editor's update_detector module starts and stays idle.
 
 Web_UpdateService_Class := classes.Class_Info {
 	name   = "UpdateService",
@@ -1416,19 +1439,6 @@ web_update_namecall :: proc(
 	return 0, false
 }
 
-// ---- ContentProvider / EditorService ----
-//
-// The desktop build registers these two services for every target, so a native
-// peer's replicated class surface always contains them. The browser build has no
-// use for either (assets stream from the page and there is no native editor
-// archive to manage), but the classes must still exist or the handshake's schema
-// fingerprint will not match a native server: both classes inherit the replicable
-// `Instance` properties, so their absence shifts the hash even though nothing
-// about them is ever sent.
-//
-// They are registered as classes only. No service is created, so
-// `game:GetService("ContentProvider")` and `game:GetService("EditorService")`
-// keep behaving exactly as they did before this was added.
 
 Web_ContentProvider_Class := classes.Class_Info {
 	name   = "ContentProvider",
@@ -1466,7 +1476,6 @@ web_editor_service_construct :: proc(
 	return &service.object
 }
 
-// ---- registration ----
 
 Register_Web_Service_Classes :: proc(registry: ^classes.Registry) {
 	Register_Web_Editor_Extras(registry)
@@ -1586,4 +1595,10 @@ Register_Web_Services :: proc(registry: ^Registry) {
 	Register_Service(registry, "UpdateService", "UpdateService", "UpdateService")
 	Register_Service(registry, "ExporterService", "ExporterService", "ExporterService")
 	Register_Service(registry, "TemplateService", "TemplateService", "TemplateService")
+}
+
+
+NativePluginLoader_Active_ID :: proc(registry: ^Registry) -> string {
+	if registry == nil {return ""}
+	return ""
 }

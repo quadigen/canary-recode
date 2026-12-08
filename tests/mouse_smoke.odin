@@ -432,7 +432,7 @@ assert(counts.Idle == 1, "Idle did not fire on the next interval")
 		"mouse_idle_second",
 	)
 
-	run_script(
+	run_script_internal(
 		&script_vm,
 		`
 local reflection = game:GetService("ReflectionService")
@@ -467,19 +467,19 @@ end
 		"mouse_reflection",
 	)
 
-	run_script(
+	run_script_internal(
 		&script_vm,
 		`
 local reflection = game:GetService("ReflectionService")
 
-local function find_method(class_name, method_name)
-	for _, method in reflection:GetMethodsOfClass(class_name) do
+local function find_method(class_name, method_name, filter)
+	for _, method in reflection:GetMethodsOfClass(class_name, filter) do
 		if method.Name == method_name then return method end
 	end
 	return nil
 end
 
-local get_mouse = find_method("UserInputService", "GetMouse")
+local get_mouse = find_method("UserInputService", "GetMouse", { Security = SecurityCapabilities.new() })
 assert(get_mouse ~= nil, "UserInputService must reflect GetMouse")
 assert(get_mouse.Permits.Call == nil, "an unprivileged script must not see a Call permit for GetMouse")
 

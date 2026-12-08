@@ -66,7 +66,7 @@ Shared_Mesh_Register :: proc(
 	if existing, found := shared_mesh_cache[key]; found {
 		existing.references += 1
 		sync.mutex_unlock(&shared_mesh_cache_mutex)
-		if existing.mesh != loaded {_ = kineffi.Kine_Filament_DestroyMesh(ctx, loaded)}
+		if existing.mesh != loaded {kineffi.Kine_Filament_DestroyMesh(ctx, loaded)}
 		return existing.mesh
 	}
 	entry := new(Shared_Mesh_Cache_Entry)
@@ -112,7 +112,7 @@ Shared_Mesh_Release :: proc(
 	}
 	sync.mutex_unlock(&shared_mesh_cache_mutex)
 
-	if destroy_native {_ = kineffi.Kine_Filament_DestroyMesh(ctx, mesh)}
+	if destroy_native {kineffi.Kine_Filament_DestroyMesh(ctx, mesh)}
 	delete(entry.key.source)
 	free(entry)
 	return true
@@ -120,7 +120,7 @@ Shared_Mesh_Release :: proc(
 
 Shared_Mesh_Destroy :: proc(ctx: ^kineffi.KineFilamentContext, mesh: ^kineffi.KineFilamentMesh) {
 	if ctx == nil || mesh == nil {return}
-	if !Shared_Mesh_Release(ctx, mesh) {_ = kineffi.Kine_Filament_DestroyMesh(ctx, mesh)}
+	if !Shared_Mesh_Release(ctx, mesh) {kineffi.Kine_Filament_DestroyMesh(ctx, mesh)}
 }
 
 Shared_Mesh_Cache_Entry_Count :: proc() -> int {

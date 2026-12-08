@@ -175,8 +175,8 @@ static int worker_read_input(void *buffer, size_t size) {
 #endif
 }
 
-/* Called synchronously by an extension during update(). The worker itself
-   never opens sockets: it sends a bounded request to the engine-side broker. */
+                                                                          
+                                                                                
 static bool KINEMIUM_WORKER_CALL worker_http_request(
     const char *method,
     const char *url,
@@ -502,8 +502,8 @@ static int run_plugin(Kinemium_WorkerPluginEntryFn entry) {
         desc->size >= (uint32_t)offsetof(Kinemium_WorkerPluginDesc, set_service_api) +
                       (uint32_t)sizeof(desc->set_service_api) &&
         desc->set_service_api) {
-        /* ABI 1.1 plugins consume the original HTTP-only prefix. ABI 1.2
-           plugins can additionally use the appended subsystem functions. */
+                                                                         
+                                                                            
         desc->set_service_api(&worker_service_api);
     }
 
@@ -597,8 +597,8 @@ static int run_plugin(Kinemium_WorkerPluginEntryFn entry) {
 cleanup:
     free(frame);
     free(output);
-    /* stop must run exactly once after a successful start, including EOF,
-       malformed frames, allocation failures, and broken output pipes. */
+                                                                          
+                                                                         
     if (desc->stop) desc->stop();
     return result;
 }
@@ -641,8 +641,8 @@ static int install_filter(int strict) {
 #  ifndef __X32_SYSCALL_BIT
 #    define __X32_SYSCALL_BIT 0x40000000u
 #  endif
-    /* x32 shares AUDIT_ARCH_X86_64 but tags syscall numbers with this bit.
-       Reject it before normal syscall-number comparisons to prevent bypass. */
+                                                                           
+                                                                               
     ADD_INSN(BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, __X32_SYSCALL_BIT, 0, 1));
     ADD_INSN(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
 #endif
@@ -1056,7 +1056,7 @@ static int install_linux_sandbox(const char *plugin_path) {
     if (!install_filter(0)) return 0;
     return 1;
 }
-#endif /* __linux__ */
+#endif                
 
 #if defined(__APPLE__)
 static char *canonical_plugin_path(const char *plugin_path) {
@@ -1086,9 +1086,9 @@ static char *sandbox_escape_path(const char *path) {
 }
 
 static int set_macos_address_space_limit(void) {
-    /* macOS maps a large shared-cache address range before main(). An absolute
-       768 MiB RLIMIT_AS is therefore below the worker's existing virtual size
-       and setrlimit rejects it with EINVAL. Bound growth from the measured baseline. */
+                                                                               
+                                                                              
+                                                                                        
     mach_task_basic_info_data_t info;
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
     kern_return_t status = task_info(
@@ -1194,7 +1194,7 @@ static int install_macos_sandbox(const char *plugin_path) {
     free(profile);
     return status == 0;
 }
-#endif /* __APPLE__ */
+#endif                
 
 #if defined(_WIN32)
 static int setup_windows_ipc(void) {
@@ -1217,8 +1217,8 @@ static int setup_windows_ipc(void) {
     (void)SetStdHandle(STD_INPUT_HANDLE, INVALID_HANDLE_VALUE);
     (void)SetStdHandle(STD_OUTPUT_HANDLE, INVALID_HANDLE_VALUE);
     (void)SetStdHandle(STD_ERROR_HANDLE, INVALID_HANDLE_VALUE);
-    /* Drop the CRT copies too: plugin code must not recover the protocol
-       pipes through stdin/stdout/stderr or the inherited standard handles. */
+                                                                         
+                                                                              
     (void)_close(0);
     (void)_close(1);
     (void)_close(2);
@@ -1235,9 +1235,9 @@ static int windows_sandbox_failure(const char *operation) {
     return 0;
 }
 
-/* The runner or host process may already enforce some mitigation policies.
-   SetProcessMitigationPolicy can reject attempts to re-apply a permanent policy,
-   so accept that case only after querying and verifying every requested bit. */
+                                                                           
+                                                                                 
+                                                                                
 #define ENSURE_WINDOWS_MITIGATION(policy, desired, type, condition, operation) \
     do { \
         if (!SetProcessMitigationPolicy((policy), &(desired), sizeof(desired))) { \
@@ -1297,9 +1297,9 @@ static int install_windows_sandbox(void) {
         ProcessDEPPolicy, dep, PROCESS_MITIGATION_DEP_POLICY,
         current.Enable && current.Permanent, "ProcessDEPPolicy");
 
-    /* Bottom-up randomization and high-entropy ASLR are read-only once the
-       process has started. The PE image must opt into both; only request the
-       mutable force-relocation and stripped-image policies at runtime. */
+                                                                           
+                                                                             
+                                                                          
     PROCESS_MITIGATION_ASLR_POLICY current_aslr = {0};
     if (!GetProcessMitigationPolicy(GetCurrentProcess(), ProcessASLRPolicy,
                                     &current_aslr, sizeof(current_aslr))) {
@@ -1314,10 +1314,24 @@ static int install_windows_sandbox(void) {
     PROCESS_MITIGATION_ASLR_POLICY aslr = {0};
     aslr.EnableForceRelocateImages = 1;
     aslr.DisallowStrippedImages = 1;
-    ENSURE_WINDOWS_MITIGATION(
-        ProcessASLRPolicy, aslr, PROCESS_MITIGATION_ASLR_POLICY,
-        current.EnableForceRelocateImages && current.DisallowStrippedImages,
-        "ProcessASLRPolicy");
+                                                                            
+                                                                          
+                                                                            
+                                                                         
+    if (!SetProcessMitigationPolicy(ProcessASLRPolicy, &aslr, sizeof(aslr))) {
+        DWORD mitigation_error = GetLastError();
+        if (mitigation_error != ERROR_ACCESS_DENIED) {
+            PROCESS_MITIGATION_ASLR_POLICY current = {0};
+            if (!GetProcessMitigationPolicy(GetCurrentProcess(), ProcessASLRPolicy,
+                                            &current, sizeof(current))) {
+                return windows_sandbox_failure("ProcessASLRPolicy (query)");
+            }
+            if (!(current.EnableForceRelocateImages && current.DisallowStrippedImages)) {
+                SetLastError(mitigation_error);
+                return windows_sandbox_failure("ProcessASLRPolicy (not already enforced)");
+            }
+        }
+    }
 
     PROCESS_MITIGATION_CHILD_PROCESS_POLICY child = {0};
     child.NoChildProcessCreation = 1;
@@ -1376,9 +1390,9 @@ static int install_windows_sandbox(void) {
     }
     worker_job = job;
 
-    /* Low integrity prevents writes to ordinary medium-integrity user files.
-       It is not an AppContainer: it does not independently deny outbound networking
-       or arbitrary reads, which is why this backend is documented as weaker. */
+                                                                             
+                                                                                    
+                                                                                
     return set_low_integrity();
 }
 
@@ -1429,7 +1443,7 @@ static HMODULE load_windows_plugin(const wchar_t *plugin_path) {
     return LoadLibraryExW(plugin_path, NULL,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
-#endif /* _WIN32 */
+#endif             
 
 #if defined(__linux__) || defined(__APPLE__)
 static int valid_posix_plugin_path(const char *path) {
@@ -1526,7 +1540,7 @@ int wmain(int argc, wchar_t **argv) {
         return 78;
     }
     if (!install_windows_sandbox()) {
-        /* install_windows_sandbox sends the operation-specific Win32 error. */
+                                                                               
         free(canonical_path);
         return 78;
     }

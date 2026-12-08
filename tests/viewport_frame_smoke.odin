@@ -20,6 +20,8 @@ assert(frame:IsA("GuiObject"))
 assert(frame.CurrentCamera == nil and frame.ImageTransparency == 0)
 assert(frame.ResolutionScale == 1 and frame.UpdateRate == 60)
 assert(frame.Shadows and frame.PostProcessing)
+assert(frame.UseWorldSkybox == false)
+frame.UseWorldSkybox = true
 frame.Shadows = false
 frame.PostProcessing = false
 frame.Size = UDim2.fromOffset(128,128)
@@ -64,6 +66,7 @@ assert(copy.Ambient == frame.Ambient and copy.LightColor == frame.LightColor)
 assert(copy.ImageColor3 == frame.ImageColor3 and copy.ImageTransparency == 0.25)
 assert(copy.ResolutionScale == 0.5 and copy.UpdateRate == 30)
 assert(not copy.Shadows and not copy.PostProcessing)
+assert(copy.UseWorldSkybox == true)
 copy:Destroy()
 assert(not pcall(function() frame.CurrentCamera = part end))
 camera:Destroy()
@@ -75,11 +78,36 @@ for i=1,1000 do
     local other = Instance.new("ViewportFrame",screen)
     other.Name = "UnusedPreview"
 end
+externalFrame = frame
+externalCamera = Instance.new("Camera", workspace)
+frame.CurrentCamera = externalCamera
+assert(frame.CurrentCamera == externalCamera)
 `
-	ok, err := vm.Run(&script_vm, source, "viewport_frame_properties")
+	ok, err := vm.RunInternal(&script_vm, source, "viewport_frame_properties")
 	if !ok {fmt.eprintln(err); panic("viewport frame smoke failed")}
 	physics := cast(^services.Physics)services.Ensure_Service(&env.services, "Physics")
 	workspace := services.Ensure_Service(&env.services, "Workspace")
+	vm.GetGlobal(script_vm.L, "externalFrame")
+	external_frame := cast(^classes.ViewportFrame)classes.Object_From_Argument(script_vm.L, -1)
+	vm.Pop(script_vm.L)
+	assert(external_frame != nil)
+	assert(
+		classes.ViewportFrame_Scene_Root(external_frame) == workspace,
+		"external Workspace camera did not select Workspace as the scene root",
+	)
+	ok, err = vm.RunInternal(
+		&script_vm,
+		`
+internalCamera = Instance.new("Camera", externalFrame)
+externalFrame.CurrentCamera = internalCamera
+`,
+		"viewport_frame_internal_camera",
+	)
+	assert(ok, err)
+	assert(
+		classes.ViewportFrame_Scene_Root(external_frame) == &external_frame.object,
+		"ViewportFrame camera no longer selects the isolated frame scene",
+	)
 	services.Physics_Synchronize(physics, workspace)
 	assert(len(physics.bodies) == 0, "preview parts leaked into world physics")
 	descriptor := classes.Find_Class(&env.classes, "ViewportFrame")

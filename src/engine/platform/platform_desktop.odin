@@ -7,6 +7,7 @@ import sdl "vendor:sdl3"
 DebugPhase :: proc(code: i32) {}
 
 Window :: sdl.Window
+WindowID :: sdl.WindowID
 Cursor :: sdl.Cursor
 Event :: sdl.Event
 Scancode :: sdl.Scancode
@@ -57,6 +58,7 @@ Quit :: proc() {
 CreateWindow :: sdl.CreateWindow
 DestroyWindow :: sdl.DestroyWindow
 GetWindowID :: sdl.GetWindowID
+GetWindowFromID :: sdl.GetWindowFromID
 GetWindowSizeInPixels :: sdl.GetWindowSizeInPixels
 GetWindowSize :: sdl.GetWindowSize
 PollEvent :: sdl.PollEvent

@@ -1,19 +1,21 @@
-// Cloud noise primitives ported from Wicked Engine.
-//
-// Source: WickedEngine/shaders/volumetricCloudsHF.hlsli at revision
-// 0208210a27b6dd05cf4684476c40294d29594497, MIT licensed. The MIT notice is
-// retained in licenses/WickedEngine-MIT.txt. Wicked in turn credits the Perlin
-// code to https://github.com/BrianSharpe/GPU-Noise-Lib and the Worley/cloud work
-// to https://github.com/greje656/clouds.
-//
-// Adaptation notes:
-// - HLSL lerp, saturate, frac and rsqrt map to mix, clamp, fract and inversesqrt.
-// - HLSL float `%` truncates like fmod while GLSL mod does not, so the truncating
-//   behaviour is spelled out in kineFmod.
-// - Wicked hard-codes its remap ranges and octave scales in each shader; here they
-//   are passed in by the caller. The generator shaders supply Wicked's values.
-// - Only the noise primitives are ported. The cloud density model in the same
-//   header (weather map, layers, density erosion) is not implemented.
+                                                    
+  
+                                                                    
+                                                                            
+                                                                               
+                                                                                 
+                                         
+  
+                    
+                                                                                  
+                                                                                  
+                                                                             
+                                                                                
+                                                       
+                                                                                   
+                                                                               
+                                                                              
+                                                                      
 
 float kineFmod(float x, float y) {
     return x - trunc(x / y) * y;
@@ -31,7 +33,7 @@ float kineRemap01(float value, float low, float high) {
     return kineSaturate((value - low) / (high - low));
 }
 
-/////////////////////////////////////////////// Perlin noise ///////////////////////////////////////////////
+                                                                                                            
 
 vec3 kineInterpolationC2(vec3 x) {
     return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
@@ -98,7 +100,7 @@ float kinePerlin(vec3 P, float s, bool tile) {
     return ((result * 1.5) + 1.0) * 0.5;
 }
 
-// Wicked's cumulative-domain variant, used by the curl noise generator.
+                                                                        
 float kineGetPerlin5Octaves(vec3 p, bool tile) {
     vec3 xyz = p;
     const float amplitudeFactor = 0.5;
@@ -152,18 +154,35 @@ float kineGetPerlin7Octaves(vec3 p, float s, bool tile) {
     return value;
 }
 
-/////////////////////////////////////////////// Worley noise ///////////////////////////////////////////////
+                                                                                                            
 
-vec3 kineVoronoiHash(vec3 x, float s) {
-    x = kineFmod(x, s);
-    x = vec3(dot(x, vec3(127.1, 311.7, 74.7)),
-            dot(x, vec3(269.5, 183.3, 246.1)),
-            dot(x, vec3(113.5, 271.9, 124.6)));
-
-    return fract(sin(x) * 43758.5453123);
+uvec3 kinePcg3d(uvec3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
 }
 
-// Returns (F1, F2, cell id); only the distance channels are used by the cloud noise.
+                                                                             
+                                                                              
+                                                                         
+                                                                           
+                                                                            
+                       
+vec3 kineVoronoiHash(vec3 x, float s) {
+    ivec3 doubled = ivec3(round(x * 2.0));
+    int period = int(round(s * 2.0));
+    ivec3 tiled = sign(doubled) * (abs(doubled) % period);
+    uvec3 h = kinePcg3d(uvec3(tiled + 4096));
+    return vec3(h >> 8u) * (1.0 / 16777216.0);
+}
+
+                                                                                     
 vec3 kineVoronoi(vec3 x, float s, float seed, bool inverted) {
     x *= s;
     x += 0.5;
@@ -220,7 +239,7 @@ float kineGetWorley3Octaves(vec3 p, float s) {
     return kineGetWorley3Octaves(p, s, 0.0);
 }
 
-/////////////////////////////////////////////// Curl noise ///////////////////////////////////////////////
+                                                                                                          
 
 vec3 kineCurlNoise(vec3 pos) {
     const float e = 0.05;
@@ -262,7 +281,7 @@ vec3 kineDecodeCurlNoise(vec3 c) {
     return (c - 0.5) * 2.0;
 }
 
-/////////////////////////////////////////////// Shape noise blend ///////////////////////////////////////////////
+                                                                                                                 
 
 float kineDilatePerlinWorley(float p, float w, float x) {
     const float curve = 0.75;

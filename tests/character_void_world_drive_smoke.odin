@@ -4,6 +4,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -25,6 +26,7 @@ step_pair :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		time.sleep(time.Millisecond)
 	}
 }
 
@@ -36,7 +38,7 @@ main :: proc() {
 	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
 	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
-	// The entire world is one non-colliding Spawn marker: a void map.
+
 	run_script(
 		&server_vm,
 		`
@@ -71,7 +73,7 @@ drive_start_x = character.RootPart.Position.X
 		"void_client_drive_start",
 	)
 
-	// Comfortably past CHARACTER_SCENE_HOLD_FRAMES.
+
 	step_pair(&server, &server_vm, &client, &client_vm, 240)
 	run_script(
 		&client_vm,

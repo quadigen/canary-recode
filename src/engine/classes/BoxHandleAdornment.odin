@@ -94,49 +94,62 @@ BoxHandleAdornment_Mesh_Outline_Item :: proc(
 	mesh_part: ^MeshPart,
 	filament: ^kineffi.KineFilamentContext,
 	color: datatypes.Color3,
-) -> (item: kineffi.KineFilamentDrawItem, ready: bool) {
-	if mesh_part == nil || filament == nil || mesh_part.native_mesh == nil ||
+) -> (
+	item: kineffi.KineFilamentDrawItem,
+	ready: bool,
+) {
+	if mesh_part == nil ||
+	   filament == nil ||
+	   mesh_part.native_mesh == nil ||
 	   mesh_part.native_context != filament {
 		return {}, false
 	}
 
 	part := &mesh_part.part
 	return kineffi.KineFilamentDrawItem {
-		mesh = mesh_part.native_mesh,
-		transform = highlight_transform(part),
-		flags = kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
-		worldPosition = {part.cframe.x, part.cframe.y, part.cframe.z},
-		r = color.R,
-		g = color.G,
-		b = color.B,
-		// Render into the isolated silhouette mask, not the main scene.
-		// The screen-space composite produces a pixel-width outer ring and
-		// discards every pixel inside the mesh (including CSG union surfaces).
-		param1 = 1,
-		param2 = 3,
-		transmission = 1,
-		materialKind = kineffi.KINE_MAT_OUTLINE_MASK,
-	}, true
+			mesh = mesh_part.native_mesh,
+			transform = highlight_transform(part),
+			flags = kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+			worldPosition = {part.cframe.x, part.cframe.y, part.cframe.z},
+			r = color.R,
+			g = color.G,
+			b = color.B,
+			param1 = 1,
+			param2 = 3,
+			transmission = 1,
+			materialKind = kineffi.KINE_MAT_OUTLINE_MASK,
+		},
+		true
 }
 
 BoxHandleAdornment_Cloth_Outline_Item :: proc(
 	cloth: ^Cloth,
 	filament: ^kineffi.KineFilamentContext,
 	color: datatypes.Color3,
-) -> (item: kineffi.KineFilamentDrawItem, ready: bool) {
-	if cloth == nil || filament == nil || cloth.mesh == nil || cloth.mesh_context != filament ||
-	   !cloth.initialized || !cloth.enabled {return {}, false}
+) -> (
+	item: kineffi.KineFilamentDrawItem,
+	ready: bool,
+) {
+	if cloth == nil ||
+	   filament == nil ||
+	   cloth.mesh == nil ||
+	   cloth.mesh_context != filament ||
+	   !cloth.initialized ||
+	   !cloth.enabled {return {}, false}
 	pin := Cloth_World_Pin(cloth)
 	return kineffi.KineFilamentDrawItem {
-		mesh = cloth.mesh,
-		transform = Cloth_Surface_Transform(cloth),
-		flags = kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
-		worldPosition = {pin.x, pin.y, pin.z},
-		r = color.R, g = color.G, b = color.B,
-		param1 = 1,
-		transmission = 1,
-		materialKind = kineffi.KINE_MAT_OUTLINE_MASK,
-	}, true
+			mesh = cloth.mesh,
+			transform = Cloth_Surface_Transform(cloth),
+			flags = kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+			worldPosition = {pin.x, pin.y, pin.z},
+			r = color.R,
+			g = color.G,
+			b = color.B,
+			param1 = 1,
+			transmission = 1,
+			materialKind = kineffi.KINE_MAT_OUTLINE_MASK,
+		},
+		true
 }
 
 BoxHandleAdornment_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
@@ -148,29 +161,31 @@ BoxHandleAdornment_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	if target == nil || target.destroyed || !adornment.enabled {return}
 	if Is_A(target, "Cloth") {
 		item, ready := BoxHandleAdornment_Cloth_Outline_Item(
-			cast(^Cloth)target, ctx.renderer.Filament, adornment.color,
+			cast(^Cloth)target,
+			ctx.renderer.Filament,
+			adornment.color,
 		)
-		if ready {_ = kineffi.Kine_Filament_DrawMeshList(ctx.renderer.Filament, &item, 1)}
+		if ready {kineffi.Kine_Filament_DrawMeshList(ctx.renderer.Filament, &item, 1)}
 		return
 	}
 	if !Is_A(target, "Part") {return}
 	part := cast(^Part)target
 
 	if Is_A(target, "MeshPart") {
-		// Use the same imported/editable geometry and local-to-world transform as
-		// the MeshPart renderer. A box primitive only traces its Size bounds.
+
+
 		item, ready := BoxHandleAdornment_Mesh_Outline_Item(
 			cast(^MeshPart)target,
 			ctx.renderer.Filament,
 			adornment.color,
 		)
 		if ready {
-			_ = kineffi.Kine_Filament_DrawMeshList(ctx.renderer.Filament, &item, 1)
+			kineffi.Kine_Filament_DrawMeshList(ctx.renderer.Filament, &item, 1)
 		}
 		return
 	}
 
-	// Ordinary Parts retain the traditional bounding-box handle.
+
 	pad: f64 = 0.05
 	cframe := part.cframe
 	sx := part.size.x + pad

@@ -30,13 +30,13 @@ Scheduled_Task :: struct {
 }
 
 TaskScheduler :: struct {
-	using service:  Service,
-	L:              ^vm.State,
-	tasks:          [dynamic]Scheduled_Task,
-	ready_scratch:  [dynamic]Scheduled_Task,
-	next_wake_time: f64,
-	elapsed:        f64,
-	frame:          u64,
+	using service:             Service,
+	L:                         ^vm.State,
+	tasks:                     [dynamic]Scheduled_Task,
+	ready_scratch:             [dynamic]Scheduled_Task,
+	next_wake_time:            f64,
+	elapsed:                   f64,
+	frame:                     u64,
 	parallel_worker_thread_id: int,
 	parallel_worker_runs:      u64,
 }
@@ -507,11 +507,14 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 		}
 		defer delete(parallel_tasks)
 		if len(parallel_tasks) > 0 && thread.IS_SUPPORTED {
-			job := Parallel_Task_Job{scheduler = scheduler, tasks = parallel_tasks[:]}
+			job := Parallel_Task_Job {
+				scheduler = scheduler,
+				tasks     = parallel_tasks[:],
+			}
 			worker := thread.create_and_start_with_data(&job, parallel_task_worker)
 			if worker != nil {
-				// Joining is a phase barrier: no other thread may touch this shared
-				// Luau VM until the worker has finished all parallel callbacks.
+
+
 				thread.destroy(worker)
 			} else {
 				for task in parallel_tasks {task_resume(scheduler, task, scheduler.L)}
@@ -566,10 +569,6 @@ task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.S
 		detail := err
 		if len(traceback) > 0 {
 			detail = traceback
-		}
-		if len(describe) == 0 &&
-		   vm.ThreadHasSecurityCapability(task.thread, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
-			Telemetry_Editor_Luau_Failure("editor_async_task", detail)
 		}
 		if len(describe) > 0 {
 			log_service_report_runtime_error(

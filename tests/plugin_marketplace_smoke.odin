@@ -1,7 +1,7 @@
 package main
 
-import engine_runtime "../src/engine/runtime"
 import enums "../src/engine/enum"
+import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
@@ -14,6 +14,13 @@ run_user_script :: proc(script_vm: ^vm.VM, source, name: string) {
 		delete(err)
 		panic("PluginMarketplace user-script test failed")
 	}
+}
+
+expect_user_script_denied :: proc(script_vm: ^vm.VM, source, name: string) {
+	ok, err := vm.Run(script_vm, source, name)
+	expect(!ok, "ordinary Luau unexpectedly accessed a privileged service")
+	expect(err != "", "privileged service denial did not return an error")
+	delete(err)
 }
 
 run_internal_script :: proc(script_vm: ^vm.VM, source, name: string) {
@@ -36,30 +43,14 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-	// Normal scripts must NOT be able to see or call GetPlugins: the method is
-	// gated behind the Internals security capability.
-	run_user_script(
+
+	expect_user_script_denied(
 		&script_vm,
-		`
-local marketplace = game:GetService("PluginMarketplace")
-assert(marketplace ~= nil)
-assert(marketplace.ClassName == "PluginMarketplace")
-
--- GetPlugins is not a valid member of a user-visible PluginMarketplace.
-assert(marketplace.GetPlugins == nil)
-local okCall, callErr = pcall(function()
-    marketplace:GetPlugins()
-end)
-assert(not okCall)
-assert(callErr ~= nil)
-
--- The gated member must stay hidden even after an internal script runs.
-assert(marketplace.GetPlugins == nil)
-`,
+		`game:GetService("PluginMarketplace")`,
 		"plugin_marketplace_user",
 	)
 
-	// Public capabilities must not grant the privileged Marketplace API.
+
 	public_capabilities := vm.ThreadSecurityAddCapability(
 		vm.ThreadSecurityAddCapability(
 			vm.THREAD_SECURITY_NONE,
@@ -69,20 +60,15 @@ assert(marketplace.GetPlugins == nil)
 	)
 	public_access_ok, public_access_error := vm.RunWithSecurityCapabilities(
 		&script_vm,
-		`local marketplace = game:GetService("PluginMarketplace")
-local okCall = pcall(function()
-    marketplace:GetPlugins()
-end)
-assert(not okCall, "public security capabilities must not grant GetPlugins")`,
+		`game:GetService("PluginMarketplace"):GetPlugins()`,
 		public_capabilities,
 		"plugin_marketplace_public_capabilities_denied",
 	)
-	expect(public_access_ok, "AccessOutsideWrite or Plugin capability exposed GetPlugins")
+	expect(!public_access_ok, "AccessOutsideWrite or Plugin capability exposed GetPlugins")
+	expect(public_access_error != "", "public capability denial did not return an error")
 	delete(public_access_error)
 
-	// Internal execution holds the reserved internal security-admin capability,
-	// so GetPlugins is callable. We only index it here; invoking it would fetch
-	// the real registry and make this test nondeterministic.
+
 	run_internal_script(
 		&script_vm,
 		`
@@ -93,16 +79,9 @@ assert(marketplace.GetPlugins ~= nil)
 		"plugin_marketplace_internal",
 	)
 
-	run_user_script(
+	expect_user_script_denied(
 		&script_vm,
-		`
-local packages = game:GetService("Packages")
-assert(packages.SetPluginEnabled == nil, "ordinary scripts must not access plugin management")
-local ok = pcall(function()
-    packages:SetPluginEnabled("missing", "plugin", "1.0.0", false)
-end)
-assert(not ok, "ordinary scripts must not call SetPluginEnabled")
-`,
+		`game:GetService("Packages"):SetPluginEnabled("missing", "plugin", "1.0.0", false)`,
 		"packages_plugin_management_user_denied",
 	)
 
@@ -117,13 +96,10 @@ assert(changed == false, "a missing downloaded plugin must not be changed")
 		"packages_plugin_management_internal",
 	)
 
-	// The gate is per-thread: GetPlugins is nil again on the user level after
-	// the internal run.
-	run_user_script(
+
+	expect_user_script_denied(
 		&script_vm,
-		`
-assert(game:GetService("PluginMarketplace").GetPlugins == nil)
-`,
+		`game:GetService("PluginMarketplace")`,
 		"plugin_marketplace_restored",
 	)
 

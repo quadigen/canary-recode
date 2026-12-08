@@ -36,6 +36,18 @@ struct KineSsgiState {
     Texture* sunColorTarget = nullptr;
     RenderTarget* sunTarget = nullptr;
     Texture* ddgiFallback = nullptr;
+
+    math::mat4 previousProjection, previousModel;
+    bool hasPrevious = false;
+
+    Scene* luminanceScene = nullptr;
+    View* luminanceView = nullptr;
+    Entity luminanceEntity, luminanceCameraEntity;
+    Camera* luminanceCamera = nullptr;
+    MaterialInstance* luminanceMi = nullptr;
+    Texture* luminanceColor = nullptr;
+    RenderTarget* luminanceTarget = nullptr;
+    bool luminancePending = false;
 };
 
 static void kine_bind_ddgi(KineFilamentContext* ctx, KineSsgiState* state) {
@@ -105,7 +117,7 @@ static void kine_capture_reflection_probe(KineFilamentContext *ctx) {
         p->view=ctx->engine->createView();p->view->setScene(ctx->scene);p->view->setCamera(p->camera);
         p->view->setViewport({0,0,uint32_t(resolution),uint32_t(resolution)});
         p->view->setPostProcessingEnabled(false);
-        p->view->setVisibleLayers(0xff,1);
+        p->view->setVisibleLayers(0xff,1|KINE_REFRACTIVE_LAYER);
         p->capture=Texture::Builder().width(resolution).height(resolution).levels(0xff)
             .sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::RGBA16F)
             .usage(Texture::Usage::COLOR_ATTACHMENT|Texture::Usage::SAMPLEABLE|Texture::Usage::GEN_MIPMAPPABLE).build(*ctx->engine);
@@ -183,7 +195,11 @@ static void kine_destroy_sun_rays(KineFilamentContext* ctx, KineSsgiState* state
 static bool kine_prepare_sun_rays(KineFilamentContext* ctx, KineSsgiState* state,
         const math::mat4& model) {
     const auto& rays = ctx->advancedEffects[15];
-    if (!rays.enabled || rays.values[0] <= 0 || ctx->sunIntensity <= 0) {
+    const auto& fog = ctx->advancedEffects[7];
+    const bool raysOn = rays.enabled && rays.values[0] > 0;
+
+    const bool fogOn = fog.enabled && fog.values[0] > 0;
+    if ((!raysOn && !fogOn) || ctx->sunIntensity <= 0) {
         if (state->sunView) kine_destroy_sun_rays(ctx, state);
         return false;
     }
@@ -218,7 +234,9 @@ static bool kine_prepare_sun_rays(KineFilamentContext* ctx, KineSsgiState* state
     const auto sun = math::double3(ctx->sunDirection);
     const auto eye = model[3].xyz;
     const math::double3 up = std::abs(sun.y) > 0.95 ? math::double3{0, 0, 1} : math::double3{0, 1, 0};
-    const float half = std::clamp(rays.values[3], 4.0f, 128.0f) * 1.05f;
+    const float reach = std::max(raysOn ? std::min(rays.values[3], 128.0f) : 0.0f,
+            fogOn ? std::min(fog.values[3], 256.0f) : 0.0f);
+    const float half = std::clamp(reach, 4.0f, 256.0f) * 1.05f;
     const float offset = half + 48;
     constexpr float near = 0.1f;
     const float far = offset + half + 1;
@@ -229,6 +247,187 @@ static bool kine_prepare_sun_rays(KineFilamentContext* ctx, KineSsgiState* state
     state->mi->setParameter("sunUp", math::float3(lightModel[1].xyz) / (2 * half));
     state->mi->setParameter("sunDepthRange", math::float2{(far - offset) / (far - near), 1 / (far - near)});
     return true;
+}
+
+static bool kine_weather_active(KineFilamentContext* ctx) {
+    const auto& weather = ctx->advancedEffects[23];
+    if (!weather.enabled) return false;
+    for (int i = 0; i < 4; ++i) if (weather.values[i] > 0.0f) return true;
+    return false;
+}
+
+
+
+static void kine_bind_volumetric_lights(KineFilamentContext* ctx, KineSsgiState* s,
+        math::float3 eye) {
+    const auto& effect = ctx->advancedEffects[20];
+    struct Candidate { float score; math::float4 position, color, spot; };
+    std::vector<Candidate> candidates;
+    if (effect.enabled && effect.values[0] > 0.0f) {
+        auto& lm = ctx->engine->getLightManager();
+        auto& tm = ctx->engine->getTransformManager();
+        for (Entity entity : ctx->lights) {
+            if (!ctx->scene->hasEntity(entity)) continue;
+            const auto instance = lm.getInstance(entity);
+            if (!instance.isValid()) continue;
+            const auto type = lm.getType(instance);
+            if (type != LightManager::Type::POINT && type != LightManager::Type::SPOT &&
+                    type != LightManager::Type::FOCUSED_SPOT) continue;
+            const float intensity = lm.getIntensity(instance);
+            if (intensity <= 0.0f) continue;
+            const auto ti = tm.getInstance(entity);
+            const math::float3 position = ti.isValid() ?
+                    math::float3(tm.getWorldTransformAccurate(ti)[3].xyz) : lm.getPosition(instance);
+            const float range = std::max(lm.getFalloff(instance), 0.1f);
+            Candidate c;
+            c.score = std::max(0.0f, length(position - eye) - range);
+            c.position = {position, range};
+
+
+            const float cosOuter = std::cos(lm.getSpotLightOuterCone(instance));
+            const float lumens = type == LightManager::Type::POINT ? intensity * 4.0f * float(M_PI) :
+                    type == LightManager::Type::SPOT ? intensity * float(M_PI) :
+                    intensity * 2.0f * float(M_PI) * std::max(1.0f - cosOuter, 0.001f);
+            const math::float3 color = lm.getColor(instance) * (lumens * 1e-6f);
+            if (type == LightManager::Type::POINT) {
+                c.color = {color, 1.0f};
+                c.spot = {0.0f, -1.0f, 0.0f, -2.0f};
+            } else {
+                c.color = {color, std::cos(lm.getSpotLightInnerCone(instance))};
+                c.spot = {normalize(lm.getDirection(instance)), std::cos(lm.getSpotLightOuterCone(instance))};
+            }
+            candidates.push_back(c);
+        }
+        std::sort(candidates.begin(), candidates.end(),
+                [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+    }
+    math::float4 positions[8]{}, colors[8]{}, spots[8]{};
+    const int count = std::min<int>(8, int(candidates.size()));
+    for (int i = 0; i < count; ++i) {
+        positions[i] = candidates[i].position;
+        colors[i] = candidates[i].color;
+        spots[i] = candidates[i].spot;
+    }
+    s->mi->setParameter("vlCount", count);
+    s->mi->setParameter("vlIntensity", count > 0 ? std::clamp(effect.values[0], 0.0f, 10.0f) : 0.0f);
+    s->mi->setParameter("vlDensity", std::clamp(effect.values[1], 0.0f, 1.0f));
+    s->mi->setParameter("vlMaxDistance", std::max(effect.values[2], 1.0f));
+    s->mi->setParameter("vlSteps", std::clamp(int(effect.values[3]), 4, 48));
+    s->mi->setParameter("vlPosition", positions, 8);
+    s->mi->setParameter("vlColor", colors, 8);
+    s->mi->setParameter("vlSpot", spots, 8);
+}
+
+
+
+
+
+static void kine_update_auto_exposure(KineFilamentContext* ctx) {
+    const auto& effect = ctx->advancedEffects[21];
+    if (!ctx->camera) return;
+    if (!effect.enabled) {
+        if (ctx->autoExposureApplied) {
+            const float* base = ctx->autoExposureBase;
+            ctx->camera->setExposure(base[0], base[1], base[2]);
+            ctx->autoExposureApplied = false;
+        }
+        ctx->autoExposureEv = 0.0f;
+        ctx->autoExposureMeasured = -1.0f;
+        ctx->autoExposureLastTime = -1.0f;
+        return;
+    }
+    if (!ctx->autoExposureApplied) {
+        ctx->autoExposureBase[0] = ctx->camera->getAperture();
+        ctx->autoExposureBase[1] = ctx->camera->getShutterSpeed();
+        ctx->autoExposureBase[2] = ctx->camera->getSensitivity();
+        ctx->autoExposureApplied = true;
+    }
+    const float dt = ctx->autoExposureLastTime < 0.0f ? 0.0f :
+            std::clamp(ctx->time - ctx->autoExposureLastTime, 0.0f, 0.25f);
+    ctx->autoExposureLastTime = ctx->time;
+    const float minimum = std::min(effect.values[1], effect.values[2]);
+    const float maximum = std::max(effect.values[1], effect.values[2]);
+    if (ctx->autoExposureMeasured >= 0.0f && dt > 0.0f) {
+
+        const float target = 0.36f * std::clamp(effect.values[0], 0.05f, 4.0f);
+        const float measured = std::max(ctx->autoExposureMeasured, 0.002f);
+        const float error = std::clamp(2.2f * std::log2(target / measured), -4.0f, 4.0f);
+        const float rate = 1.0f - std::exp(-dt * std::clamp(effect.values[3], 0.0f, 20.0f));
+        ctx->autoExposureEv += error * rate;
+    }
+    ctx->autoExposureEv = std::clamp(ctx->autoExposureEv, minimum, maximum);
+    const float* base = ctx->autoExposureBase;
+    ctx->camera->setExposure(base[0], base[1], base[2] * std::exp2(ctx->autoExposureEv));
+}
+
+static void kine_prepare_luminance_pass(KineFilamentContext* ctx, KineSsgiState* s) {
+    if (s->luminanceView) return;
+    constexpr uint32_t size = 16;
+    s->luminanceColor = Texture::Builder().width(size).height(size).levels(1)
+        .format(Texture::InternalFormat::RGBA8)
+        .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE |
+                Texture::Usage::BLIT_SRC).build(*ctx->engine);
+    s->luminanceTarget = RenderTarget::Builder()
+        .texture(RenderTarget::AttachmentPoint::COLOR, s->luminanceColor).build(*ctx->engine);
+    s->luminanceMi = s->material->createInstance();
+    TextureSampler linear(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR,
+            TextureSampler::WrapMode::CLAMP_TO_EDGE);
+    TextureSampler nearest(TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST,
+            TextureSampler::WrapMode::CLAMP_TO_EDGE);
+    s->luminanceMi->setParameter("inputTexture", s->color, linear);
+    s->luminanceMi->setParameter("depthTexture", s->depth, nearest);
+    s->luminanceMi->setParameter("sunOcclusion", s->depth, nearest);
+    for (const char* name : {"ddgiL0", "ddgiL1X", "ddgiL1Y", "ddgiL1Z", "cloudShadowNoise"})
+        s->luminanceMi->setParameter(name, s->ddgiFallback, linear);
+    s->luminanceMi->setParameter("luminancePass", true);
+    s->luminanceScene = ctx->engine->createScene();
+    s->luminanceEntity = EntityManager::get().create();
+    RenderableManager::Builder(1).boundingBox({{0, 0, 0}, {1, 1, 0.1f}}).material(0, s->luminanceMi)
+        .geometry(0, RenderableManager::PrimitiveType::TRIANGLES,
+                ctx->postProcessQuadMesh->vb, ctx->postProcessQuadMesh->ib)
+        .culling(false).castShadows(false).receiveShadows(false)
+        .build(*ctx->engine, s->luminanceEntity);
+    s->luminanceScene->addEntity(s->luminanceEntity);
+    s->luminanceCameraEntity = EntityManager::get().create();
+    s->luminanceCamera = ctx->engine->createCamera(s->luminanceCameraEntity);
+    s->luminanceCamera->setProjection(Camera::Projection::ORTHO, -0.5, 0.5, -0.5, 0.5, 0.1, 10);
+    s->luminanceCamera->lookAt({0, 0, 1}, {0, 0, 0}, {0, 1, 0});
+    s->luminanceView = ctx->engine->createView();
+    s->luminanceView->setScene(s->luminanceScene);
+    s->luminanceView->setCamera(s->luminanceCamera);
+    s->luminanceView->setViewport({0, 0, size, size});
+    s->luminanceView->setRenderTarget(s->luminanceTarget);
+    s->luminanceView->setPostProcessingEnabled(false);
+    s->luminanceView->setShadowingEnabled(false);
+}
+
+
+static void kine_render_luminance_pass(KineFilamentContext* ctx) {
+    auto* s = ctx->ssgi;
+    if (!s || !s->luminanceView || !ctx->advancedEffects[21].enabled || s->luminancePending) return;
+    ctx->renderer->render(s->luminanceView);
+    constexpr uint32_t size = 16;
+    auto* pixels = static_cast<uint8_t*>(std::malloc(size * size * 4));
+    if (!pixels) return;
+    s->luminancePending = true;
+    Texture::PixelBufferDescriptor readback(pixels, size * size * 4,
+        Texture::Format::RGBA, Texture::Type::UBYTE,
+        [](void* buffer, size_t, void* user) {
+            auto* context = static_cast<KineFilamentContext*>(user);
+            const auto* data = static_cast<const uint8_t*>(buffer);
+
+            double sum = 0.0, weights = 0.0;
+            for (uint32_t y = 0; y < size; ++y) for (uint32_t x = 0; x < size; ++x) {
+                const double u = (x + 0.5) / size - 0.5, v = (y + 0.5) / size - 0.5;
+                const double weight = 1.0 + 2.0 * std::exp(-(u * u + v * v) * 10.0);
+                sum += weight * data[(y * size + x) * 4] / 255.0;
+                weights += weight;
+            }
+            context->autoExposureMeasured = float(sum / weights);
+            if (context->ssgi) context->ssgi->luminancePending = false;
+            std::free(buffer);
+        }, ctx);
+    ctx->renderer->readPixels(s->luminanceTarget, 0, 0, size, size, std::move(readback));
 }
 
 static void kine_destroy_ssgi(KineFilamentContext *ctx) {
@@ -246,6 +445,14 @@ static void kine_destroy_ssgi(KineFilamentContext *ctx) {
     if(!s->entity.isNull()){ctx->engine->destroy(s->entity);EntityManager::get().destroy(s->entity);}
     if(!s->cameraEntity.isNull()){ctx->engine->destroyCameraComponent(s->cameraEntity);EntityManager::get().destroy(s->cameraEntity);}
     kine_destroy_sun_rays(ctx, s);
+    if(s->luminanceScene && !s->luminanceEntity.isNull())s->luminanceScene->remove(s->luminanceEntity);
+    if(!s->luminanceEntity.isNull()){ctx->engine->destroy(s->luminanceEntity);EntityManager::get().destroy(s->luminanceEntity);}
+    if(!s->luminanceCameraEntity.isNull()){ctx->engine->destroyCameraComponent(s->luminanceCameraEntity);EntityManager::get().destroy(s->luminanceCameraEntity);}
+    if(s->luminanceView)ctx->engine->destroy(s->luminanceView);
+    if(s->luminanceScene)ctx->engine->destroy(s->luminanceScene);
+    if(s->luminanceMi)ctx->engine->destroy(s->luminanceMi);
+    if(s->luminanceTarget)ctx->engine->destroy(s->luminanceTarget);
+    if(s->luminanceColor)ctx->engine->destroy(s->luminanceColor);
     if(s->view)ctx->engine->destroy(s->view);
     if(s->depthView)ctx->engine->destroy(s->depthView);
     if(s->scene)ctx->engine->destroy(s->scene);
@@ -268,8 +475,11 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             ctx->cloudEnabled && ctx->cloudShadowIntensity > 0.0f &&
             ctx->cloudCover > 0.0f && ctx->cloudDensity > 0.0f &&
             ctx->sunDirection.y > 0.08f;
+    kine_update_auto_exposure(ctx);
     if (!active(1) && !active(7) && !active(8) && !active(9) && !active(15) &&
             !active(16) && !active(17) && !active(18) && !active(19) &&
+            !active(20) && !active(22) && !kine_weather_active(ctx) &&
+            !ctx->advancedEffects[21].enabled &&
             !cloudShadowActive && !ctx->underwater) {
         if (ctx->ssgi) kine_destroy_ssgi(ctx);
         return;
@@ -287,9 +497,10 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             .build(*ctx->engine);
 
 
-        s->depthColor=Texture::Builder().width(width).height(height).format(Texture::InternalFormat::RGBA8)
-            .usage(Texture::Usage::COLOR_ATTACHMENT).build(*ctx->engine);
-        s->depthTarget=RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::COLOR,s->depthColor)
+
+
+
+        s->depthTarget=RenderTarget::Builder()
             .texture(RenderTarget::AttachmentPoint::DEPTH,s->depth).build(*ctx->engine);
         s->depthView=ctx->engine->createView();s->depthView->setScene(ctx->scene);s->depthView->setCamera(ctx->camera);
         s->depthView->setViewport({0,0,uint32_t(width),uint32_t(height)});s->depthView->setRenderTarget(s->depthTarget);
@@ -345,7 +556,9 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     const auto sunLight = lights.getInstance(ctx->sunLight);
     s->mi->setParameter("sunTint", sunLight.isValid() ? lights.getColor(sunLight) : math::float3{1});
     s->mi->setParameter("sunOcclusion", sunRays ? s->sunDepth : s->depth, nearest);
-    s->mi->setParameter("rayIntensity", sunRays ? r[0] : 0.0f);
+    const auto& raysEffect = ctx->advancedEffects[15];
+    s->mi->setParameter("rayIntensity", sunRays && raysEffect.enabled ? r[0] : 0.0f);
+    s->mi->setParameter("fogShadows", sunRays && fog.enabled ? 1.0f : 0.0f);
     s->mi->setParameter("raySpread", r[1]);
     s->mi->setParameter("dustAmount", r[2]);
     s->mi->setParameter("rayDistance", r[3]);
@@ -405,6 +618,36 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     s->mi->setParameter("cloudShadowDensity", ctx->cloudDensity);
     s->mi->setParameter("effectTime",ctx->time);
     s->mi->setParameter("underwater", ctx->underwater);
+    kine_bind_volumetric_lights(ctx, s, math::float3(model[3].xyz));
+    {
+
+
+        const auto& blur = ctx->advancedEffects[22];
+        const math::mat4 projection = ctx->camera->getProjectionMatrix();
+        const math::mat4 currentModel = ctx->camera->getModelMatrix();
+        const bool blurOn = blur.enabled && blur.values[0] > 0.0f && s->hasPrevious;
+        if (blurOn) {
+            const math::mat4 reprojection = s->previousProjection * inverse(s->previousModel) * currentModel;
+            s->mi->setParameter("prevClipFromView", math::mat4f(reprojection));
+        }
+        s->mi->setParameter("mbIntensity", blurOn ? std::clamp(blur.values[0], 0.0f, 4.0f) : 0.0f);
+        s->mi->setParameter("mbSamples", std::clamp(int(blur.values[1]), 4, 32));
+        s->mi->setParameter("mbMaxBlur", std::clamp(blur.values[2], 1.0f, 128.0f));
+        s->previousProjection = projection;
+        s->previousModel = currentModel;
+        s->hasPrevious = true;
+    }
+    {
+        const auto& weather = ctx->advancedEffects[23];
+        const bool on = weather.enabled;
+        s->mi->setParameter("wetness", on ? std::clamp(weather.values[0], 0.0f, 1.0f) : 0.0f);
+        s->mi->setParameter("puddles", on ? std::clamp(weather.values[1], 0.0f, 1.0f) : 0.0f);
+        s->mi->setParameter("rain", on ? std::clamp(weather.values[2], 0.0f, 1.0f) : 0.0f);
+        s->mi->setParameter("snow", on ? std::clamp(weather.values[3], 0.0f, 1.0f) : 0.0f);
+        s->mi->setParameter("skyReflection", math::float3(ctx->skyColor.rgb) * 0.85f);
+    }
+    s->mi->setParameter("luminancePass", false);
+    if (ctx->advancedEffects[21].enabled) kine_prepare_luminance_pass(ctx, s);
     const bool custom=ctx->postProcessShader && ctx->postSceneTarget;
     s->view->setRenderTarget(custom?ctx->postSceneTarget:ctx->renderTarget);
     float l,right,b,t;
@@ -414,6 +657,159 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     ctx->view->setRenderTarget(s->target);ctx->view->setViewport({0,0,uint32_t(width),uint32_t(height)});
 }
 
+}
+
+extern "C++" {
+
+static void kine_destroy_planar_reflection(KineFilamentContext* ctx) {
+    if (ctx->planarView) ctx->engine->destroy(ctx->planarView);
+    if (ctx->planarTarget) ctx->engine->destroy(ctx->planarTarget);
+    if (ctx->planarColor) ctx->engine->destroy(ctx->planarColor);
+    if (ctx->planarDepth) ctx->engine->destroy(ctx->planarDepth);
+    if (!ctx->planarCameraEntity.isNull()) {
+        ctx->engine->destroyCameraComponent(ctx->planarCameraEntity);
+        EntityManager::get().destroy(ctx->planarCameraEntity);
+        ctx->planarCameraEntity = {};
+    }
+    ctx->planarView = nullptr; ctx->planarTarget = nullptr;
+    ctx->planarColor = nullptr; ctx->planarDepth = nullptr; ctx->planarCamera = nullptr;
+    ctx->planarWidth = ctx->planarHeightPixels = 0;
+    ctx->planarActive = false;
+}
+
+
+static void kine_apply_water_extras(KineFilamentContext* ctx, MaterialInstance* mi, bool sceneWater) {
+    const Material* material = mi->getMaterial();
+    if (material->hasParameter("oceanMap")) {
+        const bool ocean = sceneWater && ctx->water.ocean > 0.5f && ctx->oceanTexture;
+        TextureSampler sampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR,
+                TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::REPEAT);
+        mi->setParameter("oceanMap", ocean ? ctx->oceanTexture : ctx->whiteTex, sampler);
+        mi->setParameter("oceanEnabled", ocean);
+        mi->setParameter("oceanPatch", ctx->water.oceanPatch);
+    }
+    if (material->hasParameter("planarMap")) {
+        const bool planar = sceneWater && ctx->planarActive && ctx->planarColor;
+        TextureSampler sampler(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR,
+                TextureSampler::WrapMode::CLAMP_TO_EDGE);
+        mi->setParameter("planarMap", planar ? ctx->planarColor : ctx->whiteTex, sampler);
+        mi->setParameter("planarEnabled", planar);
+        mi->setParameter("planarHeight", ctx->water.planarHeight);
+        mi->setParameter("planarClipFromWorld", ctx->planarClipFromWorld);
+    }
+}
+
+static bool kine_scene_has_water(KineFilamentContext* ctx) {
+    for (const auto& [key, batch] : ctx->builtBatches)
+        if (key.materialKind == KINE_MAT_WATER && !batch.chunks.empty()) return true;
+    for (const auto* batch : ctx->instanceBatches)
+        if (batch && batch->key.materialKind == KINE_MAT_WATER && !batch->chunks.empty()) return true;
+    return false;
+}
+
+
+
+
+
+static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
+    const bool wanted = ctx->renderWorld && ctx->camera && ctx->water.planarReflection > 0.5f &&
+            kine_scene_has_water(ctx);
+    if (!wanted) {
+        if (ctx->planarView || ctx->planarActive) {
+            kine_destroy_planar_reflection(ctx);
+            for (auto& [key, batch] : ctx->builtBatches)
+                if (key.materialKind == KINE_MAT_WATER)
+                    for (auto& chunk : batch.chunks) if (chunk.materialInstance)
+                        kine_apply_water_extras(ctx, chunk.materialInstance, true);
+        }
+        return;
+    }
+    const int viewportWidth = ctx->viewportWidth > 0 ? ctx->viewportWidth : ctx->width;
+    const int viewportHeight = ctx->viewportHeight > 0 ? ctx->viewportHeight : ctx->height;
+
+    const int width = std::max(16, viewportWidth / 2), height = std::max(16, viewportHeight / 2);
+    if (ctx->planarView && (ctx->planarWidth != width || ctx->planarHeightPixels != height))
+        kine_destroy_planar_reflection(ctx);
+    if (!ctx->planarView) {
+        ctx->planarColor = Texture::Builder().width(width).height(height).levels(1)
+            .format(Texture::InternalFormat::RGBA16F)
+            .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
+        ctx->planarDepth = Texture::Builder().width(width).height(height).levels(1)
+            .format(Texture::InternalFormat::DEPTH32F)
+            .usage(Texture::Usage::DEPTH_ATTACHMENT).build(*ctx->engine);
+        ctx->planarTarget = RenderTarget::Builder()
+            .texture(RenderTarget::AttachmentPoint::COLOR, ctx->planarColor)
+            .texture(RenderTarget::AttachmentPoint::DEPTH, ctx->planarDepth).build(*ctx->engine);
+        ctx->planarCameraEntity = EntityManager::get().create();
+        ctx->planarCamera = ctx->engine->createCamera(ctx->planarCameraEntity);
+        ctx->planarView = ctx->engine->createView();
+        ctx->planarView->setScene(ctx->scene);
+        ctx->planarView->setCamera(ctx->planarCamera);
+        ctx->planarView->setViewport({0, 0, uint32_t(width), uint32_t(height)});
+        ctx->planarView->setRenderTarget(ctx->planarTarget);
+
+        ctx->planarView->setPostProcessingEnabled(false);
+        ctx->planarView->setShadowingEnabled(false);
+
+        ctx->planarView->setVisibleLayers(0xff, 1);
+        ctx->planarWidth = width;
+        ctx->planarHeightPixels = height;
+    }
+    const double h = ctx->water.planarHeight;
+    const math::mat4 model = ctx->camera->getModelMatrix();
+    const math::double3 eye = model[3].xyz;
+    const math::double3 forward = -model[2].xyz, up = model[1].xyz;
+    const math::double3 mirroredEye{eye.x, 2.0 * h - eye.y, eye.z};
+    const math::double3 mirroredForward{forward.x, -forward.y, forward.z};
+    const math::double3 mirroredUp{up.x, -up.y, up.z};
+    ctx->planarCamera->lookAt(mirroredEye, mirroredEye + mirroredForward, mirroredUp);
+    const math::mat4 standard = ctx->camera->getProjectionMatrix();
+    const math::mat4 planarModel = ctx->planarCamera->getModelMatrix();
+
+
+    const math::double4 worldPlane{0.0, 1.0, 0.0, -(h - 0.05)};
+    const math::double4 plane = transpose(planarModel) * worldPlane;
+    math::mat4 oblique = standard;
+    if (plane.w < 0.0) {
+        auto sign = [](double v) { return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0); };
+        const math::double4 corner{
+            (sign(plane.x) + oblique[2][0]) / oblique[0][0],
+            (sign(plane.y) + oblique[2][1]) / oblique[1][1],
+            -1.0,
+            (1.0 + oblique[2][2]) / oblique[3][2]};
+        const math::double4 scaled = plane * (2.0 / dot(plane, corner));
+        oblique[0][2] = scaled.x - oblique[0][3];
+        oblique[1][2] = scaled.y - oblique[1][3];
+        oblique[2][2] = scaled.z - oblique[2][3];
+        oblique[3][2] = scaled.w - oblique[3][3];
+    }
+    ctx->planarCamera->setCustomProjection(oblique, ctx->camera->getCullingProjectionMatrix(),
+            ctx->camera->getNear(), ctx->camera->getCullingFar());
+    ctx->planarCamera->setExposure(ctx->camera->getAperture(), ctx->camera->getShutterSpeed(),
+            ctx->camera->getSensitivity());
+
+
+    ctx->planarClipFromWorld = math::mat4f(standard * inverse(planarModel));
+    ctx->planarActive = true;
+    for (auto& [key, batch] : ctx->builtBatches)
+        if (key.materialKind == KINE_MAT_WATER)
+            for (auto& chunk : batch.chunks) if (chunk.materialInstance)
+                kine_apply_water_extras(ctx, chunk.materialInstance, !key.shader && !ctx->globalShader);
+    for (auto* batch : ctx->instanceBatches)
+        if (batch && batch->key.materialKind == KINE_MAT_WATER)
+            for (auto& chunk : batch->chunks) if (chunk.materialInstance)
+                kine_apply_water_extras(ctx, chunk.materialInstance, !batch->key.shader && !ctx->globalShader);
+}
+
+static void kine_render_planar_reflection(KineFilamentContext* ctx) {
+    if (!ctx->planarActive || !ctx->planarView) return;
+    Renderer::ClearOptions clear;
+    clear.clear = true;
+    clear.discard = true;
+    clear.clearColor = ctx->skyColor;
+    ctx->renderer->setClearOptions(clear);
+    ctx->renderer->render(ctx->planarView);
+}
 }
 
 static void kine_update_environment_irradiance(KineFilamentContext* ctx,
@@ -426,7 +822,8 @@ static void kine_update_environment_irradiance(KineFilamentContext* ctx,
     light = replacement;
 }
 
-static constexpr int kine_advanced_effect_counts[] = {9, 7, 8, 7, 4, 4, 4, 12, 1, 2, 1, 8, 9, 5, 9, 5, 4, 4, 6, 9};
+static constexpr int kine_advanced_effect_counts[] = {9, 7, 8, 7, 4, 4, 4, 12, 1, 2, 1, 8, 9, 5, 9, 5, 4, 4, 6, 9,
+        4, 4, 3, 4};
 
 KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effect,bool enabled,const float *values,int count) {
     if(!ctx || !ctx->engine || !ctx->view || effect<0 ||
@@ -452,7 +849,8 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
         if(!enabled)kine_destroy_reflection_probe(ctx);
         else if(changed && ctx->reflectionProbe) {ctx->reflectionProbe->nextCapture=0;ctx->reflectionProbe->nextFace=-1;}
         break;
-    case 1: case 7: case 8: case 9: case 15: case 16: case 17: case 18: case 19: break;
+    case 1: case 7: case 8: case 9: case 15: case 16: case 17: case 18: case 19:
+    case 20: case 21: case 22: case 23: break;
     case 2: if(enabled){auto o=ctx->view->getFogOptions();o.enabled=true;o.density=std::max(values[0],0.0f);o.distance=std::max(values[1],0.0f);
         o.height=values[2];o.heightFalloff=std::max(values[3],0.0f);o.maximumOpacity=std::clamp(values[4],0.0f,1.0f);o.color={values[5],values[6],values[7]};ctx->view->setFogOptions(o);}
         else if(wasEnabled){auto o=ctx->view->getFogOptions();o.enabled=false;ctx->view->setFogOptions(o);}break;

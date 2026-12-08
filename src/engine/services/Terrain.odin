@@ -1347,11 +1347,11 @@ terrain_destroy_chunk_meshes :: proc(chunk: ^Terrain_Chunk, renderer: ^classes.R
 	if renderer != nil && renderer.Filament != nil {
 		for mesh in chunk.meshes {
 			if mesh != nil {
-				_ = kineffi.Kine_Filament_DestroyMesh(renderer.Filament, mesh)
+				kineffi.Kine_Filament_DestroyMesh(renderer.Filament, mesh)
 			}
 		}
 		for mesh in chunk.surface_meshes {
-			if mesh != nil {_ = kineffi.Kine_Filament_DestroyMesh(renderer.Filament, mesh)}
+			if mesh != nil {kineffi.Kine_Filament_DestroyMesh(renderer.Filament, mesh)}
 		}
 	}
 	delete(chunk.meshes)
@@ -1395,6 +1395,7 @@ terrain_upload_chunk_meshes :: proc(
 				renderer.Filament,
 				mesh,
 				&brick.samples[0][0],
+				len(brick.layers) == len(brick.samples) ? &brick.layers[0][0] : nil,
 				&brick.size[0],
 				&brick.origin[0],
 				&brick.bounds_min[0],
@@ -1407,7 +1408,8 @@ terrain_upload_chunk_meshes :: proc(
 		return u64(
 			(len(vertex_data) + len(material_weights)) * size_of(f32) +
 			len(indices) * size_of(u16) +
-			len(brick.samples) * size_of([4]f32),
+			len(brick.samples) * size_of([4]f32) +
+			len(brick.layers) * size_of([8]f32),
 		)
 	}
 	return 0
@@ -1619,6 +1621,8 @@ terrain_mesh_batch_run :: proc(t: ^thread.Thread) {
 }
 
 terrain_start_mesh_batch :: proc(service: ^Terrain, jobs: []Terrain_Mesh_Job) -> bool {
+
+	if !thread.IS_SUPPORTED {return false}
 	worker := thread.create(terrain_mesh_batch_run)
 	if worker == nil {return false}
 	batch := new(Terrain_Mesh_Batch)
@@ -1688,6 +1692,7 @@ terrain_release_mesh_batch :: proc(service: ^Terrain) {
 		delete(job.material_weights)
 		delete(job.indices)
 		delete(job.brick.samples)
+		delete(job.brick.layers)
 		for surface in job.surfaces {
 			delete(surface.vertices)
 			delete(surface.indices)
@@ -1798,6 +1803,7 @@ terrain_commit_job :: proc(
 	delete(job.material_weights)
 	delete(job.indices)
 	delete(job.brick.samples)
+	delete(job.brick.layers)
 	job.vertex_data = nil
 	job.material_weights = nil
 	job.indices = nil
@@ -1820,7 +1826,7 @@ terrain_ensure_texture_set :: proc(service: ^Terrain, renderer: ^classes.Rendere
 	tracy.ZoneNC("Terrain Texture Setup", 0xB48EAD)
 
 	if service.texture_set != nil && service.texture_context != nil {
-		_ = kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
+		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
 		service.texture_set = nil
 	}
 
@@ -2037,11 +2043,55 @@ Terrain_Prepare_3D :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object
 	}
 }
 
+
+terrain_character_feet_y :: proc(object: ^classes.Object, depth: int, lowest: ^f64) {
+	if object == nil || depth > 4 {return}
+	for child in object.children {
+		if child == nil || child.destroyed {continue}
+		if classes.Is_A(child, "Part") {
+			part := cast(^classes.Part)child
+			c := part.cframe
+			half_y :=
+				(abs(c.r10) * part.size.x + abs(c.r11) * part.size.y + abs(c.r12) * part.size.z) *
+				0.5
+			lowest^ = min(lowest^, c.y - half_y)
+		}
+		terrain_character_feet_y(child, depth + 1, lowest)
+	}
+}
+
+
+terrain_push_grass_interactors :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object) {
+	spheres: [16 * 4]f32
+	count: u32
+	if service.decoration && service.grass_length > 0 {
+		if workspace := Service_Get_Service(&service.service, "Workspace"); workspace != nil {
+			for child in workspace.children {
+				if count == 16 {break}
+				if child == nil || child.destroyed || !classes.Is_A(child, "Model") {continue}
+				root_object := classes.Find_First_Child(child, "HumanoidRootPart")
+				if root_object == nil || !classes.Is_A(root_object, "Part") {continue}
+				root := cast(^classes.Part)root_object
+				feet := root.cframe.y
+				terrain_character_feet_y(child, 0, &feet)
+				radius := clamp(max(root.size.x, root.size.z) * 0.6, 0.8, 4.0)
+				spheres[count * 4 + 0] = f32(root.cframe.x)
+				spheres[count * 4 + 1] = f32(feet)
+				spheres[count * 4 + 2] = f32(root.cframe.z)
+				spheres[count * 4 + 3] = f32(radius)
+				count += 1
+			}
+		}
+	}
+	kineffi.Kine_Filament_SetGrassInteractors(renderer.Filament, raw_data(spheres[:]), count)
+}
+
 Terrain_Render_3D :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object) {
 	if service == nil || renderer == nil || renderer.Filament == nil {
 		return
 	}
 	terrain_sync_grass_options(service, renderer)
+	terrain_push_grass_interactors(service, renderer)
 	refresh := service.draw_dirty
 	if refresh {terrain_refresh_draw_items(service)}
 	if len(service.draw_items) == 0 {return}
@@ -2057,7 +2107,7 @@ Terrain_Render_3D :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object)
 		service.shader_revision = revision
 	}
 
-	_ = kineffi.Kine_Filament_DrawMeshListVersioned(
+	kineffi.Kine_Filament_DrawMeshListVersioned(
 		renderer.Filament,
 		raw_data(service.draw_items),
 		u32(len(service.draw_items)),
@@ -2833,7 +2883,7 @@ terrain_start_generation :: proc(
 	job.pos_x, job.pos_y, job.pos_z = pos_x, pos_y, pos_z
 	job.width, job.height = width, height
 	job.options = options
-	worker := thread.create(terrain_generation_run)
+	worker := thread.create(terrain_generation_run) if thread.IS_SUPPORTED else nil
 	if worker == nil {
 		terrain_generate_cells(job, &job.cells)
 		_ = terrain_apply_generated(service, job.cells[:], 0, len(job.cells))
@@ -3163,7 +3213,7 @@ terrain_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rend
 	   service.texture_context != nil &&
 	   renderer != nil &&
 	   renderer.Filament == service.texture_context {
-		_ = kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
+		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
 	}
 	service.texture_set = nil
 	service.texture_context = nil

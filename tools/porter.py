@@ -16,13 +16,13 @@ import struct
 import sys
 import time
 import zlib
-# ---------------------------------------------------------------------------
-# KINE constants (mirror the Odin serializer)
-# ---------------------------------------------------------------------------
+                                                                             
+                                             
+                                                                             
 KINE_MAGIC = b"KINE"
 
-# Match the engine's assetstore.Asset_Kind ordering. Mesh=1 is also used by
-# the existing CSG import path; verify these values if Asset_Kind ever changes.
+                                                                           
+                                                                               
 ASSET_MESH, ASSET_TEXTURE, ASSET_AUDIO, ASSET_DATA = 1, 2, 3, 4
 MAX_ASSET_BYTES = 32 * 1024 * 1024
 MAX_ASSET_TOTAL_BYTES = 512 * 1024 * 1024
@@ -61,9 +61,9 @@ DT_AXES, DT_BRICKCOLOR, DT_CFRAME, DT_COLOR3, DT_COLORSEQUENCE = 0, 1, 2, 3, 4
 DT_FACES, DT_FONT, DT_NUMBERRANGE, DT_NUMBERSEQUENCE = 7, 8, 9, 10
 DT_PHYSICALPROPERTIES = 12
 DT_UDIM, DT_UDIM2, DT_VECTOR2, DT_VECTOR3INT16 = 18, 19, 21, 24
-# ---------------------------------------------------------------------------
-# Small encoders
-# ---------------------------------------------------------------------------
+                                                                             
+                
+                                                                             
 def var_u32(v):
     out = bytearray()
     while v >= 0x80:
@@ -91,9 +91,9 @@ def enc_enum(name, value):
     return bytes([TAG_ENUM]) + kstr(name) + struct.pack("<q", value)
 def enc_ud(dt_id, payload):
     return bytes([TAG_USERDATA]) + struct.pack("<H", dt_id) + payload
-# ---------------------------------------------------------------------------
-# LZ4 / zstd chunk decompression
-# ---------------------------------------------------------------------------
+                                                                             
+                                
+                                                                             
 def lz4_block_decompress(src, expected):
     out = bytearray()
     i, n = 0, len(src)
@@ -142,9 +142,9 @@ def decompress(data, expected):
             raise SystemExit("This file uses zstd chunks: pip install zstandard")
         return zstandard.ZstdDecompressor().decompress(data, max_output_size=expected)
     return lz4_block_decompress(data, expected)
-# ---------------------------------------------------------------------------
-# RBXM binary reader
-# ---------------------------------------------------------------------------
+                                                                             
+                    
+                                                                             
 class Buf:
     def __init__(self, data):
         self.d = data
@@ -167,7 +167,7 @@ class Buf:
         return [int.from_bytes(bytes(t), "big") for t in zip(*cols)] if n else []
     def raw_u32s(self, n):
         return self._columns(n, 4)
-    def ints(self, n):  # zigzag, 32-bit
+    def ints(self, n):                  
         return [(v >> 1) ^ -(v & 1) for v in self._columns(n, 4)]
     def ints64(self, n):
         return [(v >> 1) ^ -(v & 1) for v in self._columns(n, 8)]
@@ -185,7 +185,7 @@ class Buf:
         return out
     def le_floats(self, n):
         return list(struct.unpack("<%df" % n, self.take(4 * n)))
-# Axis-aligned CFrame rotation ids -> row-major 3x3 (r00 r01 r02 r10 ... r22)
+                                                                             
 ROTATIONS = {
     0x02: (1, 0, 0, 0, 1, 0, 0, 0, 1), 0x03: (1, 0, 0, 0, 0, -1, 0, 1, 0),
     0x05: (1, 0, 0, 0, -1, 0, 0, 0, -1), 0x06: (1, 0, 0, 0, 0, 1, 0, -1, 0),
@@ -200,7 +200,7 @@ ROTATIONS = {
     0x1F: (0, 1, 0, 0, 0, -1, -1, 0, 0), 0x20: (0, 0, 1, 0, 1, 0, -1, 0, 0),
     0x22: (0, -1, 0, 0, 0, 1, -1, 0, 0), 0x23: (0, 0, -1, 0, -1, 0, -1, 0, 0),
 }
-# Token (enum) properties: the RBXM only stores the integer.
+                                                            
 DEFAULT_ENUMS = {
     "Shape": "PartType", "Material": "Material", "FormFactor": "FormFactor",
     "TopSurface": "SurfaceType", "BottomSurface": "SurfaceType",
@@ -217,6 +217,7 @@ DEFAULT_ENUMS = {
     "AutomaticSize": "AutomaticSize", "BorderMode": "BorderMode",
     "ApplyStrokeMode": "ApplyStrokeMode", "LineJoinMode": "LineJoinMode",
     "CameraType": "CameraType", "Technology": "Technology", "RunContext": "RunContext",
+    "TextureMode": "TextureMode",
     "TextTruncate": "TextTruncate", "RigType": "RigType",
     "DisplayDistanceType": "HumanoidDisplayDistanceType",
     "HealthDisplayType": "HumanoidHealthDisplayType", "NameOcclusion": "NameOcclusion",
@@ -237,8 +238,8 @@ DEFAULT_ENUMS = {
     "TextBox.Font": "Font",
 }
 PROP_RENAMES = {"size": "Size", "Color3uint8": "Color"}
-# Modern Roblox Content properties use a typed URI/object representation.
-# Normalize URI-backed content to the corresponding engine string property.
+                                                                         
+                                                                           
 CONTENT_URI_ALIASES = {
     "Sky": {"SkyboxRightContent":"SkyboxRt", "SkyboxLeftContent":"SkyboxLf",
             "SkyboxUpContent":"SkyboxUp", "SkyboxDownContent":"SkyboxDn",
@@ -248,24 +249,31 @@ CONTENT_URI_ALIASES = {
     "SpecialMesh": {"MeshContent":"MeshId", "TextureContent":"TextureId"},
     "ImageLabel": {"ImageContent":"Image"}, "ImageButton": {"ImageContent":"Image"},
     "ParticleEmitter": {"TextureContent":"Texture"},
+    "Beam": {"TextureContent":"Texture"},
     "Decal": {"TextureContent":"Texture"}, "Texture": {"TextureContent":"Texture"},
     "MaterialVariant": {"ColorMapContent":"ColorMap", "NormalMapContent":"NormalMap",
                         "RoughnessMapContent":"RoughnessMap", "MetalnessMapContent":"MetalnessMap"},
 }
 
 REFERENCE_PROPERTIES = {
+    "Model": {"PrimaryPart": "PrimaryPart"},
     **{cls: {"Attachment0": "Attachment0", "Attachment1": "Attachment1"}
        for cls in ("BallSocketConstraint", "HingeConstraint", "PrismaticConstraint",
-                   "RodConstraint", "RopeConstraint", "SpringConstraint", "PlaneConstraint", "UniversalConstraint", "CylindricalConstraint", "LinearVelocity", "AlignOrientation")},
+                   "RodConstraint", "RopeConstraint", "SpringConstraint", "PlaneConstraint", "UniversalConstraint", "CylindricalConstraint", "LinearVelocity", "AlignOrientation", "Beam")},
     "BillboardGui": {"Adornee": "Adornee", "PlayerToHideFrom": "PlayerToHideFrom"},
     "NoCollisionConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1", "Part0": "Part0", "Part1": "Part1"},
     "WeldConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1",
                        "Part0": "Part0", "Part1": "Part1"},
 }
+                                                                         
+                                                                         
+                                                         
+REFERENCE_PROPERTIES_REQUIRE_V8 = set(REFERENCE_PROPERTIES) - {"Model"}
 PRIMITIVE_SHAPES = {"WedgePart": 3, "CornerWedgePart": 4, "TrussPart": 7}
-# Roblox's own integer values, for enums whose Kinemium numbering may differ.
-# Used with --enum-values to convert by item NAME instead of by number.
+                                                                             
+                                                                       
 ROBLOX_ENUMS = {
+    "TextureMode": {"Stretch": 0, "Wrap": 1, "Static": 2},
     "Material": {
         "Plastic": 256, "SmoothPlastic": 272, "Neon": 288, "Wood": 512, "WoodPlanks": 528,
         "Marble": 784, "Basalt": 788, "Slate": 800, "CrackedLava": 804, "Concrete": 816,
@@ -277,7 +285,7 @@ ROBLOX_ENUMS = {
         "ForceField": 1584, "Air": 1792, "Water": 2048,
     },
 }
-ENUM_REMAP = {}  # enum name -> {roblox value: kinemium value}
+ENUM_REMAP = {}                                               
 def build_enum_remap(kine_values):
     """kine_values: {"Enum": {"Item": value}}; optional "_roblox" key adds Roblox tables."""
     kine_values = dict(kine_values)
@@ -288,7 +296,7 @@ def build_enum_remap(kine_values):
             print("warning: no Roblox value table for enum %s; add one under \"_roblox\"" % enum, file=sys.stderr)
             continue
         ENUM_REMAP[enum] = {rv: kmap[name] for name, rv in rmap.items() if name in kmap}
-# --- Built-in conversion for enums whose Kinemium numbering differs from Roblox ---
+                                                                                    
 ROBLOX_ENUMS.update({
     "VerticalAlignment": {"Center": 0, "Top": 1, "Bottom": 2},
     "ApplyStrokeMode": {"Contextual": 1, "Border": 2},
@@ -296,7 +304,7 @@ ROBLOX_ENUMS.update({
                    "Custom": 5, "Scriptable": 6, "Orbital": 7},
     "RigType": {"R6": 0, "R15": 1},
 })
-KINE_ENUMS = {  # taken from the engine's enum definitions
+KINE_ENUMS = {                                            
     "Material": {"SmoothPlastic": 0, "Wood": 1, "Brick": 2, "Grass": 3, "Concrete": 4,
                  "Slate": 5, "Glass": 6, "Neon": 7, "Sand": 8, "Water": 9, "debug": 10, "Air": 11},
     "VerticalAlignment": {"Top": 0, "Center": 1, "Bottom": 2},
@@ -305,8 +313,8 @@ KINE_ENUMS = {  # taken from the engine's enum definitions
                    "ThirdPerson": 4, "Follow": 5, "Shoulder": 8, "TopDown": 9, "Isometric": 10},
     "RigType": {"R15": 0},
 }
-# Roblox item name -> Kinemium item name, where the names differ. Items with no
-# counterpart (e.g. CameraType.Fixed, RigType.R6) are skipped.
+                                                                               
+                                                              
 ENUM_ITEM_ALIASES = {
     "Material": {
         "Plastic": "SmoothPlastic", "WoodPlanks": "Wood", "Marble": "Slate", "Basalt": "Slate",
@@ -329,8 +337,8 @@ def init_default_remaps():
         ENUM_REMAP[enum] = remap
 init_default_remaps()
 
-# The checked-in schema is a compact public API dump subset. Read the actual
-# engine enum declarations rather than relying on historic integer values.
+                                                                            
+                                                                          
 SCHEMA_PATH = Path(__file__).with_name("roblox_porter_schema.json")
 ENGINE_ENUM_PATH = Path(__file__).resolve().parents[1] / "src/engine/enum/enum.odin"
 ROBLOX_SCHEMA = json.loads(SCHEMA_PATH.read_text()) if SCHEMA_PATH.exists() else {}
@@ -369,7 +377,7 @@ for enum, roblox_items in ROBLOX_ENUMS.items():
         if name in actual or aliases.get(name, name) in actual
     }
 
-# Historical binary spellings sometimes differ from the public API.
+                                                                   
 SERIALIZED_ENUM_ALIASES = {
     "Part.formFactorRaw": "FormFactor",
     "Seat.formFactorRaw": "FormFactor",
@@ -402,9 +410,9 @@ def schema_enum_for(cls, prop):
         name = entry["parent"]
     return None
 
-# Classes registered by Register_Default_Classes in the Kinemium engine.
-# Services (Workspace, Lighting, ...) and anything registered elsewhere are NOT
-# here; extend with --allow-class / --classes-file or disable with --no-class-filter.
+                                                                        
+                                                                               
+                                                                                     
 DEFAULT_CLASSES = """
 Instance ArcHandles Atmosphere BasePart BlurEffect BlurImageFilter BloomEffect
 BindableEvent BindableFunction BoolValue BrickColorValue Camera CFrameValue CharacterAnimator CharacterController
@@ -420,7 +428,7 @@ RemoteFunction RotationController SSAOEffect ScreenGui Script ScrollingFrame Sou
 SpotLight StarterCharacterScripts StateMachine StringValue SunRaysEffect
 SurfaceGui SurfaceLight SyntaxHighlighter TextBox TextButton TextLabel Tween UIBackdrop UICorner
 UIGradient UIGridLayout UIListLayout UIShadow UIStroke Tool ValueBase Vector2Value
-ParticleEmitter Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
+ParticleEmitter Beam Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
 Vector3Value PlayerScripts Attachment Terrain UISizeConstraint UIPadding LocalizationTable UIAspectRatioConstraint
 """.split()
 MAP_CONTENT_SERVICES = set("""
@@ -447,8 +455,8 @@ class Inst:
         self.ref = ref
         self.name = cls
         self.archivable = True
-        self.props = {}  # key(str) -> encoded bytes or an instance referent
-        self.attrs = []  # [(name bytes, encoded value bytes)]
+        self.props = {}                                                     
+        self.attrs = []                                       
         self.children = []
         self.parent = None
         self.is_service = is_service
@@ -497,9 +505,9 @@ class Options:
             "script_image_files": 0,
             "script_image_references": 0,
         }
-# ---------------------------------------------------------------------------
-# Property decoders: each returns a list (len n) of (tag, value) or None
-# ---------------------------------------------------------------------------
+                                                                             
+                                                                        
+                                                                             
 ATTRIBUTE_NAME_MAX = 100
 ATTRIBUTE_NAME_CHARS = set(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-. /"
@@ -528,7 +536,7 @@ def parse_attributes(raw):
             elif t == 0x06:
                 out.append((name, enc_number(struct.unpack("<d", b.take(8))[0])))
             else:
-                break  # unknown attribute type: keep what was parsed so far
+                break                                                       
     except (ValueError, struct.error):
         pass
     return out
@@ -544,37 +552,37 @@ def decode_prop(t, b, n, enum_name):
         return [E(enc_number(v)) for v in b.floats(n)]
     if t == 0x05:
         return [E(enc_number(struct.unpack("<d", b.take(8))[0])) for _ in range(n)]
-    if t == 0x06:  # UDim
+    if t == 0x06:        
         sc, off = b.floats(n), b.ints(n)
         return [E(enc_ud(DT_UDIM, struct.pack("<ff", sc[i], float(off[i])))) for i in range(n)]
-    if t == 0x07:  # UDim2
+    if t == 0x07:         
         sx, sy, ox, oy = b.floats(n), b.floats(n), b.ints(n), b.ints(n)
         return [E(enc_ud(DT_UDIM2, struct.pack("<ffff", sx[i], float(ox[i]), sy[i], float(oy[i])))) for i in range(n)]
-    if t == 0x09:  # Faces (Right=1 Top=2 Back=4 Left=8 Bottom=16 Front=32)
+    if t == 0x09:                                                          
         out = []
         for _ in range(n):
             m = b.u8()
             top, bottom, left, right, front, back = (m >> 1) & 1, (m >> 4) & 1, (m >> 3) & 1, m & 1, (m >> 5) & 1, (m >> 2) & 1
             out.append(E(enc_ud(DT_FACES, bytes([top, bottom, left, right, front, back]))))
         return out
-    if t == 0x0A:  # Axes (X=1 Y=2 Z=4)
+    if t == 0x0A:                      
         out = []
         for _ in range(n):
             m = b.u8()
             out.append(E(enc_ud(DT_AXES, bytes([m & 1, (m >> 1) & 1, (m >> 2) & 1]))))
         return out
-    if t == 0x0B:  # BrickColor
+    if t == 0x0B:              
         return [E(enc_ud(DT_BRICKCOLOR, struct.pack("<i", v))) for v in b.raw_u32s(n)]
-    if t == 0x0C:  # Color3
+    if t == 0x0C:          
         r, g, bl = b.floats(n), b.floats(n), b.floats(n)
         return [E(enc_ud(DT_COLOR3, struct.pack("<fff", r[i], g[i], bl[i]))) for i in range(n)]
-    if t == 0x0D:  # Vector2
+    if t == 0x0D:           
         x, y = b.floats(n), b.floats(n)
         return [E(enc_ud(DT_VECTOR2, struct.pack("<ff", x[i], y[i]))) for i in range(n)]
-    if t == 0x0E:  # Vector3
+    if t == 0x0E:           
         x, y, z = b.floats(n), b.floats(n), b.floats(n)
         return [E(enc_vector3(x[i], y[i], z[i])) for i in range(n)]
-    if t == 0x10:  # CFrame
+    if t == 0x10:          
         rots = []
         for _ in range(n):
             rid = b.u8()
@@ -586,24 +594,24 @@ def decode_prop(t, b, n, enum_name):
                 raise ValueError("unknown CFrame rotation id %#x" % rid)
         x, y, z = b.floats(n), b.floats(n), b.floats(n)
         return [E(enc_ud(DT_CFRAME, struct.pack("<12f", x[i], y[i], z[i], *rots[i]))) for i in range(n)]
-    if t == 0x12:  # Token / enum
+    if t == 0x12:                
         vals = b.raw_u32s(n)
         if enum_name is None:
             return None
         remap = ENUM_REMAP.get(enum_name)
-        if remap is not None:  # convert by item name; unknown items are skipped
+        if remap is not None:                                                   
             return [E(enc_enum(enum_name, remap[v])) if v in remap else None for v in vals]
         return [E(enc_enum(enum_name, v)) for v in vals]
-    if t == 0x14:  # Vector3int16
+    if t == 0x14:                
         return [E(enc_ud(DT_VECTOR3INT16, b.take(6))) for _ in range(n)]
-    if t == 0x15:  # NumberSequence
+    if t == 0x15:                  
         out = []
         for _ in range(n):
             cnt = b.u32()
             pts = [struct.unpack("<3f", b.take(12)) for _ in range(cnt)]
             out.append(E(enc_ud(DT_NUMBERSEQUENCE, struct.pack("<I", cnt) + b"".join(struct.pack("<3f", *p) for p in pts))))
         return out
-    if t == 0x16:  # ColorSequence (keypoints carry an unused envelope float)
+    if t == 0x16:                                                            
         out = []
         for _ in range(n):
             cnt = b.u32()
@@ -613,31 +621,31 @@ def decode_prop(t, b, n, enum_name):
                 body += struct.pack("<4f", tm, r, g, bl)
             out.append(E(enc_ud(DT_COLORSEQUENCE, struct.pack("<I", cnt) + body)))
         return out
-    if t == 0x17:  # NumberRange
+    if t == 0x17:               
         return [E(enc_ud(DT_NUMBERRANGE, b.take(8))) for _ in range(n)]
-    if t == 0x19:  # PhysicalProperties: bit 0 custom, bit 1 acoustic absorption
+    if t == 0x19:                                                               
         out = []
         for _ in range(n):
             flags = b.u8()
             if flags & 1:
-                # Kinemium stores five floats; Roblox can append an optional
-                # sixth (AcousticAbsorption), which we must consume but omit.
+                                                                            
+                                                                             
                 body = b.take(20)
                 if flags & 2:
                     b.take(4)
                 out.append(E(enc_ud(DT_PHYSICALPROPERTIES, body)))
             else:
-                # No custom values. The acoustic flag alone does not imply
-                # that a standalone floating-point payload is present.
+                                                                          
+                                                                      
                 out.append(None)
         return out
-    if t == 0x1A:  # Color3uint8
+    if t == 0x1A:               
         r, g, bl = b.take(n), b.take(n), b.take(n)
         return [E(enc_ud(DT_COLOR3, struct.pack("<fff", r[i] / 255.0, g[i] / 255.0, bl[i] / 255.0))) for i in range(n)]
-    if t == 0x1B:  # Int64
-        return [E(enc_number(float(v))) for v in b.ints64(n)]  # never emit the Integer tag: Luau has no integer type
-    if t == 0x22:  # Content (URI/object), distinct from the old ContentId string
-        # See https://dom.rojo.space/binary.html#content
+    if t == 0x1B:         
+        return [E(enc_number(float(v))) for v in b.ints64(n)]                                                        
+    if t == 0x22:                                                                
+                                                        
         types = b.ints(n)
         uri_count = b.u32()
         if uri_count != types.count(1):
@@ -647,24 +655,24 @@ def decode_prop(t, b, n, enum_name):
         b.refs(object_count)
         external_count = b.u32()
         b.take(external_count * 4)
-        # Object-backed Content cannot be translated into a URI.
+                                                                
         return [("s", next(uris)) if source == 1 else None for source in types]
-    if t == 0x20:  # Font
+    if t == 0x20:        
         out = []
         for _ in range(n):
             family = b.string()
             weight = struct.unpack("<H", b.take(2))[0]
             style = b.u8()
-            b.string()  # cached face id
+            b.string()                  
             out.append(E(enc_ud(DT_FONT, kstr(family) + struct.pack("<qq", weight, style))))
         return out
-    return None  # Ref, Rect, Ray, SharedString, OptionalCFrame, UniqueId, ...
-# ---------------------------------------------------------------------------
-# Roblox asset delivery and KINE asset-table embedding
-# ---------------------------------------------------------------------------
+    return None                                                               
+                                                                             
+                                                      
+                                                                             
 
 def content_id(data):
-    # FNV-1a 64-bit + length, identical to the existing CSG asset IDs.
+                                                                      
     value = 14695981039346656037
     for byte in data:
         value = ((value ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
@@ -865,8 +873,8 @@ def filemesh_to_obj(data):
         uvs = []
     if not all(math.isfinite(v) for row in normals for v in row):
         normals = []
-    # Roblox positions use the mesh's original dimensions. Convert to the
-    # [-1,+1] geometry domain used by the porter's CSG OBJ meshes.
+                                                                         
+                                                                  
     axes = list(zip(*vertices))
     mins, maxes = [min(a) for a in axes], [max(a) for a in axes]
     center = [(lo + hi) / 2 for lo, hi in zip(mins, maxes)]
@@ -898,7 +906,7 @@ class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
             raise ValueError("asset delivery returned a URL outside Roblox's CDN")
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected:
-            # Do not forward account credentials from an API to a CDN.
+                                                                      
             for key in list(redirected.headers):
                 if key.lower() in ("cookie", "x-api-key", "authorization"):
                     del redirected.headers[key]
@@ -941,8 +949,8 @@ class RobloxDownloader:
                     content_len = response.headers.get("Content-Length")
                     if content_len and int(content_len) > MAX_ASSET_BYTES:
                         raise ValueError("asset exceeds the 32 MiB size limit")
-                    # Read a bounded amount so a server cannot return arbitrarily
-                    # large content. The socket timeout also applies while reading.
+                                                                                 
+                                                                                   
                     data = response.read(MAX_ASSET_BYTES + 1)
                     if len(data) > MAX_ASSET_BYTES:
                         raise ValueError("asset exceeds the 32 MiB size limit")
@@ -957,8 +965,8 @@ class RobloxDownloader:
         raise ValueError("Roblox download retry limit reached")
 
     def fetch(self, asset_id):
-        # All IDs are validated before invoking this method. Repeated requests
-        # for the same ID share the result, including cached failures.
+                                                                              
+                                                                      
         if asset_id in self.cache:
             result = self.cache[asset_id]
             if isinstance(result, Exception):
@@ -981,8 +989,8 @@ class RobloxDownloader:
             else:
                 url = f"https://assetdelivery.roblox.com/v2/assetId/{asset_id}"
             data = self.get(url, authenticated=True)
-            # AssetDelivery v2 returns JSON containing CDN locations, whereas
-            # some API/legacy variants return the binary content directly.
+                                                                             
+                                                                          
             for _ in range(3):
                 if not data.lstrip().startswith(b"{"):
                     break
@@ -1015,7 +1023,7 @@ class RobloxDownloader:
                         file.write(data)
                     os.replace(tmp_path, disk_path)
                 except OSError:
-                    pass  # Disk caching must never prevent asset import.
+                    pass                                                 
             return data
         except (OSError, ValueError, urllib.error.HTTPError) as exc:
             self.cache[asset_id] = exc
@@ -1049,8 +1057,8 @@ def extract_container_asset_target(data, kind):
                 if tag in ("url", "string", "content") and node.text:
                     candidates.append(node.text.strip())
     elif data.startswith(b"<roblox!"):
-        # The asset itself may be a binary RBXM containing a MeshPart or Decal.
-        # The ordinary parser already knows how to decode Content values.
+                                                                               
+                                                                         
         try:
             embedded = parse_rbxm(data, Options())
         except (ValueError, IndexError, struct.error):
@@ -1121,12 +1129,12 @@ def resolve_asset(downloader, asset_id, kind):
     raise ValueError("nested asset references exceed four levels")
 
 
-# ---------------------------------------------------------------------------
-# Luau image asset references (static direct/indirect assignments)
-# ---------------------------------------------------------------------------
-# Only literal asset IDs that flow into image properties are rewritten. A small
-# lexical scanner skips comments and quoted text correctly; no code is eval'd.
-# Dynamic table keys/function results require runtime analysis and are left alone.
+                                                                             
+                                                                  
+                                                                             
+                                                                               
+                                                                              
+                                                                                  
 LUA_IMAGE_PROPERTIES = {
     "Image", "HoverImage", "PressedImage", "ImageContent", "IconAssetId",
     "Texture", "TextureId", "TextureContent", "ColorMap", "AlbedoMap",
@@ -1178,7 +1186,7 @@ def luau_tokens(source):
                     break
                 else:
                     i += 1
-            # Interpolated strings are dynamic, not static asset paths.
+                                                                       
             yield ("template" if ch == chr(96) else "string", source[start:i], start, i)
             continue
         if ch.isalpha() or ch == "_":
@@ -1258,8 +1266,8 @@ def luau_rhs(tokens, pos, source):
     if end < len(tokens):
         next_token = tokens[end]
         if next_token[1] not in (",", ";", "}", ")"):
-            # Subsequent statement on a later line is fine; a continuation
-            # operator is not a simple assignment (e.g. literal .. suffix).
+                                                                          
+                                                                           
             between = source[tokens[end - 1][3]:next_token[2]]
             if "\n" not in between or next_token[1] in ("..", ".", "+", "-", "*", "/", "%", "^"):
                 return None
@@ -1326,8 +1334,8 @@ def scan_luau_image_literals(source, properties=None):
         if rhs:
             assignments.setdefault(lhs, []).append(rhs)
 
-    # Image property writes are sinks; traverse backward to the original
-    # constants, preserving the caller's aliases and table lookups.
+                                                                        
+                                                                   
     pending = [lhs for lhs in assignments
                if "." in lhs and lhs.rsplit(".", 1)[-1] in properties]
     visited, selected = set(), {}
@@ -1509,9 +1517,9 @@ def iter_retained_instances(root, opts):
     stack = [root]
     while stack:
         inst = stack.pop()
-        # build_root creates a synthetic DataModel for .rbxl service roots.
-        # It is always written, even though DataModel is not a creatable class
-        # in the default importer allowlist. Descend into its services too.
+                                                                           
+                                                                              
+                                                                           
         if inst.cls == "DataModel" and inst.ref < 0:
             yield inst
             stack.extend(reversed(inst.children))
@@ -1580,7 +1588,7 @@ def embed_downloaded_assets(inst, opts):
     for key, value, asset_id, kind in iter_asset_properties(inst, opts):
         result = opts.resolved_assets.get((asset_id, kind))
         if result is None or isinstance(result, Exception):
-            continue  # Prefetch already warned once for each unique failure.
+            continue                                                         
         data, ext = result
         if len(data) > MAX_ASSET_BYTES:
             raise ValueError("resolved asset exceeds the KINE per-asset size limit")
@@ -1606,9 +1614,9 @@ def embed_downloaded_assets(inst, opts):
         dprint(opts, f"embed {inst.cls}.{key}: rbxassetid://{asset_id} -> {asset_key}")
 
 
-# ---------------------------------------------------------------------------
-# RBXM parsing
-# ---------------------------------------------------------------------------
+                                                                             
+              
+                                                                             
 def read_chunks(data):
     if data[:8] != b"<roblox!":
         if data.lstrip()[:8] == b"<roblox ":
@@ -1636,8 +1644,8 @@ CSG_XOR_KEY = bytes.fromhex("562e6e583120300434690c770c015e001a6037691d522b074f2
 def decode_csg_mesh(payload):
     """Read indexed geometry and authored vertex attributes from a Roblox CSGMDL."""
     if not payload.startswith(b"CSGMDL") and payload[:6] == b"\x15\x7d\x29\x15\x75\x6c":
-# CSGMDL5 obfuscates only its header. Earlier versions use the same
-# repeating key over the entire record.
+                                                                   
+                                       
         header = bytes(value ^ CSG_XOR_KEY[i] for i, value in enumerate(payload[:10]))
         if header[6:10] == b"\x05\0\0\0":
             payload = header + payload[10:]
@@ -1666,14 +1674,14 @@ def decode_csg_mesh(payload):
         packed_normals = b.take(b.u32())
         normals = []
         if normal_count == len(vertices) and len(packed_normals) == normal_count * 6:
-# CSGMDL5 stores biased 16-bit components with signed wraparound.
+                                                                 
             normals = [tuple((((value + 1) & 0xFFFF) - 32768) / 32767 for value in record)
                        for record in struct.iter_unpack("<3H", packed_normals)]
-        b.take(count() * 4)  # colors
-        b.take(count())  # dominant normal axes used for material projection
+        b.take(count() * 4)          
+        b.take(count())                                                     
         uvs = list(struct.iter_unpack("<2f", b.take(count() * 8)))
         count()
-        b.take(b.u32())  # packed tangents
+        b.take(b.u32())                   
         index_count = b.u32()
         encoded = iter(b.take(b.u32()))
         indices = []
@@ -1731,8 +1739,8 @@ def import_csg_mesh(inst, opts):
         point = [(value - center) / half if half > 0 else 0
                  for value, center, half in zip(vertex, centers, halves)]
         obj.append("v {:.9g} {:.9g} {:.9g}\n".format(*point))
-# Positions are divided by the half extents. Normals use the inverse
-# transpose so the engine's per-axis instance scale restores their direction.
+                                                                    
+                                                                             
     normalized = []
     for normal in normals:
         scaled = tuple(value * half for value, half in zip(normal, halves))
@@ -1764,7 +1772,7 @@ def import_csg_mesh(inst, opts):
     inst.props["MeshId"] = enc_string(f"kineasset://{key}")
     opts.stats["imported_unions"] += 1
 def parse_rbxm(data, opts):
-    classes = {}  # class id -> (name, [refs])
+    classes = {}                              
     insts = {}
     unmapped_enum = opts.stats["unmapped_enums"]
     unsupported = opts.stats["unsupported_types"]
@@ -1831,8 +1839,8 @@ def parse_rbxm(data, opts):
                 enum_name = None
             try:
                 if t == 0x12 and qualified == "Workspace.FluidForces":
-                    # Kinemium exposes an existing boolean toggle, not the Roblox enum.
-                    # The default is disabled; Experimental enables the local solver.
+                                                                                       
+                                                                                     
                     vals = [("b", value == 1) if value in (0, 1) else None
                             for value in b.raw_u32s(len(refs))]
                 else:
@@ -1894,20 +1902,20 @@ def parse_rbxm(data, opts):
         if p is not None:
             c.parent = p
             p.children.append(c)
-# A Part's BrickColor would overwrite its exact Color if applied after it.
+                                                                          
     for inst in insts.values():
         if "Color" in inst.props and "BrickColor" in inst.props:
             del inst.props["BrickColor"]
     roots = [i for i in insts.values() if i.parent is None]
     roots.sort(key=lambda i: i.ref)
     return roots
-# ---------------------------------------------------------------------------
-# KINE writing
-# ---------------------------------------------------------------------------
+                                                                             
+              
+                                                                             
 _uid_index = [0]
 def keep(inst, opts):
-    if opts.kine_version < 8 and inst.cls in REFERENCE_PROPERTIES:
-        record_drop(opts, inst, "constraint endpoints require KINE version 8")
+    if opts.kine_version < 8 and inst.cls in REFERENCE_PROPERTIES_REQUIRE_V8:
+        record_drop(opts, inst, "instance references require KINE version 8")
         return False
     if inst.cls in opts.drop_classes:
         record_drop(opts, inst, "drop-class")
@@ -1979,7 +1987,7 @@ def write_kine(root, opts):
             out += kstr(key) + kstr(original_path) + bytes([kind]) + kstr(payload)
     out += tree
     if opts.kine_version >= 4:
-        out.append(0)  # no terrain
+        out.append(0)              
     return bytes(out), opts.stats["kept_instances"]
 def prioritize_plugin_script(root, script_path, source_file=""):
     if not script_path:

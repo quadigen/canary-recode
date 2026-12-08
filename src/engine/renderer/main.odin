@@ -70,59 +70,59 @@ when !KINE_RENDERER_GL {
 	Skia_Surface :: kineffi.KineSkiaSurface
 
 	RendererObject :: struct {
-		KeyDown:              proc(scancode: sdl3.Scancode),
-		KeyUp:                proc(scancode: sdl3.Scancode),
-		MouseClick:           proc(button: sdl3.MouseButtonEvent),
-		OnClose:              proc(user_data: rawptr),
-		CanClose:             proc(user_data: rawptr) -> bool,
-		Step:                 proc(user_data: rawptr, delta_time: f32),
-		UserData:             rawptr,
-		Draw3D:               proc(
+		KeyDown:                      proc(scancode: sdl3.Scancode),
+		KeyUp:                        proc(scancode: sdl3.Scancode),
+		MouseClick:                   proc(button: sdl3.MouseButtonEvent),
+		OnClose:                      proc(user_data: rawptr),
+		CanClose:                     proc(user_data: rawptr) -> bool,
+		Step:                         proc(user_data: rawptr, delta_time: f32),
+		UserData:                     rawptr,
+		Draw3D:                       proc(
 			user_data: rawptr,
 			ctx: ^kineffi.KineFilamentContext,
 			delta_time: f32,
 		),
-		Draw2D:               proc(
+		Draw2D:                       proc(
 			user_data: rawptr,
 			surface: ^kineffi.KineSkiaSurface,
 			width, height: i32,
 			delta_time: f32,
 		),
-		DrawOverlay:          proc(
+		DrawOverlay:                  proc(
 			user_data: rawptr,
 			surface: ^kineffi.KineSkiaSurface,
 			width, height: i32,
 			delta_time: f32,
 		),
-		DrawVRUI:             proc(
+		DrawVRUI:                     proc(
 			user_data: rawptr,
 			surface: ^kineffi.KineSkiaSurface,
 			width, height, panel_width, panel_height: i32,
 		),
-		OnEvent:              proc(user_data: rawptr, event: sdl3.Event),
-		OnResize:             proc(user_data: rawptr, width, height: i32),
-		Ready:                bool,
-		HasWorldToView:       bool,
-		WorldToView:          [12]f32,
-		ActiveCamera:         rawptr,
-		SkiaSurface:          ^kineffi.KineSkiaSurface,
-		Filament:             ^kineffi.KineFilamentContext,
-		HasViewportRect:      bool,
-		RenderFilament:       bool,
-		ViewportRect:         [4]i32,
-		ViewportRect_Host:    bool,
-		Cache2D:              bool,
-		Render3DCheck:        proc(user_data: rawptr) -> bool,
-		BackgroundPlaytest:   proc(user_data: rawptr) -> bool,
-		UnfocusedFPS:        proc(user_data: rawptr) -> int,
-		FocusRecoveryDelayMS: proc(user_data: rawptr) -> int,
-		OverlayNeedsBackdrop: proc(user_data: rawptr) -> bool,
+		OnEvent:                      proc(user_data: rawptr, event: sdl3.Event),
+		OnResize:                     proc(user_data: rawptr, width, height: i32),
+		Ready:                        bool,
+		HasWorldToView:               bool,
+		WorldToView:                  [12]f32,
+		ActiveCamera:                 rawptr,
+		SkiaSurface:                  ^kineffi.KineSkiaSurface,
+		Filament:                     ^kineffi.KineFilamentContext,
+		HasViewportRect:              bool,
+		RenderFilament:               bool,
+		ViewportRect:                 [4]i32,
+		ViewportRect_Host:            bool,
+		Cache2D:                      bool,
+		Render3DCheck:                proc(user_data: rawptr) -> bool,
+		BackgroundPlaytest:           proc(user_data: rawptr) -> bool,
+		UnfocusedFPS:                 proc(user_data: rawptr) -> int,
+		FocusRecoveryDelayMS:         proc(user_data: rawptr) -> int,
+		OverlayNeedsBackdrop:         proc(user_data: rawptr) -> bool,
 		ViewportBackdropNeedsCapture: proc(user_data: rawptr) -> bool,
-		FrameMaintenance:     proc(user_data: rawptr, budget_ns: u64),
-		MouseScale:           [2]f32,
-		CurrentEvent:         ^sdl3.Event,
-		Window:               ^sdl3.Window,
-		Compositor:           ^kineffi.KineVulkanCompositor,
+		FrameMaintenance:             proc(user_data: rawptr, budget_ns: u64),
+		MouseScale:                   [2]f32,
+		CurrentEvent:                 ^sdl3.Event,
+		Window:                       ^sdl3.Window,
+		Compositor:                   ^kineffi.KineVulkanCompositor,
 	}
 
 
@@ -317,6 +317,7 @@ when !KINE_RENDERER_GL {
 			return
 		}
 		renderer.Compositor = compositor
+		report_vulkan_gpu(compositor)
 		wsi: native_compositor.Backend
 		if use_native_compositor {
 			if !native_compositor.attach(&wsi, compositor) {
@@ -449,7 +450,7 @@ when !KINE_RENDERER_GL {
 					if unfocused {
 						focus_restored_at = 0
 					} else if was_unfocused {
-						// Reset the pacing history on the very first focused frame.
+
 						last_background_frame = 0
 						previous_ticks = now
 						focus_restored_at = now
@@ -459,11 +460,18 @@ when !KINE_RENDERER_GL {
 					if renderer.FocusRecoveryDelayMS != nil {
 						recovery_ms = renderer.FocusRecoveryDelayMS(renderer.UserData)
 					}
-					recovering := !unfocused && focus_restored_at != 0 &&
-						recovery_ms > 0 && now >= focus_restored_at &&
+					recovering :=
+						!unfocused &&
+						focus_restored_at != 0 &&
+						recovery_ms > 0 &&
+						now >= focus_restored_at &&
 						now - focus_restored_at < u64(recovery_ms) * 1_000_000
 					if fps > 0 && (unfocused || recovering) {
-						delay := native_compositor.background_frame_delay(now, last_background_frame, fps)
+						delay := native_compositor.background_frame_delay(
+							now,
+							last_background_frame,
+							fps,
+						)
 						if delay > 0 {
 							sdl3.Delay(delay)
 							continue
@@ -581,7 +589,7 @@ when !KINE_RENDERER_GL {
 
 			renderer.SkiaSurface = cast(^kineffi.KineSkiaSurface)base_surface
 			if renderer.ViewportBackdropNeedsCapture != nil &&
-				renderer.ViewportBackdropNeedsCapture(renderer.UserData) {
+			   renderer.ViewportBackdropNeedsCapture(renderer.UserData) {
 				kineffi.Kine_VulkanCompositor_SetBackdropFromLastOverlay(
 					compositor,
 					renderer.SkiaSurface,
@@ -758,7 +766,10 @@ when !KINE_RENDERER_GL {
 				continue
 			}
 			if viewport_backdrop_source != nil {
-				kineffi.Kine_VulkanCompositor_SetLastViewportBackdropSource(compositor, viewport_backdrop_source)
+				kineffi.Kine_VulkanCompositor_SetLastViewportBackdropSource(
+					compositor,
+					viewport_backdrop_source,
+				)
 			}
 			if rendered_3d && world_3d && !xr_active {
 				finished := sdl3.GetTicksNS()

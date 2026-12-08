@@ -363,6 +363,7 @@ replication_receive_group_ownership :: proc(
 			part := cast(^classes.Part)entity.object
 			part.cframe = frame
 			part.position = datatypes.CFrame_Position(frame)
+			classes.Render_Static_Part_Changed(part)
 		}
 	}
 	if len(changed) != 0 {

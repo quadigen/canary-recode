@@ -16,6 +16,7 @@ character_set_root_frame :: proc(root: ^classes.Part, frame: datatypes.CFrame) {
 	previous := root.cframe
 	root.cframe = frame
 	root.position = datatypes.CFrame_Position(frame)
+	classes.Render_Static_Part_Changed(root)
 	if frame != previous &&
 	   root.name == "HumanoidRootPart" &&
 	   root.parent != nil &&
@@ -307,10 +308,19 @@ CharacterController_Sweep :: proc(
 		advance := max(f64(fraction) * length - f64(coll.skin_width), 0)
 		position = datatypes.Vec3_Add(position, datatypes.Vec3_Multiply(direction, advance))
 		remaining = datatypes.Vec3_Multiply(direction, length - advance)
+		into := datatypes.Vec3_Dot(remaining, normal)
+		if fraction <= 0.0001 && into >= -0.0001 {
+
+
+			contact_progress := min(length, max(f64(coll.skin_width), 0.001))
+			position = datatypes.Vec3_Add(
+				position,
+				datatypes.Vec3_Multiply(direction, contact_progress),
+			)
+			remaining = datatypes.Vec3_Multiply(direction, length - contact_progress)
+			continue
+		}
 		if normal.y >= f64(walkable_cos) {
-
-
-			into := datatypes.Vec3_Dot(remaining, normal)
 			if into < 0 {
 				remaining = datatypes.Vec3_Subtract(
 					remaining,
@@ -417,9 +427,13 @@ CharacterController_Tick :: proc(
 	}
 	if cc.object.parent != nil {
 		for child in cc.object.parent.children {
-			if child == nil || child.destroyed || !classes.Is_A_Class(child, &classes.Humanoid_Class) {continue}
+			if child == nil ||
+			   child.destroyed ||
+			   !classes.Is_A_Class(child, &classes.Humanoid_Class) {continue}
 			h := cast(^classes.Humanoid)child
-			if h.sit && h.seat_part != nil && !h.seat_part.destroyed &&
+			if h.sit &&
+			   h.seat_part != nil &&
+			   !h.seat_part.destroyed &&
 			   classes.Is_A_Class(h.seat_part, &classes.Seat_Class) {
 				seat := cast(^classes.Seat)h.seat_part
 				if seat.disabled || seat.occupant != child || h.health <= 0 {
@@ -623,16 +637,23 @@ CharacterController_Tick :: proc(
 	cf.z = position.z
 	character_set_root_frame(root, cf)
 
-	// Kinematic characters do not have a dynamic Jolt body in the water
-	// displacement pass, so track their capsule transition here instead.
+
 	if collision == nil || !collision.ragdoll {
 		final_fraction, final_wave_speed := Water_Submersion(&water, position, half_height)
 		horizontal_x := move_dir.x + cc.knockback.x
 		horizontal_z := move_dir.z + cc.knockback.z
-		horizontal_speed := f32(math.sqrt(horizontal_x * horizontal_x + horizontal_z * horizontal_z))
+		horizontal_speed := f32(
+			math.sqrt(horizontal_x * horizontal_x + horizontal_z * horizontal_z),
+		)
 		water_update_character_splash(
-			physics, cc, position, final_fraction, final_wave_speed,
-			impact_vertical_speed, horizontal_speed, water.time,
+			physics,
+			cc,
+			position,
+			final_fraction,
+			final_wave_speed,
+			impact_vertical_speed,
+			horizontal_speed,
+			water.time,
 		)
 	}
 

@@ -43,6 +43,26 @@ AmbientOcclusionDetailEffect_Class := Class_Info {
 	parent = &LightingEffect_Class,
 }
 
+VolumetricLightEffect_Class := Class_Info {
+	name   = "VolumetricLightEffect",
+	parent = &LightingEffect_Class,
+}
+
+AutoExposureEffect_Class := Class_Info {
+	name   = "AutoExposureEffect",
+	parent = &LightingEffect_Class,
+}
+
+MotionBlurEffect_Class := Class_Info {
+	name   = "MotionBlurEffect",
+	parent = &LightingEffect_Class,
+}
+
+WeatherEffect_Class := Class_Info {
+	name   = "WeatherEffect",
+	parent = &LightingEffect_Class,
+}
+
 
 Scene_Lighting_Effect :: struct {
 	using effect: LightingEffect,
@@ -60,10 +80,52 @@ Scene_Lighting_Effect_Definition :: struct {
 
 Scene_Lighting_Effects := [?]Scene_Lighting_Effect_Definition {
 	{
+		&VolumetricLightEffect_Class,
+		20,
+		4,
+		{"Intensity", "Density", "MaxDistance", "SampleCount"},
+		{1, 0.3, 80, 16, 0, 0, 0, 0, 0},
+		{10, 1, 500, 48},
+	},
+	{
+		&AutoExposureEffect_Class,
+		21,
+		4,
+		{"Brightness", "MinExposure", "MaxExposure", "Speed"},
+		{1, -3, 3, 1.5, 0, 0, 0, 0, 0},
+		{4, 8, 8, 20},
+	},
+	{
+		&MotionBlurEffect_Class,
+		22,
+		3,
+		{"Intensity", "SampleCount", "MaxBlur"},
+		{1, 12, 40, 0, 0, 0, 0, 0, 0},
+		{4, 32, 128},
+	},
+	{
+		&WeatherEffect_Class,
+		23,
+		4,
+		{"Wetness", "Puddles", "Rain", "Snow"},
+		{0.7, 0.45, 0.6, 0, 0, 0, 0, 0, 0},
+		{1, 1, 1, 1},
+	},
+	{
 		&DDGIEffect_Class,
 		19,
 		9,
-		{"Intensity", "ProbeSpacing", "ProbeCountX", "ProbeCountY", "ProbeCountZ", "RaysPerProbe", "ProbesPerFrame", "Hysteresis", "MaxDistance"},
+		{
+			"Intensity",
+			"ProbeSpacing",
+			"ProbeCountX",
+			"ProbeCountY",
+			"ProbeCountZ",
+			"RaysPerProbe",
+			"ProbesPerFrame",
+			"Hysteresis",
+			"MaxDistance",
+		},
 		{1, 24, 5, 3, 5, 48, 6, 0.85, 100},
 		{5, 100, 9, 7, 9, 128, 24, 0.99, 500},
 	},
@@ -182,8 +244,10 @@ scene_lighting_get :: proc(
 				dr,
 				{value.values[offset], value.values[offset + 1], value.values[offset + 2]},
 			)
-		} else if key == "Starburst" || key == "FullResolution" || key == "BentNormals" ||
-			key == "VisibilityBitmasks" {
+		} else if key == "Starburst" ||
+		   key == "FullResolution" ||
+		   key == "BentNormals" ||
+		   key == "VisibilityBitmasks" {
 			vm.PushBoolean(L, value.values[index] != 0)
 		} else {
 			vm.PushNumber(L, f64(value.values[index]))
@@ -226,8 +290,10 @@ scene_lighting_set :: proc(
 			value.values[offset] = clamp(color.R, 0, 1)
 			value.values[offset + 1] = clamp(color.G, 0, 1)
 			value.values[offset + 2] = clamp(color.B, 0, 1)
-		} else if key == "Starburst" || key == "FullResolution" || key == "BentNormals" ||
-			key == "VisibilityBitmasks" {
+		} else if key == "Starburst" ||
+		   key == "FullResolution" ||
+		   key == "BentNormals" ||
+		   key == "VisibilityBitmasks" {
 			value.values[index] = vm.ArgBoolean(L, arg) ? 1 : 0
 		} else {
 			number := vm.ArgNumber(L, arg)
@@ -238,13 +304,23 @@ scene_lighting_set :: proc(
 				if number < 0 {number += 360}
 			case "Elevation":
 				number = clamp(number, -90, 90)
+			case "MinExposure", "MaxExposure":
+				number = clamp(number, -8, 8)
 			case:
-				minimum := key == "BilateralThreshold" ? 0.001 : ((key == "ProbeCountX" || key == "ProbeCountY" || key == "ProbeCountZ") ? 2 : ((key == "ProbesPerFrame" || key == "ProbeSpacing" || key == "MaxDistance" || key == "SliceCount" || key == "StepsPerSlice") ? 1 : ((key == "SampleCount" || key == "RaysPerProbe") ? 4 : 0)))
+				minimum :=
+					key == "BilateralThreshold" ? 0.001 : ((key == "ProbeCountX" || key == "ProbeCountY" || key == "ProbeCountZ") ? 2 : ((key == "ProbesPerFrame" || key == "ProbeSpacing" || key == "MaxDistance" || key == "SliceCount" || key == "StepsPerSlice") ? 1 : ((key == "SampleCount" || key == "RaysPerProbe") ? 4 : 0)))
 				number = clamp(number, minimum, f64(definition.numeric_max[index]))
-				if key == "ProbeCountX" || key == "ProbeCountY" || key == "ProbeCountZ" ||
-					key == "RaysPerProbe" || key == "ProbesPerFrame" ||
-					key == "GhostCount" || key == "FilterQuality" || key == "UpsamplingQuality" ||
-					key == "SliceCount" || key == "StepsPerSlice" || key == "SampleCount" {
+				if key == "ProbeCountX" ||
+				   key == "ProbeCountY" ||
+				   key == "ProbeCountZ" ||
+				   key == "RaysPerProbe" ||
+				   key == "ProbesPerFrame" ||
+				   key == "GhostCount" ||
+				   key == "FilterQuality" ||
+				   key == "UpsamplingQuality" ||
+				   key == "SliceCount" ||
+				   key == "StepsPerSlice" ||
+				   key == "SampleCount" {
 					number = math.floor(number)
 				}
 			}
@@ -284,11 +360,17 @@ AmbientOcclusionDetailEffect_construct :: proc(
 	return scene_lighting_construct(&AmbientOcclusionDetailEffect_Class)
 }
 
-ScreenSpaceCavityEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+ScreenSpaceCavityEffect_construct :: proc(
+	renderer: ^Renderer_Object,
+	data_model: rawptr,
+) -> ^Object {
 	return scene_lighting_construct(&ScreenSpaceCavityEffect_Class)
 }
 
-ScreenSpaceOutlineEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+ScreenSpaceOutlineEffect_construct :: proc(
+	renderer: ^Renderer_Object,
+	data_model: rawptr,
+) -> ^Object {
 	return scene_lighting_construct(&ScreenSpaceOutlineEffect_Class)
 }
 
@@ -300,7 +382,66 @@ EmissiveGIEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawpt
 	return scene_lighting_construct(&EmissiveGIEffect_Class)
 }
 
+VolumetricLightEffect_construct :: proc(
+	renderer: ^Renderer_Object,
+	data_model: rawptr,
+) -> ^Object {
+	return scene_lighting_construct(&VolumetricLightEffect_Class)
+}
+
+AutoExposureEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+	return scene_lighting_construct(&AutoExposureEffect_Class)
+}
+
+MotionBlurEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+	return scene_lighting_construct(&MotionBlurEffect_Class)
+}
+
+WeatherEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+	return scene_lighting_construct(&WeatherEffect_Class)
+}
+
 Register_Scene_Lighting_Effects :: proc(registry: ^Registry) {
+	Register_Class(
+		registry,
+		&VolumetricLightEffect_Class,
+		VolumetricLightEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {"Enabled", "Intensity", "Density", "MaxDistance", "SampleCount"},
+	)
+	Register_Class(
+		registry,
+		&AutoExposureEffect_Class,
+		AutoExposureEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {"Enabled", "Brightness", "MinExposure", "MaxExposure", "Speed"},
+	)
+	Register_Class(
+		registry,
+		&MotionBlurEffect_Class,
+		MotionBlurEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {"Enabled", "Intensity", "SampleCount", "MaxBlur"},
+	)
+	Register_Class(
+		registry,
+		&WeatherEffect_Class,
+		WeatherEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {"Enabled", "Wetness", "Puddles", "Rain", "Snow"},
+	)
 	Register_Class(
 		registry,
 		&DDGIEffect_Class,
@@ -309,7 +450,18 @@ Register_Scene_Lighting_Effects :: proc(registry: ^Registry) {
 		get = scene_lighting_get,
 		set = scene_lighting_set,
 		clone = scene_lighting_clone,
-		properties = {"Enabled", "Intensity", "ProbeSpacing", "ProbeCountX", "ProbeCountY", "ProbeCountZ", "RaysPerProbe", "ProbesPerFrame", "Hysteresis", "MaxDistance"},
+		properties = {
+			"Enabled",
+			"Intensity",
+			"ProbeSpacing",
+			"ProbeCountX",
+			"ProbeCountY",
+			"ProbeCountZ",
+			"RaysPerProbe",
+			"ProbesPerFrame",
+			"Hysteresis",
+			"MaxDistance",
+		},
 	)
 	Register_Class(
 		registry,
@@ -319,7 +471,15 @@ Register_Scene_Lighting_Effects :: proc(registry: ^Registry) {
 		get = scene_lighting_get,
 		set = scene_lighting_set,
 		clone = scene_lighting_clone,
-		properties = {"Enabled", "Intensity", "Radius", "Threshold", "Falloff", "MaxDistance", "SampleCount"},
+		properties = {
+			"Enabled",
+			"Intensity",
+			"Radius",
+			"Threshold",
+			"Falloff",
+			"MaxDistance",
+			"SampleCount",
+		},
 	)
 	Register_Class(
 		registry,

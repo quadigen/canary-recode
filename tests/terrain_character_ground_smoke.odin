@@ -6,6 +6,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
@@ -28,6 +29,7 @@ step_pair :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		time.sleep(time.Millisecond)
 	}
 }
 
@@ -65,13 +67,24 @@ assert(IsClient and not IsServer)
 
 	step_pair(&server, &server_vm, &client, &client_vm, 240)
 
-
 	run_script(
 		&client_vm,
 		`
 local player = game:GetService("Players").LocalPlayer
 local character = player.Character
-assert(character and character.RootPart, "the client never got a character")
+local replicator = game:GetService("ReplicatorService")
+local stats = replicator:GetStats()
+assert(character and character.RootPart,
+    "the client never got a character; sceneReady=" .. tostring(stats.sceneReady) ..
+    " finished=" .. tostring(stats.replicationFinished) ..
+    " entities=" .. tostring(stats.replicatedEntities) ..
+    " states=" .. tostring(stats.statesApplied) ..
+    " packets=" .. tostring(stats.packetsReceived) ..
+    " rejected=" .. tostring(stats.rejectedPackets) ..
+    " terrainBatches=" .. tostring(stats.terrainBatchesReceived) ..
+    " terrainRejected=" .. tostring(stats.terrainRejections) ..
+    " terrainComplete=" .. tostring(stats.terrainTableComplete) ..
+    " terrain=" .. tostring(stats.terrainCellsReceived) .. "/" .. tostring(stats.terrainCellsDeclared))
 
 local y = character.RootPart.Position.Y
 assert(y > 4, "the character fell through the terrain, ending at y=" .. tostring(y))

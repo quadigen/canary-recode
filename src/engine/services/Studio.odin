@@ -1,4 +1,4 @@
-// wire:service
+
 
 package services
 
@@ -295,9 +295,6 @@ studio_construct :: proc(
 	}
 
 	studio_load_settings(service)
-	if setting, ok := service.settings["telemetryEnabled"]; ok && setting.kind == .Boolean {
-		Telemetry_Set_Enabled(setting.boolean)
-	}
 
 	return &service.object
 
@@ -325,8 +322,7 @@ Studio_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 
 }
 
-// Both services belong to the same DataModel. Studio remains a settings
-// service; StudioThemeService owns the actual StudioTheme instance.
+
 studio_resolve_theme_service :: proc(studio: ^Studio) -> ^classes.Object {
 	if studio == nil || studio.data_model == nil {
 		return nil
@@ -506,8 +502,7 @@ studio_set :: proc(
 		studio_fire_changed(L, service, "theme", vm.StackTop(L))
 		vm.Pop(L)
 
-		// Legacy string-based writes are still accepted for Kinemium's UI.
-		// The Roblox-facing Theme getter always returns StudioTheme.
+
 		if theme_service_object := studio_resolve_theme_service(service);
 		   theme_service_object != nil {
 			theme_service := cast(^StudioThemeService)theme_service_object
@@ -670,32 +665,36 @@ studio_namecall :: proc(
 		Studio_Send_Through_Pipe(service, "NewTheme", ref)
 
 	case "ReportInternalEditorError":
-		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
-			return vm.RaiseError(L, "Internal editor error reporting requires trusted Studio permissions"), true
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return vm.RaiseError(
+					L,
+					"Internal editor error reporting requires trusted Studio permissions",
+				),
+				true
 		}
 		detail := "Trusted Studio component reported an internal error"
 		if vm.TypeOf(L, 2) == .String {detail = vm.ArgString(L, 2)}
-		Telemetry_Editor_Luau_Failure("Studio", detail)
+		log_service_console_output(
+			"ERROR",
+			strings.concatenate(
+				{"[Studio] internal editor error: ", detail},
+				context.temp_allocator,
+			),
+		)
 		return 0, true
 
 	case "SetSetting":
 		key := vm.ArgString(L, 2)
-		if key == "telemetryEnabled" && !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
-			return vm.RaiseError(L, "Telemetry consent requires trusted Studio permissions"), true
-		}
 
 		vt := vm.TypeOf(L, 3)
-		if key == "telemetryEnabled" && vt != .Boolean {
-			return vm.RaiseError(L, "Telemetry consent must be a boolean"), true
-		}
 
 		#partial switch vt {
 
 		case .Boolean:
 			v := vm.ArgBoolean(L, 3)
-			if key == "telemetryEnabled" {
-				Telemetry_Set_Enabled(v)
-			}
 
 			if existing, ok := service.settings[key]; ok {
 

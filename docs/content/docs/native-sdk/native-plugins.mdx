@@ -1,50 +1,337 @@
 ---
 title: Native plugins
-description: Package, discover, review, load, update, and unload native Kinemium plugins.
+description: Build and package desktop native extensions with worker isolation or trusted in-process access.
 ---
 
-`NativePluginLoader` loads native shared libraries from extension packages. A package can be a ZIP archive or an extracted directory. This is separate from the game-library `--game-library` entrypoint.
+Native extensions let you add functionality that Luau scripts cannot provide on their own, such as registering a custom Kinemium class. Once an extension registers a class, your game can create and use it from Luau like other Instances.
 
-Native plugins are supported on desktop Linux, Windows, and macOS. JavaScript, WASI, and Android builds do not support native plugin loading. The default execution mode is an isolated worker process; `execution: "trusted-in-process"` opts into the legacy in-process ABI.
+For example, the native GUI sample registers a class named `NativeMeter`. After the extension is enabled for the project, a Luau script can create it:
 
-## Extension ZIP layout
-
-Put `extension.json` at the ZIP root and include one library for each supported desktop platform:
-
-```text
-my-plugin.zip
-├── extension.json
-└── native/
-    ├── my_plugin.dll
-    ├── my_plugin.dylib
-    └── my_plugin.so
+```lua
+local meter = Instance.new("NativeMeter")
+meter.Name = "HealthMeter"
 ```
 
-Example `extension.json`:
+Native extensions are supported on desktop Windows, macOS, and Linux. They are not `--game-library` modules, and they cannot be loaded by Android or Web builds.
+
+## Choose an execution mode
+
+Every extension uses one of two execution modes. If the manifest omits `execution`, Kinemium uses `worker`.
+
+| Mode | Entry point | Use it when |
+|---|---|---|
+| `worker` | `Kinemium_WorkerPluginEntry` from `kinemium_worker_plugin.h` | Your extension can use the services exposed by its manifest capabilities. It runs in a separate process and does not receive the engine context or direct engine pointers. |
+| `trusted-in-process` | `Kinemium_PluginEntry` from `kinemium_plugin.h` | Your extension needs the native SDK context, needs to register native classes, or needs an API that worker mode does not expose. It runs inside Kinemium with the user's operating-system permissions. |
+
+Start with `worker` when its service API is enough. Choose `trusted-in-process` only for code you trust: a crash in an in-process extension can close the engine, and manifest capabilities do not sandbox it.
+
+## Create an extension package
+
+An extension package is a ZIP archive or an extracted directory. It contains an `extension.json` manifest and a native library for each platform you support.
+
+```text
+my-extension.zip
+├── extension.json
+└── native/
+    ├── my_extension.dll
+    ├── my_extension.dylib
+    └── my_extension.so
+```
+
+Put `extension.json` at the archive root. Its library paths must match the archive entries exactly. Kinemium selects the library for the current operating system; it does not substitute another platform's binary when a library is missing.
+
+### Manifest
+
+This example describes an in-process extension that registers `NativeMeter`:
 
 ```json
 {
   "schemaVersion": 1,
-  "id": "quadigen.my-plugin",
-  "name": "My Native Plugin",
+  "id": "com.example.meter",
+  "name": "Example Meter",
   "version": "1.0.0",
-  "description": "An example native plugin",
+  "description": "A custom meter class.",
   "author": "Your Name",
-  "icon": "https://example.com/my-plugin-icon.png",
+  "type": "native-plugin",
+  "execution": "trusted-in-process",
+  "libraries": {
+    "windows": "native/my_extension.dll",
+    "macos": "native/my_extension.dylib",
+    "linux": "native/my_extension.so"
+  },
+  "capabilities": [],
+  "classes": ["NativeMeter"]
+}
+```
+
+Use a unique extension ID. Library paths must be relative paths with the correct platform suffix: `.dll`, `.dylib`, or `.so`. The loader rejects absolute paths and path traversal.
+
+The `classes` array lists the custom Kinemium class names provided by the extension. Keep it accurate: export and playtest dependency selection uses this metadata to include extensions that provide classes referenced by the game. Extensions that do not provide custom classes should leave the array empty.
+
+Other optional manifest fields include:
+
+| Field | Purpose |
+|---|---|
+| `icon` | HTTP(S) or `builtin://` image shown in the native extension list. |
+| `capabilities` | Services requested by a worker extension. A declaration grants only the matching brokered operations implemented by Kinemium. |
+| `settings` | User-editable settings declared by the extension. See [Extension settings](#extension-settings). |
+| `linuxDeepBind` | Enables deep binding for a trusted in-process Linux library. It is valid only with `trusted-in-process`. |
+
+Kinemium validates the manifest before loading a library. The manifest is limited to 1 MiB, and each native library is limited to 256 MiB.
+
+## Build a trusted in-process extension
+
+The repository includes a C11 starter project in `templates/native-extension/`. It demonstrates the trusted in-process ABI, including startup, per-update work, logging, and shutdown.
+
+From the repository root, build it with:
+
+```sh
+cmake -S templates/native-extension -B templates/native-extension/build -DKINEMIUM_SDK_ROOT="$PWD"
+cmake --build templates/native-extension/build --config Release
+```
+
+CMake writes the current platform library to `templates/native-extension/build/native/`:
+
+| Platform | Output |
+|---|---|
+| Windows | `kinemium_extension_template.dll` |
+| macOS | `libkinemium_extension_template.dylib` |
+| Linux | `libkinemium_extension_template.so` |
+
+On Windows, provide the SDK import library when CMake cannot find it automatically:
+
+```powershell
+cmake -S templates/native-extension -B templates/native-extension/build -DKINEMIUM_SDK_ROOT=C:/SDK/Kinemium -DKINEMIUM_LIBRARY=C:/SDK/Kinemium/lib/kinemium.lib
+```
+
+Build each platform library with that platform's toolchain. A Windows build does not produce macOS or Linux binaries.
+
+### Plugin entry point and lifecycle
+
+An in-process extension includes `kinemium_plugin.h` and exports `Kinemium_PluginEntry`. The entry point returns a descriptor with a static lifetime:
+
+```c
+#include "kinemium_plugin.h"
+
+static Kinemium_Context *plugin_context;
+
+static bool plugin_start(Kinemium_Context *context) {
+    if (context == NULL) return false;
+
+    plugin_context = context;
+    (void)Kinemium_Log(context, KINEMIUM_LOG_INFO, "Extension started");
+    return true;
+}
+
+static void plugin_update(double delta_seconds) {
+    (void)delta_seconds;
+    if (plugin_context == NULL) return;
+
+    /* Do per-update work here. */
+}
+
+static void plugin_stop(void) {
+    if (plugin_context != NULL) {
+        (void)Kinemium_Log(
+            plugin_context,
+            KINEMIUM_LOG_INFO,
+            "Extension stopped"
+        );
+    }
+
+    plugin_context = NULL;
+}
+
+KINEMIUM_PLUGIN_EXPORT const Kinemium_PluginDesc *
+KINEMIUM_PLUGIN_CALL Kinemium_PluginEntry(void) {
+    static const Kinemium_PluginDesc descriptor = {
+        sizeof(Kinemium_PluginDesc),
+        KINEMIUM_PLUGIN_ABI_MAJOR,
+        KINEMIUM_PLUGIN_ABI_MINOR,
+        "ExampleExtension",
+        plugin_start,
+        plugin_update,
+        plugin_stop
+    };
+
+    return &descriptor;
+}
+```
+
+The host calls `start` after loading the library, calls `update` while the extension is active, and calls `stop` before unloading it. In-process callbacks run synchronously on the engine thread. Keep them short, release resources and unregister callbacks or classes in `stop`, and do not re-enter the native extension loader from a callback.
+
+The starter project also includes `package.py`. After building the Windows, macOS, and Linux libraries, run it from `templates/native-extension/`:
+
+```sh
+python package.py \
+  --windows build/native/kinemium_extension_template.dll \
+  --macos build/native/libkinemium_extension_template.dylib \
+  --linux build/native/libkinemium_extension_template.so \
+  --output dist/example-extension.zip
+```
+
+For a local test on one platform, add `--allow-missing-platforms`. The resulting archive is incomplete and must not be published as a cross-platform release.
+
+## Build a worker extension
+
+A worker extension uses `kinemium_worker_plugin.h` and exports `Kinemium_WorkerPluginEntry`. It runs in a separate process and accesses Kinemium only through the host service table granted by its manifest.
+
+This example logs once per second. The host installs the service table after `start` and before the first `update`. Call host services only from `update`; calls are synchronous.
+
+Create `src/plugin.c`:
+
+```c
+#include "kinemium_worker_plugin.h"
+
+#include <stddef.h>
+
+static const Kinemium_WorkerServiceApi *host_services;
+static double elapsed_seconds;
+
+static bool KINEMIUM_WORKER_CALL plugin_start(void) {
+    elapsed_seconds = 0.0;
+    return true;
+}
+
+static void KINEMIUM_WORKER_CALL plugin_set_services(
+    const Kinemium_WorkerServiceApi *services
+) {
+    host_services = services;
+}
+
+static bool KINEMIUM_WORKER_CALL plugin_update(
+    double delta_seconds,
+    const uint8_t *input,
+    uint32_t input_size,
+    uint8_t *output,
+    uint32_t output_capacity,
+    uint32_t *output_size
+) {
+    (void)input;
+    (void)input_size;
+    (void)output;
+    (void)output_capacity;
+
+    if (output_size == NULL) return false;
+    *output_size = 0;
+
+    elapsed_seconds += delta_seconds;
+    if (elapsed_seconds >= 1.0) {
+        elapsed_seconds = 0.0;
+        if (host_services != NULL && host_services->log_write != NULL) {
+            (void)host_services->log_write("info", "Worker plugin is running");
+        }
+    }
+
+    return true;
+}
+
+static void KINEMIUM_WORKER_CALL plugin_stop(void) {
+    host_services = NULL;
+}
+
+static const Kinemium_WorkerPluginDesc descriptor = {
+    sizeof(Kinemium_WorkerPluginDesc),
+    KINEMIUM_WORKER_ABI_MAJOR,
+    KINEMIUM_WORKER_ABI_MINOR,
+    "HelloWorkerPlugin",
+    plugin_start,
+    plugin_update,
+    plugin_stop,
+    plugin_set_services
+};
+
+KINEMIUM_WORKER_EXPORT const Kinemium_WorkerPluginDesc *
+KINEMIUM_WORKER_CALL Kinemium_WorkerPluginEntry(void) {
+    return &descriptor;
+}
+```
+
+For this example, set the manifest execution mode to `worker` and request the `logging` capability:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "com.example.hello-worker",
+  "name": "Hello Worker",
+  "version": "1.0.0",
   "type": "native-plugin",
   "execution": "worker",
   "libraries": {
-    "windows": "native/my_plugin.dll",
-    "macos": "native/my_plugin.dylib",
-    "linux": "native/my_plugin.so"
+    "windows": "native/hello-worker.dll",
+    "macos": "native/libhello-worker.dylib",
+    "linux": "native/libhello-worker.so"
   },
-  "capabilities": ["gui", "camera"],
-  "classes": ["MyCustomClass", "MyOtherClass"],
+  "capabilities": ["logging"],
+  "classes": []
+}
+```
+
+Compile the shared library for each target platform. These commands use the SDK headers in the repository's `include/` directory:
+
+Linux:
+
+```sh
+mkdir -p build/native
+cc -std=c11 -O2 -fPIC -shared -I/path/to/canary-recode/include \
+  src/plugin.c -o build/native/libhello-worker.so
+```
+
+macOS:
+
+```sh
+mkdir -p build/native
+clang -std=c11 -O2 -dynamiclib -I/path/to/canary-recode/include \
+  src/plugin.c -o build/native/libhello-worker.dylib
+```
+
+Windows (MSVC Developer PowerShell):
+
+```powershell
+New-Item -ItemType Directory -Force build/native | Out-Null
+cl /nologo /std:c11 /O2 /LD /I C:/Kinemium/include src/plugin.c /link /OUT:build/native/hello-worker.dll
+```
+
+The worker ABI uses the host service table, so this example does not link against `kinemium.lib`. Package the manifest and each library at the paths declared in `libraries`.
+
+Worker messages are limited to 1 MiB. The current host sends timing-only update messages; it does not forward worker output bytes to Luau. Use the host services described below for supported communication with the engine.
+
+## Worker host service capabilities
+
+A worker requests services by listing capability identifiers in `extension.json`. Kinemium checks each operation against the loaded extension's manifest. A capability does not provide direct engine pointers or unrestricted access to the corresponding Luau service.
+
+| Capability | Host operation | What it provides |
+|---|---|---|
+| `http` | `http_request` | HTTP requests through `HttpService`, subject to its private-network policy. Request bodies are limited to 256 KiB and response bodies are capped below 1 MiB. Raw sockets are not exposed. |
+| `logging` | `log_write` | Writes log, info, warning, or error messages through `LogService`. |
+| `filesystem` | `filesystem_read`, `filesystem_write`, `filesystem_delete` | Reads, writes, or deletes flat files in the extension's private data directory. Each file is limited to 1 MiB. |
+| `datastore` | `datastore_get`, `datastore_set` | Reads and writes extension-namespaced DataStore records. Available in server, standalone, and singleplayer runtimes, not editor or client-only modes. |
+| `assets` | `asset_read` | Reads assets available through the loaded asset store. It cannot read arbitrary host paths. |
+| `input` | `input_snapshot` | A read-only snapshot of keyboard, mouse, touch, gamepad, and pointer state. |
+| `workspace` | `workspace_snapshot` | A read-only snapshot of workspace configuration and simulation state. |
+| `gui` | `gui_selection_snapshot` | Reports whether the editor currently has a GUI selection. |
+| `physics` | `physics_raycast` | Performs a raycast and returns whether it hit, plus the hit position, normal, and material. |
+| `camera` | `camera_snapshot` | A read-only snapshot of the active camera. |
+| `lighting` | `lighting_snapshot` | A read-only snapshot of clock time, brightness, ambient and sun colors, shadows, and exposure. |
+| `collection` | `collection_has_tag` | Checks whether a live Instance has a specified collection tag. |
+| `terrain` | `terrain_snapshot` | Read-only terrain and mesh-generation statistics. |
+| `audio` | `audio_snapshot` | Read-only counts of sound Instances, loaded sounds, playing sounds, and editable sounds. |
+| `instances` | `instance_snapshot` | Read-only counts of live Instances and registered classes. |
+| `settings` | `settings_get`, `settings_set` | Reads or updates JSON scalar values declared in this extension's `settings` manifest array. |
+
+The snapshot operations expose summaries, not general-purpose control APIs. For example, the audio and instance operations return counts rather than object lists, and the terrain operation does not modify voxels. Unknown capability identifiers do not grant access.
+
+## Extension settings
+
+Declare settings in the manifest when users need to configure an extension. Supported types are `boolean`, `number`, `string`, and `select`. A select setting must include an `options` array. Number settings can define `min`, `max`, and `step`.
+
+```json
+{
   "settings": [
     {
       "key": "enabled",
       "label": "Enable feature",
-      "description": "Turn this extension feature on or off.",
+      "description": "Turns the feature on or off.",
       "type": "boolean",
       "default": true
     },
@@ -54,394 +341,29 @@ Example `extension.json`:
       "type": "select",
       "options": ["Low", "Balanced", "High"],
       "default": "Balanced"
-    },
-    {
-      "key": "update-rate",
-      "label": "Update rate",
-      "type": "number",
-      "min": 1,
-      "max": 120,
-      "step": 1,
-      "default": 30
-    },
-    {
-      "key": "profile",
-      "label": "Profile name",
-      "type": "string",
-      "default": "Default"
     }
   ]
 }
 ```
 
-`libraries.windows`, `libraries.macos`, and `libraries.linux` are relative paths inside the ZIP. The loader selects only the current platform's library. It does not try to load another platform's binary as a fallback.
+Setting keys must be unique within an extension. Kinemium validates values against the declared type and, for numbers and select settings, the declared range or options. Settings are stored per user under the extension ID and key; they are not stored in the project file.
 
-The optional `icon` field supplies an HTTP(S) or `builtin://` image for the Studio extension list. The optional `classes` array lists the custom Kinemium class names registered by the plugin. Keep it accurate so tooling and developers can see which classes the extension provides. It is metadata; the export API still requires you to pass each needed extension package explicitly.
+When an extension declares at least one setting, Kinemium automatically adds the `settings` capability to its manifest capabilities. Worker extensions can then read and write their own declared settings through `settings_get` and `settings_set`. These calls are synchronous and must be made from `update`. The worker ABI adds `settings_get` in version 1.5 and `settings_set` in version 1.6.
 
-The optional `settings` array declares the editable preferences shown under **User Settings → Plugins**. Each setting has a unique `key`, a user-facing `label`, an optional `description`, a `type`, and a type-specific default. Supported types are `boolean`, `number`, `string`, and `select` (`enum` is accepted as an alias for `select`). Number settings may specify `min`, `max`, and `step`; select settings must specify an `options` array. The manifest validator enforces bounded counts and lengths, unique keys, valid defaults, and values inside the declared range/options. An extension declaring settings automatically receives the worker `settings` capability.
+Trusted in-process extensions can use the C SDK functions `Kinemium_GetNativePluginSettingJSON` and `Kinemium_SetNativePluginSettingJSON`. The getter returns a declared setting as a JSON scalar; pass a null output buffer and zero capacity to query the required size. The setter accepts a JSON scalar such as `"false"` or `"42"`. Both functions require the active `Kinemium_Context`, the extension's manifest ID, and a declared setting key.
 
-Setting values are stored per user, keyed by extension ID and setting key, in `native-plugin-settings.json` under the user's Kinemium data directory. They are not part of a project file. Updating an extension does not reset those values unless the setting key is changed.
+## Install and enable an extension
 
-The loader validates the manifest, rejects absolute or traversal library paths, and limits `extension.json` to 1 MiB and each native library to 256 MiB. When loading a ZIP archive, it extracts the selected platform library to Kinemium's per-user native-plugin cache. When loading an extracted package directory, it loads the library from that directory.
+Install the ZIP in the user's Kinemium extensions directory or use the editor's native extension interface. The shared package directory is under the user's application data directory at `Kinemium/extensions`. Kinemium discovers ZIP archives and extracted package directories placed directly in that folder.
 
-Install ZIPs in the directory returned by `GetExtensionDirectory()`. The default location is the current user's application data directory under `Kinemium/extensions`. Discovery scans ZIP archives and extracted package directories directly in this directory; it does not recursively scan subdirectories. This is a shared per-user package library, not an automatic global load list. Extensions are loaded in a project only when that project opts into them. `LoadNativePlugin` also accepts a direct package path for trusted engine/editor tooling.
+Enable the extension for the project that needs it. Project selections are stored in `.kinemium/native-extensions.json`; another project does not inherit them. When the active project changes, Kinemium unloads the previous project's extensions and loads the selected set for the new project.
 
-## Editor workflow
-
-Native extensions are managed separately from Luau plugins. Install them from **Marketplace**, then open **Game → Game Settings → Native Extensions**. Each installed extension is shown with its manifest icon, name, version, publisher, description, execution mode, and declared capabilities. The switch opts that extension into the current project; enabling it displays a security review prompt before the code is loaded. Disabling it unloads the extension from the current project. The selected IDs are saved in `.kinemium/native-extensions.json` inside the project folder, so another project does not inherit the selection.
-
-The **General** tab contains a collapsible **Game Identity** section with the game's name, description, version, creator, genre, website, tags, and Windows executable icon. These values are stored in `.kinemium/game-settings.json` and travel with the project. Genre uses the engine's `Genre` values; website links must use HTTPS; tags are a comma-separated metadata string. Use **Browse** to import a `.ico` file; Studio copies it into the project's `assets/` folder and stores a project-relative path, so the icon remains available when the project is moved or shared. The export dialog uses the saved game name and version for its title and output filenames, and uses the icon for Windows executable exports.
-
-Trusted editor scripts can read and update these values through the internal `Project` API:
-
-```lua
-local project = game:GetService("Project")
-
-local details = project:GetGameSettings()
-print(
-    details.Name,
-    details.Description,
-    details.Version,
-    details.Creator,
-    details.Genre,
-    details.Website,
-    details.Tags,
-    details.Icon
-)
-
-local saved = project:SetGameSettings(
-    "My Game",
-    "A short description of the game.",
-    "1.2.0",
-    "assets/game-icon.ico",
-    "My Studio",
-    "Adventure",
-    "https://example.com",
-    "platformer, puzzle, multiplayer"
-)
-assert(saved, "Could not save game settings")
-```
-
-Creator is limited to 128 characters, description to 2048, website to 512, and tags to 512. Version must use `major.minor.patch`; genre must be one of the engine's `Genre` items. The icon must be empty or a project-relative `.ico` file under `assets/`. Both methods require the internal Studio capability; they are not available to ordinary game scripts.
-
-The **Plugins** manager lists Luau plugins and plugin toolbars only. Native extensions are not globally auto-loaded. When you open or switch projects, Kinemium unloads the previous project's extension set and loads only the IDs selected by the new project before deserializing its map. The installed archive remains in the shared user library. Marketplace-managed native extensions are checked for newer versions periodically; Studio asks before downloading an update, and the project's opt-in list is preserved. The update prompt shows the next manifest's execution mode and declared capabilities when Marketplace metadata provides them.
-
-## Extension settings API
-
-The settings array is a declarative UI contract. Studio generates controls based on the declared type and persists the value for that extension. Internal Studio scripts can read or change a value through `NativePluginLoader`:
-
-```lua
-local loader = game:GetService("NativePluginLoader")
-
-local enabled = loader:GetPluginSetting("quadigen.my-plugin", "enabled")
-local ok, err = loader:SetPluginSetting("quadigen.my-plugin", "enabled", false)
-assert(ok, err)
-```
-
-These methods require the internal security capability and are intended for Studio/editor integration, not ordinary game scripts. The engine validates the value against the extension's manifest before persisting it. Worker extensions can read and update only their own declared settings through the `settings_get` and `settings_set` host services.
-
-For worker ABI 1.6, the service API provides both read and write operations:
-
-```c
-uint8_t value_json[256];
-uint32_t value_size = 0;
-
-bool ok = worker_services && worker_services->settings_get(
-    "enabled", value_json, sizeof(value_json), &value_size
-);
-
-/* value_json contains the JSON scalar, for example: true */
-
-/* The input is encoded as a JSON scalar, not a raw string value. */
-bool saved = worker_services && worker_services->settings_set(
-    "enabled", "false"
-);
-```
-
-The host accepts only keys declared in this extension's `settings` array. `settings_get` returns the stored value or its declared default as JSON. `settings_set` validates the JSON scalar against the declared type, range, step, or options before persisting it. Neither operation exposes another extension's settings. Worker plugins do not receive a push event for editor-side changes; poll `settings_get` from `update` when a setting must be refreshed.
-
-
-## Luau plugin settings
-
-Downloaded Luau plugins can register their own settings at startup. Registered definitions appear in **Settings → Plugins** and are scoped to the package ID, so different plugins can safely reuse the same setting key.
-
-```lua
-local plugin = game:GetService("Plugin")
-
-local ok, err = plugin:RegisterSetting("enabled", {
-    Label = "Enable feature",
-    Description = "Turns the plugin feature on or off.",
-    Type = "boolean",
-    Default = true,
-})
-assert(ok, err)
-
-plugin:RegisterSetting("quality", {
-    Label = "Quality",
-    Type = "select",
-    Default = "High",
-    Options = {"Low", "Medium", "High"},
-})
-
-plugin:RegisterSetting("distance", {
-    Label = "Render distance",
-    Type = "number",
-    Default = 100,
-    Min = 10,
-    Max = 500,
-    Step = 10,
-})
-
-local enabled = plugin:GetSetting("enabled")
-plugin:SetSetting("enabled", false)
-
-plugin.SettingChanged:Connect(function(key, value)
-    print("Plugin setting changed:", key, value)
-end)
-```
-
-Supported types are `boolean`, `number`, `string`, and `select` (a string constrained to `Options`). Numeric definitions may include `Min`, `Max`, and `Step`. `GetSetting` and `SetSetting` operate on the calling plugin's namespace; `GetSettings` returns that plugin's values. Setting changes made from **Settings → Plugins** also fire `SettingChanged` for the owning plugin.
-
-`GetRegisteredSettings()` and `SetPluginSetting(pluginId, key, value)` are internal Studio APIs used by the settings UI. They require the internal Studio capability and are not available to ordinary plugin scripts.
-
-## Game exports and playtests
-
-For an export, pass the required extension ZIP paths through the `nativeExtensions` option. The exporter extracts only the library for the selected target platform and places it beside the executable (for example, `lib<manifest-id>.so` on Linux). It embeds the original `extension.json` and the sibling library filename in the executable payload; it does not create an `extensions/` directory or copy the other platform binaries. At startup, Kinemium reads that metadata and loads each library from the executable directory before deserializing the map, so plugin-defined classes are registered before game instances are created. ZIP-based installs continue to use the per-user cache.
-
-The optional `classes` array records the custom class names provided by an extension. Keep it accurate and include every extension that provides a class your game uses. The export API accepts the dependency list explicitly; it doesn't infer required extensions by scanning the map or Luau source.
-
-Playtests accept the same required extension ZIP paths. Kinemium extracts them into a private temporary directory and passes that directory to the playtest server and client. It doesn't modify the project directory or `.kine` file, and removes the temporary files when the playtest stops or exits.
-
-## Luau API
-
-The loader methods require the `Internal` security capability. Use them only from trusted engine or editor scripts; ordinary game scripts and the public `Plugin` capability can't load native code. `GetNativePlugins()` also reports `ProjectEnabled` for the active project and includes the manifest's `Icon` and `Settings` metadata.
-
-```lua
-local loader = game:GetService("NativePluginLoader")
-
-print("Installed extension library:", loader:GetExtensionDirectory())
-
--- Project opt-in is normally changed through Game Settings → Native Extensions.
--- This internal method persists the choice in the active project's sidecar file,
--- applies the new extension set, and returns success, errorMessage.
-local added, addError = loader:SetProjectPluginEnabled("quadigen.my-plugin", true)
-assert(added, addError)
-
-for _, plugin in loader:GetNativePlugins() do
-    print(plugin.Name, plugin.Version, plugin.Library)
-    if plugin.Warning ~= "" then
-        warn(plugin.Name, plugin.Warning)
-    end
-end
-
-for _, plugin in loader:GetLoadedPlugins() do
-    print("Loaded:", plugin.Name, plugin.Library, plugin.Path)
-    for _, className in ipairs(plugin.Classes) do
-        print("Provides class:", className)
-    end
-end
-
-```
-
-`GetNativePlugins()` returns manifest metadata, `Classes`, `Capabilities`, `Settings`, `ProjectEnabled`, `Loaded`, and a `Warning` string. A non-empty warning means the current target cannot load that archive, commonly because its platform library is missing. `SetProjectPluginEnabled(id, enabled)` updates the active project's allowlist and applies the resulting loaded set. It returns `success, errorMessage`. The stored project allowlist is at `.kinemium/native-extensions.json`. `LoadNativePlugin(idOrPackagePath)` and `UnloadNativePlugin(idOrName)` remain internal low-level operations; they do not replace the project opt-in workflow.
-
-`GetLoadedPlugins()` lists the modules loaded for the active project. `UnloadNativePlugin(idOrName)` invokes the plugin's `stop` callback before unloading; `Unload` is an alias. `UnloadAll()` unloads all native plugins. `GetPluginSetting(extensionId, key)` returns a declared setting's current value, while `SetPluginSetting(extensionId, key, value)` validates and persists a value for Studio integration. These loader methods require the `Internal` security capability. Worker-mode extensions use their own `settings_get` and `settings_set` host APIs instead.
-
-## Isolated worker C ABI
-
-The default `execution: "worker"` mode uses `kinemium_worker_plugin.h` and exports `Kinemium_WorkerPluginEntry`. A worker plugin does not receive `Kinemium_Context`, engine pointers, or direct access to the engine process. It runs its lifecycle callbacks in a separate process and communicates over a bounded, length-prefixed pipe protocol.
-
-```c
-#include "kinemium_worker_plugin.h"
-#include <string.h>
-
-static bool KINEMIUM_WORKER_CALL worker_start(void) {
-    return true;
-}
-
-static bool KINEMIUM_WORKER_CALL worker_update(
-    double delta_seconds,
-    const uint8_t *input,
-    uint32_t input_size,
-    uint8_t *output,
-    uint32_t output_capacity,
-    uint32_t *output_size
-) {
-    (void)delta_seconds;
-    if (input_size > output_capacity) return false;
-    if (input_size) memcpy(output, input, input_size);
-    *output_size = input_size;
-    return true;
-}
-
-static void KINEMIUM_WORKER_CALL worker_stop(void) {}
-
-static const Kinemium_WorkerPluginDesc descriptor = {
-    sizeof(Kinemium_WorkerPluginDesc),
-    KINEMIUM_WORKER_ABI_MAJOR,
-    KINEMIUM_WORKER_ABI_MINOR,
-    "MyWorkerPlugin",
-    worker_start,
-    worker_update,
-    worker_stop,
-    NULL /* optional set_service_api callback */
-};
-
-KINEMIUM_WORKER_EXPORT const Kinemium_WorkerPluginDesc *
-KINEMIUM_WORKER_CALL Kinemium_WorkerPluginEntry(void) {
-    return &descriptor;
-}
-```
-
-The input and output buffers are limited to 1 MiB per message. The current engine sends timing-only update messages and does not expose worker output bytes to Luau yet. The worker process is built as `kinemium-native-plugin-worker` and must be shipped beside the Kinemium executable (or selected through `KINEMIUM_NATIVE_PLUGIN_WORKER`).
-
-### Host service capabilities
-
-Worker-mode extensions can request services in the manifest. Each service call crosses the worker IPC boundary and is authorized by the engine against the loaded manifest; a worker cannot grant itself a capability by crafting an IPC request.
-
-The worker service API is versioned independently from the in-process SDK. ABI 1.3 adds camera, lighting, and collection queries. ABI 1.4 adds terrain, audio, and instance telemetry. ABI 1.5 adds `settings_get`; ABI 1.6 adds validated `settings_set`, while retaining the earlier ABI prefixes.
-
-The `http` capability exposes `Kinemium_WorkerServiceApi.http_request`. The host performs the request through `HttpService`, so its private-network policy still applies. Direct socket access remains blocked in the worker. Request bodies are limited to 256 KiB, and responses are capped below 1 MiB.
-
-The current worker capability set is:
-
-| Capability | Worker API | Scope |
-|---|---|---|
-| `http` | `http_request` | Brokered HTTP through `HttpService`; no raw sockets |
-| `logging` | `log_write` | Log, info, warn, and error messages through `LogService` |
-| `filesystem` | `filesystem_read/write/delete` | Flat files in this extension's private data directory; 1 MiB per file |
-| `datastore` | `datastore_get/set` | Extension-namespaced DataStore records; only in server, standalone, and singleplayer runtimes |
-| `assets` | `asset_read` | Read-only loaded/project assets; no arbitrary host paths |
-| `input` | `input_snapshot` | Read-only keyboard, mouse, touch, gamepad, and pointer snapshot |
-| `workspace` | `workspace_snapshot` | Read-only workspace configuration and simulation state |
-| `gui` | `gui_selection_snapshot` | Read-only indication of whether the editor has a GUI selection |
-| `physics` | `physics_raycast` | Read-only raycast query returning hit position, normal, and material |
-| `camera` | `camera_snapshot` | Read-only active-camera position, rotation, focus, field of view, and viewport |
-| `lighting` | `lighting_snapshot` | Read-only clock time, brightness, ambient/sun colors, shadows, and exposure |
-| `collection` | `collection_has_tag` | Read-only query that checks whether any live instance has a specified collection tag |
-| `terrain` | `terrain_snapshot` | Read-only terrain cell/chunk/draw-item counts, dirty queue depth, voxel size, and mesh generation settings |
-| `audio` | `audio_snapshot` | Read-only counts of sound instances, loaded sounds, playing sounds, and editable sounds |
-| `instances` | `instance_snapshot` | Read-only total live instance and registered class counts |
-| `settings` | `settings_get`, `settings_set` | Read or update a JSON scalar declared by this extension; writes are validated against the manifest |
-
-Every operation is authorized against the loaded manifest at the host broker. A service name in the manifest does not expose a raw engine pointer. Unknown capability identifiers remain metadata and grant no access until a host API is implemented.
-
-Add `"capabilities": ["http"]` to the extension manifest:
-
-```json
-{
-  "schemaVersion": 1,
-  "id": "quadigen.my-http-worker",
-  "name": "My HTTP Worker",
-  "version": "1.0.0",
-  "type": "native-plugin",
-  "execution": "worker",
-  "libraries": {
-    "windows": "native/my_plugin.dll",
-    "macos": "native/my_plugin.dylib",
-    "linux": "native/my_plugin.so"
-  },
-  "capabilities": ["http"]
-}
-```
-
-The optional `set_service_api` descriptor callback receives the host API after `start` and before the first `update`. Set the descriptor's final field to `set_services` (instead of `NULL`) to install the callback shown below. Make HTTP calls from `update`; the synchronous broker is serviced while that callback is in flight.
-
-```c
-static const Kinemium_WorkerServiceApi *worker_services;
-
-static void KINEMIUM_WORKER_CALL set_services(
-    const Kinemium_WorkerServiceApi *api) {
-    worker_services = api;
-}
-
-/* Inside worker_update: */
-uint8_t response[4096];
-uint32_t response_size = 0;
-uint32_t status = 0;
-bool ok = worker_services && worker_services->http_request(
-    "GET", "https://example.com/data", NULL, 0,
-    &status, response, sizeof(response), &response_size);
-```
-
-Use the worker API only from `update`, after the host has installed it through `set_service_api`. Service calls are synchronous and are handled by the engine while that update is in flight. The filesystem API accepts a single filename, not a path; it cannot traverse outside the extension's private data directory. Datastore values are JSON, and the host namespaces records by extension ID so one extension cannot access another extension's namespace through this API. DataStore is available only in server, standalone, and singleplayer modes, and is unavailable in editor/client-only modes. Asset reads are limited to assets resolvable by the engine's asset store.
-
-The service API intentionally exposes read-only snapshots and queries for input, workspace, GUI selection, physics, camera, lighting, collection tags, terrain, audio, and instance telemetry, plus read/write access to the extension's own declared settings. These are summaries rather than general-purpose access to their underlying services: for example, the audio and instance capabilities return counts instead of object lists, and terrain exposes statistics rather than voxel mutation. The API does not expose the full Luau service surface or raw object pointers. Extend it with narrowly-scoped operations and a host-side capability check for each new subsystem.
-
-## Trusted in-process C ABI
-
-This ABI is only for extensions whose manifest explicitly sets `"execution": "trusted-in-process"`. It runs inside the engine process with the full privileges of Kinemium. Build each platform library against the SDK headers and export `Kinemium_PluginEntry` from `kinemium_plugin.h`:
-
-```c
-#include "kinemium_plugin.h"
-
-static Kinemium_Context *plugin_context;
-
-static bool KINEMIUM_PLUGIN_CALL plugin_start(Kinemium_Context *context) {
-    if (context == NULL) return false;
-    plugin_context = context;
-    return true;
-}
-
-static void KINEMIUM_PLUGIN_CALL plugin_update(double delta_seconds) {
-    (void)delta_seconds;
-    /* Runs on the engine update thread. */
-}
-
-static void KINEMIUM_PLUGIN_CALL plugin_stop(void) {
-    plugin_context = NULL;
-}
-
-static const Kinemium_PluginDesc descriptor = {
-    .size = sizeof(Kinemium_PluginDesc),
-    .abi_major = KINEMIUM_PLUGIN_ABI_MAJOR,
-    .abi_minor = KINEMIUM_PLUGIN_ABI_MINOR,
-    .name = "MyPlugin",
-    .start = plugin_start,
-    .update = plugin_update,
-    .stop = plugin_stop,
-};
-
-KINEMIUM_PLUGIN_EXPORT const Kinemium_PluginDesc *
-KINEMIUM_PLUGIN_CALL Kinemium_PluginEntry(void) {
-    return &descriptor;
-}
-```
-
-The descriptor must have static lifetime until the library is unloaded. Build it as a `.dll` on Windows, `.dylib` on macOS, and `.so` on Linux, then package all three in the ZIP.
-
-Trusted in-process plugins can read and write manifest-declared settings through the C SDK. `extension_id` must be the ID in the plugin's own `extension.json`. The getter returns a JSON scalar and supports a size-query call; the setter accepts a JSON scalar and validates it against the manifest type, numeric range/step, or select options:
-
-```c
-char value[64] = {0};
-uint64_t required = 0;
-
-if (Kinemium_GetNativePluginSettingJSON(
-        context, "your.extension.id", "enabled", NULL, 0, &required) &&
-    required + 1 <= sizeof(value) &&
-    Kinemium_GetNativePluginSettingJSON(
-        context, "your.extension.id", "enabled", value, sizeof(value), &required)) {
-    /* value contains JSON, for example: true */
-}
-
-bool saved = Kinemium_SetNativePluginSettingJSON(
-    context, "your.extension.id", "enabled", "false");
-```
-
-These APIs are available during `start`, `update`, and `stop`. Native callbacks do not receive a push event for setting changes; call the getter from `update` when the plugin needs to observe changes made in Settings → Plugins. The in-process API is part of Kinemium C ABI 2.9.
+The native loader is an internal engine/editor service. Ordinary game scripts and Luau plugins cannot install, load, or unload native libraries. They can use the custom classes that an enabled extension registers, as shown in the Luau example at the top of this page.
 
 ## Security and lifecycle
 
-`NativePluginLoader` requires the reserved internal security-admin capability. Only trusted internal engine/editor scripts can discover, load, or unload native modules. The public `Plugin` capability is deliberately insufficient, and the service rechecks the internal capability on method access as defense in depth.
+Worker mode provides process isolation and brokered access, but it does not make untrusted native code harmless. Operating-system restrictions differ by platform; Windows workers are less restricted than Linux and macOS workers. Only load worker binaries from publishers you trust.
 
-Manifest capabilities are enforced for worker-mode extensions through host-mediated APIs. For example, `http` permits brokered requests through `HttpService`, not direct sockets or unrestricted network access. The `filesystem` capability is restricted to extension-private storage, and `datastore` is namespaced by extension ID. The `camera`, `lighting`, and `collection` capabilities expose only the read-only queries listed above. Trusted in-process extensions cannot be constrained by manifest capabilities: they run with the engine process's OS permissions.
+Trusted in-process extensions are not isolated. They run with the same operating-system permissions as Kinemium and can access local files, the network, process memory, and operating-system APIs. They can also crash the engine. Use this mode only for code you control or fully trust.
 
-Worker mode is process isolation, not a guarantee that arbitrary native code is harmless. The strength of the operating-system boundary differs by platform:
-
-- **Linux:** Landlock limits file reads to the extension directory and required system-library paths. Seccomp denies networking, process creation, ptrace, privilege changes, and other high-risk syscalls. After the library is loaded, a stricter filter blocks further filesystem opens and restricts process reads/writes to the worker's input/output pipe descriptors. The worker also closes inherited descriptors, disables core dumps, applies memory/CPU/file-size limits, and is killed if its parent exits.
-- **macOS:** Seatbelt denies filesystem writes, networking, process creation, and process execution. Reads are limited to the extension directory and the system paths needed by the dynamic loader. The worker also closes inherited descriptors and applies memory, CPU, file-size, and descriptor limits.
-- **Windows:** The worker applies low-integrity execution, process-mitigation policies, a one-process job limit, a memory limit, and restricted DLL search paths. Low integrity blocks writes to ordinary medium-integrity user files, but this is not an AppContainer: it does **not** independently block networking or arbitrary reads. Treat Windows worker plugins as less restricted than Linux/macOS worker plugins and only load binaries from publishers you trust.
-
-`execution: "trusted-in-process"` is not isolated. Its library runs inside Kinemium with the operating-system permissions of the user; it can access local files, the network, process memory, and OS APIs, and can crash the engine. Use it only for code you fully trust.
-
-For either ABI, `start` runs once after validation and loading. The worker calls `stop` once after a successful start when it can exit through its normal shutdown/error path; a hard timeout, crash, or forced process termination cannot guarantee that callback. Trusted in-process `stop` runs before unload and during environment shutdown. Worker callbacks execute in the child process; trusted in-process callbacks execute synchronously on the engine thread. Keep callbacks short and do not re-enter the loader from a lifecycle callback.
+For both modes, keep lifecycle callbacks short. In-process callbacks run synchronously on the engine thread. Worker service calls run synchronously while the worker's `update` callback is active. A worker's `stop` callback runs during normal shutdown, but a crash, forced termination, or hard timeout cannot guarantee that it runs.

@@ -2,12 +2,15 @@ package main
 
 import k "../src/engine/bindings"
 import classes "../src/engine/classes"
+import datatypes "../src/engine/datatypes"
 import renderer "../src/engine/renderer"
+import native_compositor "../src/engine/renderer/compositor"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import tracy "../src/engine/util/odin-tracy"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -84,7 +87,12 @@ main :: proc() {
 	backdrop := bench_int("BENCH_BACKDROP", -1, -1)
 	overlap := bench_int("BENCH_HANDOFF_OVERLAP", 1, 0) != 0
 	preparation: Bench_Overlay_Preparation
-	animate := bench_int("BENCH_ANIMATE", 1, 0) != 0
+
+	animate_mode := bench_int("BENCH_ANIMATE", 1, 0)
+	animate := animate_mode != 0
+	movers := bench_int("BENCH_MOVERS", 8, 0)
+	orbit := bench_int("BENCH_ORBIT", 0, 0) != 0
+	culling := bench_int("BENCH_CULL", 1, 0) != 0
 	diverse := bench_int("BENCH_DIVERSE", 0, 0) != 0
 	shadows := bench_int("BENCH_SHADOWS", 1, 0) != 0
 	post_processing := bench_int("BENCH_POST_PROCESS", 1, 0) != 0
@@ -95,7 +103,10 @@ main :: proc() {
 	assert(window != nil)
 	defer sdl.DestroyWindow(window)
 	assert(sdl.GetWindowSizeInPixels(window, &width, &height))
+	window_id := u32(sdl.GetWindowID(window))
+	assert(native_compositor.Register_Swapchain(window_id))
 	ctx := k.Kine_Filament_CreateForVulkanCompositorWindow(window, width, height)
+	native_compositor.Unregister_Swapchain(window_id)
 	assert(ctx != nil)
 	defer k.Kine_Filament_Destroy(ctx)
 	view := renderer.RendererObject {
@@ -125,6 +136,7 @@ for i = 1, %d do
     part.Anchored = true
     part.Size = Vector3.new(2, 2, 2)
     part.CFrame = CFrame.new((i %% 32) * 3, (i %% 7) * 2, math.floor(i / 32) * 3)
+    part.Color = Color3.new((i %% 5) / 5, (i %% 3) / 3, 0.5)
     if %v then
         part.Material = Enum.Material.Glass
         part.Transparency = i / (%d + 1)
@@ -164,6 +176,7 @@ end
 	}
 
 	workspace := cast(^services.Workspace)services.Ensure_Service(&env.services, "Workspace")
+	workspace.cull_parts = culling
 	parts: [dynamic]^classes.Part
 	defer delete(parts)
 	for child in workspace.object.children {
@@ -171,14 +184,21 @@ end
 			append(&parts, cast(^classes.Part)child)
 		}
 	}
+	if animate_mode == 2 {
+		movers = min(movers, len(parts))
+		for part in parts[:movers] {part.anchored = false}
+	}
 	fmt.printfln(
-		"%dx%d parts=%d world=%v backdrop=%d animate=%v shadows=%v post=%v effects_off=%q",
+		"%dx%d parts=%d world=%v backdrop=%d animate=%d movers=%d orbit=%v cull=%v shadows=%v post=%v effects_off=%q",
 		width,
 		height,
 		len(parts),
 		render_world,
 		backdrop,
-		animate,
+		animate_mode,
+		movers,
+		orbit,
+		culling,
 		shadows,
 		post_processing,
 		effects_off,
@@ -194,6 +214,7 @@ end
 		defer k.Kine_Filament_SetFrameProfileCallback(ctx, nil, nil)
 	}
 	totals: [Phase]time.Duration
+	batch_totals: k.KineFilamentBatchStats
 	total: time.Duration
 	previous := time.tick_now()
 
@@ -208,11 +229,24 @@ end
 			engine_runtime.Environment_SetEvent(&env, &v, event)
 		}
 		ticks[int(Phase.Update)] = time.tick_now()
-		if animate {
-
+		if animate_mode == 1 {
 			for part, index in parts {
 				part.cframe.x += f64(index % 3 - 1) * 0.005 * f64(1 - 2 * (frame & 1))
+				classes.Render_Static_Part_Changed(part)
 			}
+		} else if animate_mode == 2 {
+			for part, index in parts[:movers] {
+				part.cframe.y = 20 + math.sin(f64(frame) * 0.05 + f64(index))
+				classes.Render_Static_Part_Changed(part)
+			}
+		}
+		if orbit {
+			camera := workspace.current_camera
+			angle := f64(frame) * 0.01
+			camera.CFrame = classes_lookat(
+				{48 + 90 * math.cos(angle), 45, 48 + 90 * math.sin(angle)},
+				{48, 0, 48},
+			)
 		}
 		engine_runtime.Environment_Update_Step(&env, &v, dt)
 		if !post_processing {k.Kine_Filament_SetPostProcessing(ctx, false)}
@@ -267,6 +301,13 @@ end
 
 		if frame >= 0 {
 			samples[frame] = time.tick_diff(ticks[0], ticks[len(Phase)])
+			stats: k.KineFilamentBatchStats
+			k.Kine_Filament_GetBatchStats(ctx, &stats)
+			batch_totals.activeChunks += stats.activeChunks
+			batch_totals.createdChunks += stats.createdChunks
+			batch_totals.transformUploads += stats.transformUploads
+			batch_totals.colorUploads += stats.colorUploads
+			batch_totals.unchangedBatches += stats.unchangedBatches
 			total += samples[frame]
 			for phase in Phase {
 				totals[phase] += time.tick_diff(ticks[int(phase)], ticks[int(phase) + 1])
@@ -276,8 +317,16 @@ end
 	slice.sort(samples)
 	mean_ms := time.duration_milliseconds(total) / f64(frames)
 	fmt.printfln(
+		"per-frame chunks=%.1f created=%.2f transformUploads=%.2f colorUploads=%.2f unchanged=%.1f",
+		f64(batch_totals.activeChunks) / f64(frames),
+		f64(batch_totals.createdChunks) / f64(frames),
+		f64(batch_totals.transformUploads) / f64(frames),
+		f64(batch_totals.colorUploads) / f64(frames),
+		f64(batch_totals.unchangedBatches) / f64(frames),
+	)
+	fmt.printfln(
 		"items=%d mean=%.3f ms (%.1f FPS) p50=%.3f ms p95=%.3f ms p99=%.3f ms",
-		len(workspace.draw_items),
+		services.Workspace_Draw_Item_Count(workspace),
 		mean_ms,
 		1000 / mean_ms,
 		time.duration_milliseconds(samples[(frames * 50 - 1) / 100]),
@@ -291,5 +340,18 @@ end
 			time.duration_milliseconds(totals[phase]) / f64(frames),
 		)
 	}
+	fmt.printfln(
+		"  static cache rebuilds=%d refreshes=%d",
+		workspace.cache_rebuilds,
+		workspace.cache_refreshes,
+	)
 	fmt.println("TMP_3D_BENCH_DONE")
+}
+
+classes_lookat :: proc(eye, target: [3]f64) -> datatypes.CFrame {
+	return datatypes.CFrame_LookAt(
+		datatypes.Vector3{eye.x, eye.y, eye.z},
+		datatypes.Vector3{target.x, target.y, target.z},
+		datatypes.Vector3{0, 1, 0},
+	)
 }

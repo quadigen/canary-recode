@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.kinemium.crashsmoke">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="Kinemium crash smoke" android:extractNativeLibs="false"
+        android:usesCleartextTraffic="true">
+        <activity android:name=".CrashActivity" android:exported="true" />
+    </application>
+</manifest>

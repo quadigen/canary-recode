@@ -1,0 +1,36 @@
+---
+title: WeatherEffect
+description: Wet surfaces, puddles with rain ripples, falling rain, and snow cover.
+---
+
+`WeatherEffect` adds weather to the whole visible scene without changing any materials:
+
+- **Wetness** darkens surfaces and gives them a glossy sky sheen, strongest on upward-facing ground.
+- **Puddles** collect on flat ground in noise-shaped patches. They mirror the scene using screen-space reflections, fall back to the visible sky, and ripple where raindrops land.
+- **Rain** draws falling streaks in several depth layers. A layer hides behind geometry that is closer than it.
+- **Snow** covers upward-facing surfaces, keeping their lighting, and adds falling flakes.
+
+## Example
+
+```lua
+local weather = Instance.new("WeatherEffect")
+weather.Wetness = 0.8
+weather.Puddles = 0.5
+weather.Rain = 0.7
+weather.Snow = 0
+weather.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. |
+| `Wetness` | number | 0.7 | 0–1 | How wet surfaces look. |
+| `Puddles` | number | 0.45 | 0–1 | Fraction of flat ground covered by puddles. |
+| `Rain` | number | 0.6 | 0–1 | Rainfall: streak density and puddle ripples. |
+| `Snow` | number | 0 | 0–1 | Snow cover on upward-facing surfaces and falling flakes. |
+
+**Current limitations:** this is a screen-space effect, so it works from the depth and color of what is on screen. Rain is not blocked by roofs, so it also falls indoors. Puddle reflections can only show objects that are on screen; anything else reflects as sky.
+
+The fast editor viewport omits this effect.

@@ -1,0 +1,59 @@
+---
+title: Crash Reporting
+description: Understand how Kinemium records native crashes, what crash reports contain, and how uploads are controlled.
+---
+
+Kinemium can record native engine crashes and upload crash reports to Sentry when an upload destination is configured. This helps diagnose failures such as segmentation faults, aborts, and access violations.
+
+A Luau script error is different from a native crash. Script errors appear in the Output window and through `LogService`; they don't produce a native crash report.
+
+## What happens after a crash
+
+On desktop and Android, Kinemium records a minidump containing diagnostic information about the crashed process. Reports are kept locally until they can be uploaded. If an upload fails, the report remains queued for a later attempt.
+
+When no Sentry DSN is configured, reports stay local and aren't uploaded. The web build reports uncaught errors to Sentry when a DSN is configured; it doesn't keep a local crash database.
+
+Crash reporting is supported on Linux, Windows, macOS, and Android. Web builds use browser error reporting instead.
+
+## Where local reports are stored
+
+| Platform | Crash report directory |
+| --- | --- |
+| Linux | `~/.local/share/Kinemium/Crashpad`, or `$XDG_DATA_HOME/Kinemium/Crashpad` |
+| macOS | `~/Library/Application Support/Kinemium/Crashpad` |
+| Windows | `%LOCALAPPDATA%\\Kinemium\\Crashpad` |
+| Android | The app's private `files/Kinemium/Crashpad` directory |
+
+The web build doesn't store reports locally.
+
+## What a report contains
+
+A report can include:
+
+- A minidump used to produce a native stack trace.
+- CPU architecture, processor information, and operating-system version.
+- The graphics device and graphics API selected by the renderer, when initialization has progressed far enough.
+- Installed memory and build metadata.
+- Loaded-library paths, register state, and thread stack memory from the crashed process.
+
+Some details aren't available on every platform. For example, browsers don't expose the host CPU model, and a crash during early startup may happen before a graphics device is selected.
+
+## Privacy
+
+Kinemium avoids collecting hostnames, serial numbers, network addresses, and disk information in crash metadata. Diagnostic dumps can still contain process memory and operating-system details, so treat them as sensitive diagnostic data.
+
+Sentry receives the network address used to submit an upload. If you operate the Sentry project, enable **Prevent Storing of IP Addresses** in the project's **Security & Privacy** settings to prevent Sentry from retaining that address.
+
+## Controlling uploads
+
+The `KINEMIUM_SENTRY_DSN` environment variable overrides the configured Sentry DSN. Set it to an empty string to disable uploads while keeping local crash recording enabled.
+
+Set `KINEMIUM_DISABLE_CRASHPAD=1` to disable crash handling entirely, such as when you need to investigate a failure with a debugger.
+
+The `KINEMIUM_CRASHPAD_DATABASE` environment variable selects a different local crash database directory.
+
+A Sentry DSN identifies the receiving project. It permits event submission, not access to the Sentry project, so it can be included in a distributed build. Don't put Sentry authentication tokens or other private credentials in a game or client build.
+
+## Script errors and native crashes
+
+Use the Output window and `LogService` when investigating Luau errors. Use crash reports when the engine process itself terminates unexpectedly. A script error, failed HTTP request, or ordinary application exit isn't necessarily a native crash.

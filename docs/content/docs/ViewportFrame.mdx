@@ -38,6 +38,7 @@ camera.Parent = viewport
 | `ContinuousUpdate` | `boolean` | Read/write | `false` | Render every frame instead of on change. |
 | `Shadows` | `boolean` | Read/write | `true` | Render shadows. |
 | `PostProcessing` | `boolean` | Read/write | `true` | Apply post-processing effects. |
+| `UseWorldSkybox` | `boolean` | Read/write | `false` | Display the active world skybox inside this viewport. Off by default. |
 
 ## Camera handling
 
@@ -50,6 +51,7 @@ The camera's `FieldOfView`, `CFrame`, and projection settings apply exactly as t
 - `ImageColor3` and `ImageTransparency` tint the final image without re-rendering the 3D scene.
 - `ResolutionScale` below `1` renders fewer pixels and can improve performance.
 - `AdaptiveQuality` reduces work when the frame hasn't changed.
+- `UseWorldSkybox` opts into the active world skybox. When disabled, the viewport has no skybox and ignores world sky changes.
 - Children render in the frame's own world, not the workspace.
 - Inherits all `GuiObject` members.
 

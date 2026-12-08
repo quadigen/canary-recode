@@ -126,6 +126,7 @@ Model_Transform_Children :: proc(
 			part := cast(^Part)child
 			part.cframe = datatypes.CFrame_Mul_CFrame(delta, part.cframe)
 			part.position = {part.cframe.x, part.cframe.y, part.cframe.z}
+			Render_Static_Part_Changed(part)
 			if changed != nil {append(changed, child)}
 		} else if Is_A(child, "Model") {
 			model := cast(^Model)child
@@ -183,6 +184,7 @@ model_scale_children :: proc(
 			part.position = position
 			part.cframe.x, part.cframe.y, part.cframe.z = position.x, position.y, position.z
 			part.size = datatypes.Vec3_Multiply(part.size, f64(ratio))
+			Render_Static_Part_Changed(part)
 			append(changed, child)
 		case Is_A_Class(child, &Model_Class):
 			model := cast(^Model)child

@@ -2,13 +2,21 @@ static constexpr uint8_t KINE_WATER_CONTACT_LAYER = 4;
 
 static constexpr uint8_t KINE_SUN_RAYS_CASTER_LAYER = 8;
 
+
+
+
+
+
+static constexpr uint8_t KINE_REFRACTIVE_LAYER = 16;
+
 static uint8_t kine_scene_geometry_layer(int kind, bool castsShadows) {
 
 
     const bool overlay=kind==KINE_MAT_GIZMO || kind==KINE_MAT_OUTLINE ||
         kind==KINE_MAT_OUTLINE_MASK || (kind>=KINE_MAT_HIGHLIGHT_OUTLINE && kind<=KINE_MAT_HIGHLIGHT_FILL_TOP);
     if (overlay) return 2;
-    if (kind == KINE_MAT_WATER || kind == KINE_MAT_GLASS || kind == KINE_MAT_FORCEFIELD ||
+    if (kind == KINE_MAT_WATER || kind == KINE_MAT_GLASS) return KINE_REFRACTIVE_LAYER;
+    if (kind == KINE_MAT_FORCEFIELD ||
         kind == KINE_MAT_FADE || kind == KINE_MAT_NEON_FADE || kind == KINE_MAT_PARTICLE) return 1;
     return 1 | KINE_WATER_CONTACT_LAYER | (castsShadows ? KINE_SUN_RAYS_CASTER_LAYER : 0);
 }
@@ -37,10 +45,29 @@ static void kine_bind_mesh_geometry(KineFilamentContext *ctx, RenderableManager:
     }
     for (size_t i = 0; i < mesh->primitives.size(); ++i) {
         const auto &primitive = mesh->primitives[i];
-        auto *mi = i == 0 ? primary : base->createInstance();
-        if (i != 0) extra.push_back(mi);
+
+
+
+        const bool foliage = ctx->foliageShader && ctx->foliageShader->material &&
+            primitive.material < mesh->materials.size() &&
+            mesh->materials[primitive.material].alphaCutoff > 0.0f &&
+            mesh->materials[primitive.material].doubleSided;
+        auto *mi = foliage ? ctx->foliageShader->material->createInstance()
+                           : (i == 0 ? primary : base->createInstance());
+        if (foliage || i != 0) extra.push_back(mi);
         KineBatchKey materialKey = key;
-        if (primitive.material < mesh->materials.size()) {
+        if (foliage) {
+            const auto &material = mesh->materials[primitive.material];
+            static const bool debug = [] { const char *e = std::getenv("KINE_GRASS_DEBUG"); return e && *e && *e != '0'; }();
+            if (debug)
+                fprintf(stderr, "[Kine Foliage] imported material %u of mesh=%p uses the foliage shader\n",
+                    primitive.material, (void *)mesh);
+            materialKey.texture = material.texture;
+            materialKey.shader = ctx->foliageShader;
+            kine_apply_material_params(ctx,mi,materialKey,inherit);
+            mi->setParameter("baseColorFactor",material.baseColor);
+            mi->setCullingMode(MaterialInstance::CullingMode::NONE);
+        } else if (primitive.material < mesh->materials.size()) {
             const auto &material = mesh->materials[primitive.material];
             materialKey.texture = material.texture;
             materialKey.param1 = material.roughness;

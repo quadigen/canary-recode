@@ -2,6 +2,7 @@ package main
 
 import k "../src/engine/bindings"
 import renderer "../src/engine/renderer"
+import native_compositor "../src/engine/renderer/compositor"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -69,7 +70,10 @@ main :: proc() {
 		sdl.WINDOW_VULKAN | sdl.WINDOW_HIDDEN,
 	)
 	assert(window != nil); defer sdl.DestroyWindow(window)
+	window_id := u32(sdl.GetWindowID(window))
+	assert(native_compositor.Register_Swapchain(window_id))
 	ctx := k.Kine_Filament_CreateForVulkanCompositorWindow(window, WIDTH, HEIGHT)
+	native_compositor.Unregister_Swapchain(window_id)
 	assert(ctx != nil); defer k.Kine_Filament_Destroy(ctx)
 	view := renderer.RendererObject {
 		HasViewportRect = true,
@@ -81,14 +85,16 @@ main :: proc() {
 	fmt.println("ENV_INIT_OK")
 	view.Filament = ctx
 
-	ray := cast(^services.Pathtracer)services.Ensure_Service(&env.services, "Pathtracer")
-	ray.retry_wait = 1_000_000
 	defer {vm.Close(&v); engine_runtime.Environment_Destroy(&env)}
 	run(
 		&v,
 		`
 local lighting=game:GetService("Lighting")
-assert(not lighting.SunRaysEffect.Enabled)
+assert(lighting.SSGIEffect.Enabled, "SSGI is on by default")
+-- The measurements below compare frames without and with SSGI.
+lighting.SSGIEffect.Enabled=false
+assert(lighting.SunRaysEffect.Enabled, "SunRaysEffect must default enabled")
+lighting.SunRaysEffect.Enabled = false
 assert(not lighting.ScreenSpaceReflectionsEffect.Enabled)
 assert(not lighting.ReflectionProbeEffect.Enabled)
 lighting.SSAOEffect.Quality=2;assert(type(lighting.SSAOEffect.Quality)=="number" and lighting.SSAOEffect.Quality==2)

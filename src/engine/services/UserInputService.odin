@@ -37,6 +37,7 @@ UserInputService :: struct {
 	touches:                 [dynamic]UserInputTouch,
 	input_began:             ^signals.Signal,
 	input_changed:           ^signals.Signal,
+	touch_moved:             ^signals.Signal,
 	input_ended:             ^signals.Signal,
 	gamepad_connected:       ^signals.Signal,
 	gamepad_disconnected:    ^signals.Signal,
@@ -70,6 +71,10 @@ user_input_service_construct :: proc(
 				model.registry.vm_state.L,
 			)
 			service.input_changed = signals.Create(
+				model.registry.signal_registry,
+				model.registry.vm_state.L,
+			)
+			service.touch_moved = signals.Create(
 				model.registry.signal_registry,
 				model.registry.vm_state.L,
 			)
@@ -129,6 +134,8 @@ user_input_service_get :: proc(
 		signals.Push(L, service.input_began)
 	case "InputChanged":
 		signals.Push(L, service.input_changed)
+	case "TouchMoved":
+		signals.Push(L, service.touch_moved)
 	case "InputEnded":
 		signals.Push(L, service.input_ended)
 	case "GamepadConnected":
@@ -455,8 +462,10 @@ user_input_service_namecall :: proc(
 		datatypes.Push_Vector2(L, datatype_registry, service.mouse_location)
 		return 1, true
 	case "SetMouseLocation":
-		// Cursor warping is restricted to trusted editor internals.
-		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
 			return vm.RaiseError(L, "SetMouseLocation requires Internals capability"), true
 		}
 		if datatype_registry == nil {return 0, true}
@@ -472,7 +481,10 @@ user_input_service_namecall :: proc(
 			vm.PushBoolean(L, false)
 			return 1, true
 		}
-		if position.X != position.X || position.Y != position.Y || abs(position.X) > 1000000 || abs(position.Y) > 1000000 {
+		if position.X != position.X ||
+		   position.Y != position.Y ||
+		   abs(position.X) > 1000000 ||
+		   abs(position.Y) > 1000000 {
 			vm.PushBoolean(L, false)
 			return 1, true
 		}
@@ -482,7 +494,10 @@ user_input_service_namecall :: proc(
 		vm.PushBoolean(L, true)
 		return 1, true
 	case "SetMouseCursor":
-		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
 			return vm.RaiseError(L, "SetMouseCursor requires Internals capability"), true
 		}
 		name := vm.ArgString(L, 2)
@@ -595,6 +610,10 @@ user_input_service_namecall :: proc(
 user_input_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	service := cast(^UserInputService)object
 
+	if service.touch_moved != nil {
+		signals.Destroy(service.touch_moved)
+		service.touch_moved = nil
+	}
 	if !vm.Is_Closing() && service.mouse != nil {
 		classes.Destroy_Hierarchy(&service.mouse.object)
 	}

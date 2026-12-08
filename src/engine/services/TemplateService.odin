@@ -53,6 +53,8 @@ Binary_Format :: enum {
 	PE,
 	ELF,
 	Mach_O,
+	Web,
+	APK,
 }
 
 Target_Platform :: struct {
@@ -83,6 +85,10 @@ Template_Platform_From :: proc(os_name, arch_name: string) -> (Target_Platform, 
 		return {os_name, arch, "", .ELF}, true
 	case "macos", "darwin":
 		return {os_name, arch, "", .Mach_O}, true
+	case WEB_PLATFORM_OS, "wasm", "emscripten":
+		return {WEB_PLATFORM_OS, WEB_PLATFORM_ARCH, "", .Web}, true
+	case ANDROID_PLATFORM_OS:
+		return {ANDROID_PLATFORM_OS, ANDROID_PLATFORM_ARCH, ".apk", .APK}, true
 	}
 	return {}, false
 }
@@ -101,6 +107,8 @@ Template_Asset_Name :: proc(kind: Template_Kind, p: Target_Platform) -> string {
 }
 
 Template_Validate :: proc(path: string, format: Binary_Format) -> bool {
+	if format == .Web {return template_web_validate(path)}
+	if format == .APK {return template_apk_validate(path)}
 	handle, open_error := os.open(path)
 	if open_error != os.ERROR_NONE {
 		return false
@@ -125,6 +133,7 @@ Template_Validate :: proc(path: string, format: Binary_Format) -> bool {
 			(first[0] == 0xcf && first[1] == 0xfa && first[2] == 0xed && first[3] == 0xfe) ||
 			(first[0] == 0xca && first[1] == 0xfe && first[2] == 0xba && first[3] == 0xbe) \
 		)
+	case .Web, .APK:
 	}
 	return false
 }
@@ -224,7 +233,8 @@ Template_Fetch_Latest :: proc(p: Target_Platform) -> (checkpoint: Template_Check
 			}
 		}
 	}
-	ok = checkpoint.server_asset.name != "" && checkpoint.client_asset.name != ""
+
+	ok = checkpoint.server_asset.name != "" || checkpoint.client_asset.name != ""
 	if !ok {
 		Template_Checkpoint_Destroy(&checkpoint)
 	}
@@ -247,6 +257,36 @@ template_kind_asset :: proc(
 	return {}, false
 }
 
+
+template_local_candidates :: proc(relative: string) -> []string {
+	context.allocator = context.temp_allocator
+	candidates := make([dynamic]string, context.temp_allocator)
+	append(&candidates, relative)
+	if exe, err := os.get_executable_path(context.temp_allocator); err == nil {
+		dir := filepath.dir(exe)
+		if joined, join_err := filepath.join([]string{dir, relative}, context.temp_allocator);
+		   join_err == nil {
+			append(&candidates, joined)
+		}
+		for parent in ([]string{"..", "../.."}) {
+			if joined, join_err := filepath.join(
+				[]string{dir, parent, relative},
+				context.temp_allocator,
+			); join_err == nil {
+				append(&candidates, joined)
+			}
+		}
+	}
+	return candidates[:]
+}
+
+template_local_find :: proc(relative: string, format: Binary_Format) -> (string, bool) {
+	for candidate in template_local_candidates(relative) {
+		if Template_Validate(candidate, format) {return strings.clone(candidate), true}
+	}
+	return "", false
+}
+
 template_build_fallback :: proc(
 	kind: Template_Kind,
 	p: Target_Platform,
@@ -254,18 +294,41 @@ template_build_fallback :: proc(
 	path: string,
 	ok: bool,
 ) {
+	if p.format == .Web {
+		if kind != .Client {return "", false}
+		return template_local_find(WEB_TEMPLATE_LOCAL_BUILD, .Web)
+	}
+	if p.format == .APK {
+		if kind != .Client {return "", false}
+
+		if custom := os.get_env("KINEMIUM_ANDROID_TEMPLATE", context.temp_allocator);
+		   custom != "" && Template_Validate(custom, .APK) {
+			return strings.clone(custom), true
+		}
+		for candidate in ([]string{"build/kinemium-client.apk", ANDROID_TEMPLATE_LOCAL_BUILD}) {
+			if found, found_ok := template_local_find(candidate, .APK);
+			   found_ok {return found, true}
+		}
+		return "", false
+	}
+
+
+	if folder := os.get_env("KINEMIUM_TEMPLATE_DIR", context.temp_allocator); folder != "" {
+		asset := Template_Asset_Name(kind, p)
+		defer delete(asset)
+		if candidate, join_err := filepath.join([]string{folder, asset}, context.allocator);
+		   join_err == nil {
+			if Template_Validate(candidate, p.format) {return candidate, true}
+			delete(candidate)
+		}
+	}
 	base := "kinemium-server" if kind == .Server else "kinemium-client"
-	file_name := strings.concatenate({base, p.ext})
-	built_path, join_err := filepath.join([]string{"build", file_name}, context.allocator)
-	delete(file_name)
+	file_name := strings.concatenate({base, p.ext}, context.temp_allocator)
+	built_path, join_err := filepath.join([]string{"build", file_name}, context.temp_allocator)
 	if join_err != nil {
 		return "", false
 	}
-	if Template_Validate(built_path, p.format) {
-		return built_path, true
-	}
-	delete(built_path)
-	return "", false
+	return template_local_find(built_path, p.format)
 }
 
 Template_Copy_Runtime_Siblings :: proc(
@@ -384,6 +447,20 @@ Template_Resolve :: proc(
 	path: string,
 	problem: string,
 ) {
+
+
+	if os.get_env("KINEMIUM_LOCAL_TEMPLATES", context.temp_allocator) == "1" {
+		if local, local_ok := template_build_fallback(kind, p); local_ok {
+			return local, ""
+		}
+		return "", fmt.tprintf(
+			"KINEMIUM_LOCAL_TEMPLATES is set but no local %v build exists for %s-%s",
+			kind,
+			p.os_name,
+			p.arch_name,
+		)
+	}
+
 	asset_file_name := Template_Asset_Name(kind, p)
 	defer delete(asset_file_name)
 
@@ -445,15 +522,28 @@ Template_Resolve :: proc(
 	}
 
 	host := Template_Host_Platform()
-	if p.os_name == host.os_name && p.arch_name == host.arch_name {
+
+
+	if (p.os_name == host.os_name && p.arch_name == host.arch_name) ||
+	   p.format == .Web ||
+	   p.format == .APK {
 		if local, local_ok := template_build_fallback(kind, p); local_ok {
 			return local, ""
 		}
 	}
 	delete(cached_path)
+	hint := "build it locally or connect to the internet"
+	#partial switch p.format {
+	case .Web:
+		hint = "build one with `bash tools/build_wasm.sh client` (it goes to build/web-client)"
+	case .APK:
+		hint = "set KINEMIUM_ANDROID_TEMPLATE to a Kinemium Android APK, such as CI's android artifact"
+	}
 	return "", fmt.tprintf(
-		"Could not obtain %v template: no network and none cached or built",
+		"No %s %v template: the latest release has none or it could not be downloaded, and none is cached or built locally; %s",
+		p.os_name,
 		kind,
+		hint,
 	)
 }
 
@@ -505,12 +595,38 @@ ExportToExecutable :: proc(
 	console: Export_Console = .Template,
 	icon_path: string = "",
 	native_extensions: []Payload_Native_Extension = nil,
+	android_package: string = "",
 ) -> (
 	ok: bool,
 	message: string,
 ) {
 	if mode == target.Mode.Editor {
 		return false, "Cannot bake an editor template"
+	}
+	if p.format == .Web {
+		return Export_Web(
+			destination,
+			mode,
+			address,
+			port,
+			game_name,
+			map_bytes,
+			icon_path,
+			native_extensions,
+		)
+	}
+	if p.format == .APK {
+		return Export_Android(
+			destination,
+			mode,
+			address,
+			port,
+			game_name,
+			map_bytes,
+			icon_path,
+			native_extensions,
+			android_package,
+		)
 	}
 	template_path, problem := Template_Resolve(kind, p)
 	template: []u8

@@ -3,8 +3,8 @@ package services
 import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
-import enums "../enum"
 import debuglog "../debuglog"
+import enums "../enum"
 import sdl3 "../platform"
 import profiling "../profiling"
 import signals "../signals"
@@ -17,21 +17,26 @@ import "core:strings"
 Native_Physics_Raycast_Hit :: struct {
 	instance: u64,
 	position: datatypes.Vector3,
-	normal: datatypes.Vector3,
+	normal:   datatypes.Vector3,
 	distance: f64,
 	material: i32,
 }
 
 Native_Physics_Vector_Callback :: proc "c" (
-	backend_context, user_data: rawptr, part: u64, value: ^datatypes.Vector3,
+	backend_context, user_data: rawptr,
+	part: u64,
+	value: ^datatypes.Vector3,
 ) -> bool
 
 Native_Physics_Impulse_Callback :: proc "c" (
-	backend_context, user_data: rawptr, part: u64, impulse: ^datatypes.Vector3,
+	backend_context, user_data: rawptr,
+	part: u64,
+	impulse: ^datatypes.Vector3,
 ) -> bool
 
 Native_Physics_Impulse_At_Position_Callback :: proc "c" (
-	backend_context, user_data: rawptr, part: u64,
+	backend_context, user_data: rawptr,
+	part: u64,
 	impulse, position: ^datatypes.Vector3,
 ) -> bool
 
@@ -48,27 +53,32 @@ Native_Physics_Constraint_Callback :: proc "c" (
 )
 
 Native_Physics_Backend :: struct {
-	backend_context: rawptr,
-	user_data: rawptr,
-	register_handle: proc "c" (backend_context: rawptr, object: rawptr) -> u64,
-	step: proc "c" (
+	backend_context:           rawptr,
+	user_data:                 rawptr,
+	register_handle:           proc "c" (backend_context: rawptr, object: rawptr) -> u64,
+	step:                      proc "c" (
 		backend_context, user_data: rawptr,
 		workspace: u64,
 		delta_seconds, gravity: f64,
 	),
-	get_linear_velocity: Native_Physics_Vector_Callback,
-	set_linear_velocity: Native_Physics_Vector_Callback,
-	get_angular_velocity: Native_Physics_Vector_Callback,
-	set_angular_velocity: Native_Physics_Vector_Callback,
-	get_mass: proc "c" (backend_context, user_data: rawptr, part: u64, output: ^f64) -> bool,
-	apply_impulse: Native_Physics_Impulse_Callback,
-	apply_angular_impulse: Native_Physics_Impulse_Callback,
-	apply_impulse_at_position: Native_Physics_Impulse_At_Position_Callback,
-	can_collide_with: proc "c" (
-		backend_context, user_data: rawptr, part, other: u64,
+	get_linear_velocity:       Native_Physics_Vector_Callback,
+	set_linear_velocity:       Native_Physics_Vector_Callback,
+	get_angular_velocity:      Native_Physics_Vector_Callback,
+	set_angular_velocity:      Native_Physics_Vector_Callback,
+	get_mass:                  proc "c" (
+		backend_context, user_data: rawptr,
+		part: u64,
+		output: ^f64,
 	) -> bool,
-	raycast: Native_Physics_Raycast_Callback,
-	step_constraint: Native_Physics_Constraint_Callback,
+	apply_impulse:             Native_Physics_Impulse_Callback,
+	apply_angular_impulse:     Native_Physics_Impulse_Callback,
+	apply_impulse_at_position: Native_Physics_Impulse_At_Position_Callback,
+	can_collide_with:          proc "c" (
+		backend_context, user_data: rawptr,
+		part, other: u64,
+	) -> bool,
+	raycast:                   Native_Physics_Raycast_Callback,
+	step_constraint:           Native_Physics_Constraint_Callback,
 }
 
 Service_Descriptor :: struct {
@@ -81,17 +91,17 @@ Service_Descriptor :: struct {
 }
 
 Registry :: struct {
-	classes:              ^classes.Registry,
-	services:             [dynamic]Service_Descriptor,
-	service_index:        map[string]int,
-	data_model:           ^DataModel,
-	vm_state:             ^vm.VM,
-	native_context:       rawptr,
+	classes:                ^classes.Registry,
+	services:               [dynamic]Service_Descriptor,
+	service_index:          map[string]int,
+	data_model:             ^DataModel,
+	vm_state:               ^vm.VM,
+	native_context:         rawptr,
 	native_physics_backend: Native_Physics_Backend,
-	native_physics_owner: string,
-	signal_registry:      ^signals.Registry,
-	mode:                 target.Mode,
-	fast_editor_viewport: bool,
+	native_physics_owner:   string,
+	signal_registry:        ^signals.Registry,
+	mode:                   target.Mode,
+	fast_editor_viewport:   bool,
 }
 
 Registry_Init :: proc(
@@ -116,11 +126,13 @@ Native_Physics_Backend_Register :: proc(
 	backend: Native_Physics_Backend,
 	owner: string,
 ) -> bool {
-	if registry == nil || backend.backend_context == nil || backend.register_handle == nil || backend.step == nil {
+	if registry == nil ||
+	   backend.backend_context == nil ||
+	   backend.register_handle == nil ||
+	   backend.step == nil {
 		return false
 	}
-	if Native_Physics_Backend_Active(registry) &&
-	   registry.native_physics_owner != owner {
+	if Native_Physics_Backend_Active(registry) && registry.native_physics_owner != owner {
 		return false
 	}
 	registry.native_physics_backend = backend
@@ -141,7 +153,10 @@ Native_Physics_Backend_Clear_Owner :: proc(registry: ^Registry, owner: string) -
 	return true
 }
 
-Native_Physics_Backend_Clear_Context :: proc(registry: ^Registry, backend_context: rawptr) -> bool {
+Native_Physics_Backend_Clear_Context :: proc(
+	registry: ^Registry,
+	backend_context: rawptr,
+) -> bool {
 	if registry == nil ||
 	   !Native_Physics_Backend_Active(registry) ||
 	   registry.native_physics_backend.backend_context != backend_context {
@@ -208,6 +223,16 @@ Set_Service_Security :: proc(
 	if descriptor.object != nil {
 		descriptor.object.security_requirement = requirement
 	}
+
+
+	if registry.vm_state != nil && registry.vm_state.L != nil && descriptor.global_name != "" {
+		if vm.SecurityRequirementIsNone(requirement) && descriptor.object != nil {
+			classes.Push_Object(registry.vm_state.L, descriptor.object)
+		} else {
+			vm.PushNil(registry.vm_state.L)
+		}
+		vm.SetGlobalFromStack(registry.vm_state, descriptor.global_name)
+	}
 	return true
 }
 
@@ -250,6 +275,12 @@ Ensure_Service :: proc(registry: ^Registry, name: string) -> ^classes.Object {
 	descriptor.object = object
 	classes.Set_Parent(object, &registry.data_model.object)
 	vm.Pop(registry.vm_state.L)
+
+
+	if descriptor.global_name != "" && vm.SecurityRequirementIsNone(descriptor.security) {
+		classes.Push_Object(registry.vm_state.L, object)
+		vm.SetGlobalFromStack(registry.vm_state, descriptor.global_name)
+	}
 	return object
 }
 
@@ -330,7 +361,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS {Register_Packages_Class(registry.classes)}
 	Register_Path_Class(registry.classes)
 	Register_PathfindingService_Class(registry.classes)
-	Register_Pathtracer_Class(registry.classes)
 	Register_Physics_Class(registry.classes)
 	Register_PhysicsService_Class(registry.classes)
 	Register_Backpack_Class(registry.classes)
@@ -428,7 +458,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_Service(registry, "MessagingService", "MessagingService", "messagingService")
 	when ODIN_OS != .JS {Register_Service(registry, "Packages", "Packages")}
 	Register_Service(registry, "PathfindingService", "PathfindingService")
-	Register_Service(registry, "Pathtracer", "Pathtracer", "Pathtracer")
 	Register_Service(registry, "Physics", "Physics")
 	Register_Service(registry, "PhysicsService", "PhysicsService")
 	Register_Service(registry, "Players", "Players")
@@ -479,7 +508,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_Service(registry, "Teams", "Teams", "team")
 	Register_Service(registry, "TeleportService", "TeleportService", "teleportService")
 	when ODIN_OS != .JS {Register_Service(registry, "TemplateService", "TemplateService")}
-	Register_Service(registry, "Terrain", "Terrain")
+	Register_Service(registry, "Terrain", "Terrain", "terrain")
 	Register_Service(registry, "TextChatService", "TextChatService")
 	Register_Service(registry, "TextService", "TextService")
 	Register_Service(registry, "TweenService", "TweenService", "TweenService")
@@ -520,8 +549,9 @@ Register_Default_Services :: proc(registry: ^Registry) {
 			Set_Service_Security(
 				registry,
 				"NativePluginLoader",
-				// Native code runs in-process. Only trusted internal scripts may access this loader.
-				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN),
+				vm.SecurityRequirementFromValue(
+					datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+				),
 			),
 		)
 		assert(
@@ -542,76 +572,77 @@ Register_Default_Services :: proc(registry: ^Registry) {
 				),
 			),
 		)
-		for name in ([8]string{
-			"CollaborationService",
-			"ContentProvider",
-			"DialogService",
-			"ExporterService",
-			"Filesystem",
-			"Project",
-			"TemplateService",
-			"ZipService",
-		}) {
-			assert(Set_Service_Security(
-				registry,
-				name,
-				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
-			))
+		for name in ([8]string{"CollaborationService", "ContentProvider", "DialogService", "ExporterService", "Filesystem", "Project", "TemplateService", "ZipService"}) {
+			assert(
+				Set_Service_Security(
+					registry,
+					name,
+					vm.SecurityRequirementFromValue(
+						datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+					),
+				),
+			)
 		}
-		assert(Set_Service_Security(
-			registry,
-			"UpdateService",
-			vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
-		))
+		assert(
+			Set_Service_Security(
+				registry,
+				"UpdateService",
+				vm.SecurityRequirementFromValue(
+					datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+				),
+			),
+		)
 		for name in ([3]string{"EditorService", "DiscordRPC", "WebviewService"}) {
-			assert(Set_Service_Security(
+			assert(
+				Set_Service_Security(
+					registry,
+					name,
+					vm.SecurityRequirementFromValue(
+						datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+					),
+				),
+			)
+		}
+		for name in ([4]string{"AccountService", "KinemiumService", "Packages", "PluginMarketplace"}) {
+			assert(
+				Set_Service_Security(
+					registry,
+					name,
+					vm.SecurityRequirementFromValue(
+						datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+					),
+				),
+			)
+		}
+		assert(
+			Set_Service_Security(
+				registry,
+				"Plugin",
+				vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
+			),
+		)
+	}
+	for name in ([11]string{"TaskScheduler", "CoreGui", "ScriptEditorService", "Studio", "StudioService", "StudioThemeService", "Window", "ProfilerService", "ConsoleService", "ReflectionService", "WebviewService"}) {
+		assert(
+			Set_Service_Security(
 				registry,
 				name,
-				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
-			))
-		}
-		for name in ([4]string{
-			"AccountService", "KinemiumService", "Packages", "PluginMarketplace",
-		}) {
-			assert(Set_Service_Security(
-				registry,
-				name,
-				vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN),
-			))
-		}
-		assert(Set_Service_Security(
-			registry,
-			"Plugin",
-			vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
-		))
+				vm.SecurityRequirementFromValue(
+					datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+				),
+			),
+		)
 	}
-	for name in ([11]string{
-		"TaskScheduler",
-		"CoreGui",
-		"ScriptEditorService",
-		"Studio",
-		"StudioService",
-		"StudioThemeService",
-		"Window",
-		"ProfilerService",
-		"ConsoleService",
-		"ReflectionService",
-		"WebviewService",
-	}) {
-		assert(Set_Service_Security(
-			registry,
-			name,
-			vm.SecurityRequirementFromValue(datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
-		))
-	}
-	// These are editor extension APIs. The Plugin capability is deliberately
-	// narrower than Internal Studio access and is granted to plugin scripts only.
+
+
 	for name in ([2]string{"Selection", "ChangeHistoryService"}) {
-		assert(Set_Service_Security(
-			registry,
-			name,
-			vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
-		))
+		assert(
+			Set_Service_Security(
+				registry,
+				name,
+				vm.SecurityRequirementFromValue(i64(enums.SecurityCapability.Plugin)),
+			),
+		)
 	}
 }
 
@@ -762,11 +793,6 @@ Prepare_3D :: proc(registry: ^Registry, renderer: ^classes.Renderer_Object) {
 			)
 		}
 	}
-
-	tracer := cast(^Pathtracer)Find_Service(registry, "Pathtracer").object
-	if tracer != nil {
-		Pathtracer_Prepare_3D(tracer, renderer)
-	}
 	workspace_service := Find_Service(registry, "Workspace")
 	terrain_service := Find_Service(registry, "Terrain")
 	if workspace_service == nil || workspace_service.object == nil {return}
@@ -804,7 +830,11 @@ Render_3D :: proc(
 		Terrain_Render_3D(cast(^Terrain)terrain_service.object, ctx.renderer)
 	}
 	workspace_render(workspace_service.object, &ctx)
-	classes.ParticleEmitter_Render(registry.classes, renderer)
+	particle_mesh: ^kineffi.KineFilamentMesh
+	if classes.ParticleEmitter_Uses_3D_Meshes(registry.classes) {
+		particle_mesh = workspace_part_mesh(ws, renderer.Filament, .Ball)
+	}
+	classes.ParticleEmitter_Render(registry.classes, renderer, particle_mesh)
 }
 
 Resize :: proc(registry: ^Registry, datatype_registry: ^datatypes.Registry, width, height: i32) {
@@ -850,6 +880,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	assert(model_ok && model_object != nil)
 	registry.data_model = cast(^DataModel)model_object
 	registry.data_model.registry = registry
+	registry.data_model.loaded_signal = signals.Create(registry.signal_registry)
 	classes.Set_Data_Model(registry.classes, registry.data_model)
 
 
@@ -897,8 +928,8 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 
 
 	profiling.install_thread_hooks(vm_state.L)
-	// The browser editor provides these tools in its own UI. The native-style
-	// overlays run in plugin contexts without InternalStudioAccess in the Web sandbox.
+
+
 	when ODIN_OS != .JS {
 		Register_ProfilerOverlay(registry, vm_state)
 		Register_ConsoleOverlay(registry, vm_state)
@@ -907,7 +938,10 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 
 Registry_Destroy :: proc(registry: ^Registry) {
 	if registry == nil {return}
-	_ = Native_Physics_Backend_Clear_Context(registry, registry.native_physics_backend.backend_context)
+	_ = Native_Physics_Backend_Clear_Context(
+		registry,
+		registry.native_physics_backend.backend_context,
+	)
 	delete(registry.native_physics_owner)
 	if service := Find_Service(registry, "Workspace2D"); service != nil && service.object != nil {
 		Workspace2D_Clear(cast(^Workspace2D)service.object)
@@ -935,6 +969,17 @@ services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 		return
 	}
 	registry := cast(^Registry)ctx
+	if classes.Is_A_Class(object, &classes.CharacterModel_Class) {
+
+		if descriptor := Find_Service(registry, "Players");
+		   descriptor != nil && descriptor.object != nil {
+			for child in (cast(^Players)descriptor.object).children {
+				if child == nil || !classes.Is_A(child, "Player") {continue}
+				player := cast(^Player)child
+				if player.character == cast(^classes.CharacterModel)object {player.character = nil}
+			}
+		}
+	}
 	if classes.Is_A_Class(object, &classes.Part_Class) {
 
 		if descriptor := classes.Find_Class(registry.classes, "WeldConstraint");

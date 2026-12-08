@@ -21,8 +21,11 @@ damage_construct :: proc "c" (
 	arguments: [^]native_api.SDK_Value,
 ) -> bool {
 	_ = ctx
-	if data == nil || count < 2 || arguments == nil ||
-	   arguments[0].kind != .Number || arguments[1].kind != .Boolean {
+	if data == nil ||
+	   count < 2 ||
+	   arguments == nil ||
+	   arguments[0].kind != .Number ||
+	   arguments[1].kind != .Boolean {
 		return false
 	}
 	damage := cast(^Native_Damage)data
@@ -80,30 +83,30 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &state)
 	defer {
-		engine_runtime.Environment_Destroy(&environment)
 		vm.Close(&state)
+		engine_runtime.Environment_Destroy(&environment)
 	}
 
 	ctx := &environment.native_context
 	desc := native_api.Datatype_Description {
-		size = u32(size_of(native_api.Datatype_Description)),
-		flags = datatypes.NATIVE_PERSISTABLE | datatypes.NATIVE_REPLICATED,
-		name = cstring("NativeDamageInfo"),
-		data_size = u64(size_of(Native_Damage)),
-		wire_version = 1,
+		size           = u32(size_of(native_api.Datatype_Description)),
+		flags          = datatypes.NATIVE_PERSISTABLE | datatypes.NATIVE_REPLICATED,
+		name           = cstring("NativeDamageInfo"),
+		data_size      = u64(size_of(Native_Damage)),
+		wire_version   = 1,
 		property_count = 2,
-		on_construct = damage_construct,
-		on_encode = damage_encode,
-		on_decode = damage_decode,
+		on_construct   = damage_construct,
+		on_encode      = damage_encode,
+		on_decode      = damage_decode,
 	}
 	desc.properties[0] = native_api.Class_Property {
-		name = cstring("Amount"),
-		kind = .Number,
+		name   = cstring("Amount"),
+		kind   = .Number,
 		offset = u64(offset_of(Native_Damage, amount)),
 	}
 	desc.properties[1] = native_api.Class_Property {
-		name = cstring("Critical"),
-		kind = .Boolean,
+		name   = cstring("Critical"),
+		kind   = .Boolean,
 		offset = u64(offset_of(Native_Damage, critical)),
 	}
 	assert(native_api.Kinemium_RegisterDatatype(ctx, &desc))
@@ -147,7 +150,7 @@ main :: proc() {
 	assert(services.replication_encode_value(state.L, -1, &wire, 0))
 	vm.Pop(state.L)
 	reader := services.Replication_Reader {
-		data = wire[:],
+		data  = wire[:],
 		valid = true,
 	}
 	services.replication_decode_value(state.L, &reader, &environment.datatypes, 0)
@@ -166,7 +169,8 @@ main :: proc() {
 	assert(serializer.Error_Is_None(missing_error) && missing != nil)
 	classes.Push_Object(state.L, missing)
 	vm.SetGlobalFromStack(&state, "nativeMissing")
-	run_luau(&state,
+	run_luau(
+		&state,
 		"assert(nativeMissing:GetAttribute('CustomDamage') == nil)",
 		"native_datatype_missing_codec",
 	)

@@ -1,6 +1,8 @@
 package main
 
 import k "../src/engine/bindings"
+
+import _ "../src/engine/renderer/compositor"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -18,19 +20,19 @@ PLATEAU_HEIGHT :: f32(15)
 SHOULDER_WIDTH :: f32(14)
 OUTPUT :: "build/terrain_heightfield.png"
 
-Vertex :: [8]f32 // position, normal, UV
+Vertex :: [8]f32
 
 height_at :: proc(x, z: f32) -> f32 {
-	// Distance outside the flat top's rectangle gives the shoulders round corners.
+
 	dx := max(abs(x) - 22, 0)
 	dz := max(abs(z) - 11, 0)
 	t := clamp(math.sqrt(dx * dx + dz * dz) / SHOULDER_WIDTH, 0, 1)
-	// Quintic easing gives both the top and the ground a flat tangent.
+
 	return PLATEAU_HEIGHT * (1 - t * t * t * (t * (6 * t - 15) + 10))
 }
 
 grid_coordinate :: proc(index, half: int) -> f32 {
-	// Stretch the last flat quad on each side to cover the background.
+
 	if index == 0 {return -400}
 	if index == 2 * half + 2 {return 400}
 	return f32(index - half - 1)
@@ -46,7 +48,14 @@ build_mesh :: proc(vertices: []Vertex, indices: []u16) {
 			nz := (height_at(x, z - eps) - height_at(x, z + eps)) / (2 * eps)
 			inv_length := 1 / math.sqrt(nx * nx + 1 + nz * nz)
 			vertices[row * GRID_WIDTH + col] = {
-				x, height_at(x, z), z, nx * inv_length, inv_length, nz * inv_length, x / 6, z / 6,
+				x,
+				height_at(x, z),
+				z,
+				nx * inv_length,
+				inv_length,
+				nz * inv_length,
+				x / 6,
+				z / 6,
 			}
 		}
 	}
@@ -101,7 +110,11 @@ render_preview :: proc(vertices: []Vertex, indices: []u16) {
 	assert(compositor != nil)
 
 	mesh := k.Kine_Filament_CreateCustomMesh(
-		ctx, &vertices[0][0], i32(len(vertices)), raw_data(indices), i32(len(indices)),
+		ctx,
+		&vertices[0][0],
+		i32(len(vertices)),
+		raw_data(indices),
+		i32(len(indices)),
 	)
 	assert(mesh != nil)
 	defer k.Kine_Filament_DestroyMesh(ctx, mesh)
@@ -149,7 +162,15 @@ render_preview :: proc(vertices: []Vertex, indices: []u16) {
 				for x in 0 ..< WIDTH {
 					p := &pixels[y * WIDTH + x]
 					alpha: u8
-					k.Kine_Skia_Surface_GetPixel(overlay, i32(x), i32(y), &p[0], &p[1], &p[2], &alpha)
+					k.Kine_Skia_Surface_GetPixel(
+						overlay,
+						i32(x),
+						i32(y),
+						&p[0],
+						&p[1],
+						&p[2],
+						&alpha,
+					)
 				}
 			}
 		}
@@ -187,7 +208,10 @@ main :: proc() {
 	max_error := check_mesh(vertices, indices)
 	fmt.printf(
 		"%d vertices, %d triangles, CPU build %.3f ms, max centroid height error %.4f\n",
-		len(vertices), len(indices) / 3, build_ms, max_error,
+		len(vertices),
+		len(indices) / 3,
+		build_ms,
+		max_error,
 	)
 	assert(max_error < 0.1, "mesh must follow the continuous height profile")
 	render_preview(vertices, indices)

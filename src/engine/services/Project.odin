@@ -140,7 +140,13 @@ project_game_settings_destroy :: proc(settings: ^Project_Game_Settings) {
 	settings^ = {}
 }
 
-project_game_settings_path :: proc(project_path: string, create_directory: bool = false) -> (string, bool) {
+project_game_settings_path :: proc(
+	project_path: string,
+	create_directory: bool = false,
+) -> (
+	string,
+	bool,
+) {
 	if project_path == "" {return "", false}
 	directory, directory_err := filepath.join(
 		[]string{project_path, ".kinemium"},
@@ -153,10 +159,7 @@ project_game_settings_path :: proc(project_path: string, create_directory: bool 
 			return "", false
 		}
 	}
-	path, path_err := filepath.join(
-		[]string{directory, "game-settings.json"},
-		context.allocator,
-	)
+	path, path_err := filepath.join([]string{directory, "game-settings.json"}, context.allocator)
 	return path, path_err == nil
 }
 
@@ -165,14 +168,14 @@ project_game_settings_defaults :: proc(project: ^KinemiumProject) -> Project_Gam
 	name := project.name
 	if name == "" {name = "Untitled Game"}
 	return Project_Game_Settings {
-		name        = strings.clone(name),
+		name = strings.clone(name),
 		description = strings.clone(project.description),
-		version     = strings.clone("1.0.0"),
-		icon        = "",
-		creator     = "",
-		genre       = strings.clone("All"),
-		website     = "",
-		tags        = "",
+		version = strings.clone("1.0.0"),
+		icon = "",
+		creator = "",
+		genre = strings.clone("All"),
+		website = "",
+		tags = "",
 	}
 }
 
@@ -217,7 +220,8 @@ project_game_settings_read :: proc(service: ^ProjectService) -> (Project_Game_Se
 		}
 	}
 	if raw, found := object["icon"]; found {
-		if typed, ok := raw.(json.String); ok && project_game_icon_valid(project.path, string(typed)) {
+		if typed, ok := raw.(json.String);
+		   ok && project_game_icon_valid(project.path, string(typed)) {
 			delete(settings.icon)
 			settings.icon = strings.clone(string(typed))
 		}
@@ -289,9 +293,21 @@ project_game_creator_valid :: proc(creator: string) -> bool {
 
 project_game_genre_valid :: proc(genre: string) -> bool {
 	switch genre {
-	case "", "All", "TownAndCity", "Fantasy", "SciFi", "Ninja", "Scary",
-	     "Pirate", "Adventure", "Sports", "Funny", "WildWest", "War",
-	     "SkatePark", "Tutorial":
+	case "",
+	     "All",
+	     "TownAndCity",
+	     "Fantasy",
+	     "SciFi",
+	     "Ninja",
+	     "Scary",
+	     "Pirate",
+	     "Adventure",
+	     "Sports",
+	     "Funny",
+	     "WildWest",
+	     "War",
+	     "SkatePark",
+	     "Tutorial":
 		return true
 	}
 	return false
@@ -299,7 +315,8 @@ project_game_genre_valid :: proc(genre: string) -> bool {
 
 project_game_website_valid :: proc(website: string) -> bool {
 	if website == "" {return true}
-	if len(website) <= len("https://") || len(website) > 512 ||
+	if len(website) <= len("https://") ||
+	   len(website) > 512 ||
 	   !strings.has_prefix(website, "https://") {return false}
 	for c in website {
 		if c <= 32 || c == 127 {return false}
@@ -325,10 +342,7 @@ project_game_icon_valid :: proc(project_path, icon: string) -> bool {
 	   !strings.equal_fold(filepath.ext(icon), ".ico") {
 		return false
 	}
-	absolute, err := filepath.join(
-		[]string{project_path, icon},
-		context.allocator,
-	)
+	absolute, err := filepath.join([]string{project_path, icon}, context.allocator)
 	if err != nil {return false}
 	defer delete(absolute)
 	info, stat_err := os.lstat(absolute, context.allocator)
@@ -370,11 +384,7 @@ Project_Set_Game_Settings :: proc(
 	object["genre"] = json.String(genre)
 	object["website"] = json.String(website)
 	object["tags"] = json.String(tags)
-	data, marshal_err := json.marshal(
-		json.Value(object),
-		{spec = .JSON},
-		context.temp_allocator,
-	)
+	data, marshal_err := json.marshal(json.Value(object), {spec = .JSON}, context.temp_allocator)
 	if marshal_err != nil {return false}
 	return project_write_atomic(path, string(data))
 }
@@ -570,6 +580,7 @@ Project_Activate :: proc(service: ^ProjectService, index: int) -> bool {
 	service.active_project_path = new_path
 	assetstore.Set_Project_Root(service.active_project_path)
 	service.autosave_elapsed = 0
+	DataModel_Mark_Loaded(service.data_model)
 	return true
 }
 
@@ -1230,8 +1241,11 @@ Project_New_Window_Log_File :: proc() -> ^os.File {
 					directory,
 					time.to_unix_nanoseconds(time.now()),
 				)
-				if file, open_error := os.open(path, {.Write, .Create, .Trunc}, {.Read_User, .Write_User});
-				   open_error == nil {
+				if file, open_error := os.open(
+					path,
+					{.Write, .Create, .Trunc},
+					{.Read_User, .Write_User},
+				); open_error == nil {
 					return file
 				}
 			}
@@ -1507,6 +1521,7 @@ project_clear_map_impl :: proc(service: ^ProjectService, L: ^vm.State) {
 		empty: serializer.Kine_Terrain
 		Terrain_Read_Kine_Table(terrain, terrain.renderer, &empty)
 	}
+	DataModel_Mark_Loaded(service.data_model)
 }
 
 
@@ -1563,7 +1578,11 @@ project_open_impl :: proc(service: ^ProjectService, L: ^vm.State, path: string) 
 			target,
 		)
 		if !applied {
-			fmt.eprintf("[Project] native extensions could not be applied for %q: %s\\n", target, apply_error)
+			fmt.eprintf(
+				"[Project] native extensions could not be applied for %q: %s\\n",
+				target,
+				apply_error,
+			)
 			delete(apply_error)
 			_, rollback_error := NativePluginLoader_Apply_Project(
 				service.data_model.registry,

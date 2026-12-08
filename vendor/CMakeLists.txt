@@ -29,8 +29,8 @@ if(WIN32)
     endif()
 endif()
 
-# Build external projects as static inputs, then bundle them into one
-# static library (KinemiumLibs.lib / KinemiumLibs.a) at the end of this file.
+                                                                     
+                                                                             
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "Do not build third-party test targets" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON CACHE BOOL "" FORCE)
@@ -60,7 +60,7 @@ if(TARGET kine_filament_shim AND TARGET kine_vulkan_compositor)
     target_link_libraries(kine_filament_shim PUBLIC kine_vulkan_compositor)
 endif()
 
-# Luau
+      
 set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
@@ -68,12 +68,12 @@ set(LUAU_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(LUAU_STATIC_CRT ON CACHE BOOL "" FORCE)
 set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
 
-# Important for calling Luau directly from Odin.
+                                                
 set(LUAU_EXTERN_C ON CACHE BOOL "" FORCE)
 
 add_subdirectory(luau)
 
-# Manifold
+          
 set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 set(MANIFOLD_DEBUG OFF CACHE BOOL "" FORCE)
 set(MANIFOLD_ASSERT OFF CACHE BOOL "" FORCE)
@@ -81,8 +81,8 @@ set(MANIFOLD_TIMING OFF CACHE BOOL "" FORCE)
 set(MANIFOLD_STRICT OFF CACHE BOOL "" FORCE)
 set(MANIFOLD_NO_IOSTREAM OFF CACHE BOOL "" FORCE)
 set(MANIFOLD_DOWNLOADS ON CACHE BOOL "" FORCE)
-# Manifold is not part of the Odin archive yet. Keep its optional TBB backend
-# disabled so native engine builds do not download or statically link oneTBB.
+                                                                             
+                                                                             
 set(MANIFOLD_PAR OFF CACHE BOOL "" FORCE)
 set(MANIFOLD_OPTIMIZED ON CACHE BOOL "" FORCE)
 set(MANIFOLD_TEST OFF CACHE BOOL "" FORCE)
@@ -96,18 +96,18 @@ set(MANIFOLD_FUZZ OFF CACHE BOOL "" FORCE)
 set(ASSIMP_ENABLE OFF CACHE BOOL "" FORCE)
 add_subdirectory(manifold)
 
-# Tracy
+       
 set(TRACY_ENABLE ON CACHE BOOL "Enable Tracy profiler" FORCE)
 set(TRACY_ON_DEMAND ON CACHE BOOL "Only profile while Tracy is connected" FORCE)
 set(TRACY_STATIC ON CACHE BOOL "Build Tracy statically" FORCE)
 set(TRACY_LTO OFF CACHE BOOL "" FORCE)
 if(KINE_MSVC_DISABLE_COMPILER_CACHE OR CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER)
-    # Tracy otherwise installs ccache as a global compile AND link launcher.
+                                                                            
     set(NO_CCACHE ON CACHE BOOL "Use the parent compiler launcher" FORCE)
 endif()
 
-# Prefer the vendored submodule so builds do not depend on a network fetch and
-# the Odin bindings link the exact same Tracy sources as the rest of the engine.
+                                                                              
+                                                                                
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tracy/CMakeLists.txt")
     FetchContent_Declare(
         tracy
@@ -125,8 +125,8 @@ endif()
 
 FetchContent_MakeAvailable(tracy)
 
-# Valve's standalone SteamNetworkingSockets runtime.  Prefer an installed
-# package; fetch the pinned open-source release on clean CI machines.
+                                                                         
+                                                                     
 find_package(GameNetworkingSockets CONFIG QUIET)
 if(NOT TARGET GameNetworkingSockets::shared AND NOT TARGET GameNetworkingSockets::static)
     set(BUILD_STATIC_LIB OFF CACHE BOOL "Do not duplicate the GNS runtime" FORCE)
@@ -139,7 +139,7 @@ if(NOT TARGET GameNetworkingSockets::shared AND NOT TARGET GameNetworkingSockets
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(kine_gns)
 endif()
-# Keep Odin's link search path and the CI runtime staging path stable.
+                                                                      
 if(TARGET GameNetworkingSockets AND NOT GameNetworkingSockets_FOUND)
     set_target_properties(GameNetworkingSockets PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
@@ -148,20 +148,20 @@ if(TARGET GameNetworkingSockets AND NOT GameNetworkingSockets_FOUND)
 endif()
 add_subdirectory(kine_networking)
 
-# Jolt Wrapper
+              
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kine_jolt")
     add_subdirectory(kine_jolt)
 endif()
 
-# Recast & Detour Wrapper
+                         
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kine_recast")
     add_subdirectory(kine_recast)
 endif()
 
-# One static library target for the engine's native dependency surface.
+                                                                       
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/kinemium_libs.c" "void kinemium_libs_anchor(void) {}\n")
 
-# Zstandard
+           
 set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
@@ -169,19 +169,28 @@ set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
 
 add_subdirectory(zstd)
 
-# minizip
+         
 add_subdirectory(miniz)
 
-# RocksDB (embedded DataStore storage)
+                                      
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/rocksdb.cmake")
 
-# webview
+         
 add_subdirectory(webview)
 
-# yaml
+      
 add_subdirectory(libyaml)
 
-# Reuse the compiler already present in Filament, not Shaderc.
+                                                                           
+                                                                         
+option(KINE_WITH_CRASHPAD "Link Crashpad crash reporting into Kinemium" ON)
+set(KINE_CRASHPAD_ARCHIVES)
+if(KINE_WITH_CRASHPAD AND NOT ANDROID AND NOT EMSCRIPTEN AND
+   (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    add_subdirectory(kine_crashpad)
+endif()
+
+                                                              
 if(NOT ANDROID AND NOT EMSCRIPTEN AND
    (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"))
     add_subdirectory(kine_shader_compiler)
@@ -229,17 +238,17 @@ set_target_properties(KinemiumLibs PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
 )
 
-# Odin links the native wrappers and their dependency archives directly. Do
-# not flatten all subsystems into each alias: duplicate archive members can
-# change static object selection and corrupt Filament's startup state.
+                                                                           
+                                                                           
+                                                                      
 function(kine_add_odin_library_alias ALIAS_NAME SOURCE_FILE)
     set(_alias_path "${CMAKE_BINARY_DIR}/lib/${ALIAS_NAME}${CMAKE_STATIC_LIBRARY_SUFFIX}")
     add_custom_command(
         OUTPUT "${_alias_path}"
         COMMAND ${CMAKE_COMMAND} -E rm -f "${_alias_path}"
-        # GitHub's Windows runners install the Vulkan SDK on C: while the
-        # checkout lives on D:. Hard links cannot cross volume boundaries, so
-        # use a portable copy for every Odin-facing library alias.
+                                                                         
+                                                                             
+                                                                  
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SOURCE_FILE}" "${_alias_path}"
         DEPENDS "${SOURCE_FILE}"
         COMMENT "Generating Odin native library: ${ALIAS_NAME}${CMAKE_STATIC_LIBRARY_SUFFIX}"
@@ -263,14 +272,14 @@ if(TARGET RecastWrapper)
     kine_add_odin_library_alias(kine_detour "$<TARGET_FILE:Detour>")
 endif()
 kine_add_odin_library_alias(kine_assimp "$<TARGET_FILE:assimp>")
+if(TARGET kine_crashpad)
+    kine_add_odin_library_alias(kine_crashpad "$<TARGET_FILE:kine_crashpad>")
+endif()
 add_library(kine_csg STATIC kine_csg/csg.cpp)
 target_compile_features(kine_csg PRIVATE cxx_std_20)
 target_link_libraries(kine_csg PRIVATE manifold assimp)
 kine_add_odin_library_alias(kine_csg "$<TARGET_FILE:kine_csg>")
 kine_add_odin_library_alias(kine_manifold "$<TARGET_FILE:manifold>")
-if(TARGET Ray)
-    kine_add_odin_library_alias(kine_ray "$<TARGET_FILE:Ray>")
-endif()
 if(TARGET rocksdb)
     kine_add_odin_library_alias(kine_rocksdb "$<TARGET_FILE:rocksdb>")
 endif()
@@ -292,14 +301,12 @@ foreach(_skia_target IN ITEMS
     kine_add_odin_library_alias("${_skia_target}" "$<TARGET_FILE:${_skia_target}>")
 endforeach()
 
-# List of component targets to link and merge into KinemiumLibs
+                                                               
 set(KINE_COMPONENT_TARGETS
     kine_shader_compiler
-    # Renderer
+              
     kine_render_shim
     kine_filament_shim
-    # Ray path tracer (optional; absent when KINE_WITH_RAY is off)
-    Ray
     matp
     filamat
     filament
@@ -319,14 +326,14 @@ set(KINE_COMPONENT_TARGETS
     uberarchive
     shaders
 
-    # Skia and Vulkan are appended after the Filament archives below. Skia
-    # bundles a newer VulkanMemoryAllocator than the Filament SDK, and the two
-    # implementations disagree on VmaVulkanFunctions. Link order decides which
-    # one wins, so Filament's VMA must appear first to match the Filament
-    # callers that initialize it.
+                                                                          
+                                                                              
+                                                                              
+                                                                         
+                                 
     kine_vulkan_compositor
 
-    # Physics / geometry
+                        
     JoltWrapper
     Jolt
     kine_csg
@@ -334,14 +341,17 @@ set(KINE_COMPONENT_TARGETS
     assimp
     zlibstatic
 
-    # Navigation. The wrapper is bundled with the Recast and Detour archives it
-    # calls into, so the Odin bindings only need to import one library.
+                                                                               
+                                                                       
     RecastWrapper
     Recast
     Detour
 
-    # SDL3 and Luau are linked separately by Odin. Bundling either here causes
-    # duplicate symbols and, for legacy Luau builds, incompatible CRT objects.
+                                                                            
+    ${KINE_CRASHPAD_ARCHIVES}
+
+                                                                              
+                                                                              
 )
 
 set(KINE_COMPONENT_TARGET_FILES)
@@ -354,9 +364,9 @@ foreach(_dep IN LISTS KINE_COMPONENT_TARGETS)
     endif()
 endforeach()
 
-# Filament's SDK is linked by archive name rather than imported CMake targets.
-# Resolve those archives explicitly so the aggregate library contains the
-# implementation, not only the kine_filament_shim wrapper that calls it.
+                                                                              
+                                                                         
+                                                                        
 set(KINE_FILAMENT_ARCHIVE_NAMES
     filament-iblprefilter
     matp filamat filament backend bluegl bluevk filabridge filaflat utils
@@ -373,9 +383,9 @@ if(WIN32)
     endif()
     set(KINE_FILAMENT_ARCHIVE_DIR "${FILAMENT_DIR}/lib/${FILAMENT_LIB_ARCH}/${KINE_FILAMENT_CRT_DIR}")
 else()
-    # Filament's Unix archives have changed architecture-directory naming
-    # across releases and runner images. Resolve exact archive filenames below
-    # the SDK's lib tree rather than coupling them to CMAKE_SYSTEM_PROCESSOR.
+                                                                         
+                                                                              
+                                                                             
     set(KINE_FILAMENT_ARCHIVE_DIR "${FILAMENT_DIR}/lib")
 endif()
 file(GLOB_RECURSE _kine_dawn_archives LIST_DIRECTORIES FALSE
@@ -418,12 +428,12 @@ foreach(_filament_archive IN LISTS KINE_FILAMENT_ARCHIVE_NAMES)
     unset(_filament_archive_name)
 endforeach()
 
-# Link Skia only after Filament's archives. Both contain a VulkanMemoryAllocator
-# implementation; keeping Filament's first ensures vmaCreateAllocator resolves
-# to the VMA that Filament's VulkanDriver was compiled against. Skia's wrapper
-# only relies on the API surface both versions share.
-# The GL compositor is appended after Skia because its enabled backend calls
-# into Skia's Ganesh GL API; Vulkan builds provide a linkable stub.
+                                                                                
+                                                                              
+                                                                              
+                                                     
+                                                                            
+                                                                   
 foreach(_skia_dep IN ITEMS
         kine_skia
         kine_skia_skiacore
@@ -449,9 +459,9 @@ add_custom_target(KinemiumOdinAliases ALL
     DEPENDS ${KINE_ODIN_LIBRARY_OUTPUTS}
 )
 
-# Static-library link options do not create file dependencies in CMake. Attach
-# a generated stamp to the anchor object so a changed component always
-# recompiles the anchor and rebuilds the aggregate before refreshing aliases.
+                                                                              
+                                                                      
+                                                                             
 set(KINE_COMPONENT_STAMP "${CMAKE_CURRENT_BINARY_DIR}/kinemium_component_inputs.stamp")
 add_custom_command(
     OUTPUT "${KINE_COMPONENT_STAMP}"
@@ -495,11 +505,11 @@ else()
     )
 endif()
 
-# Bundle component static libraries into one big KinemiumLibs archive file
+                                                                          
 if(MSVC)
-    # Renderer bindings already import their Windows component archives.
-    # Merge only the data libraries consumed through KinemiumLibs.lib so this
-    # archive stays small and does not duplicate the Filament/Skia bundles.
+                                                                        
+                                                                             
+                                                                           
     set(_kine_msvc_bundle "$<TARGET_FILE:libzstd_static>;$<TARGET_FILE:miniz>;$<TARGET_FILE:yaml>")
     if(TARGET kine_shader_compiler)
         list(APPEND _kine_msvc_bundle "$<TARGET_FILE:kine_shader_compiler>")
@@ -524,10 +534,10 @@ elseif(APPLE)
         VERBATIM
     )
 else()
-    # GNU ld accepts an archive-looking input as an implicit linker script.
-    # Keep the small anchor archive separately, then expose all component
-    # archives as a GROUP so cyclic static dependencies are searched until
-    # resolved without repacking (and corrupting) the large native archives.
+                                                                           
+                                                                         
+                                                                          
+                                                                            
     set(_kine_anchor_archive "$<TARGET_FILE:KinemiumLibs>.anchor")
     set(_kine_linker_script "${CMAKE_CURRENT_BINARY_DIR}/KinemiumLibs.ld")
     set(_kine_linker_content "GROUP (\n  ${_kine_anchor_archive}\n")

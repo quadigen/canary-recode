@@ -7,12 +7,12 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <main id="desktop" aria-label="Kinemium Studio web desktop">
+  <main id="desktop" aria-label="Kinemium Engine">
     <canvas id="world-canvas"></canvas>
     <canvas id="skia-base"></canvas>
     <canvas id="skia-overlay"></canvas>
     <div id="startup"><div class="spinner"></div><strong>Kinemium Studio</strong><span id="startup-status">Loading engine technologies…</span></div>
-    <div id="runtime-badge"><span></span><b id="runtime-value">Starting</b><small>Odin · Luau · Jolt · Skia · Babylon.js</small></div>
+    <div id="runtime-badge"><span></span><b id="runtime-value">Starting</b><small>Odin · Luau · Jolt · Skia · Filament</small></div>
   </main>
   <div id="browser-filesystem-controls" aria-label="Project filesystem">
     <button id="browser-folder-button" type="button" aria-label="Link a local project folder">
@@ -25,10 +25,10 @@
     </button>
   </div>
   <div id="browser-folder-status" role="status" aria-live="polite"></div>
+  <script src="crash_reporter.js"></script>
   <script src="odin.js"></script>
   <script src="canvaskit/canvaskit.js"></script>
-  <script src="babylon/babylon.js"></script>
-  <script src="babylon_backend.js"></script>
+  <script src="webgl_bridge.js"></script>
   <script src="app.js"></script>
   <script type="module">
     const deadline = performance.now() + 30000;

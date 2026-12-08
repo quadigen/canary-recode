@@ -15,29 +15,33 @@ Part_Class := Class_Info {
 PART_DEFAULT_GRAVITY :: datatypes.Vector3{0, -196.2, 0}
 
 Part :: struct {
-	using object:      Object,
-	cframe:            datatypes.CFrame,
-	pivot_offset:      datatypes.CFrame,
-	color:             datatypes.Color3,
-	size:              datatypes.Vector3,
-	gravity:           datatypes.Vector3,
-	transparency:      f64,
-	anchored:          bool,
-	can_collide:       bool,
-	can_query:         bool,
-	can_touch:         bool,
-	collision_group:   string,
-	shape:             enums.PartType,
-	material:          enums.Material,
-	custom_physical_properties: datatypes.PhysicalProperties,
+	using object:                   Object,
+	cframe:                         datatypes.CFrame,
+	pivot_offset:                   datatypes.CFrame,
+	color:                          datatypes.Color3,
+	size:                           datatypes.Vector3,
+	gravity:                        datatypes.Vector3,
+	transparency:                   f64,
+	anchored:                       bool,
+	can_collide:                    bool,
+	can_query:                      bool,
+	can_touch:                      bool,
+	collision_group:                string,
+	shape:                          enums.PartType,
+	material:                       enums.Material,
+	custom_physical_properties:     datatypes.PhysicalProperties,
 	has_custom_physical_properties: bool,
-	surfaces:          [6]enums.SurfaceType,
-	material_variant:  string,
-	castshadow:        bool,
-	position:          datatypes.Vector3,
-	touched:           ^signals.Signal,
-	ownership_changed: ^signals.Signal,
-	part_index:        int,
+	surfaces:                       [6]enums.SurfaceType,
+	material_variant:               string,
+	castshadow:                     bool,
+	position:                       datatypes.Vector3,
+	touched:                        ^signals.Signal,
+	ownership_changed:              ^signals.Signal,
+	part_index:                     int,
+	render_epoch:                   u64,
+	render_queued:                  u64,
+	render_slot:                    i32,
+	render_cell:                    rawptr,
 }
 
 Part_Init :: proc() -> Part {
@@ -110,14 +114,28 @@ part_get :: proc(
 		vm.PushString(L, part.collision_group)
 	case "CustomPhysicalProperties":
 		if part.has_custom_physical_properties {
-			datatypes.Push_PhysicalProperties(L, datatype_registry, part.custom_physical_properties)
+			datatypes.Push_PhysicalProperties(
+				L,
+				datatype_registry,
+				part.custom_physical_properties,
+			)
 		} else {
 			vm.PushNil(L)
 		}
-	case "RightSurface", "TopSurface", "BackSurface", "LeftSurface", "BottomSurface", "FrontSurface":
+	case "RightSurface",
+	     "TopSurface",
+	     "BackSurface",
+	     "LeftSurface",
+	     "BottomSurface",
+	     "FrontSurface":
 		if enum_registry == nil {return false}
 		face, _ := Part_Surface_Face(key)
-		_ = enums.Push_Item_By_Value(L, enum_registry, "SurfaceType", i64(part.surfaces[int(face)]))
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"SurfaceType",
+			i64(part.surfaces[int(face)]),
+		)
 	case "MaterialVariant", "MaterialVariantSerialized":
 		vm.PushString(L, part.material_variant)
 	case "Material":
@@ -152,7 +170,11 @@ part_get :: proc(
 		datatypes.Push_Color3(L, datatype_registry, part.color)
 	case "BrickColor":
 		if datatype_registry == nil {return false}
-		datatypes.Push_BrickColor(L, datatype_registry, datatypes.BrickColor_From_Color(part.color))
+		datatypes.Push_BrickColor(
+			L,
+			datatype_registry,
+			datatypes.BrickColor_From_Color(part.color),
+		)
 	case "MakeJoints":
 		vm.PushUserdataMethod(L, key)
 	case "Mass":
@@ -229,7 +251,12 @@ part_set :: proc(
 			part.custom_physical_properties = value
 			part.has_custom_physical_properties = true
 		}
-	case "RightSurface", "TopSurface", "BackSurface", "LeftSurface", "BottomSurface", "FrontSurface":
+	case "RightSurface",
+	     "TopSurface",
+	     "BackSurface",
+	     "LeftSurface",
+	     "BottomSurface",
+	     "FrontSurface":
 		if enum_registry == nil {return false}
 		face, _ := Part_Surface_Face(key)
 		item := enums.Arg_Item(L, value_index, enum_registry, "SurfaceType")

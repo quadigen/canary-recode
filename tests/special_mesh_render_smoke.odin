@@ -3,6 +3,7 @@ import assetstore "../src/engine/assetstore"
 import k "../src/engine/bindings"
 import classes "../src/engine/classes"
 import renderer "../src/engine/renderer"
+import native_compositor "../src/engine/renderer/compositor"
 import runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -36,7 +37,10 @@ main :: proc() {
 		sdl.WINDOW_VULKAN | sdl.WINDOW_HIDDEN,
 	)
 	assert(window != nil); defer sdl.DestroyWindow(window)
+	window_id := u32(sdl.GetWindowID(window))
+	assert(native_compositor.Register_Swapchain(window_id))
 	ctx := k.Kine_Filament_CreateForVulkanCompositorWindow(window, 320, 240)
+	native_compositor.Unregister_Swapchain(window_id)
 	assert(ctx != nil); defer k.Kine_Filament_Destroy(ctx)
 	view := renderer.RendererObject {
 		Filament        = ctx,
@@ -67,8 +71,9 @@ m.VertexColor=Vector3.new(0.25,0.5,0.75)
 	)
 	workspace := cast(^services.Workspace)services.Ensure_Service(&env.services, "Workspace")
 	render(&env, &v)
-	assert(len(workspace.draw_items) == 1)
-	item := workspace.draw_items[0]
+	items := services.Workspace_Draw_Items(workspace)
+	assert(len(items) == 1)
+	item := items[0]
 	assert(item.mesh != nil)
 	assert(
 		abs(item.transform[0] - 2) < 0.001 &&
@@ -88,7 +93,8 @@ m.VertexColor=Vector3.one
 `,
 	)
 	render(&env, &v)
-	assert(len(workspace.draw_items) == 1 && workspace.draw_items[0].mesh != sphere)
+	items = services.Workspace_Draw_Items(workspace)
+	assert(len(items) == 1 && items[0].mesh != sphere)
 	run(
 		&v,
 		`
@@ -122,12 +128,13 @@ m.Offset=Vector3.new(1,0,0)
 	render(&env, &v)
 	part := classes.Find_First_Child(&workspace.object, "SpecialMeshTest")
 	mesh := classes.SpecialMesh_Find(part)
-	assert(mesh.native_mesh != nil && len(workspace.draw_items) == 1)
-	assert(workspace.draw_items[0].mesh == mesh.native_mesh)
-	assert(abs(workspace.draw_items[0].worldPosition[0] - 1) < 0.001)
-	assert(mesh.native_texture != nil && workspace.draw_items[0].tex == mesh.native_texture)
+	items = services.Workspace_Draw_Items(workspace)
+	assert(mesh.native_mesh != nil && len(items) == 1)
+	assert(items[0].mesh == mesh.native_mesh)
+	assert(abs(items[0].worldPosition[0] - 1) < 0.001)
+	assert(mesh.native_texture != nil && items[0].tex == mesh.native_texture)
 	run(&v, `m:Destroy()`)
 	render(&env, &v)
-	assert(len(workspace.draw_items) == 1)
+	assert(services.Workspace_Draw_Item_Count(workspace) == 1)
 	fmt.println("SPECIAL_MESH_RENDER_SMOKE_PASSED")
 }

@@ -35,9 +35,9 @@ SpecialMesh_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) ->
 special_mesh_release :: proc(m: ^SpecialMesh) {
 	if m.native_context != nil {
 		if m.native_mesh !=
-		   nil {_ = kineffi.Kine_Filament_DestroyMesh(m.native_context, m.native_mesh)}
+		   nil {kineffi.Kine_Filament_DestroyMesh(m.native_context, m.native_mesh)}
 		if m.native_texture !=
-		   nil {_ = kineffi.Kine_Filament_DestroyTex(m.native_context, m.native_texture)}
+		   nil {kineffi.Kine_Filament_DestroyTex(m.native_context, m.native_texture)}
 	}
 	m.native_mesh, m.native_texture, m.native_context = nil, nil, nil
 	m.attempted_mesh, m.attempted_texture = false, false

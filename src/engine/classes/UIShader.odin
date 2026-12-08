@@ -22,6 +22,7 @@ UIShader :: struct {
 	last_error:            string,
 	compiled:              ^kineffi.KineSkiaRuntimeShader,
 	samples_content:       bool,
+	samples_backdrop:      bool,
 	source_dirty:          bool,
 	uniforms_dirty:        bool,
 	uniforms:              [dynamic]Runtime_Shader_Uniform,
@@ -87,7 +88,12 @@ UIShader_set :: proc(
 	shader := cast(^UIShader)object
 	switch key {
 	case "Enabled":
-		shader.enabled = vm.ArgBoolean(L, value_index)
+		value := vm.ArgBoolean(L, value_index)
+		if shader.enabled != value {
+			shader.enabled = value
+			gui_invalidate_draw(object)
+			surfacegui_mark_dirty_for(object)
+		}
 	case "Source":
 		source := vm.ArgString(L, value_index)
 		if source == shader.source {return true}
@@ -105,13 +111,20 @@ UIShader_set :: proc(
 		shader.source = copy
 		shader.last_error = ""
 		shader.source_dirty = true
+		gui_invalidate_draw(object)
+		surfacegui_mark_dirty_for(object)
 	case "SampleRadius":
 		radius := vm.ArgNumber(L, value_index)
-		if math.is_nan(radius) {
-			_ = vm.RaiseError(L, "SampleRadius must be a number between 0 and 128")
+		if math.is_nan(radius) || math.is_inf(radius) {
+			_ = vm.RaiseError(L, "SampleRadius must be a finite number between 0 and 128")
 			return true
 		}
-		shader.sample_radius = f32(clamp(radius, 0, 128))
+		value := f32(clamp(radius, 0, 128))
+		if shader.sample_radius != value {
+			shader.sample_radius = value
+			gui_invalidate_draw(object)
+			surfacegui_mark_dirty_for(object)
+		}
 	case "ResolutionScale":
 		scale := vm.ArgNumber(L, value_index)
 		if math.is_nan(scale) || math.is_inf(scale) {
@@ -123,7 +136,12 @@ UIShader_set :: proc(
 		surfacegui_mark_dirty_for(object)
 
 	case "FullContentSampling":
-		shader.full_content_sampling = vm.ArgBoolean(L, value_index)
+		value := vm.ArgBoolean(L, value_index)
+		if shader.full_content_sampling != value {
+			shader.full_content_sampling = value
+			gui_invalidate_draw(object)
+			surfacegui_mark_dirty_for(object)
+		}
 	case "Compiled", "LastError":
 		_ = vm.RaiseError(L, "Shader status properties are read-only")
 	case:
@@ -182,7 +200,12 @@ UIShader_namecall :: proc(
 		if name == "guiTransform" {
 			return vm.RaiseError(L, "guiTransform is an automatic shader uniform"), true
 		}
-		result, handled := Shader_Uniform_Namecall(L, &shader.uniforms, method, allow_matrices = true)
+		result, handled := Shader_Uniform_Namecall(
+			L,
+			&shader.uniforms,
+			method,
+			allow_matrices = true,
+		)
 		if result == 1 && vm.ArgBoolean(L, -1) {
 			if shader.compiled != nil {
 				kineffi.Kine_Skia_RuntimeShader_Destroy(shader.compiled)
@@ -190,6 +213,7 @@ UIShader_namecall :: proc(
 			}
 			shader.source_dirty = true
 			shader.uniforms_dirty = true
+			gui_invalidate_draw(object)
 			surfacegui_mark_dirty_for(object)
 		}
 		return result, handled
@@ -199,8 +223,14 @@ UIShader_namecall :: proc(
 		if name == "size" || name == "backgroundColor" || strings.contains(name, "\x00") {
 			return vm.RaiseError(L, "Invalid or reserved UIShader uniform name"), true
 		}
-		result, handled := Shader_Uniform_Namecall(L, &shader.uniforms, method, allow_matrices = true)
+		result, handled := Shader_Uniform_Namecall(
+			L,
+			&shader.uniforms,
+			method,
+			allow_matrices = true,
+		)
 		shader.uniforms_dirty = true
+		gui_invalidate_draw(object)
 		surfacegui_mark_dirty_for(object)
 		return result, handled
 	}
@@ -240,7 +270,11 @@ UIShader_Prepare :: proc(shader: ^UIShader) -> bool {
 		} else {
 			source := strings.clone_to_cstring(shader.source)
 			defer delete(source)
-			shader.compiled = kineffi.Kine_Skia_UIShader_Create(source, &shader.samples_content)
+			shader.compiled = kineffi.Kine_Skia_UIShader_Create(
+				source,
+				&shader.samples_content,
+				&shader.samples_backdrop,
+			)
 			if shader.compiled == nil {
 				shader.last_error = strings.clone(
 					string(kineffi.Kine_Skia_RuntimeShader_GetLastError()),
@@ -254,7 +288,7 @@ UIShader_Prepare :: proc(shader: ^UIShader) -> bool {
 		shader.uniforms_dirty = false
 		delete(shader.last_error)
 		shader.last_error = ""
-		// SkSL can also read the transform when the source declares it.
+
 		_ = kineffi.Kine_Skia_RuntimeShader_SetUniform(
 			shader.compiled,
 			"guiTransform",
@@ -280,7 +314,7 @@ UIShader_Prepare :: proc(shader: ^UIShader) -> bool {
 	}
 	return true
 }
-// Compose in the parent's coordinate space, around the layout rectangle's origin.
+
 UIShader_Push_Transform :: proc(
 	shader: ^UIShader,
 	surface: ^kineffi.KineSkiaSurface,
@@ -312,7 +346,7 @@ UIShader_Apply :: proc(
 		if content_pass {
 			sample_radius := shader.sample_radius
 			if shader.full_content_sampling {
-				// The shader may sample any source pixel from any destination pixel.
+
 				sx, sy := abs(shader.gui_transform[0]), abs(shader.gui_transform[1])
 				sample_radius = max(
 					sample_radius,

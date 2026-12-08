@@ -553,6 +553,7 @@ Terrain_Generate_Chunks :: proc(
 	slice.sort_by(gen.jobs, proc(a, b: Terrain_Gen_Column_Job) -> bool {return a.dist2 < b.dist2})
 
 	worker_count := min(clamp(options.workers, 1, 32), len(gen.jobs))
+	if !thread.IS_SUPPORTED {worker_count = 0}
 	for _ in 0 ..< worker_count {
 		worker := thread.create(terrain_chunk_gen_worker)
 		if worker == nil {break}

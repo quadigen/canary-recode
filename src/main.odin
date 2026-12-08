@@ -5,10 +5,12 @@ import tracy "./engine/util/odin-tracy"
 import sandbox "./sandboxed"
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:time"
 import audio "engine/audio"
-import globals "engine/global"
 import classes "engine/classes"
+import crash "engine/crash"
+import globals "engine/global"
 import sdl3 "engine/platform"
 import profiling "engine/profiling"
 import renderer "engine/renderer"
@@ -72,7 +74,7 @@ runtime_background_playtest :: proc(user_data: rawptr) -> bool {
 	return service.running && service.client_process.pid != 0
 }
 
-// Read live Editor settings each frame, so users can tune inactive FPS without a restart.
+
 runtime_unfocused_fps :: proc(user_data: rawptr) -> int {
 	ctx := cast(^Runtime_Render_Context)user_data
 	if ctx == nil || ctx.environment == nil {return 10}
@@ -81,13 +83,20 @@ runtime_unfocused_fps :: proc(user_data: rawptr) -> int {
 	studio := cast(^services.Studio)desc.object
 	if setting, ok := studio.settings["unfocusedFPS"]; ok && setting.kind == .String {
 		switch setting.string_val {
-		case "Unlimited": return 0
-		case "5 FPS": return 5
-		case "10 FPS": return 10
-		case "15 FPS": return 15
-		case "30 FPS": return 30
-		case "60 FPS": return 60
-		case "120 FPS": return 120
+		case "Unlimited":
+			return 0
+		case "5 FPS":
+			return 5
+		case "10 FPS":
+			return 10
+		case "15 FPS":
+			return 15
+		case "30 FPS":
+			return 30
+		case "60 FPS":
+			return 60
+		case "120 FPS":
+			return 120
 		}
 	}
 	return 10
@@ -101,12 +110,18 @@ runtime_focus_recovery_delay_ms :: proc(user_data: rawptr) -> int {
 	studio := cast(^services.Studio)desc.object
 	if setting, ok := studio.settings["focusRecoveryDelay"]; ok && setting.kind == .String {
 		switch setting.string_val {
-		case "50 ms": return 50
-		case "100 ms": return 100
-		case "250 ms": return 250
-		case "500 ms": return 500
-		case "1 second": return 1000
-		case "2 seconds": return 2000
+		case "50 ms":
+			return 50
+		case "100 ms":
+			return 100
+		case "250 ms":
+			return 250
+		case "500 ms":
+			return 500
+		case "1 second":
+			return 1000
+		case "2 seconds":
+			return 2000
 		}
 	}
 	return 0
@@ -237,9 +252,6 @@ runtime_input_event :: proc(user_data: rawptr, event: sdl3.Event) {
 }
 
 run_desktop :: proc(options: Startup_Options) -> bool {
-	defer services.Telemetry_Shutdown()
-	services.Telemetry_Bootstrap_Consent()
-	if target.is_editor() && !options.playtest {services.Telemetry_Incident_Bootstrap()}
 	tracy.SetThreadName("Main")
 	startup_started := time.tick_now()
 	if target.is_client() && !options.standalone {
@@ -379,12 +391,10 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 	_ = services.Playtest_Debugger_Bootstrap(&script_vm, options.playtest_tree_dir)
 	if target.is_server() || options.singleplayer {
 		if !load_game_map(&environment, &script_vm, options) {
-			services.Telemetry_Report("loader", "MAP_LOAD_FAILED")
 			return false
 		}
 	} else if options.playtest || options.standalone {
 		if !load_game_map(&environment, &script_vm, options) {
-			services.Telemetry_Report("loader", "MAP_LOAD_FAILED")
 			return false
 		}
 	} else if target.is_client() && !load_client_asset_bundle() {
@@ -455,7 +465,6 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 					   .Client,
 				   ) {
 				fmt.eprintf("Could not connect to %s:%d\n", options.address, options.port)
-				services.Telemetry_Report("network", "REPLICATION_START_FAILED")
 				return false
 			}
 			fmt.printf("Kinemium client connecting to %s:%d...\n", options.address, options.port)
@@ -518,7 +527,36 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 	return true
 }
 
+install_crash_reporting :: proc(options: Startup_Options) {
+
+
+	release := crash.SENTRY_RELEASE
+	environment := "local"
+	if release != "" {
+		environment = "development" if strings.contains(release, "-dev") else "production"
+	} else {
+		release = globals.RUNTIME_VERSION_DISPLAY
+	}
+	tags := [?]crash.Annotation {
+		{"build_target", target.name()},
+		{"playtest", "true" if options.playtest else "false"},
+		{"git_commit", globals.RUNTIME_GIT_COMMIT},
+		{"git_branch", globals.RUNTIME_GIT_BRANCH},
+	}
+	crash.install(
+		crash.Install_Options{release = release, environment = environment, tags = tags[:]},
+	)
+}
+
 main :: proc() {
+
+
+	if crash.is_watchdog_invocation(os.args) {
+		os.exit(crash.run_watchdog(os.args))
+	}
+
+	crash.scrub_process_strings()
+
 	for arg in os.args[1:] {
 		if arg == "--version" {
 			fmt.println(globals.RUNTIME_VERSION_DISPLAY)
@@ -545,8 +583,10 @@ main :: proc() {
 	if !options_ok {os.exit(1)}
 
 	target.set_mode(options.mode)
+	install_crash_reporting(options)
 
 	if options.headless || (target.is_server() && !options.window) {
+		crash.set_annotation("sentry[tags][gpu]", "none (headless)")
 
 		if !run_headless(options) {os.exit(1)}
 	} else {

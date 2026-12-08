@@ -17,30 +17,30 @@ Decal_Class := Class_Info {
 }
 
 Decal :: struct {
-	using object:     Object,
-	texture:          string,
-	color:            datatypes.Color3,
-	transparency:     f32,
-	face:             enums.NormalId,
-	studs_per_tile_u: f32,
-	studs_per_tile_v: f32,
-	offset_studs_u:   f32,
-	offset_studs_v:   f32,
-	z_offset:         f32,
-	enabled:          bool,
-	culling:          bool,
-	cast_shadows:     bool,
-	receive_shadows:  bool,
-	native_texture:   ^kineffi.KineFilamentTex,
-	native_decal:     i32,
-	cloth_mesh:       ^kineffi.KineFilamentMesh,
-	cloth_parent:     ^Object,
-	cloth_revision:   u64,
+	using object:            Object,
+	texture:                 string,
+	color:                   datatypes.Color3,
+	transparency:            f32,
+	face:                    enums.NormalId,
+	studs_per_tile_u:        f32,
+	studs_per_tile_v:        f32,
+	offset_studs_u:          f32,
+	offset_studs_v:          f32,
+	z_offset:                f32,
+	enabled:                 bool,
+	culling:                 bool,
+	cast_shadows:            bool,
+	receive_shadows:         bool,
+	native_texture:          ^kineffi.KineFilamentTex,
+	native_decal:            i32,
+	cloth_mesh:              ^kineffi.KineFilamentMesh,
+	cloth_parent:            ^Object,
+	cloth_revision:          u64,
 	cloth_topology_revision: u64,
-	cloth_face:       enums.NormalId,
-	cloth_z_offset:   f32,
-	texture_dirty:    bool,
-	color_dirty:      bool,
+	cloth_face:              enums.NormalId,
+	cloth_z_offset:          f32,
+	texture_dirty:           bool,
+	color_dirty:             bool,
 }
 
 Decal_Init :: proc() -> Decal {
@@ -94,7 +94,7 @@ decal_destroy_texture :: proc(decal: ^Decal, renderer: ^Renderer_Object) {
 	}
 
 	if renderer != nil && renderer.Filament != nil {
-		_ = kineffi.Kine_Filament_DestroyTex(renderer.Filament, decal.native_texture)
+		kineffi.Kine_Filament_DestroyTex(renderer.Filament, decal.native_texture)
 	}
 
 	decal.native_texture = nil
@@ -234,7 +234,10 @@ part_face_info :: proc(part: ^Part, face: enums.NormalId, z_offset: f32) -> Deca
 		info.width = f32(part.size.x)
 		info.height = f32(part.size.y)
 
-		info.center = decal_vec_add(position, decal_vec_mul(look, f32(part.size.z * 0.5 + f64(z_offset))))
+		info.center = decal_vec_add(
+			position,
+			decal_vec_mul(look, f32(part.size.z * 0.5 + f64(z_offset))),
+		)
 
 	case .Back:
 		info.normal = back
@@ -243,7 +246,10 @@ part_face_info :: proc(part: ^Part, face: enums.NormalId, z_offset: f32) -> Deca
 		info.width = f32(part.size.x)
 		info.height = f32(part.size.y)
 
-		info.center = decal_vec_add(position, decal_vec_mul(back, f32(part.size.z * 0.5 + f64(z_offset))))
+		info.center = decal_vec_add(
+			position,
+			decal_vec_mul(back, f32(part.size.z * 0.5 + f64(z_offset))),
+		)
 
 	case .Right:
 		info.normal = right
@@ -252,7 +258,10 @@ part_face_info :: proc(part: ^Part, face: enums.NormalId, z_offset: f32) -> Deca
 		info.width = f32(part.size.z)
 		info.height = f32(part.size.y)
 
-		info.center = decal_vec_add(position, decal_vec_mul(right, f32(part.size.x * 0.5 + f64(z_offset))))
+		info.center = decal_vec_add(
+			position,
+			decal_vec_mul(right, f32(part.size.x * 0.5 + f64(z_offset))),
+		)
 
 	case .Left:
 		info.normal = decal_vec_neg(right)
@@ -273,7 +282,10 @@ part_face_info :: proc(part: ^Part, face: enums.NormalId, z_offset: f32) -> Deca
 		info.width = f32(part.size.x)
 		info.height = f32(part.size.z)
 
-		info.center = decal_vec_add(position, decal_vec_mul(up, f32(part.size.y * 0.5 + f64(z_offset))))
+		info.center = decal_vec_add(
+			position,
+			decal_vec_mul(up, f32(part.size.y * 0.5 + f64(z_offset))),
+		)
 
 	case .Bottom:
 		info.normal = decal_vec_neg(up)
