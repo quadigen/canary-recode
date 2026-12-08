@@ -139,7 +139,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-                                                                           
+
           python tools/fetch_skia.py --platform linux --arch x64
           python tools/isolate_skia_symbols.py "${{ steps.skia.outputs.path }}"
 
@@ -334,8 +334,8 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-                                                                              
-                                                                          
+
+
           set +e
           set -uo pipefail
           mkdir -p test-results
@@ -365,7 +365,7 @@ jobs:
 
           linker_flags="-extra-linker-flags:-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lfontconfig -lSDL3 -lfreetype -lstdc++ -lc++ -lc++abi"
 
-                                                               
+
           run_suite "Python unit tests" python-unit-tests python -m unittest discover -s tests -p 'test_*.py'
           run_suite "Native plugin worker" native-plugin-worker python tests/native_plugin_worker_smoke.py
           run_suite "TLS security regression" tls-security python tests/security_tls_smoke.py
@@ -373,7 +373,7 @@ jobs:
           run_suite "Android export" android-export python tests/android_export_smoke.py
           run_suite "Porter content tests" porter-content just test-porter-content
 
-                                                                                      
+
           run_suite "Odin engine tests" odin-engine odin test src "$linker_flags"
           run_suite "Asset store tests" asset-store odin test src/engine/assetstore "$linker_flags"
           run_suite "Serializer smoke tests" serializer just test-serializer
@@ -381,7 +381,7 @@ jobs:
           run_suite "Service smoke tests" services just test-services
           run_suite "GUI smoke tests" gui xvfb-run -a just test-gui
 
-                                                                        
+
           run_suite "Headless post-process tests" postprocess-headless just test-postprocess-chain-headless
           run_suite "Imported visual rendering tests" imported-visuals xvfb-run -a just test-imported-visuals
           run_suite "Lighting effect rendering tests" lighting-effects xvfb-run -a just test-lighting-effects

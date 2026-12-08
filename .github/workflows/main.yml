@@ -70,7 +70,6 @@ jobs:
           release: latest
       - name: Show Odin version
         run: odin version
-                                                                                
       - name: Calculate dependency fingerprints
         id: dependency-hash
         shell: bash
@@ -267,7 +266,6 @@ jobs:
           Copy-Item -LiteralPath $gnsImport -Destination 'vendor/build/lib/GameNetworkingSockets.lib'
           "KINE_GNS_VCPKG_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
           "KINE_GNS_INSTALLED=$installed" >> $env:GITHUB_ENV
-
       - name: Configure and build native dependencies (Windows)
         if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -457,7 +455,6 @@ jobs:
         shell: bash
         run: |
           openssl_lib="$(brew --prefix openssl@3)/lib"
-                                                            
           for library in ssl crypto; do
             archive="$openssl_lib/lib$library.a"
             test -s "$archive"
@@ -470,9 +467,6 @@ jobs:
       - name: Resolve crash report release
         shell: bash
         run: |
-                                                                             
-                                                                           
-                                                          
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             release="$GITHUB_REF_NAME"
           else
@@ -516,7 +510,6 @@ jobs:
             throw "SDL3.dll was not found next to the Odin SDK: $sdl3Dll"
           }
           Copy-Item -LiteralPath $sdl3Dll -Destination "dist/${{ matrix.folder }}/SDL3.dll"
-                                                                                 
           Copy-Item -Path (Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin/*.dll') -Destination "dist/${{ matrix.folder }}/" -Force
           $flavor_ext = "${{ matrix.template_ext }}"
           foreach ($flavor in @('server', 'client')) {
@@ -683,9 +676,6 @@ jobs:
               -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
-                                                                          
-                                                                             
-                                                  
       - name: Export and launch a game (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -755,7 +745,6 @@ jobs:
             "$dist/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"
             "$dist/kinemium-client-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"
           )
-                                                            
           for file in "$dist"/*.pdb "$dist"/*.dSYM; do
             mv "$file" "$symbols/"
           done
@@ -777,7 +766,6 @@ jobs:
           fi
           org_args=()
           if [[ -n "${SENTRY_ORG:-}" ]]; then org_args=(--org "$SENTRY_ORG"); fi
-                                                                             
           npx --yes @sentry/cli@2 debug-files upload ${org_args[@]+"${org_args[@]}"} \
             --project "$SENTRY_PROJECT" \
             "${executables[@]}" "$symbols"
@@ -862,7 +850,6 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           release: latest
-                                                                                
       - name: Calculate dependency fingerprints
         id: dependency-hash
         shell: bash
@@ -917,7 +904,6 @@ jobs:
             .cache/web-deps
             ~/.cache/kinemium-filament-web
           key: web-runtime-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_wasm.ps1', 'tools/build_web_filament.sh') }}
-                                                                                     
       - name: Cache WebAssembly native build
         uses: actions/cache@v5
         with:
@@ -934,7 +920,6 @@ jobs:
       - name: Resolve crash report release
         shell: bash
         run: |
-                                                                  
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             release="$GITHUB_REF_NAME"
           else
@@ -964,8 +949,6 @@ jobs:
           name: web
           path: build/web
           if-no-files-found: error
-                                                                              
-                                                                  
       - name: Build Kinemium Web client runtime (export template)
         shell: pwsh
         run: |
@@ -999,7 +982,6 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           release: latest
-                                                                                
       - name: Calculate dependency fingerprints
         id: dependency-hash
         shell: bash
@@ -1142,8 +1124,6 @@ jobs:
             build/vcpkg-binary-cache
             build/vcpkg-installed
           key: ${{ steps.android-deps.outputs.cache-primary-key }}
-                                                                                     
-                                                                                    
       - name: Cache Android native build trees
         uses: actions/cache@v5
         with:
@@ -1236,8 +1216,6 @@ jobs:
         if: steps.package.outputs.has_assets == 'true'
         shell: bash
         env:
-                                                                           
-                                                          
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           TAG: ${{ steps.package.outputs.tag }}
         run: |
