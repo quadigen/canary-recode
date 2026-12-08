@@ -208,7 +208,7 @@ Register_UpdateService_Class :: proc(registry: ^classes.Registry) {
 }
 
 update_service_enabled :: proc() -> bool {
-	for argument in os.args[1:] {
+	for argument in os.args[min(1, len(os.args)):] {
 		if argument == "--no-update" {return false}
 	}
 	if target.is_server() {

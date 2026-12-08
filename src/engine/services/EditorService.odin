@@ -353,7 +353,7 @@ EditorService_Download_Blob :: proc(
 }
 
 EditorService_Updates_Disabled :: proc() -> bool {
-	for argument in os.args[1:] {
+	for argument in os.args[min(1, len(os.args)):] {
 		if argument == "--no-update" {return true}
 	}
 	return false

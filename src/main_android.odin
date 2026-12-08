@@ -78,21 +78,26 @@ setup_android_home_dirs :: proc() {
 
 
 android_install_args :: proc(argc: i32, argv: ^^u8) {
-	if argc <= 0 || argv == nil {
-		return
-	}
-	args := make([]string, int(argc), context.allocator)
-
-
+	count := int(argc) if argc > 0 && argv != nil else 0
 	argv_values := cast([^]^u8)argv
-	for index in 0 ..< len(args) {
+
+	cstrings := make([]cstring, max(count, 1), context.allocator)
+	args := make([]string, len(cstrings), context.allocator)
+	for index in 0 ..< count {
 		value := argv_values[index]
 		if value == nil {
-			args[index] = ""
+			cstrings[index] = ""
 			continue
 		}
-		args[index] = strings.clone_from_cstring(cast(cstring)value, context.allocator)
+		cstrings[index] = strings.clone_to_cstring(string(cast(cstring)value), context.allocator)
 	}
+	if count == 0 || cstrings[0] == "" {
+		cstrings[0] = "app_process"
+	}
+	for value, index in cstrings {
+		args[index] = string(value)
+	}
+	runtime.args__ = cstrings
 	os.args = args
 }
 

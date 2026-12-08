@@ -283,9 +283,10 @@ _run-tests label tests:
     set -uo pipefail
     failed=()
     tests=$(printf '%s' '{{tests}}')
-    # Compiling dominates suite time, so build every test in parallel first,
-    # then run them one at a time (they share ports and the GPU). One build
-    # peaks near 2 GB; KINE_TEST_JOBS overrides the job count.
+    # Compiling dominates suite time, so tests are built in parallel batches
+    # and run one at a time (they share ports and the GPU). A build peaks near
+    # 2 GB of RAM and a binary is ~300 MB, so each batch is deleted before the
+    # next is built. KINE_TEST_JOBS overrides the batch size.
     export KINE_TEST_BIN="$PWD/.test-bin"
     mkdir -p "$KINE_TEST_BIN"
     cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
@@ -296,26 +297,25 @@ _run-tests label tests:
     (( jobs < 1 )) && jobs=1
     jobs=${KINE_TEST_JOBS:-$jobs}
     build_test() {
-        rm -f "$KINE_TEST_BIN/$1.bin"
         odin build "tests/$1.odin" -file -out:"$KINE_TEST_BIN/$1.bin" {{gns_linker}} > "$KINE_TEST_BIN/$1.build.log" 2>&1
     }
     export -f build_test
-    printf '%s\n' $tests | xargs -P "$jobs" -I{} bash -c 'build_test "$1"' _ {}
-    # A hung test fails after KINE_TEST_TIMEOUT seconds instead of stalling
-    # the suite.
-    for t in $tests; do
+    run_test() {
+        local t="$1"
         if [[ ! -x "$KINE_TEST_BIN/$t.bin" ]]; then
             echo "FAIL  $t (build)"
             cat "$KINE_TEST_BIN/$t.build.log"
             failed+=("$t")
-            continue
+            return
         fi
-        limit=()
+        # A hung test fails after KINE_TEST_TIMEOUT seconds instead of
+        # stalling the suite.
+        local limit=() output status=0
         command -v timeout >/dev/null && limit=(timeout --kill-after=30s "${KINE_TEST_TIMEOUT:-600}")
-        if output=$("${limit[@]}" "$KINE_TEST_BIN/$t.bin" 2>&1); then
+        output=$("${limit[@]}" "$KINE_TEST_BIN/$t.bin" 2>&1) || status=$?
+        if [[ $status -eq 0 ]]; then
             echo "PASS  $t"
         else
-            status=$?
             if [[ $status -eq 124 || $status -eq 137 ]]; then
                 echo "FAIL  $t (timed out after ${KINE_TEST_TIMEOUT:-600}s)"
             else
@@ -324,8 +324,21 @@ _run-tests label tests:
             echo "$output"
             failed+=("$t")
         fi
-        rm -f "$KINE_TEST_BIN/$t.bin"
+    }
+    batch=()
+    flush_batch() {
+        (( ${#batch[@]} )) || return 0
+        printf '%s\n' "${batch[@]}" | xargs -P "$jobs" -I{} bash -c 'build_test "$1"' _ {}
+        for t in "${batch[@]}"; do run_test "$t"; done
+        rm -rf "$KINE_TEST_BIN"/*
+        batch=()
+    }
+    for t in $tests; do
+        batch+=("$t")
+        (( ${#batch[@]} >= jobs )) && flush_batch
     done
+    flush_batch
+    rm -rf "$KINE_TEST_BIN"
     if [ ${#failed[@]} -gt 0 ]; then
         echo "{{label}} tests failed: ${failed[*]}" >&2
         exit 1

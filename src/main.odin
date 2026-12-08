@@ -557,7 +557,7 @@ main :: proc() {
 
 	crash.scrub_process_strings()
 
-	for arg in os.args[1:] {
+	for arg in os.args[min(1, len(os.args)):] {
 		if arg == "--version" {
 			fmt.println(globals.RUNTIME_VERSION_DISPLAY)
 			return
