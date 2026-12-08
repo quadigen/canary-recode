@@ -43,27 +43,27 @@ function(kine_patch_file relative_path marker)
 endfunction()
 
 set(_include_original [=[
-                                   
-                        
-      
+#if defined(CRASHPAD_USE_BORINGSSL)
+#include <openssl/ssl.h>
+#endif
 ]=])
 set(_include_patched [=[
-                                   
-                        
-      
+#if defined(CRASHPAD_USE_BORINGSSL)
+#include <openssl/ssl.h>
+#endif
 
 // KINE_ANDROID_PATCH
-                         
-                   
-      
+#if BUILDFLAG(IS_ANDROID)
+#include <dirent.h>
+#endif
 ]=])
 
 set(_store_original [=[
-     
-                          
+#else
+#error cert store location
 ]=])
 set(_store_patched [=[
-                           
+#elif BUILDFLAG(IS_ANDROID)
       // One PEM file per trusted root. The Conscrypt APEX copy is updated
       // through Play system updates, so it is preferred when present.
       bool loaded_roots = false;
@@ -93,8 +93,8 @@ set(_store_patched [=[
         LOG(ERROR) << "no Android root certificates";
         return false;
       }
-     
-                          
+#else
+#error cert store location
 ]=])
 
 kine_patch_file(util/net/http_transport_socket.cc KINE_ANDROID_PATCH
