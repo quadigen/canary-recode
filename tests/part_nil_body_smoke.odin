@@ -20,8 +20,8 @@ package main
 
 import "core:fmt"
 
-import engine_runtime "../src/engine/runtime"
 import kineffi "../src/engine/bindings"
+import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 
@@ -41,29 +41,36 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-// The Parts are anchored, and that is the whole point of the setup.
-//
-// An unanchored Part is written back by the transform loop every frame, and
-// writing one bumps the hierarchy epoch, which forces the next walk to run and
-// therefore to purge the cleared slot. An anchored Part is skipped by that loop,
-// so nothing bumps the epoch, the walk is legitimately skipped, and the cleared
-// object survives all the way into the write-back. That is why this crash needs
-// a static scene to reach, and why a test built from falling boxes misses it.
-	run_script(&script_vm, fmt.tprintf(`
+	// The Parts are anchored, and that is the whole point of the setup.
+	//
+	// An unanchored Part is written back by the transform loop every frame, and
+	// writing one bumps the hierarchy epoch, which forces the next walk to run and
+	// therefore to purge the cleared slot. An anchored Part is skipped by that loop,
+	// so nothing bumps the epoch, the walk is legitimately skipped, and the cleared
+	// object survives all the way into the write-back. That is why this crash needs
+	// a static scene to reach, and why a test built from falling boxes misses it.
+	run_script(
+		&script_vm,
+		fmt.tprintf(
+			`
 for i = 1, %d do
 	local p = Instance.new("Part", workspace)
 	p.Anchored = true
 	p.Size = vector.create(4, 1, 4)
 	p.CFrame = CFrame.new(i * 4, 0, 0)
 end
-`, PART_COUNT), "build")
+`,
+			PART_COUNT,
+		),
+		"build",
+	)
 
-	physics := cast(^services.Physics) services.Ensure_Service(&environment.services, "Physics")
+	physics := cast(^services.Physics)services.Ensure_Service(&environment.services, "Physics")
 	if physics == nil {
 		panic("no physics service")
 	}
 
-	for _ in 0..<3 {
+	for _ in 0 ..< 3 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 
@@ -86,7 +93,7 @@ end
 
 	// The Parts are anchored, so the write-back does not skip the entry on
 	// `anchored` and reaches the cast.
-	for _ in 0..<4 {
+	for _ in 0 ..< 4 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 

@@ -1,12 +1,12 @@
 package main
 
-import "core:fmt"
-import "core:time"
-import classes "../src/engine/classes"
 import kineffi "../src/engine/bindings"
+import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -17,8 +17,14 @@ run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	}
 }
 
-step :: proc(server: ^engine_runtime.Environment, server_vm: ^vm.VM, client: ^engine_runtime.Environment, client_vm: ^vm.VM, frames: int) {
-	for _ in 0..<frames {
+step :: proc(
+	server: ^engine_runtime.Environment,
+	server_vm: ^vm.VM,
+	client: ^engine_runtime.Environment,
+	client_vm: ^vm.VM,
+	frames: int,
+) {
+	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
 		time.sleep(16 * time.Millisecond)
@@ -36,7 +42,9 @@ main :: proc() {
 	// A wide floor so the character always has ground, plus two walls on the
 	// walk path: a solid one and a CanCollide-off one. The character must be
 	// stopped by the first and must pass straight through the second.
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 	assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39211))
 	local floor = Instance.new("Part", workspace)
 	floor.Name = "Floor"
@@ -54,25 +62,45 @@ main :: proc() {
 	ghost.Size = vector.create(2, 12, 40)
 	ghost.CFrame = CFrame.new(40, 6, 0)
 	ghost.CanCollide = false
-	`, "cancollide_server_setup")
+	`,
+		"cancollide_server_setup",
+	)
 
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 	assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39211))
-	`, "cancollide_client_connect")
+	`,
+		"cancollide_client_connect",
+	)
 
 	step(&server, &server_vm, &client, &client_vm, 180)
-	run_script(&server_vm, `assert(workspace.Ghost.CanCollide == false, "server ghost CanCollide must be false")`, "cancollide_server_ghost_property")
-	run_script(&client_vm, `assert(workspace.Ghost.CanCollide == false, "client ghost CanCollide must replicate as false")`, "cancollide_client_ghost_property")
+	run_script(
+		&server_vm,
+		`assert(workspace.Ghost.CanCollide == false, "server ghost CanCollide must be false")`,
+		"cancollide_server_ghost_property",
+	)
+	run_script(
+		&client_vm,
+		`assert(workspace.Ghost.CanCollide == false, "client ghost CanCollide must replicate as false")`,
+		"cancollide_client_ghost_property",
+	)
 
 	// Walk forward far enough to reach and pass the ghost, given the solid wall
 	// in between is what actually stops the character.
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 	assert(game:GetService("CharacterService"):SetMoveDirection(Vector3.new(1, 0, 0)))
-	`, "cancollide_walk_forward")
+	`,
+		"cancollide_walk_forward",
+	)
 
 	step(&server, &server_vm, &client, &client_vm, 360)
 
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 	local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
 	local x = root.CFrame.Position.X
 	-- Blocked by the solid wall well before the ghost at x=40.
@@ -82,14 +110,20 @@ main :: proc() {
 	-- With the solid wall removed the character must now pass through the
 	-- CanCollide-off ghost instead of being stopped by it.
 	workspace:FindFirstChild("Solid"):Destroy()
-	`, "cancollide_solid_blocked")
+	`,
+		"cancollide_solid_blocked",
+	)
 
 	step(&server, &server_vm, &client, &client_vm, 480)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 	local root = game:GetService("Players").LocalPlayer.Character.RootPart
 	assert(workspace.Ghost.CanCollide == false, "client ghost CanCollide must remain false")
 	assert(root.CFrame.Position.X > 45, "client controller collided with the CanCollide-off ghost, x=" .. tostring(root.CFrame.Position.X))
-	`, "cancollide_client_passes_ghost")
+	`,
+		"cancollide_client_passes_ghost",
+	)
 
 	physics := cast(^services.Physics)services.Ensure_Service(&server.services, "Physics")
 	candidates: [dynamic]kineffi.JPH_BodyID
@@ -109,8 +143,14 @@ main :: proc() {
 	for candidate in candidates {
 		if candidate == ghost_id {ghost_is_candidate = true; break}
 	}
-	server_rep := cast(^services.ReplicatorService)services.Ensure_Service(&server.services, "ReplicatorService")
-	client_rep := cast(^services.ReplicatorService)services.Ensure_Service(&client.services, "ReplicatorService")
+	server_rep := cast(^services.ReplicatorService)services.Ensure_Service(
+		&server.services,
+		"ReplicatorService",
+	)
+	client_rep := cast(^services.ReplicatorService)services.Ensure_Service(
+		&client.services,
+		"ReplicatorService",
+	)
 	server_root_x, client_root_x: f64
 	for entity in server_rep.entity_list {
 		if entity.object != nil && entity.object.name == "HumanoidRootPart" {
@@ -122,16 +162,27 @@ main :: proc() {
 			client_root_x = (cast(^classes.Part)entity.object).cframe.x
 		}
 	}
-	fmt.printf("CANCOLLIDE_DBG server_part=%v body=%v candidate=%v ghost_id=%d candidates=%d accepted=%d rejected=%d server_x=%f client_x=%f\\n",
-		ghost_part_collide, ghost_body_collide, ghost_is_candidate, ghost_id, len(candidates),
-		server_rep.owned_states_accepted, server_rep.owned_states_rejected,
-		server_root_x, client_root_x,
+	fmt.printf(
+		"CANCOLLIDE_DBG server_part=%v body=%v candidate=%v ghost_id=%d candidates=%d accepted=%d rejected=%d server_x=%f client_x=%f\\n",
+		ghost_part_collide,
+		ghost_body_collide,
+		ghost_is_candidate,
+		ghost_id,
+		len(candidates),
+		server_rep.owned_states_accepted,
+		server_rep.owned_states_rejected,
+		server_root_x,
+		client_root_x,
 	)
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 	local root = game:GetService("Players"):GetPlayers()[1].Character.RootPart
 	local x = root.CFrame.Position.X
 	assert(x > 45, "expected the character to pass through the CanCollide-off part, x=" .. tostring(x))
-	`, "cancollide_passes_through_ghost")
+	`,
+		"cancollide_passes_through_ghost",
+	)
 
 	run_script(&server_vm, `game:GetService("ReplicatorService"):Stop()`, "cancollide_server_stop")
 	run_script(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "cancollide_client_stop")

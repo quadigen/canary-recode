@@ -1,6 +1,9 @@
 package classes
 
-Configuration_Class := Class_Info{name = "Configuration", parent = &Instance_Class}
+Configuration_Class := Class_Info {
+	name   = "Configuration",
+	parent = &Instance_Class,
+}
 
 configuration_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	object := new(Object)

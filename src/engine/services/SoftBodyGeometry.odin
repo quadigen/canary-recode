@@ -90,7 +90,16 @@ softbody_load_editable :: proc(body: ^classes.SoftBody, mesh: ^classes.EditableM
 	body.indices = make([]u32, len(corners))
 	for corner, i in corners {
 		p, n := corner.position, corner.normal
-		body.vertices[i] = {f32(p.x), f32(p.y), f32(p.z), f32(n.x), f32(n.y), f32(n.z), corner.uv.X, corner.uv.Y}
+		body.vertices[i] = {
+			f32(p.x),
+			f32(p.y),
+			f32(p.z),
+			f32(n.x),
+			f32(n.y),
+			f32(n.z),
+			corner.uv.X,
+			corner.uv.Y,
+		}
 		body.indices[i] = u32(i)
 	}
 	return true

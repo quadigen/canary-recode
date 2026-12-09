@@ -1,11 +1,6 @@
 #+build js
 package audio
 
-// The browser build plays sounds through the host page and has no node
-// graph yet. These stubs keep the graph-based classes compiling there: nodes
-// are never created, so effects and wires are inert, while Sound volume and
-// distance attenuation still apply through set_volume.
-
 Node :: struct {}
 
 graph_sample_rate :: proc() -> f32 {return 48000}
@@ -39,7 +34,8 @@ get_length_seconds :: proc(sound: ^Sound) -> f64 {
 }
 
 seek_seconds :: proc(sound: ^Sound, seconds: f64) -> bool {
-	if sound != nil && sound.pcm_id != 0 {host_pcm_seek(sound.pcm_id, max(seconds, 0)); return true}
+	if sound != nil &&
+	   sound.pcm_id != 0 {host_pcm_seek(sound.pcm_id, max(seconds, 0)); return true}
 	return false
 }
 

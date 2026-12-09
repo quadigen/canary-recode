@@ -255,7 +255,9 @@ Kinemium_NetworkRegisterInstance :: proc "c" (
 		nil,
 		0,
 	) {return false}
-	if (result.kind != .Number && result.kind != .Integer) || result.number <= 0 || result.number > 4294967295 {return false}
+	if (result.kind != .Number && result.kind != .Integer) ||
+	   result.number <= 0 ||
+	   result.number > 4294967295 {return false}
 	output^ = u32(result.number)
 	return true
 }

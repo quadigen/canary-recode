@@ -133,7 +133,7 @@ when ODIN_OS == .Windows do foreign import lib "../../../../vendor/build/lib/Kin
 when #config(KINE_ANDROID, false) do foreign import lib "../../../../build/android-native/lib/libKinemiumLibs.a"
 when ODIN_OS != .Windows && !#config(KINE_ANDROID, false) do foreign import lib "../../../../vendor/build/lib/KinemiumLibs.a"
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* mz_free() internally uses the MZ_FREE() macro (which by default calls free() unless you've modified the MZ_MALLOC macro) to release a block allocated from the heap. */
 	mz_free :: proc(p: rawptr) ---
@@ -141,7 +141,7 @@ foreign lib {
 
 MZ_ADLER32_INIT :: (1)
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* mz_adler32() returns the initial adler-32 value to use when called with ptr==NULL. */
 	mz_adler32 :: proc(adler: mz_ulong, ptr: ^u8, buf_len: c.size_t) -> mz_ulong ---
@@ -149,55 +149,60 @@ foreign lib {
 
 MZ_CRC32_INIT :: (0)
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* mz_crc32() returns the initial CRC-32 value to use when called with ptr==NULL. */
 	mz_crc32 :: proc(crc: mz_ulong, ptr: ^u8, buf_len: c.size_t) -> mz_ulong ---
 }
 
-MZ_FILTERED         :: 1
+MZ_FILTERED :: 1
 MZ_DEFAULT_STRATEGY :: 0
-MZ_FIXED            :: 4
-MZ_HUFFMAN_ONLY     :: 2
-MZ_RLE              :: 3
+MZ_FIXED :: 4
+MZ_HUFFMAN_ONLY :: 2
+MZ_RLE :: 3
 
 /* Method */
 MZ_DEFLATED :: 8
 
 /* Heap allocation callbacks.
 Note that mz_alloc_func parameter types purposely differ from zlib's: items/size is size_t, not unsigned long. */
-mz_alloc_func   :: proc "c" (opaque: rawptr, items: c.size_t, size: c.size_t) -> rawptr
-mz_free_func    :: proc "c" (opaque: rawptr, address: rawptr)
-mz_realloc_func :: proc "c" (opaque: rawptr, address: rawptr, items: c.size_t, size: c.size_t) -> rawptr
+mz_alloc_func :: proc "c" (opaque: rawptr, items: c.size_t, size: c.size_t) -> rawptr
+mz_free_func :: proc "c" (opaque: rawptr, address: rawptr)
+mz_realloc_func :: proc "c" (
+	opaque: rawptr,
+	address: rawptr,
+	items: c.size_t,
+	size: c.size_t,
+) -> rawptr
 
 MZ_DEFAULT_COMPRESSION :: -1
-MZ_UBER_COMPRESSION    :: 10
-MZ_BEST_COMPRESSION    :: 9
-MZ_DEFAULT_LEVEL       :: 6
-MZ_NO_COMPRESSION      :: 0
-MZ_BEST_SPEED          :: 1
-MZ_VERSION             :: "11.3.2"
-MZ_VERNUM              :: 0xB302
-MZ_VER_MAJOR           :: 11
-MZ_VER_MINOR           :: 3
-MZ_VER_REVISION        :: 2
-MZ_VER_SUBREVISION     :: 0
-MZ_SYNC_FLUSH          :: 2
-MZ_PARTIAL_FLUSH       :: 1
-MZ_FULL_FLUSH          :: 3
-MZ_NO_FLUSH            :: 0
-MZ_FINISH              :: 4
-MZ_BLOCK               :: 5
-MZ_PARAM_ERROR         :: -10000
-MZ_MEM_ERROR           :: -4
-MZ_DATA_ERROR          :: -3
-MZ_BUF_ERROR           :: -5
-MZ_ERRNO               :: -1
-MZ_STREAM_END          :: 1
-MZ_OK                  :: 0
-MZ_NEED_DICT           :: 2
-MZ_STREAM_ERROR        :: -2
-MZ_VERSION_ERROR       :: -6
+MZ_UBER_COMPRESSION :: 10
+MZ_BEST_COMPRESSION :: 9
+MZ_DEFAULT_LEVEL :: 6
+MZ_NO_COMPRESSION :: 0
+MZ_BEST_SPEED :: 1
+MZ_VERSION :: "11.3.2"
+MZ_VERNUM :: 0xB302
+MZ_VER_MAJOR :: 11
+MZ_VER_MINOR :: 3
+MZ_VER_REVISION :: 2
+MZ_VER_SUBREVISION :: 0
+MZ_SYNC_FLUSH :: 2
+MZ_PARTIAL_FLUSH :: 1
+MZ_FULL_FLUSH :: 3
+MZ_NO_FLUSH :: 0
+MZ_FINISH :: 4
+MZ_BLOCK :: 5
+MZ_PARAM_ERROR :: -10000
+MZ_MEM_ERROR :: -4
+MZ_DATA_ERROR :: -3
+MZ_BUF_ERROR :: -5
+MZ_ERRNO :: -1
+MZ_STREAM_END :: 1
+MZ_OK :: 0
+MZ_NEED_DICT :: 2
+MZ_STREAM_ERROR :: -2
+MZ_VERSION_ERROR :: -6
 
 /* Window bits */
 MZ_DEFAULT_WINDOW_BITS :: 15
@@ -206,27 +211,27 @@ mz_internal_state :: struct {}
 
 /* Compression/decompression stream struct. */
 mz_stream_s :: struct {
-	next_in:   ^u8,                /* pointer to next byte to read */
-	avail_in:  u32,                /* number of bytes available at next_in */
-	total_in:  mz_ulong,           /* total number of bytes consumed so far */
-	next_out:  ^u8,                /* pointer to next byte to write */
-	avail_out: u32,                /* number of bytes that can be written to next_out */
-	total_out: mz_ulong,           /* total number of bytes produced so far */
-	msg:       cstring,            /* error msg (unused) */
+	next_in:   ^u8, /* pointer to next byte to read */
+	avail_in:  u32, /* number of bytes available at next_in */
+	total_in:  mz_ulong, /* total number of bytes consumed so far */
+	next_out:  ^u8, /* pointer to next byte to write */
+	avail_out: u32, /* number of bytes that can be written to next_out */
+	total_out: mz_ulong, /* total number of bytes produced so far */
+	msg:       cstring, /* error msg (unused) */
 	state:     ^mz_internal_state, /* internal state, allocated by zalloc/zfree */
-	zalloc:    mz_alloc_func,      /* optional heap allocation function (defaults to malloc) */
-	zfree:     mz_free_func,       /* optional heap free function (defaults to free) */
-	opaque:    rawptr,             /* heap alloc function user pointer */
-	data_type: i32,                /* data_type (unused) */
-	adler:     mz_ulong,           /* adler32 of the source or uncompressed data */
-	reserved:  mz_ulong,           /* not used */
+	zalloc:    mz_alloc_func, /* optional heap allocation function (defaults to malloc) */
+	zfree:     mz_free_func, /* optional heap free function (defaults to free) */
+	opaque:    rawptr, /* heap alloc function user pointer */
+	data_type: i32, /* data_type (unused) */
+	adler:     mz_ulong, /* adler32 of the source or uncompressed data */
+	reserved:  mz_ulong, /* not used */
 }
 
 /* Compression/decompression stream struct. */
-mz_stream  :: mz_stream_s
+mz_stream :: mz_stream_s
 mz_streamp :: ^mz_stream
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* Returns the version string of miniz.c. */
 	mz_version :: proc() -> cstring ---
@@ -277,7 +282,7 @@ foreign lib {
 
 	/* Single-call compression functions mz_compress() and mz_compress2(): */
 	/* Returns MZ_OK on success, or one of the error codes from mz_deflate() on failure. */
-	mz_compress  :: proc(pDest: ^u8, pDest_len: ^mz_ulong, pSource: ^u8, source_len: mz_ulong) -> i32 ---
+	mz_compress :: proc(pDest: ^u8, pDest_len: ^mz_ulong, pSource: ^u8, source_len: mz_ulong) -> i32 ---
 	mz_compress2 :: proc(pDest: ^u8, pDest_len: ^mz_ulong, pSource: ^u8, source_len: mz_ulong, level: i32) -> i32 ---
 
 	/* mz_compressBound() returns a (very) conservative upper bound on the amount of data that could be generated by calling mz_compress(). */
@@ -314,52 +319,52 @@ foreign lib {
 
 	/* Single-call decompression. */
 	/* Returns MZ_OK on success, or one of the error codes from mz_inflate() on failure. */
-	mz_uncompress  :: proc(pDest: ^u8, pDest_len: ^mz_ulong, pSource: ^u8, source_len: mz_ulong) -> i32 ---
+	mz_uncompress :: proc(pDest: ^u8, pDest_len: ^mz_ulong, pSource: ^u8, source_len: mz_ulong) -> i32 ---
 	mz_uncompress2 :: proc(pDest: ^u8, pDest_len: ^mz_ulong, pSource: ^u8, pSource_len: ^mz_ulong) -> i32 ---
 
 	/* Returns a string description of the specified error code, or NULL if the error code is invalid. */
 	mz_error :: proc(err: i32) -> cstring ---
 }
 
-Byte   :: u8
-uInt   :: u32
-uLong  :: mz_ulong
-Bytef  :: Byte
-uIntf  :: uInt
-charf  :: i8
-intf   :: i32
+Byte :: u8
+uInt :: u32
+uLong :: mz_ulong
+Bytef :: Byte
+uIntf :: uInt
+charf :: i8
+intf :: i32
 voidpf :: rawptr
 uLongf :: uLong
-voidp  :: rawptr
+voidp :: rawptr
 voidpc :: rawptr
 
-Z_NULL                :: 0
-Z_NO_FLUSH            :: MZ_NO_FLUSH
-Z_PARTIAL_FLUSH       :: MZ_PARTIAL_FLUSH
-Z_SYNC_FLUSH          :: MZ_SYNC_FLUSH
-Z_FULL_FLUSH          :: MZ_FULL_FLUSH
-Z_FINISH              :: MZ_FINISH
-Z_BLOCK               :: MZ_BLOCK
-Z_OK                  :: MZ_OK
-Z_STREAM_END          :: MZ_STREAM_END
-Z_NEED_DICT           :: MZ_NEED_DICT
-Z_ERRNO               :: MZ_ERRNO
-Z_STREAM_ERROR        :: MZ_STREAM_ERROR
-Z_DATA_ERROR          :: MZ_DATA_ERROR
-Z_MEM_ERROR           :: MZ_MEM_ERROR
-Z_BUF_ERROR           :: MZ_BUF_ERROR
-Z_VERSION_ERROR       :: MZ_VERSION_ERROR
-Z_PARAM_ERROR         :: MZ_PARAM_ERROR
-Z_NO_COMPRESSION      :: MZ_NO_COMPRESSION
-Z_BEST_SPEED          :: MZ_BEST_SPEED
-Z_BEST_COMPRESSION    :: MZ_BEST_COMPRESSION
+Z_NULL :: 0
+Z_NO_FLUSH :: MZ_NO_FLUSH
+Z_PARTIAL_FLUSH :: MZ_PARTIAL_FLUSH
+Z_SYNC_FLUSH :: MZ_SYNC_FLUSH
+Z_FULL_FLUSH :: MZ_FULL_FLUSH
+Z_FINISH :: MZ_FINISH
+Z_BLOCK :: MZ_BLOCK
+Z_OK :: MZ_OK
+Z_STREAM_END :: MZ_STREAM_END
+Z_NEED_DICT :: MZ_NEED_DICT
+Z_ERRNO :: MZ_ERRNO
+Z_STREAM_ERROR :: MZ_STREAM_ERROR
+Z_DATA_ERROR :: MZ_DATA_ERROR
+Z_MEM_ERROR :: MZ_MEM_ERROR
+Z_BUF_ERROR :: MZ_BUF_ERROR
+Z_VERSION_ERROR :: MZ_VERSION_ERROR
+Z_PARAM_ERROR :: MZ_PARAM_ERROR
+Z_NO_COMPRESSION :: MZ_NO_COMPRESSION
+Z_BEST_SPEED :: MZ_BEST_SPEED
+Z_BEST_COMPRESSION :: MZ_BEST_COMPRESSION
 Z_DEFAULT_COMPRESSION :: MZ_DEFAULT_COMPRESSION
-Z_DEFAULT_STRATEGY    :: MZ_DEFAULT_STRATEGY
-Z_FILTERED            :: MZ_FILTERED
-Z_HUFFMAN_ONLY        :: MZ_HUFFMAN_ONLY
-Z_RLE                 :: MZ_RLE
-Z_FIXED               :: MZ_FIXED
-Z_DEFLATED            :: MZ_DEFLATED
+Z_DEFAULT_STRATEGY :: MZ_DEFAULT_STRATEGY
+Z_FILTERED :: MZ_FILTERED
+Z_HUFFMAN_ONLY :: MZ_HUFFMAN_ONLY
+Z_RLE :: MZ_RLE
+Z_FIXED :: MZ_FIXED
+Z_DEFLATED :: MZ_DEFLATED
 Z_DEFAULT_WINDOW_BITS :: MZ_DEFAULT_WINDOW_BITS
 
 /* See mz_alloc_func */
@@ -368,15 +373,14 @@ alloc_func :: proc "c" (opaque: rawptr, items: c.size_t, size: c.size_t) -> rawp
 /* See mz_free_func */
 free_func :: proc "c" (opaque: rawptr, address: rawptr)
 
-internal_state       :: mz_internal_state
-z_stream             :: mz_stream
-MAX_WBITS            :: 15
-MAX_MEM_LEVEL        :: 9
-ZLIB_VERSION         :: MZ_VERSION
-ZLIB_VERNUM          :: MZ_VERNUM
-ZLIB_VER_MAJOR       :: MZ_VER_MAJOR
-ZLIB_VER_MINOR       :: MZ_VER_MINOR
-ZLIB_VER_REVISION    :: MZ_VER_REVISION
+internal_state :: mz_internal_state
+z_stream :: mz_stream
+MAX_WBITS :: 15
+MAX_MEM_LEVEL :: 9
+ZLIB_VERSION :: MZ_VERSION
+ZLIB_VERNUM :: MZ_VERNUM
+ZLIB_VER_MAJOR :: MZ_VER_MAJOR
+ZLIB_VER_MINOR :: MZ_VER_MINOR
+ZLIB_VER_REVISION :: MZ_VER_REVISION
 ZLIB_VER_SUBREVISION :: MZ_VER_SUBREVISION
-zlibVersion          :: mz_version
-
+zlibVersion :: mz_version

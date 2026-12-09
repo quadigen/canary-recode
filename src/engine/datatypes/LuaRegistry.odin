@@ -27,7 +27,7 @@ NATIVE_REPLICATED :: u32(2)
 
 Native_Codec :: struct {
 	flags:        u32,
-	native_id: string,
+	native_id:    string,
 	type_name:    string,
 	wire_version: u32,
 	binding:      ^vm.Userdata_Binding,
@@ -38,8 +38,8 @@ Native_Codec :: struct {
 
 Registry :: struct {
 	enums:                       ^engine_enums.Registry,
-	native_codecs:            [dynamic]Native_Codec,
-	native_tags:              [NATIVE_TAG_MAX - NATIVE_TAG_BASE + 1]bool,
+	native_codecs:               [dynamic]Native_Codec,
+	native_tags:                 [NATIVE_TAG_MAX - NATIVE_TAG_BASE + 1]bool,
 	// wire:begin datatype-fields
 	axes: vm.Userdata_Binding,
 	brick_color: vm.Userdata_Binding,

@@ -10,7 +10,9 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-	ok, err := vm.RunInternal(&script_vm, `
+	ok, err := vm.RunInternal(
+		&script_vm,
+		`
 	local PathfindingService = game:GetService("PathfindingService")
 	assert(PathfindingService ~= nil)
 	assert(PathfindingService:IsA("Service"))
@@ -240,7 +242,9 @@ main :: proc() {
 	uncovered:ComputeAsync(Vector3.new(280, 8, 0), Vector3.new(320, 8, 0))
 	assert(uncovered.Status ~= Enum.PathStatus.Success,
 		"a destroyed platform must be dropped from the rebuilt mesh")
-	`, "pathfinding_service_smoke")
+	`,
+		"pathfinding_service_smoke",
+	)
 
 	if !ok {
 		fmt.eprintln(err)

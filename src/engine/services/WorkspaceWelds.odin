@@ -70,7 +70,7 @@ workspace_collect_movable_joints :: proc(
 	for descriptor in registry.classes {
 		if descriptor == nil ||
 		   (descriptor.info != &classes.HingeConstraint_Class &&
-		    !classes.Is_Attachment_Joint(descriptor.info)) {continue}
+				   !classes.Is_Attachment_Joint(descriptor.info)) {continue}
 		for object in descriptor.instances {
 			if !workspace_weld_is_live(object, workspace) {continue}
 			joint := cast(^classes.Constraint)object
@@ -78,7 +78,8 @@ workspace_collect_movable_joints :: proc(
 			   !workspace_weld_is_live(joint.attachment0, workspace) ||
 			   !workspace_weld_is_live(joint.attachment1, workspace) {continue}
 			a, b := joint.attachment0.parent, joint.attachment1.parent
-			if !workspace_weld_is_live(a, workspace) || !workspace_weld_is_live(b, workspace) {continue}
+			if !workspace_weld_is_live(a, workspace) ||
+			   !workspace_weld_is_live(b, workspace) {continue}
 			append(&pairs, Workspace_Weld_Pair{a, b})
 		}
 	}

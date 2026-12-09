@@ -1,10 +1,10 @@
 package main
 
-import "core:fmt"
 import kineffi "../src/engine/bindings"
 import renderer "../src/engine/renderer"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 main :: proc() {
 	script_vm := vm.New()
@@ -12,7 +12,9 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm, &renderer_object)
 
-	ok, err := vm.Run(&script_vm, `
+	ok, err := vm.Run(
+		&script_vm,
+		`
 local screenGui = Instance.new("ScreenGui")
 gui = Instance.new("Frame", screenGui)
 assert(gui.Size == UDim2.fromOffset(100, 100))
@@ -28,7 +30,9 @@ label.TextColor3 = Color3.fromRGB(220, 40, 40)
 label.BackgroundTransparency = 1
 label.Position = UDim2.fromOffset(8, 8)
 label.Size = UDim2.fromOffset(80, 24)
-`, "gui_render_smoke")
+`,
+		"gui_render_smoke",
+	)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)
@@ -36,9 +40,9 @@ label.Size = UDim2.fromOffset(80, 24)
 	}
 
 	surface := kineffi.Kine_Skia_Surface_Create(200, 200)
-	if surface == nil { panic("Skia surface creation failed") }
+	if surface == nil {panic("Skia surface creation failed")}
 	kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
-	engine_runtime.Environment_Render_2D(&environment, &script_vm, surface, 200, 200, 1.0/60.0)
+	engine_runtime.Environment_Render_2D(&environment, &script_vm, surface, 200, 200, 1.0 / 60.0)
 	kineffi.Kine_Skia_Surface_Flush(surface)
 
 	inside_r, inside_g, inside_b, inside_a: u8
@@ -50,8 +54,8 @@ label.Size = UDim2.fromOffset(80, 24)
 	assert(corner_a == 0)
 
 	found_text_pixel := false
-	for y in 8..<36 {
-		for x in 8..<88 {
+	for y in 8 ..< 36 {
+		for x in 8 ..< 88 {
 			r, g, b, a: u8
 			kineffi.Kine_Skia_Surface_GetPixel(surface, i32(x), i32(y), &r, &g, &b, &a)
 			if r > 150 && g < 150 && b < 150 && a > 0 {
@@ -59,12 +63,20 @@ label.Size = UDim2.fromOffset(80, 24)
 				break
 			}
 		}
-		if found_text_pixel { break }
+		if found_text_pixel {break}
 	}
 	assert(found_text_pixel)
 
 	outside_r, outside_g, outside_b, outside_a: u8
-	kineffi.Kine_Skia_Surface_GetPixel(surface, 150, 150, &outside_r, &outside_g, &outside_b, &outside_a)
+	kineffi.Kine_Skia_Surface_GetPixel(
+		surface,
+		150,
+		150,
+		&outside_r,
+		&outside_g,
+		&outside_b,
+		&outside_a,
+	)
 	assert(outside_r == 0 && outside_g == 0 && outside_b == 0 && outside_a == 0)
 
 	vm.Close(&script_vm)

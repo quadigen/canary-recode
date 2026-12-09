@@ -22,14 +22,14 @@ Seat :: struct {
 }
 
 VehicleSeat :: struct {
-	using seat: Seat,
+	using seat:          Seat,
 	are_hinges_detected: bool,
-	heads_up_display: bool,
-	max_speed: f32,
-	torque: f32,
-	turn_speed: f32,
-	throttle: i32,
-	steer: i32,
+	heads_up_display:    bool,
+	max_speed:           f32,
+	torque:              f32,
+	turn_speed:          f32,
+	throttle:            i32,
+	steer:               i32,
 }
 
 seat_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -56,8 +56,7 @@ Humanoid_Leave_Seat :: proc(h: ^Humanoid, L: ^vm.State) {
 	if h == nil {return}
 	seat_object := h.seat_part
 	was_sitting := h.sit || seat_object != nil
-	if seat_object != nil && !seat_object.destroyed &&
-	   Is_A_Class(seat_object, &Seat_Class) {
+	if seat_object != nil && !seat_object.destroyed && Is_A_Class(seat_object, &Seat_Class) {
 		seat := cast(^Seat)seat_object
 		if seat.occupant == &h.object {
 			seat.occupant = nil
@@ -83,10 +82,16 @@ Humanoid_Leave_Seat :: proc(h: ^Humanoid, L: ^vm.State) {
 }
 
 Seat_Sit :: proc(seat: ^Seat, h: ^Humanoid, L: ^vm.State, automatic := false) -> bool {
-	if seat == nil || h == nil || seat.destroyed || h.destroyed ||
-	   seat.disabled || h.health <= 0 || (automatic && h.seat_cooldown > 0) ||
+	if seat == nil ||
+	   h == nil ||
+	   seat.destroyed ||
+	   h.destroyed ||
+	   seat.disabled ||
+	   h.health <= 0 ||
+	   (automatic && h.seat_cooldown > 0) ||
 	   !Humanoid_State_Enabled_Name(h, "Seated") ||
-	   h.parent == nil || !Is_A(h.parent, "CharacterModel") {return false}
+	   h.parent == nil ||
+	   !Is_A(h.parent, "CharacterModel") {return false}
 	cc := humanoid_controller(h)
 	sm := Humanoid_StateMachine(h, cc)
 	if sm == nil || CharacterController_Root(cc) == nil {return false}
@@ -112,8 +117,7 @@ Seat_Sit :: proc(seat: ^Seat, h: ^Humanoid, L: ^vm.State, automatic := false) ->
 }
 
 Seat_Touch_Character :: proc(seat_object, root: ^Object, L: ^vm.State) {
-	if seat_object == nil || root == nil ||
-	   !Is_A_Class(seat_object, &Seat_Class) {return}
+	if seat_object == nil || root == nil || !Is_A_Class(seat_object, &Seat_Class) {return}
 	model := root.parent
 	for model != nil && !Is_A(model, "CharacterModel") {model = model.parent}
 	if model == nil {return}
@@ -194,7 +198,10 @@ seat_namecall :: proc(
 	d: ^datatypes.Registry,
 	e: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	if method == "Sit" {
 		humanoid := Object_From_Argument(L, 2)
 		if humanoid == nil || !Is_A_Class(humanoid, &Humanoid_Class) {
@@ -303,9 +310,16 @@ Register_Seat :: proc(registry: ^Registry) {
 		set = vehicle_seat_set,
 		namecall = seat_namecall,
 		clone = vehicle_seat_clone,
-		properties = []string{
-			"HeadsUpDisplay", "MaxSpeed", "Torque", "TurnSpeed",
-			"Throttle", "ThrottleFloat", "Steer", "SteerFloat", "AreHingesDetected",
+		properties = []string {
+			"HeadsUpDisplay",
+			"MaxSpeed",
+			"Torque",
+			"TurnSpeed",
+			"Throttle",
+			"ThrottleFloat",
+			"Steer",
+			"SteerFloat",
+			"AreHingesDetected",
 		},
 	)
 }

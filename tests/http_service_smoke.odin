@@ -344,11 +344,17 @@ client:Close()`,
 		`local h=game:GetService("HttpService"); assert(h.HttpEnabled); assert(not h.AllowPrivateNetwork); assert(not pcall(function() h:GetAsync("http://127.0.0.1") end))`,
 		"http_security_private_denied",
 	)
-	trusted_loopback := strings.concatenate({
-		base_lua,
-		`local h = game:GetService("HttpService"); assert(h:GetAsync(base .. "/hello") == "Hello, HTTP!")`,
-	})
-	config_ok, config_err = vm.RunInternal(&script_vm, trusted_loopback, "http_trusted_plugin_loopback")
+	trusted_loopback := strings.concatenate(
+		{
+			base_lua,
+			`local h = game:GetService("HttpService"); assert(h:GetAsync(base .. "/hello") == "Hello, HTTP!")`,
+		},
+	)
+	config_ok, config_err = vm.RunInternal(
+		&script_vm,
+		trusted_loopback,
+		"http_trusted_plugin_loopback",
+	)
 	delete(trusted_loopback)
 	expect(config_ok, config_err)
 	config_ok, config_err = vm.RunInternal(

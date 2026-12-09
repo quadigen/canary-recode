@@ -3,8 +3,8 @@ This file simply imports any packages we want in the documentation.
 */
 package docs
 
-import "../client"
 import http ".."
+import "../client"
 import "../openssl"
 
 _ :: client

@@ -10,12 +10,17 @@ ROPE_TUBE_STRIDE :: ROPE_TUBE_SIDES + 1
 
 Rope_Points :: [kineffi.JPH_ROPE_MAX_POINTS]kineffi.JPH_RVec3
 Rope_Vertices :: [kineffi.JPH_ROPE_MAX_POINTS * ROPE_TUBE_STRIDE][8]f32
-Rope_Indices :: [(kineffi.JPH_ROPE_MAX_POINTS - 1) * ROPE_TUBE_SIDES * 6 + (ROPE_TUBE_SIDES - 2) * 6]u32
+Rope_Indices :: [(kineffi.JPH_ROPE_MAX_POINTS - 1) * ROPE_TUBE_SIDES * 6 +
+(ROPE_TUBE_SIDES - 2) * 6]u32
 
 rope_draw_endpoint :: proc(object, root: ^Object) -> (kineffi.JPH_RVec3, bool) {
-	if object == nil || object.destroyed || !Is_A_Class(object, &Attachment_Class) {return {}, false}
+	if object == nil ||
+	   object.destroyed ||
+	   !Is_A_Class(object, &Attachment_Class) {return {}, false}
 	parent := object.parent
-	if parent == nil || parent.destroyed || !Is_A_Class(parent, &Part_Class) ||
+	if parent == nil ||
+	   parent.destroyed ||
+	   !Is_A_Class(parent, &Part_Class) ||
 	   !Is_Descendant_Of(parent, root) {return {}, false}
 	attachment := cast(^Attachment)object
 	part := cast(^Part)parent
@@ -31,7 +36,9 @@ RopeConstraint_Points :: proc(rope: ^RopeConstraint, root: ^Object, points: ^Rop
 	if !start_ok || !end_ok {return 0}
 	count := int(kineffi.JPH_Rope_GetPoints(rope.jolt_rope, &points[0], len(points)))
 	if count == 0 {
-		count = int(kineffi.JPH_Rope_GetRestPoints(&start, &end, rope.length, &points[0], len(points)))
+		count = int(
+			kineffi.JPH_Rope_GetRestPoints(&start, &end, rope.length, &points[0], len(points)),
+		)
 	}
 	if count < 2 {return 0}
 	points[0], points[count - 1] = start, end
@@ -44,7 +51,12 @@ rope_direction :: proc(value, fallback: [3]f32) -> [3]f32 {
 	return value / length if length > 1e-6 else fallback
 }
 
-Rope_Build_Tube :: proc(points: []kineffi.JPH_RVec3, radius: f32, vertices: ^Rope_Vertices, indices: ^Rope_Indices) -> int {
+Rope_Build_Tube :: proc(
+	points: []kineffi.JPH_RVec3,
+	radius: f32,
+	vertices: ^Rope_Vertices,
+	indices: ^Rope_Indices,
+) -> int {
 	centers: [kineffi.JPH_ROPE_MAX_POINTS][3]f32
 	for p, i in points {centers[i] = {f32(p.x), f32(p.y), f32(p.z)}}
 	sides :: ROPE_TUBE_SIDES
@@ -69,8 +81,18 @@ Rope_Build_Tube :: proc(points: []kineffi.JPH_RVec3, radius: f32, vertices: ^Rop
 			angle := 2 * f32(math.PI) * u
 			radial := up * math.cos(angle) + across * math.sin(angle)
 			v := distance / max(4 * radius, 0.04)
-			position := p + radial * (radius * (0.98 + 0.02 * math.cos(3 * angle - 2 * f32(math.PI) * v)))
-			vertices[i * stride + side] = {position.x, position.y, position.z, radial.x, radial.y, radial.z, u, v}
+			position :=
+				p + radial * (radius * (0.98 + 0.02 * math.cos(3 * angle - 2 * f32(math.PI) * v)))
+			vertices[i * stride + side] = {
+				position.x,
+				position.y,
+				position.z,
+				radial.x,
+				radial.y,
+				radial.z,
+				u,
+				v,
+			}
 		}
 	}
 
@@ -85,7 +107,10 @@ Rope_Build_Tube :: proc(points: []kineffi.JPH_RVec3, radius: f32, vertices: ^Rop
 	}
 	last := u32((len(points) - 1) * stride)
 	for side in u32(1) ..< sides - 1 {
-		copy(indices[count:count + 6], []u32{0, side + 1, side, last, last + side, last + side + 1})
+		copy(
+			indices[count:count + 6],
+			[]u32{0, side + 1, side, last, last + side, last + side + 1},
+		)
 		count += 6
 	}
 	return count
@@ -100,13 +125,21 @@ RopeConstraint_Release_Mesh :: proc(rope: ^RopeConstraint) {
 	rope.mesh_point_count = 0
 }
 
-RopeConstraint_Draw_Item :: proc(rope: ^RopeConstraint, root: ^Object, ctx: ^kineffi.KineFilamentContext) -> (kineffi.KineFilamentDrawItem, bool) {
+RopeConstraint_Draw_Item :: proc(
+	rope: ^RopeConstraint,
+	root: ^Object,
+	ctx: ^kineffi.KineFilamentContext,
+) -> (
+	kineffi.KineFilamentDrawItem,
+	bool,
+) {
 	if !rope.visible || ctx == nil {return {}, false}
 	points: Rope_Points
 	count := RopeConstraint_Points(rope, root, &points)
 	if count == 0 {return {}, false}
 	radius := rope.thickness * 0.5
-	if rope.mesh_context != ctx || rope.mesh_point_count != count {RopeConstraint_Release_Mesh(rope)}
+	if rope.mesh_context != ctx ||
+	   rope.mesh_point_count != count {RopeConstraint_Release_Mesh(rope)}
 	if rope.mesh == nil || rope.mesh_radius != radius || rope.mesh_points != points {
 		vertices: Rope_Vertices
 		indices: Rope_Indices
@@ -115,11 +148,22 @@ RopeConstraint_Draw_Item :: proc(rope: ^RopeConstraint, root: ^Object, ctx: ^kin
 		index_count := Rope_Build_Tube(local_points[:count], radius, &vertices, &indices)
 		vertex_count := i32(count * ROPE_TUBE_STRIDE)
 		if rope.mesh == nil {
-			rope.mesh = kineffi.Kine_Filament_CreateCustomMesh32(ctx, &vertices[0][0], vertex_count, &indices[0], i32(index_count))
+			rope.mesh = kineffi.Kine_Filament_CreateCustomMesh32(
+				ctx,
+				&vertices[0][0],
+				vertex_count,
+				&indices[0],
+				i32(index_count),
+			)
 			if rope.mesh == nil {return {}, false}
 			rope.mesh_context = ctx
 			rope.mesh_point_count = count
-		} else if !kineffi.Kine_Filament_UpdateCustomMesh(ctx, rope.mesh, &vertices[0][0], vertex_count) {
+		} else if !kineffi.Kine_Filament_UpdateCustomMesh(
+			ctx,
+			rope.mesh,
+			&vertices[0][0],
+			vertex_count,
+		) {
 			return {}, false
 		}
 		rope.mesh_points = points
@@ -127,11 +171,17 @@ RopeConstraint_Draw_Item :: proc(rope: ^RopeConstraint, root: ^Object, ctx: ^kin
 		rope.mesh_revision += 1
 	}
 	return kineffi.KineFilamentDrawItem {
-		mesh = rope.mesh,
-		transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
-		r = 0.54, g = 0.39, b = 0.24,
-		param1 = 0.88, param3 = 1,
-		flags = kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS | kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
-		worldPosition = {points[0].x, points[0].y, points[0].z},
-	}, true
+			mesh = rope.mesh,
+			transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+			r = 0.54,
+			g = 0.39,
+			b = 0.24,
+			param1 = 0.88,
+			param3 = 1,
+			flags = kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS |
+			kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS |
+			kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+			worldPosition = {points[0].x, points[0].y, points[0].z},
+		},
+		true
 }

@@ -24,14 +24,14 @@ url_parse :: proc(raw: string) -> (url: URL) {
 	// Since the scheme may be absent in a HTTP request line, the query should be separated first.
 	i := strings.index(s, "?")
 	if i != -1 {
-		url.query = s[i+1:]
+		url.query = s[i + 1:]
 		s = s[:i]
 	}
 
 	i = strings.index(s, "://")
 	if i >= 0 {
 		url.scheme = s[:i]
-		s = s[i+3:]
+		s = s[i + 3:]
 	}
 
 	i = strings.index(s, "/")
@@ -50,7 +50,7 @@ Query_Entry :: struct {
 }
 
 query_iter :: proc(query: ^string) -> (entry: Query_Entry, ok: bool) {
-	if len(query) == 0 { return }
+	if len(query) == 0 {return}
 
 	ok = true
 
@@ -61,7 +61,7 @@ query_iter :: proc(query: ^string) -> (entry: Query_Entry, ok: bool) {
 		query^ = ""
 	} else {
 		param = query[:i]
-		query^ = query[i+1:]
+		query^ = query[i + 1:]
 	}
 
 	i = strings.index(param, "=")
@@ -72,7 +72,7 @@ query_iter :: proc(query: ^string) -> (entry: Query_Entry, ok: bool) {
 	}
 
 	entry.key = param[:i]
-	entry.value = param[i+1:]
+	entry.value = param[i + 1:]
 
 	return
 }
@@ -87,7 +87,14 @@ query_get :: proc(url: URL, key: string) -> (val: string, ok: bool) #optional_ok
 	return
 }
 
-query_get_percent_decoded :: proc(url: URL, key: string, allocator := context.temp_allocator) -> (val: string, ok: bool) {
+query_get_percent_decoded :: proc(
+	url: URL,
+	key: string,
+	allocator := context.temp_allocator,
+) -> (
+	val: string,
+	ok: bool,
+) {
 	str := query_get(url, key) or_return
 	return net.percent_decode(str, allocator)
 }
@@ -181,7 +188,10 @@ route_get :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Get,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -189,7 +199,10 @@ route_post :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Post,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -198,7 +211,10 @@ route_head :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Head,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -206,7 +222,10 @@ route_put :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Put,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -214,7 +233,10 @@ route_patch :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Patch,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -222,7 +244,10 @@ route_trace :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Trace,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -230,7 +255,10 @@ route_delete :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Delete,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -238,7 +266,10 @@ route_connect :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Connect,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -246,7 +277,10 @@ route_options :: proc(router: ^Router, pattern: string, handler: Handler) {
 	route_add(
 		router,
 		.Options,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 
@@ -258,7 +292,10 @@ route_all :: proc(router: ^Router, pattern: string, handler: Handler) {
 
 	append(
 		&router.all,
-		Route{handler = handler, pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator)},
+		Route {
+			handler = handler,
+			pattern = strings.concatenate([]string{"^", pattern, "$"}, router.allocator),
+		},
 	)
 }
 

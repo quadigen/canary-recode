@@ -106,18 +106,29 @@ expect_kept_as_path :: proc(label, uri, want: string) {
 	}
 }
 
-check_project_bundle :: proc(script_vm: ^vm.VM, environment: ^engine_runtime.Environment, scratch: string) {
+check_project_bundle :: proc(
+	script_vm: ^vm.VM,
+	environment: ^engine_runtime.Environment,
+	scratch: string,
+) {
 	project := fmt.tprintf("%s/project", scratch)
 	assert(os.make_directory_all(fmt.tprintf("%s/assets/replicated", project)) == nil)
 	assert(os.make_directory_all(fmt.tprintf("%s/custom-output", project)) == nil)
-	svg_path := write_asset(fmt.tprintf("%s/assets/replicated", project), "shapes.svg", RUNTIME_IMAGE)
+	svg_path := write_asset(
+		fmt.tprintf("%s/assets/replicated", project),
+		"shapes.svg",
+		RUNTIME_IMAGE,
+	)
 	_ = write_asset(project, "manifest.example", "arbitrary file contents")
 	_ = write_asset(project, "autosave.kine", "generated save")
 	_ = write_asset(fmt.tprintf("%s/custom-output", project), "old-game", "previous export")
 	root, root_ok := classes.Push_New(&environment.classes, script_vm, "Folder", true)
 	assert(root_ok)
 	vm.SetGlobalFromStack(script_vm, "BundleRoot")
-	run_script_or_fail(script_vm, fmt.tprintf(`
+	run_script_or_fail(
+		script_vm,
+		fmt.tprintf(
+			`
 local code = Instance.new("ModuleScript", BundleRoot)
 code.Name = "Code"
 code.Source = [=[
@@ -129,21 +140,34 @@ return function(name)
 	return image, legacy
 end
 ]=]
-`, svg_path), "project_bundle_script")
+`,
+			svg_path,
+		),
+		"project_bundle_script",
+	)
 
 	assetstore.Set_Project_Root(project)
-	run_script_or_fail(script_vm, `
+	run_script_or_fail(
+		script_vm,
+		`
 local image = Instance.new("ImageLabel")
 image.Image = "project://assets/replicated/shapes.svg"
 EditorProjectImage = image
-`, "project_bundle_editor_image")
+`,
+		"project_bundle_editor_image",
+	)
 	vm.GetGlobal(script_vm.L, "EditorProjectImage")
 	editor_image := cast(^classes.ImageLabel)classes.Object_From_Argument(script_vm.L, -1)
 	vm.Pop(script_vm.L)
-	assert(editor_image.stored_image != nil, "editor could not resolve project:// against the project root")
+	assert(
+		editor_image.stored_image != nil,
+		"editor could not resolve project:// against the project root",
+	)
 
 	bundle, write_err := serializer.Serialize(
-		&environment.classes, script_vm.L, root,
+		&environment.classes,
+		script_vm.L,
+		root,
 		script_asset_root = project,
 		project_output_file = fmt.tprintf("%s/custom-output/game.kine", project),
 		project_output_directory = fmt.tprintf("%s/custom-output", project),
@@ -165,9 +189,13 @@ EditorProjectImage = image
 	assert(!autosave && !prior_export)
 	vm.PushRegistryReference(script_vm.L, loaded.lua_ref)
 	vm.SetGlobalFromStack(script_vm, "LoadedBundle")
-	run_script_or_fail(script_vm, `
+	run_script_or_fail(
+		script_vm,
+		`
 ProjectImage, LegacyProjectImage = require(LoadedBundle.Code)("shapes.svg")
-`, "project_bundle_exported_images")
+`,
+		"project_bundle_exported_images",
+	)
 	for name in ([]string{"ProjectImage", "LegacyProjectImage"}) {
 		vm.GetGlobal(script_vm.L, name)
 		image := cast(^classes.ImageLabel)classes.Object_From_Argument(script_vm.L, -1)
@@ -196,16 +224,9 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-	for input in ([]struct{name, value: string}{
-		{"MeshPath", mesh_path},
-		{"TexturePath", texture_path},
-		{"TextureUri", fmt.tprintf("file://%s", texture_path)},
-		{"DecalPath", decal_path},
-		{"FontPath", font_path},
-		{"SoundPath", sound_path},
-		{"AnimationPath", animation_path},
-		{"RuntimeImage", RUNTIME_IMAGE_URI},
-	}) {
+	for input in ([]struct {
+			name, value: string,
+		}{{"MeshPath", mesh_path}, {"TexturePath", texture_path}, {"TextureUri", fmt.tprintf("file://%s", texture_path)}, {"DecalPath", decal_path}, {"FontPath", font_path}, {"SoundPath", sound_path}, {"AnimationPath", animation_path}, {"RuntimeImage", RUNTIME_IMAGE_URI}}) {
 		vm.PushString(script_vm.L, input.value)
 		vm.SetGlobalFromStack(&script_vm, input.name)
 	}
@@ -359,16 +380,31 @@ KineAnimationValue = LoadedRoot:FindFirstChild("Wave").AnimationId
 	}
 
 	reexport_path := fmt.tprintf("%s/reexport.kine", scratch)
-	reexport_err := serializer.Serialize_To_File(&environment.classes, script_vm.L, loaded, reexport_path)
+	reexport_err := serializer.Serialize_To_File(
+		&environment.classes,
+		script_vm.L,
+		loaded,
+		reexport_path,
+	)
 	assert(serializer.Error_Is_None(reexport_err), serializer.Error_String(reexport_err))
 	serializer.Error_Delete(&reexport_err)
 	assetstore.Clear()
-	reloaded, reload_err := serializer.Deserialize_From_File(&environment.classes, script_vm.L, parent, reexport_path)
-	assert(serializer.Error_Is_None(reload_err) && reloaded != nil, serializer.Error_String(reload_err))
+	reloaded, reload_err := serializer.Deserialize_From_File(
+		&environment.classes,
+		script_vm.L,
+		parent,
+		reexport_path,
+	)
+	assert(
+		serializer.Error_Is_None(reload_err) && reloaded != nil,
+		serializer.Error_String(reload_err),
+	)
 	serializer.Error_Delete(&reload_err)
 	vm.PushRegistryReference(script_vm.L, reloaded.lua_ref)
 	vm.SetGlobalFromStack(&script_vm, "ReexportRoot")
-	run_script_or_fail(&script_vm, `
+	run_script_or_fail(
+		&script_vm,
+		`
 local gui = ReexportRoot.ScreenGui
 assert(gui.ImageLabel.SliceCenter == Rect.new(8, 9, 20, 24))
 for _, class in ipairs({"TextLabel", "TextButton", "TextBox"}) do
@@ -386,18 +422,12 @@ ReexportSound = ReexportRoot.Sound.SoundId
 ReexportContentSound = ReexportRoot.ContentSound.AudioContent.Uri
 ReexportContentMesh = ReexportRoot.ContentMesh.MeshContent.Uri
 ReexportAnimation = ReexportRoot.Wave.AnimationId
-`, "asset_reexport_verify")
-	for check in ([]struct{global, body: string}{
-		{"ReexportFont", string(FONT_BODY)},
-		{"ReexportImage", RUNTIME_IMAGE},
-		{"ReexportImageButton", TEXTURE_BODY},
-		{"ReexportColor", TEXTURE_BODY},
-		{"ReexportNormal", DECAL_BODY},
-		{"ReexportSound", AUDIO_BODY},
-		{"ReexportContentSound", AUDIO_BODY},
-		{"ReexportContentMesh", MESH_BODY},
-		{"ReexportAnimation", ANIMATION_BODY},
-	}) {
+`,
+		"asset_reexport_verify",
+	)
+	for check in ([]struct {
+			global, body: string,
+		}{{"ReexportFont", string(FONT_BODY)}, {"ReexportImage", RUNTIME_IMAGE}, {"ReexportImageButton", TEXTURE_BODY}, {"ReexportColor", TEXTURE_BODY}, {"ReexportNormal", DECAL_BODY}, {"ReexportSound", AUDIO_BODY}, {"ReexportContentSound", AUDIO_BODY}, {"ReexportContentMesh", MESH_BODY}, {"ReexportAnimation", ANIMATION_BODY}}) {
 		value := read_global_string(&script_vm, check.global)
 		defer delete(value)
 		expect_bytes(check.global, value, check.body)

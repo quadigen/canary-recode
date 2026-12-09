@@ -1,8 +1,5 @@
 package audio
 
-// Allocation-free DSP building blocks used by the audio graph nodes. Every
-// processor works on one sample per channel so nodes can interleave freely.
-// State is sized on the main thread; the process procs never allocate.
 
 import "core:math"
 
@@ -18,7 +15,6 @@ linear_to_db :: proc "contextless" (value: f32) -> f32 {
 	return 20 * math.log10(value)
 }
 
-// ---------------------------------------------------------------- biquad
 
 Biquad_Kind :: enum u8 {
 	Lowpass,
@@ -38,8 +34,7 @@ Biquad :: struct {
 	z1, z2:             [DSP_MAX_CHANNELS]f32,
 }
 
-// RBJ audio-EQ-cookbook coefficients. One-pole variants are expressed as
-// biquads with zeroed second-order terms so a cascade can mix both.
+
 biquad_design :: proc "contextless" (
 	b: ^Biquad,
 	kind: Biquad_Kind,
@@ -57,20 +52,20 @@ biquad_design :: proc "contextless" (
 	b0, b1, b2, a0, a1, a2: f32
 	switch kind {
 	case .Lowpass:
-		b0 = (1 - cos_w0) / 2;b1 = 1 - cos_w0;b2 = (1 - cos_w0) / 2
-		a0 = 1 + alpha;a1 = -2 * cos_w0;a2 = 1 - alpha
+		b0 = (1 - cos_w0) / 2; b1 = 1 - cos_w0; b2 = (1 - cos_w0) / 2
+		a0 = 1 + alpha; a1 = -2 * cos_w0; a2 = 1 - alpha
 	case .Highpass:
-		b0 = (1 + cos_w0) / 2;b1 = -(1 + cos_w0);b2 = (1 + cos_w0) / 2
-		a0 = 1 + alpha;a1 = -2 * cos_w0;a2 = 1 - alpha
+		b0 = (1 + cos_w0) / 2; b1 = -(1 + cos_w0); b2 = (1 + cos_w0) / 2
+		a0 = 1 + alpha; a1 = -2 * cos_w0; a2 = 1 - alpha
 	case .Bandpass:
-		b0 = alpha;b1 = 0;b2 = -alpha
-		a0 = 1 + alpha;a1 = -2 * cos_w0;a2 = 1 - alpha
+		b0 = alpha; b1 = 0; b2 = -alpha
+		a0 = 1 + alpha; a1 = -2 * cos_w0; a2 = 1 - alpha
 	case .Notch:
-		b0 = 1;b1 = -2 * cos_w0;b2 = 1
-		a0 = 1 + alpha;a1 = -2 * cos_w0;a2 = 1 - alpha
+		b0 = 1; b1 = -2 * cos_w0; b2 = 1
+		a0 = 1 + alpha; a1 = -2 * cos_w0; a2 = 1 - alpha
 	case .Peak:
-		b0 = 1 + alpha * a;b1 = -2 * cos_w0;b2 = 1 - alpha * a
-		a0 = 1 + alpha / a;a1 = -2 * cos_w0;a2 = 1 - alpha / a
+		b0 = 1 + alpha * a; b1 = -2 * cos_w0; b2 = 1 - alpha * a
+		a0 = 1 + alpha / a; a1 = -2 * cos_w0; a2 = 1 - alpha / a
 	case .LowShelf:
 		sq := 2 * math.sqrt(a) * alpha
 		b0 = a * ((a + 1) - (a - 1) * cos_w0 + sq)
@@ -89,14 +84,14 @@ biquad_design :: proc "contextless" (
 		a2 = (a + 1) - (a - 1) * cos_w0 - sq
 	case .Lowpass1:
 		k := math.exp(-2 * math.PI * f / sample_rate)
-		b0 = 1 - k;b1 = 0;b2 = 0
-		a0 = 1;a1 = -k;a2 = 0
+		b0 = 1 - k; b1 = 0; b2 = 0
+		a0 = 1; a1 = -k; a2 = 0
 	case .Highpass1:
 		k := math.exp(-2 * math.PI * f / sample_rate)
-		b0 = (1 + k) / 2;b1 = -(1 + k) / 2;b2 = 0
-		a0 = 1;a1 = -k;a2 = 0
+		b0 = (1 + k) / 2; b1 = -(1 + k) / 2; b2 = 0
+		a0 = 1; a1 = -k; a2 = 0
 	case .Passthrough:
-		b0 = 1;a0 = 1
+		b0 = 1; a0 = 1
 	}
 	b.b0 = b0 / a0
 	b.b1 = b1 / a0
@@ -110,7 +105,7 @@ biquad_reset :: proc "contextless" (b: ^Biquad) {
 	b.z2 = {}
 }
 
-// Transposed direct form II.
+
 biquad_process :: #force_inline proc "contextless" (b: ^Biquad, channel: int, x: f32) -> f32 {
 	y := b.b0 * x + b.z1[channel]
 	b.z1[channel] = b.b1 * x - b.a1 * y + b.z2[channel]
@@ -118,7 +113,6 @@ biquad_process :: #force_inline proc "contextless" (b: ^Biquad, channel: int, x:
 	return y
 }
 
-// ---------------------------------------------------------------- delay line
 
 Delay_Line :: struct {
 	buffer: [DSP_MAX_CHANNELS][]f32,
@@ -151,14 +145,18 @@ delay_line_push :: #force_inline proc "contextless" (d: ^Delay_Line, channel: in
 	d.buffer[channel][d.write] = x
 }
 
-// Advance once per frame, after every channel has pushed its sample.
+
 delay_line_advance :: #force_inline proc "contextless" (d: ^Delay_Line) {
 	d.write += 1
 	if d.write >= d.length {d.write = 0}
 }
 
-// Linear-interpolated read `delay` samples behind the most recent push.
-delay_line_read :: #force_inline proc "contextless" (d: ^Delay_Line, channel: int, delay: f32) -> f32 {
+
+delay_line_read :: #force_inline proc "contextless" (
+	d: ^Delay_Line,
+	channel: int,
+	delay: f32,
+) -> f32 {
 	if d.length < 2 {return 0}
 	delay := clamp(delay, 0, f32(d.length - 2))
 	whole := int(delay)
@@ -171,18 +169,13 @@ delay_line_read :: #force_inline proc "contextless" (d: ^Delay_Line, channel: in
 	return buf[i0] * (1 - frac) + buf[i1] * frac
 }
 
-// ---------------------------------------------------------------- envelope
 
-// One-pole smoothing coefficient for a time constant in seconds.
 time_coefficient :: proc "contextless" (seconds, sample_rate: f32) -> f32 {
 	if seconds <= 0 {return 0}
 	return math.exp(-1 / (seconds * sample_rate))
 }
 
-// ---------------------------------------------------------------- reverb
 
-// Freeverb-style reverb: eight parallel lowpass-feedback combs into four
-// series allpasses per channel, with a stereo spread and a predelay.
 REVERB_COMBS :: [8]int{1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617}
 REVERB_ALLPASSES :: [4]int{556, 441, 341, 225}
 REVERB_SPREAD :: 23
@@ -199,14 +192,14 @@ Reverb_Allpass :: struct {
 }
 
 Reverb :: struct {
-	combs:     [DSP_MAX_CHANNELS][8]Reverb_Comb,
-	allpasses: [DSP_MAX_CHANNELS][4]Reverb_Allpass,
-	predelay:  Delay_Line,
-	low_shelf: Biquad,
-	high_cut:  Biquad,
-	feedback:  f32,
-	damping:   f32,
-	diffusion: f32,
+	combs:            [DSP_MAX_CHANNELS][8]Reverb_Comb,
+	allpasses:        [DSP_MAX_CHANNELS][4]Reverb_Allpass,
+	predelay:         Delay_Line,
+	low_shelf:        Biquad,
+	high_cut:         Biquad,
+	feedback:         f32,
+	damping:          f32,
+	diffusion:        f32,
 	predelay_samples: f32,
 }
 
@@ -244,8 +237,7 @@ reverb_destroy :: proc(r: ^Reverb) {
 	delay_line_destroy(&r.predelay)
 }
 
-// Map a decay time (RT60, seconds) to comb feedback using the average comb
-// length so longer delays and longer tails stay consistent.
+
 reverb_configure :: proc "contextless" (
 	r: ^Reverb,
 	sample_rate, decay_time, high_cut, density, diffusion, predelay_seconds: f32,
@@ -259,7 +251,14 @@ reverb_configure :: proc "contextless" (
 	r.damping = clamp(1 - cut / (sample_rate * 0.49), 0, 0.95)
 	r.diffusion = 0.2 + 0.5 * clamp(diffusion, 0, 1)
 	r.predelay_samples = clamp(predelay_seconds, 0, 0.45) * sample_rate
-	biquad_design(&r.low_shelf, .LowShelf, sample_rate, low_shelf_frequency, 0.707, low_shelf_gain_db)
+	biquad_design(
+		&r.low_shelf,
+		.LowShelf,
+		sample_rate,
+		low_shelf_frequency,
+		0.707,
+		low_shelf_gain_db,
+	)
 	biquad_design(&r.high_cut, .Lowpass, sample_rate, cut, 0.707, 0)
 }
 
@@ -303,9 +302,7 @@ reverb_clear :: proc "contextless" (r: ^Reverb) {
 	biquad_reset(&r.high_cut)
 }
 
-// ---------------------------------------------------------------- spectrum
 
-// In-place radix-2 FFT. len(re) must be a power of two.
 fft :: proc(re, im: []f32) {
 	n := len(re)
 	if n < 2 || n & (n - 1) != 0 || len(im) != n {return}
@@ -347,9 +344,7 @@ fft :: proc(re, im: []f32) {
 	}
 }
 
-// Hann-windowed magnitude spectrum of `samples` (power-of-two length) into
-// `out`, which receives len(samples)/2 bins normalized so a full-scale sine
-// peaks near 1.
+
 magnitude_spectrum :: proc(samples: []f32, out: []f32) {
 	n := len(samples)
 	if n < 2 || n & (n - 1) != 0 {return}

@@ -1,27 +1,23 @@
 package main
 
-import "core:fmt"
 import datatypes "../src/engine/datatypes"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 main :: proc() {
 	red := datatypes.Color3{1, 0, 0}
 	blue := datatypes.Color3{0, 0, 1}
-	native, valid := datatypes.ColorSequence_FromKeypoints([]datatypes.ColorSequenceKeypoint{
-		{0, red},
-		{0.5, datatypes.Color3{0, 1, 0}},
-		{1, blue},
-	})
+	native, valid := datatypes.ColorSequence_FromKeypoints(
+		[]datatypes.ColorSequenceKeypoint{{0, red}, {0.5, datatypes.Color3{0, 1, 0}}, {1, blue}},
+	)
 	assert(valid)
 	assert(datatypes.ColorSequence_At(native, 0.25) == datatypes.Color3{0.5, 0.5, 0})
 	datatypes.ColorSequence_Destroy(native)
 
-	_, valid = datatypes.ColorSequence_FromKeypoints([]datatypes.ColorSequenceKeypoint{
-		{0, red},
-		{1, blue},
-		{0.5, red},
-	})
+	_, valid = datatypes.ColorSequence_FromKeypoints(
+		[]datatypes.ColorSequenceKeypoint{{0, red}, {1, blue}, {0.5, red}},
+	)
 	assert(!valid)
 
 	script_vm := vm.New()

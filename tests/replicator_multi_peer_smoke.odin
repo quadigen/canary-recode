@@ -1,8 +1,8 @@
 package main
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.RunInternal(script_vm, source, name)
@@ -24,7 +24,9 @@ main :: proc() {
 	engine_runtime.Environment_Init(&first, &first_vm, nil, .Client)
 	engine_runtime.Environment_Init(&second, &second_vm, nil, .Client)
 
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 local r = game:GetService("ReplicatorService")
 r.BandwidthBudget = 4096
 r.RelevancyDistance = 512
@@ -89,26 +91,36 @@ private.ReplicationMode = Enum.ReplicationMode.Manual
 private:SetAttribute("Secret", "visible to the second peer")
 private:AddTag("PrivateTag")
 private.Parent = game:GetService("Workspace")
-`, "multi_server_setup")
+`,
+		"multi_server_setup",
+	)
 
-	run_script(&first_vm, `
+	run_script(
+		&first_vm,
+		`
 local r = game:GetService("ReplicatorService")
 assert(r:ConnectClient("127.0.0.1", 39184))
 r:OnEvent("targeted", function(data) targeted = data end)
-`, "multi_first_setup")
+`,
+		"multi_first_setup",
+	)
 
-	for _ in 0..<100 {
+	for _ in 0 ..< 100 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&first, &first_vm, 1.0 / 60.0)
 	}
 
-	run_script(&second_vm, `
+	run_script(
+		&second_vm,
+		`
 local r = game:GetService("ReplicatorService")
 assert(r:ConnectClient("127.0.0.1", 39184))
 r:OnEvent("targeted", function(data) targeted = data end)
-`, "multi_second_setup")
+`,
+		"multi_second_setup",
+	)
 
-	for _ in 0..<100 {
+	for _ in 0 ..< 100 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&first, &first_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&second, &second_vm, 1.0 / 60.0)
@@ -117,7 +129,9 @@ r:OnEvent("targeted", function(data) targeted = data end)
 	engine_runtime.Environment_Update_Step(&first, &first_vm, 1.0 / 60.0)
 	engine_runtime.Environment_Update_Step(&second, &second_vm, 1.0 / 60.0)
 
-	run_script(&first_vm, `
+	run_script(
+		&first_vm,
+		`
 local player = game:GetService("Players").LocalPlayer
 assert(player.UserId == 1, "first client expected user 1, got " .. tostring(player.UserId))
 assert(player:GetAttribute("Plot") == "Plot1" and player:HasTag("PlotOwner"), "first player's server metadata was not applied")
@@ -153,9 +167,13 @@ assert(sparks:IsA("ParticleEmitter") and not sparks.Enabled)
 assert(sparks.Speed.Min == 2 and sparks.Speed.Max == 6)
 assert(game:GetService("Workspace"):FindFirstChild("FarPart") == nil)
 assert(game:GetService("Workspace"):FindFirstChild("Private") == nil)
-`, "multi_first_snapshot")
+`,
+		"multi_first_snapshot",
+	)
 
-	run_script(&second_vm, `
+	run_script(
+		&second_vm,
+		`
 local player = game:GetService("Players").LocalPlayer
 assert(player.UserId == 2)
 assert(player:GetAttribute("Plot") == "Plot2" and player:HasTag("PlotOwner"))
@@ -165,9 +183,13 @@ assert(player.PlayerGui:FindFirstChild("PrivateHud1") == nil)
 assert(#player.PlayerGui:GetChildren() == 2 and player.PlayerGui.StarterHud)
 assert(game:GetService("Workspace"):FindFirstChild("Common"))
 assert(game:GetService("Workspace"):FindFirstChild("Private") == nil)
-`, "multi_second_snapshot")
+`,
+		"multi_second_snapshot",
+	)
 
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 local players = game:GetService("Players"):GetPlayers()
 assert(#players == 2)
 assert(joined == 2)
@@ -192,22 +214,30 @@ weld.Name = "LaunchWeld"
 weld.Part0 = workspace.Common
 weld.Part1 = hitbox
 hitbox:Destroy()
-`, "multi_target")
+`,
+		"multi_target",
+	)
 
 	// Launch workers can remove a hitbox before its weld's first snapshot.
 	engine_runtime.Environment_Update_Step(&server, &server_vm, 1.0 / 60.0)
 
-	for _ in 0..<45 {
+	for _ in 0 ..< 45 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&first, &first_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&second, &second_vm, 1.0 / 60.0)
 	}
 
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 assert(typeof(clientPayload) == "buffer" and buffer.tostring(clientPayload) == "build\0data")
-`, "multi_server_buffer_verify")
+`,
+		"multi_server_buffer_verify",
+	)
 
-	run_script(&first_vm, `
+	run_script(
+		&first_vm,
+		`
 assert(targeted == "first")
 assert(game:GetService("Workspace"):FindFirstChild("Private") == nil)
 local player = game.Players.LocalPlayer
@@ -224,16 +254,22 @@ assert(workspace.Common:GetAttribute("ClientOnly") == "local" and workspace.Comm
 assert(workspace.Common.LaunchWeld.Part0 == workspace.Common)
 assert(workspace.Common.LaunchWeld.Part1 == nil and not workspace:FindFirstChild("LaunchHitbox"))
 game:GetService("ReplicatorService"):Stop()
-`, "multi_first_verify")
+`,
+		"multi_first_verify",
+	)
 
-	run_script(&second_vm, `
+	run_script(
+		&second_vm,
+		`
 assert(targeted == nil)
 assert(game:GetService("Workspace"):FindFirstChild("Private"))
 assert(workspace.Private:GetAttribute("Secret") == "visible to the second peer")
 assert(game:GetService("CollectionService"):GetTagged("PrivateTag")[1] == workspace.Private)
 assert(game.Players.Player1:GetAttribute("Plot") == "Plot3" and not game.Players.Player1:HasTag("PlotOwner"))
 assert(game.Players.LocalPlayer:GetAttribute("Plot") == "Plot2")
-`, "multi_second_verify")
+`,
+		"multi_second_verify",
+	)
 
 	// A playtest window can close while replication and its character are active.
 	vm.Close(&second_vm)

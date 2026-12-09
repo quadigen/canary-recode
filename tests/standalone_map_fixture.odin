@@ -21,8 +21,8 @@ import "core:fmt"
 import "core:strings"
 
 import classes "../src/engine/classes"
-import engine_runtime "../src/engine/runtime"
 import packages "../src/engine/packages"
+import engine_runtime "../src/engine/runtime"
 import serializer "../src/engine/serializer"
 import services "../src/engine/services"
 import target "../src/engine/target"
@@ -32,7 +32,7 @@ STEP_DT :: f32(1.0 / 60.0)
 FIXTURE_PATH :: "build/standalone-map.kine"
 
 SERVER_SCRIPT_SOURCE :: `_G.fixture_server_ran = true`
-LOCAL_SCRIPT_SOURCE  :: `_G.fixture_local_ran = true`
+LOCAL_SCRIPT_SOURCE :: `_G.fixture_local_ran = true`
 
 failures := 0
 
@@ -70,7 +70,7 @@ end
 }
 
 step :: proc(environment: ^engine_runtime.Environment, v: ^vm.VM, frames: int) {
-	for frame in 0..<frames {
+	for frame in 0 ..< frames {
 		engine_runtime.Environment_Update_Step(environment, v, STEP_DT)
 		engine_runtime.Environment_Render_Step(environment, v, STEP_DT)
 	}
@@ -121,10 +121,7 @@ author_fixture :: proc(destroy: bool) {
 	)
 	serializer.Error_Print(fixture_err, "could not write the fixture map: ")
 	serializer.Error_Delete(&fixture_err)
-	assert(
-		serializer.Error_Is_None(fixture_err),
-		"the fixture map should serialize",
-	)
+	assert(serializer.Error_Is_None(fixture_err), "the fixture map should serialize")
 	fmt.println("FIXTURE_WRITTEN", FIXTURE_PATH)
 
 	if destroy {
@@ -171,32 +168,46 @@ main :: proc() {
 		vm.Close(&standalone_vm)
 		engine_runtime.Environment_Destroy(&standalone)
 	}
-	for frame in 0..<6 {
+	for frame in 0 ..< 6 {
 		fmt.println("DEBUG_phase_packages_start")
 		packages.Update(&standalone.packages, STEP_DT)
 		fmt.println("DEBUG_phase_packages_ok")
-		if svc := services.Find_Service(&standalone.services, "ReplicatorService"); svc != nil && svc.object != nil {
-			services.Replication_Step(cast(^services.ReplicatorService)svc.object, standalone_vm.L, STEP_DT)
+		if svc := services.Find_Service(&standalone.services, "ReplicatorService");
+		   svc != nil && svc.object != nil {
+			services.Replication_Step(
+				cast(^services.ReplicatorService)svc.object,
+				standalone_vm.L,
+				STEP_DT,
+			)
 		}
 		fmt.println("DEBUG_phase_replication_ok")
-		if svc := services.Find_Service(&standalone.services, "CharacterService"); svc != nil && svc.object != nil {
+		if svc := services.Find_Service(&standalone.services, "CharacterService");
+		   svc != nil && svc.object != nil {
 			services.CharacterService_Step(cast(^services.CharacterService)svc.object, STEP_DT)
 		}
 		fmt.println("DEBUG_phase_character_ok")
-		if svc := services.Find_Service(&standalone.services, "UserInputService"); svc != nil && svc.object != nil {
+		if svc := services.Find_Service(&standalone.services, "UserInputService");
+		   svc != nil && svc.object != nil {
 			services.User_Input_Begin_Frame(cast(^services.UserInputService)svc.object)
 		}
 		fmt.println("DEBUG_phase_userinput_ok")
-		if svc := services.Find_Service(&standalone.services, "Physics"); svc != nil && svc.object != nil {
+		if svc := services.Find_Service(&standalone.services, "Physics");
+		   svc != nil && svc.object != nil {
 			services.Physics_Step(cast(^services.Physics)svc.object, STEP_DT)
 		}
 		fmt.println("DEBUG_phase_physics_ok")
-		if svc := services.Find_Service(&standalone.services, "TaskScheduler"); svc != nil && svc.object != nil {
+		if svc := services.Find_Service(&standalone.services, "TaskScheduler");
+		   svc != nil && svc.object != nil {
 			services.Task_Scheduler_Step(cast(^services.TaskScheduler)svc.object, STEP_DT)
 		}
 		fmt.println("DEBUG_phase_taskscheduler_ok")
-		if svc := services.Find_Service(&standalone.services, "RunService"); svc != nil && svc.object != nil {
-			services.Run_Service_Heartbeat(cast(^services.RunService)svc.object, standalone_vm.L, STEP_DT)
+		if svc := services.Find_Service(&standalone.services, "RunService");
+		   svc != nil && svc.object != nil {
+			services.Run_Service_Heartbeat(
+				cast(^services.RunService)svc.object,
+				standalone_vm.L,
+				STEP_DT,
+			)
 		}
 		fmt.println("DEBUG_phase_runservice_ok")
 		classes.Step(&standalone.classes, standalone_vm.L, STEP_DT, phase = .Update)

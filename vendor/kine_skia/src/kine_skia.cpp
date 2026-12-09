@@ -843,10 +843,6 @@ KINE_SKIA_API KineSkiaVulkanContext *Kine_Skia_Vulkan_CreateContext(
 	};
 
 
-	// Not Skia's VMA-based allocator: Filament's prebuilt backend exports a
-	// second, differently configured VMA under the same symbol names, and the
-	// linker may bind Skia's calls to it (a null-pointer call inside
-	// VmaAllocator_T::ImportVulkanFunctions_Dynamic on Windows).
 	vkContext.fMemoryAllocator = kine_skia_vk::Allocator::Make(
 		vkContext.fInstance, vkContext.fPhysicalDevice, vkContext.fDevice, vkContext.fGetProc);
 	if (!vkContext.fMemoryAllocator) {

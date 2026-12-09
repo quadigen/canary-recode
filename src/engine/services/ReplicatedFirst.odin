@@ -4,7 +4,7 @@ package services
 
 import classes "../classes"
 
-ReplicatedFirst_Class := classes.Class_Info{
+ReplicatedFirst_Class := classes.Class_Info {
 	name   = "ReplicatedFirst",
 	parent = &Service_Class,
 }
@@ -18,18 +18,11 @@ replicated_first_construct :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	service := new(ReplicatedFirst)
-	service.service = Service_Init(
-		&ReplicatedFirst_Class,
-		"ReplicatedFirst",
-		data_model,
-	)
+	service.service = Service_Init(&ReplicatedFirst_Class, "ReplicatedFirst", data_model)
 	return &service.object
 }
 
-replicated_first_destroy :: proc(
-	object: ^classes.Object,
-	renderer: ^classes.Renderer_Object,
-) {
+replicated_first_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	classes.Object_Destroy(object)
 	free(cast(^ReplicatedFirst)object)
 }

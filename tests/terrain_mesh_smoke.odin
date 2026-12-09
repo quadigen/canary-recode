@@ -103,7 +103,9 @@ assert(Terrain:CountCells() > 0, "the fill must create cells")
 		assert(used[index], "every vertex must be referenced by a triangle")
 	}
 
-	run_fill(&script_vm, `
+	run_fill(
+		&script_vm,
+		`
 local terrain = game:GetService("Terrain")
 terrain:Clear()
 for x = -16, -1 do
@@ -112,7 +114,8 @@ for x = -16, -1 do
     end
 end
 terrain:SetCell(-16, 16, 16, Enum.Material.Rock)
-`)
+`,
+	)
 	surfaces: [services.Terrain_Surface_Kind]services.Terrain_Surface_Geometry
 	defer {
 		for surface in surfaces {
@@ -135,7 +138,9 @@ terrain:SetCell(-16, 16, 16, Enum.Material.Rock)
 
 	// A dry lattice point at the end of one chunk can border a wet point in
 	// the next chunk, while the actual sloping shore lies between them.
-	run_fill(&script_vm, `
+	run_fill(
+		&script_vm,
+		`
 local terrain = game:GetService("Terrain")
 terrain:Clear()
 for z = 0, 1 do
@@ -144,7 +149,8 @@ for z = 0, 1 do
     terrain:SetCell(16, 0, z, Enum.Material.Rock)
     terrain:SetWaterCell(16, 0, z, 1)
 end
-`)
+`,
+	)
 	clear(&surfaces[.Water].vertices)
 	clear(&surfaces[.Water].indices)
 	services.Terrain_Build_Chunk_Surfaces(terrain, {0, 0, 0}, &surfaces)

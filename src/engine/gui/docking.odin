@@ -682,8 +682,8 @@ dock_resize_panel :: proc(
 					}
 					available := max(0, height - reserved - config.P * 4)
 					minimum := f32(94)
-				if panel == .Output {minimum = 20}
-				limit := min(minimum, available * 0.5)
+					if panel == .Output {minimum = 20}
+					limit := min(minimum, available * 0.5)
 					next := clamp(
 						ph + (top ? -delta : delta),
 						limit,

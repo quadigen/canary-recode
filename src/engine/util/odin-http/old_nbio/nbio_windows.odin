@@ -63,7 +63,14 @@ _tick :: proc(io: ^IO) -> (err: os.Errno) {
 
 		events: [256]win.OVERLAPPED_ENTRY
 		entries_removed: win.ULONG
-		if !win.GetQueuedCompletionStatusEx(io.iocp, &events[0], len(events), &entries_removed, wait_ms, false) {
+		if !win.GetQueuedCompletionStatusEx(
+			io.iocp,
+			&events[0],
+			len(events),
+			&entries_removed,
+			wait_ms,
+			false,
+		) {
 			if terr := win.GetLastError(); terr != win.WAIT_TIMEOUT {
 				err = os.Platform_Error(terr)
 				return
@@ -75,9 +82,11 @@ _tick :: proc(io: ^IO) -> (err: os.Errno) {
 
 		for event in events[:entries_removed] {
 			if event.lpOverlapped == nil {
-				@static logged: bool
+				@(static) logged: bool
 				if !logged {
-					log.warn("You have ran into a strange error some users have ran into on Windows 10 but I can't reproduce, I try to recover from the error but please chime in at https://github.com/laytan/odin-http/issues/34")
+					log.warn(
+						"You have ran into a strange error some users have ran into on Windows 10 but I can't reproduce, I try to recover from the error but please chime in at https://github.com/laytan/odin-http/issues/34",
+					)
 					logged = true
 				}
 
@@ -165,7 +174,9 @@ _open :: proc(io: ^IO, path: string, mode, perm: int) -> (os.Handle, os.Errno) {
 	flags |= win.FILE_FLAG_OVERLAPPED
 
 	wide_path := win.utf8_to_wstring(path)
-	handle := os.Handle(win.CreateFileW(wide_path, access, share_mode, sa, create_mode, flags, nil))
+	handle := os.Handle(
+		win.CreateFileW(wide_path, access, share_mode, sa, create_mode, flags, nil),
+	)
 
 	if handle == os.INVALID_HANDLE {
 		err := os.Platform_Error(win.GetLastError())
@@ -220,34 +231,40 @@ _open_socket :: proc(
 	err: net.Network_Error,
 ) {
 	socket, err = net.create_socket(family, protocol)
-	if err != nil { return }
+	if err != nil {return}
 
 	err = prepare_socket(io, socket)
-	if err != nil { net.close(socket) }
+	if err != nil {net.close(socket)}
 	return
 }
 
-_accept :: proc(io: ^IO, socket: net.TCP_Socket, user: rawptr, callback: On_Accept) -> ^Completion {
+_accept :: proc(
+	io: ^IO,
+	socket: net.TCP_Socket,
+	user: rawptr,
+	callback: On_Accept,
+) -> ^Completion {
 	return submit(
 		io,
 		user,
-		Op_Accept{
-			callback = callback,
-			socket   = win.SOCKET(socket),
-			client   = win.INVALID_SOCKET,
-		},
+		Op_Accept{callback = callback, socket = win.SOCKET(socket), client = win.INVALID_SOCKET},
 	)
 }
 
-_connect :: proc(io: ^IO, ep: net.Endpoint, user: rawptr, callback: On_Connect) -> (^Completion, net.Network_Error) {
+_connect :: proc(
+	io: ^IO,
+	ep: net.Endpoint,
+	user: rawptr,
+	callback: On_Connect,
+) -> (
+	^Completion,
+	net.Network_Error,
+) {
 	if ep.port == 0 {
 		return nil, net.Dial_Error.Port_Required
 	}
 
-	return submit(io, user, Op_Connect{
-		callback = callback,
-		addr     = endpoint_to_sockaddr(ep),
-	}), nil
+	return submit(io, user, Op_Connect{callback = callback, addr = endpoint_to_sockaddr(ep)}), nil
 }
 
 _close :: proc(io: ^IO, fd: Closable, user: rawptr, callback: On_Close) -> ^Completion {
@@ -263,14 +280,18 @@ _read :: proc(
 	callback: On_Read,
 	all := false,
 ) -> ^Completion {
-	return submit(io, user, Op_Read{
-		callback = callback,
-		fd       = fd,
-		offset   = offset.? or_else -1,
-		buf      = buf,
-		all      = all,
-		len      = len(buf),
-	})
+	return submit(
+		io,
+		user,
+		Op_Read {
+			callback = callback,
+			fd = fd,
+			offset = offset.? or_else -1,
+			buf = buf,
+			all = all,
+			len = len(buf),
+		},
+	)
 }
 
 _write :: proc(
@@ -282,30 +303,41 @@ _write :: proc(
 	callback: On_Write,
 	all := false,
 ) -> ^Completion {
-	return submit(io, user, Op_Write{
-		callback = callback,
-		fd       = fd,
-		offset   = offset.? or_else -1,
-		buf      = buf,
-
-		all      = all,
-		len      = len(buf),
-	})
+	return submit(
+		io,
+		user,
+		Op_Write {
+			callback = callback,
+			fd = fd,
+			offset = offset.? or_else -1,
+			buf = buf,
+			all = all,
+			len = len(buf),
+		},
+	)
 }
 
-_recv :: proc(io: ^IO, socket: net.Any_Socket, buf: []byte, user: rawptr, callback: On_Recv, all := false) -> ^Completion {
+_recv :: proc(
+	io: ^IO,
+	socket: net.Any_Socket,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Recv,
+	all := false,
+) -> ^Completion {
 	// TODO: implement UDP.
-	if _, ok := socket.(net.UDP_Socket); ok { unimplemented("nbio.recv with UDP sockets is not yet implemented") }
+	if _, ok := socket.(net.UDP_Socket);
+	   ok {unimplemented("nbio.recv with UDP sockets is not yet implemented")}
 
 	return submit(
 		io,
 		user,
-		Op_Recv{
+		Op_Recv {
 			callback = callback,
-			socket   = socket,
-			buf      = win.WSABUF{len = win.ULONG(len(buf)), buf = raw_data(buf)},
-			all      = all,
-			len      = len(buf),
+			socket = socket,
+			buf = win.WSABUF{len = win.ULONG(len(buf)), buf = raw_data(buf)},
+			all = all,
+			len = len(buf),
 		},
 	)
 }
@@ -320,18 +352,18 @@ _send :: proc(
 	all := false,
 ) -> ^Completion {
 	// TODO: implement UDP.
-	if _, ok := socket.(net.UDP_Socket); ok { unimplemented("nbio.send with UDP sockets is not yet implemented") }
+	if _, ok := socket.(net.UDP_Socket);
+	   ok {unimplemented("nbio.send with UDP sockets is not yet implemented")}
 
 	return submit(
 		io,
 		user,
-		Op_Send{
+		Op_Send {
 			callback = callback,
-			socket   = socket,
-			buf      = win.WSABUF{len = win.ULONG(len(buf)), buf = raw_data(buf)},
-
-			all      = all,
-			len      = len(buf),
+			socket = socket,
+			buf = win.WSABUF{len = win.ULONG(len(buf)), buf = raw_data(buf)},
+			all = all,
+			len = len(buf),
 		},
 	)
 }
@@ -354,7 +386,14 @@ _next_tick :: proc(io: ^IO, user: rawptr, callback: On_Next_Tick) -> ^Completion
 	panic("unimplemented on windows: next_tick")
 }
 
-_poll :: proc(io: ^IO, fd: os.Handle, event: Poll_Event, multi: bool, user: rawptr, callback: On_Poll) -> ^Completion {
+_poll :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	event: Poll_Event,
+	multi: bool,
+	user: rawptr,
+	callback: On_Poll,
+) -> ^Completion {
 	panic("unimplemented on windows: poll")
 }
 

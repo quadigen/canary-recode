@@ -68,13 +68,19 @@ player_scripts_construct :: proc(
 	return &container.object
 }
 
-backpack_construct :: proc(renderer: ^classes.Renderer_Object, data_model: rawptr) -> ^classes.Object {
+backpack_construct :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: rawptr,
+) -> ^classes.Object {
 	container := new(Backpack)
 	container.object = classes.Object_Init(&Backpack_Class, "Backpack")
 	return &container.object
 }
 
-starter_gear_construct :: proc(renderer: ^classes.Renderer_Object, data_model: rawptr) -> ^classes.Object {
+starter_gear_construct :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: rawptr,
+) -> ^classes.Object {
 	container := new(StarterGear)
 	container.object = classes.Object_Init(&StarterGear_Class, "StarterGear")
 	return &container.object
@@ -92,14 +98,20 @@ starter_gear_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rendere
 
 Register_Backpack_Class :: proc(registry: ^classes.Registry) {
 	classes.Register_Class(
-		registry, &Backpack_Class, backpack_construct, backpack_destroy,
+		registry,
+		&Backpack_Class,
+		backpack_construct,
+		backpack_destroy,
 		creatable = false,
 	)
 }
 
 Register_StarterGear_Class :: proc(registry: ^classes.Registry) {
 	classes.Register_Class(
-		registry, &StarterGear_Class, starter_gear_construct, starter_gear_destroy,
+		registry,
+		&StarterGear_Class,
+		starter_gear_construct,
+		starter_gear_destroy,
 		creatable = false,
 	)
 }
@@ -326,24 +338,35 @@ ClientScripts_Ensure_Player_Containers :: proc(
 Backpack_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
 	if player == nil || player.destroyed || player.signal_registry == nil || L == nil {return nil}
 	return client_scripts_ensure_child(
-		player.signal_registry, L, &player.object, "Backpack", "Backpack",
+		player.signal_registry,
+		L,
+		&player.object,
+		"Backpack",
+		"Backpack",
 	)
 }
 
 StarterGear_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
 	if player == nil || player.destroyed || player.signal_registry == nil || L == nil {return nil}
 	return client_scripts_ensure_child(
-		player.signal_registry, L, &player.object, "StarterGear", "StarterGear",
+		player.signal_registry,
+		L,
+		&player.object,
+		"StarterGear",
+		"StarterGear",
 	)
 }
 
 backpack_copy_tools :: proc(
-	L: ^vm.State, registry: ^classes.Registry,
+	L: ^vm.State,
+	registry: ^classes.Registry,
 	source, destination: ^classes.Object,
 ) {
 	if source == nil || destination == nil || source.destroyed || destination.destroyed {return}
 	for child in source.children {
-		if child == nil || child.destroyed || !child.archivable ||
+		if child == nil ||
+		   child.destroyed ||
+		   !child.archivable ||
 		   !classes.Is_A_Class(child, &classes.Tool_Class) {continue}
 		clone, ok := classes.Clone_Object(L, registry, child)
 		if !ok || clone == nil {continue}
@@ -353,8 +376,7 @@ backpack_copy_tools :: proc(
 }
 
 Backpack_Fill_On_Spawn :: proc(player: ^Player, L: ^vm.State) {
-	if player == nil || player.destroyed || L == nil ||
-	   player.character_generation == 0 {return}
+	if player == nil || player.destroyed || L == nil || player.character_generation == 0 {return}
 	object := Backpack_Prepare(player, L)
 	gear := StarterGear_Prepare(player, L)
 	if object == nil || gear == nil {return}

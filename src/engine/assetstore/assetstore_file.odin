@@ -2,8 +2,8 @@
 
 package assetstore
 
-import "core:fmt"
 import json "core:encoding/json"
+import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"

@@ -10,7 +10,6 @@ Status :: enum {
 	Switching_Protocols             = 101,
 	Processing                      = 102,
 	Early_Hints                     = 103,
-
 	OK                              = 200,
 	Created                         = 201,
 	Accepted                        = 202,
@@ -21,7 +20,6 @@ Status :: enum {
 	Multi_Status                    = 207,
 	Already_Reported                = 208,
 	IM_Used                         = 226,
-
 	Multiple_Choices                = 300,
 	Moved_Permanently               = 301,
 	Found                           = 302,
@@ -31,7 +29,6 @@ Status :: enum {
 	Unused                          = 306, // Deprecated.
 	Temporary_Redirect              = 307,
 	Permanent_Redirect              = 308,
-
 	Bad_Request                     = 400,
 	Unauthorized                    = 401,
 	Payment_Required                = 402,
@@ -61,7 +58,6 @@ Status :: enum {
 	Too_Many_Requests               = 429,
 	Request_Header_Fields_Too_Large = 431,
 	Unavailable_For_Legal_Reasons   = 451,
-
 	Internal_Server_Error           = 500,
 	Not_Implemented                 = 501,
 	Bad_Gateway                     = 502,
@@ -92,14 +88,19 @@ status_strings_init :: proc "contextless" () {
 
 		// Some edge cases aside, replaces underscores in the enum name with spaces.
 		#partial switch field {
-		case .Non_Authoritative_Information: strings.write_string(&b, "Non-Authoritative Information")
-		case .Multi_Status:                  strings.write_string(&b, "Multi-Status")
-		case .Im_A_Teapot:                   strings.write_string(&b, "I'm a teapot")
+		case .Non_Authoritative_Information:
+			strings.write_string(&b, "Non-Authoritative Information")
+		case .Multi_Status:
+			strings.write_string(&b, "Multi-Status")
+		case .Im_A_Teapot:
+			strings.write_string(&b, "I'm a teapot")
 		case:
 			for c in name {
 				switch c {
-				case '_': strings.write_rune(&b, ' ')
-				case:     strings.write_rune(&b, c)
+				case '_':
+					strings.write_rune(&b, ' ')
+				case:
+					strings.write_rune(&b, c)
 				}
 			}
 		}
@@ -121,9 +122,9 @@ status_valid :: proc(s: Status) -> bool {
 }
 
 status_from_string :: proc(s: string) -> (Status, bool) {
-	if len(s) < 3 { return {}, false }
+	if len(s) < 3 {return {}, false}
 
-	code_int := int(s[0]-'0')*100 + (int(s[1]-'0')*10) + int(s[2]-'0')
+	code_int := int(s[0] - '0') * 100 + (int(s[1] - '0') * 10) + int(s[2] - '0')
 
 	if !status_valid(Status(code_int)) {
 		return {}, false

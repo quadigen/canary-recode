@@ -96,7 +96,10 @@ GuiObject :: struct {
 gui_native_input_focus: ^GuiObject
 
 gui_object_dispatch_native_input :: proc(gui: ^GuiObject, event: Gui_Input_Event) {
-	if gui == nil || gui.destroyed || gui.object.class == nil || gui.object.class.gui_input == nil {return}
+	if gui == nil ||
+	   gui.destroyed ||
+	   gui.object.class == nil ||
+	   gui.object.class.gui_input == nil {return}
 
 	// Native GUI renderers (RmlUi, Ultralight, etc.) receive pointer coordinates
 	// in their own canvas space, not absolute window coordinates.
@@ -122,7 +125,10 @@ gui_object_set_native_input_focus :: proc(gui: ^GuiObject) {
 			_ = sdl3.StopTextInput(window)
 		}
 	}
-	if gui != nil && !gui.destroyed && gui.object.class != nil && gui.object.class.gui_input != nil {
+	if gui != nil &&
+	   !gui.destroyed &&
+	   gui.object.class != nil &&
+	   gui.object.class.gui_input != nil {
 		gui_native_input_focus = gui
 		if window := sdl3.GetKeyboardFocus(); window != nil {
 			_ = sdl3.StartTextInput(window)
@@ -133,12 +139,12 @@ gui_object_set_native_input_focus :: proc(gui: ^GuiObject) {
 
 gui_object_native_modifiers :: proc(raw: u16) -> u32 {
 	result: u32
-	if (raw & 0x0003) != 0 {result |= 1 << 1} // shift
-	if (raw & 0x00c0) != 0 {result |= 1 << 0} // control
-	if (raw & 0x0300) != 0 {result |= 1 << 2} // alt
-	if (raw & 0x0c00) != 0 {result |= 1 << 3} // meta
-	if (raw & 0x2000) != 0 {result |= 1 << 4} // caps lock
-	if (raw & 0x1000) != 0 {result |= 1 << 5} // num lock
+	if (raw & 0x0003) != 0 {result |= 1 << 1} 	// shift
+	if (raw & 0x00c0) != 0 {result |= 1 << 0} 	// control
+	if (raw & 0x0300) != 0 {result |= 1 << 2} 	// alt
+	if (raw & 0x0c00) != 0 {result |= 1 << 3} 	// meta
+	if (raw & 0x2000) != 0 {result |= 1 << 4} 	// caps lock
+	if (raw & 0x1000) != 0 {result |= 1 << 5} 	// num lock
 	return result
 }
 
@@ -919,10 +925,11 @@ Gui_Viewport_Needs_Backdrop :: proc(registry: ^Registry) -> bool {
 	descriptor := Find_Class(registry, "UIBackdrop")
 	if descriptor == nil {return false}
 	for object in descriptor.instances {
-		if object == nil || object.destroyed ||
-				!Is_A_Class(object, &UIBackdrop_Class) ||
-				!(cast(^UIBackdrop)object).sample_3d_viewport ||
-				!UIBackdrop_Samples_Background(cast(^UIBackdrop)object) {
+		if object == nil ||
+		   object.destroyed ||
+		   !Is_A_Class(object, &UIBackdrop_Class) ||
+		   !(cast(^UIBackdrop)object).sample_3d_viewport ||
+		   !UIBackdrop_Samples_Background(cast(^UIBackdrop)object) {
 			continue
 		}
 		if !Is_A_Class(object.parent, &GuiObject_Class) {continue}
@@ -1249,28 +1256,44 @@ gui_object_hit_chain_from_hit :: proc(hit: GuiObject_Hit) -> GuiObject_Hit_Chain
 
 GuiObject_cursor_name :: proc(kind: sdl3.SystemCursor) -> string {
 	#partial switch kind {
-	case .EW_RESIZE: return "ResizeEW"
-	case .NS_RESIZE: return "ResizeNS"
-	case .NWSE_RESIZE: return "ResizeNWSE"
-	case .NESW_RESIZE: return "ResizeNESW"
-	case .POINTER: return "Pointer"
-	case .TEXT: return "Text"
-	case .MOVE: return "Move"
-	case .CROSSHAIR: return "Crosshair"
+	case .EW_RESIZE:
+		return "ResizeEW"
+	case .NS_RESIZE:
+		return "ResizeNS"
+	case .NWSE_RESIZE:
+		return "ResizeNWSE"
+	case .NESW_RESIZE:
+		return "ResizeNESW"
+	case .POINTER:
+		return "Pointer"
+	case .TEXT:
+		return "Text"
+	case .MOVE:
+		return "Move"
+	case .CROSSHAIR:
+		return "Crosshair"
 	}
 	return "Default"
 }
 
 GuiObject_cursor_from_name :: proc(name: string) -> sdl3.SystemCursor {
 	switch name {
-	case "ResizeEW":   return .EW_RESIZE
-	case "ResizeNS":   return .NS_RESIZE
-	case "ResizeNWSE": return .NWSE_RESIZE
-	case "ResizeNESW": return .NESW_RESIZE
-	case "Pointer":    return .POINTER
-	case "Text":       return .TEXT
-	case "Move":       return .MOVE
-	case "Crosshair":  return .CROSSHAIR
+	case "ResizeEW":
+		return .EW_RESIZE
+	case "ResizeNS":
+		return .NS_RESIZE
+	case "ResizeNWSE":
+		return .NWSE_RESIZE
+	case "ResizeNESW":
+		return .NESW_RESIZE
+	case "Pointer":
+		return .POINTER
+	case "Text":
+		return .TEXT
+	case "Move":
+		return .MOVE
+	case "Crosshair":
+		return .CROSSHAIR
 	}
 	return .DEFAULT
 }
@@ -1556,13 +1579,16 @@ gui_object_dispatch_motion :: proc(registry: ^Registry, L: ^vm.State, event: sdl
 		if target.destroyed {continue}
 		gui_object_fire_xy(L, target.mouse_moved, result.x, result.y)
 		if gui_object_event_invalid(target) {continue}
-		gui_object_dispatch_native_input(target, Gui_Input_Event{
-			type = .Mouse_Move,
-			x = result.x,
-			y = result.y,
-			delta_x = f32(event.motion.xrel),
-			delta_y = f32(event.motion.yrel),
-		})
+		gui_object_dispatch_native_input(
+			target,
+			Gui_Input_Event {
+				type = .Mouse_Move,
+				x = result.x,
+				y = result.y,
+				delta_x = f32(event.motion.xrel),
+				delta_y = f32(event.motion.yrel),
+			},
+		)
 		if target.active && target.input_changed != nil {
 			gui_object_fire_input(
 				L,
@@ -1614,27 +1640,36 @@ GuiObject_Handle_Event :: proc(
 	case .KEY_DOWN:
 		gui := gui_native_input_focus
 		if gui != nil && !gui.destroyed {
-			gui_object_dispatch_native_input(gui, Gui_Input_Event{
-				type = .Key_Down,
-				scancode = u32(event.key.scancode),
-				modifiers = gui_object_native_modifiers(transmute(u16)event.key.mod),
-			})
+			gui_object_dispatch_native_input(
+				gui,
+				Gui_Input_Event {
+					type = .Key_Down,
+					scancode = u32(event.key.scancode),
+					modifiers = gui_object_native_modifiers(transmute(u16)event.key.mod),
+				},
+			)
 		}
 
 	case .KEY_UP:
 		gui := gui_native_input_focus
 		if gui != nil && !gui.destroyed {
-			gui_object_dispatch_native_input(gui, Gui_Input_Event{
-				type = .Key_Up,
-				scancode = u32(event.key.scancode),
-				modifiers = gui_object_native_modifiers(transmute(u16)event.key.mod),
-			})
+			gui_object_dispatch_native_input(
+				gui,
+				Gui_Input_Event {
+					type = .Key_Up,
+					scancode = u32(event.key.scancode),
+					modifiers = gui_object_native_modifiers(transmute(u16)event.key.mod),
+				},
+			)
 		}
 
 	case .TEXT_INPUT:
 		gui := gui_native_input_focus
 		if gui != nil && !gui.destroyed {
-			gui_object_dispatch_native_input(gui, Gui_Input_Event{text = event.text.text, type = .Text})
+			gui_object_dispatch_native_input(
+				gui,
+				Gui_Input_Event{text = event.text.text, type = .Text},
+			)
 		}
 
 	case .MOUSE_BUTTON_DOWN:
@@ -1649,13 +1684,16 @@ GuiObject_Handle_Event :: proc(
 
 		gui := hit.target
 		gui_object_set_native_input_focus(gui)
-		gui_object_dispatch_native_input(gui, Gui_Input_Event{
-			type = .Mouse_Button_Down,
-			x = hit.x,
-			y = hit.y,
-			button = u32(index),
-			modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
-		})
+		gui_object_dispatch_native_input(
+			gui,
+			Gui_Input_Event {
+				type = .Mouse_Button_Down,
+				x = hit.x,
+				y = hit.y,
+				button = u32(index),
+				modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
+			},
+		)
 		if !gui.mouse_input_down[index] {
 			gui.mouse_input_down[index] = true
 			append(&gui_mouse_captured[index], gui)
@@ -1687,13 +1725,16 @@ GuiObject_Handle_Event :: proc(
 				f32(event.button.x),
 				f32(event.button.y),
 			)
-			gui_object_dispatch_native_input(gui, Gui_Input_Event{
-				type = .Mouse_Button_Up,
-				x = px,
-				y = py,
-				button = u32(index),
-				modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
-			})
+			gui_object_dispatch_native_input(
+				gui,
+				Gui_Input_Event {
+					type = .Mouse_Button_Up,
+					x = px,
+					y = py,
+					button = u32(index),
+					modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
+				},
+			)
 			gui_object_fire_input(
 				L,
 				registry,
@@ -1723,14 +1764,17 @@ GuiObject_Handle_Event :: proc(
 				wheel_y = -wheel_y
 			}
 		}
-		gui_object_dispatch_native_input(gui, Gui_Input_Event{
-			type = .Mouse_Wheel,
-			x = hit.x,
-			y = hit.y,
-			wheel_x = wheel_x,
-			wheel_y = wheel_y,
-			modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
-		})
+		gui_object_dispatch_native_input(
+			gui,
+			Gui_Input_Event {
+				type = .Mouse_Wheel,
+				x = hit.x,
+				y = hit.y,
+				wheel_x = wheel_x,
+				wheel_y = wheel_y,
+				modifiers = gui_object_native_modifiers(transmute(u16)sdl3.GetModState()),
+			},
+		)
 		gui_object_fire_input(
 			L,
 			registry,
@@ -1913,16 +1957,30 @@ GuiObject_Measure_Content :: proc(gui: ^GuiObject, registry: ^Registry) -> datat
 
 	text_content := datatypes.Vector2_Zero
 	text_basis_width := basis_width
-	if text_basis_width <= 0 && auto_x && gui.object.parent != nil &&
+	if text_basis_width <= 0 &&
+	   auto_x &&
+	   gui.object.parent != nil &&
 	   Is_A_Class(gui.object.parent, &GuiObject_Class) {
 		parent_gui := cast(^GuiObject)gui.object.parent
-		parent_width := parent_gui.resolved_size.X if parent_gui.resolved_size_valid else parent_gui.base_size.X
+		parent_width :=
+			parent_gui.resolved_size.X if parent_gui.resolved_size_valid else parent_gui.base_size.X
 		if Is_A_Class(gui.object.parent, &ScrollingFrame_Class) {
-			_, parent_height := gui_effective_size(parent_gui, parent_width, parent_gui.base_size.Y)
-			parent_width, _ = scrolling_frame_content_size(gui.object.parent, parent_width, parent_height)
+			_, parent_height := gui_effective_size(
+				parent_gui,
+				parent_width,
+				parent_gui.base_size.Y,
+			)
+			parent_width, _ = scrolling_frame_content_size(
+				gui.object.parent,
+				parent_width,
+				parent_height,
+			)
 		}
 		left_padding, right_padding, _, _, _ := gui_resolve_uipadding(
-			parent_gui, registry, parent_width, parent_gui.base_size.Y,
+			parent_gui,
+			registry,
+			parent_width,
+			parent_gui.base_size.Y,
 		)
 		text_basis_width = max(f32(0), parent_width - left_padding - right_padding)
 	}
@@ -2862,25 +2920,25 @@ GuiObject_render :: proc(object: ^Object, ctx: ^Class_Step_Context, skip_shadow:
 			}
 
 			params := guilib.BackdropParams {
-				transparency  = f32(backdrop.transparency) if samples_background else 1,
-				cornerRadiusX = corner_radius,
-				cornerRadiusY = corner_radius,
-				exponent      = f32(backdrop.exponent),
-				offsetX       = offset_x,
-				offsetY       = offset_y,
-				blurSigma     = f32(backdrop.blur_radius) if samples_background else 0,
-				brightness    = f32(backdrop.brightness),
-				contrast      = f32(backdrop.contrast),
-				saturation    = f32(backdrop.saturation),
-				hueShift      = f32(backdrop.hue_shift),
-				morphology    = f32(backdrop.morphology),
-				displacement  = f32(backdrop.displacement),
-				pixelate      = f32(backdrop.pixelate),
-				zoom          = f32(backdrop.zoom),
-				viewportX     = f32(ctx.renderer.ViewportRect[0]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-				viewportY     = f32(ctx.renderer.ViewportRect[1]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-				viewportWidth = f32(ctx.renderer.ViewportRect[2]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-				viewportHeight= f32(ctx.renderer.ViewportRect[3]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				transparency   = f32(backdrop.transparency) if samples_background else 1,
+				cornerRadiusX  = corner_radius,
+				cornerRadiusY  = corner_radius,
+				exponent       = f32(backdrop.exponent),
+				offsetX        = offset_x,
+				offsetY        = offset_y,
+				blurSigma      = f32(backdrop.blur_radius) if samples_background else 0,
+				brightness     = f32(backdrop.brightness),
+				contrast       = f32(backdrop.contrast),
+				saturation     = f32(backdrop.saturation),
+				hueShift       = f32(backdrop.hue_shift),
+				morphology     = f32(backdrop.morphology),
+				displacement   = f32(backdrop.displacement),
+				pixelate       = f32(backdrop.pixelate),
+				zoom           = f32(backdrop.zoom),
+				viewportX      = f32(ctx.renderer.ViewportRect[0]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				viewportY      = f32(ctx.renderer.ViewportRect[1]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				viewportWidth  = f32(ctx.renderer.ViewportRect[2]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				viewportHeight = f32(ctx.renderer.ViewportRect[3]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
 			}
 
 			zone := profiling.Begin("GUI Backdrop Draw", 0x56B6C2)
@@ -3061,9 +3119,16 @@ GuiObject_set :: proc(
 		Gui_Render_Mark_Dirty()
 	case "MouseCursor":
 		value := vm.ArgString(L, value_index)
-		if value != "" && value != "Default" && value != "ResizeEW" && value != "ResizeNS" &&
-		   value != "ResizeNWSE" && value != "ResizeNESW" && value != "Pointer" &&
-		   value != "Text" && value != "Move" && value != "Crosshair" {
+		if value != "" &&
+		   value != "Default" &&
+		   value != "ResizeEW" &&
+		   value != "ResizeNS" &&
+		   value != "ResizeNWSE" &&
+		   value != "ResizeNESW" &&
+		   value != "Pointer" &&
+		   value != "Text" &&
+		   value != "Move" &&
+		   value != "Crosshair" {
 			return false
 		}
 		gui.mouse_cursor = GuiObject_cursor_from_name(value)

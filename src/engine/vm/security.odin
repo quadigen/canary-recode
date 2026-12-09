@@ -1,8 +1,8 @@
 package luau
 
 import tracy "../util/odin-tracy"
-import luauh "luauh"
 import "core:strings"
+import luauh "luauh"
 
 Thread_Security_Capabilities :: struct {
 	bits_low:  u64,

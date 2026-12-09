@@ -45,12 +45,12 @@ ColorSequence_FromKeypoints :: proc(keypoints: []ColorSequenceKeypoint) -> (Colo
 		if keypoint.Time != keypoint.Time || keypoint.Time < 0 || keypoint.Time > 1 {
 			return ColorSequence{}, false
 		}
-		if i > 0 && keypoints[i-1].Time >= keypoint.Time {
+		if i > 0 && keypoints[i - 1].Time >= keypoint.Time {
 			return ColorSequence{}, false
 		}
 	}
 
-	if keypoints[0].Time != 0 || keypoints[len(keypoints)-1].Time != 1 {
+	if keypoints[0].Time != 0 || keypoints[len(keypoints) - 1].Time != 1 {
 		return ColorSequence{}, false
 	}
 
@@ -84,13 +84,13 @@ ColorSequence_At :: proc(sequence: ColorSequence, time: f32) -> Color3 {
 	if t <= keypoints[0].Time {
 		return keypoints[0].Value
 	}
-	if t >= keypoints[len(keypoints)-1].Time {
-		return keypoints[len(keypoints)-1].Value
+	if t >= keypoints[len(keypoints) - 1].Time {
+		return keypoints[len(keypoints) - 1].Value
 	}
 
 	for i in 0 ..< len(keypoints) - 1 {
 		current := keypoints[i]
-		next := keypoints[i+1]
+		next := keypoints[i + 1]
 		if t >= current.Time && t <= next.Time {
 			span := next.Time - current.Time
 			alpha: f32 = 0
@@ -101,6 +101,5 @@ ColorSequence_At :: proc(sequence: ColorSequence, time: f32) -> Color3 {
 		}
 	}
 
-	return keypoints[len(keypoints)-1].Value
+	return keypoints[len(keypoints) - 1].Value
 }
-

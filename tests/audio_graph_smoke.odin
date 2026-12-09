@@ -1,13 +1,9 @@
 package main
 
-// Renders the audio graph offline and checks real signal levels: wires,
-// effects, emitter/listener spatialization, the analyzer, legacy Sound
-// rolloff, SoundGroups and SoundEffects.
-
 import audio "../src/engine/audio"
 import classes "../src/engine/classes"
-import serializer "../src/engine/serializer"
 import engine_runtime "../src/engine/runtime"
+import serializer "../src/engine/serializer"
 import vm "../src/engine/vm"
 import "core:encoding/endian"
 import "core:fmt"
@@ -26,7 +22,6 @@ run :: proc(script_vm: ^vm.VM, source: string, name: string) {
 	}
 }
 
-// 2 s mono 16-bit 440 Hz sine at half scale.
 write_tone :: proc(path: string) {
 	frames := SAMPLE_RATE * 2
 	data := make([dynamic]u8)
@@ -61,8 +56,6 @@ write_tone :: proc(path: string) {
 	assert(err == nil, "could not write test tone")
 }
 
-// One frame: step instances, render 50 ms of audio, step again so meters
-// read by Sound/SoundGroup stepping see the rendered block.
 frame :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM) {
 	engine_runtime.Environment_Update_Step(environment, script_vm, 0.05)
 	_ = audio.render(SAMPLE_RATE / 20)
@@ -74,7 +67,6 @@ frames :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM, coun
 }
 
 dsp_checks :: proc() {
-	// A 24 dB/oct lowpass at 200 Hz must strongly attenuate 4 kHz.
 	filters: [2]audio.Biquad
 	for &f in filters {audio.biquad_design(&f, .Lowpass, SAMPLE_RATE, 200, 0.707, 0)}
 	peak: f32
@@ -85,7 +77,6 @@ dsp_checks :: proc() {
 	}
 	assert(peak < 0.01, "lowpass must attenuate far above cutoff")
 
-	// The spectrum of a bin-centered sine peaks at that bin.
 	window := make([]f32, audio.ANALYZER_WINDOW)
 	defer delete(window)
 	for &sample, i in window {sample = f32(math.sin(2 * math.PI * 32 * f64(i) / f64(len(window))))}
@@ -113,7 +104,6 @@ main :: proc() {
 
 	run(&script_vm, fmt.tprintf(`TONE = %q`, tone), "setup")
 
-	// ---- wires, fader, bypass, analyzer, WiringChanged
 	run(
 		&script_vm,
 		`
@@ -178,7 +168,6 @@ fader.Bypass = false
 		"bypass and spectrum",
 	)
 
-	// ---- effects: lowpass filter far below the tone silences it
 	run(
 		&script_vm,
 		`
@@ -204,7 +193,6 @@ wireA.TargetInstance = fader
 		"filter levels",
 	)
 
-	// ---- emitter -> listener spatialization
 	run(
 		&script_vm,
 		`
@@ -265,7 +253,6 @@ assert(spatialAnalyzer.PeakLevel < 0.001, "destroyed emitter must go silent")
 		"emitter destroy",
 	)
 
-	// ---- clones remap wires inside the copied subtree
 	run(
 		&script_vm,
 		`
@@ -284,7 +271,6 @@ player:Stop()
 		"clone",
 	)
 
-	// ---- legacy Sound: rolloff modes, SoundGroup volume, SoundEffects
 	run(
 		&script_vm,
 		`
@@ -314,7 +300,6 @@ sound:Play()
 		"legacy",
 	)
 	frames(&environment, &script_vm, 4)
-	// Tone RMS at half scale is 0.354; PlaybackLoudness is RMS x 1000.
 	run(
 		&script_vm,
 		`
@@ -360,7 +345,6 @@ sound:Stop()
 		"effect enable",
 	)
 
-	// ---- .kine round trip keeps wire endpoints, SoundGroup and parameters
 	run(
 		&script_vm,
 		`

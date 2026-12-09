@@ -4,33 +4,26 @@ import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
 
-BlurImageFilter_Class := Class_Info{
+BlurImageFilter_Class := Class_Info {
 	name   = "BlurImageFilter",
 	parent = &Instance_Class,
 }
 
 BlurImageFilter :: struct {
 	using object: Object,
-
-	blur_radius: datatypes.UDim,
-	enabled:     bool,
+	blur_radius:  datatypes.UDim,
+	enabled:      bool,
 }
 
 BlurImageFilter_Init :: proc() -> BlurImageFilter {
-	return BlurImageFilter{
-		object      = Object_Init(&BlurImageFilter_Class),
-		blur_radius = datatypes.UDim{
-			Scale  = 0,
-			Offset = 8,
-		},
+	return BlurImageFilter {
+		object = Object_Init(&BlurImageFilter_Class),
+		blur_radius = datatypes.UDim{Scale = 0, Offset = 8},
 		enabled = true,
 	}
 }
 
-BlurImageFilter_construct :: proc(
-	renderer: ^Renderer_Object,
-	data_model: rawptr,
-) -> ^Object {
+BlurImageFilter_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	filter := new(BlurImageFilter)
 	filter^ = BlurImageFilter_Init()
 
@@ -39,10 +32,7 @@ BlurImageFilter_construct :: proc(
 	return &filter.object
 }
 
-BlurImageFilter_destroy :: proc(
-	object: ^Object,
-	renderer: ^Renderer_Object,
-) {
+BlurImageFilter_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	Object_Destroy(object)
 	free(cast(^BlurImageFilter)object)
 }
@@ -58,17 +48,10 @@ BlurImageFilter_get :: proc(
 
 	switch key {
 	case "BlurRadius":
-		datatypes.Push_UDim(
-			L,
-			datatype_registry,
-			filter.blur_radius,
-		)
+		datatypes.Push_UDim(L, datatype_registry, filter.blur_radius)
 
 	case "Enabled":
-		vm.PushBoolean(
-			L,
-			filter.enabled,
-		)
+		vm.PushBoolean(L, filter.enabled)
 
 	case:
 		return false
@@ -89,17 +72,10 @@ BlurImageFilter_set :: proc(
 
 	switch key {
 	case "BlurRadius":
-		filter.blur_radius = datatypes.Arg_UDim(
-			L,
-			value_index,
-			datatype_registry,
-		)
+		filter.blur_radius = datatypes.Arg_UDim(L, value_index, datatype_registry)
 
 	case "Enabled":
-		filter.enabled = vm.ArgBoolean(
-			L,
-			value_index,
-		)
+		filter.enabled = vm.ArgBoolean(L, value_index)
 
 	case:
 		return false

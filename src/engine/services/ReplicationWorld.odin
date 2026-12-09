@@ -253,7 +253,9 @@ replication_schema :: proc(
 	schema.class_name = strings.clone(class_name)
 	descriptor := classes.Find_Class(service.data_model.registry.classes, class_name)
 	for property in properties {
-		if property == "Mass" && descriptor != nil && classes.Is_Class_A(descriptor.info, &classes.BasePart_Class) {continue}
+		if property == "Mass" &&
+		   descriptor != nil &&
+		   classes.Is_Class_A(descriptor.info, &classes.BasePart_Class) {continue}
 
 		if class_name == "Camera" &&
 		   (property == "ViewportSize" || property == "DiagonalFieldOfView") {continue}
@@ -262,7 +264,8 @@ replication_schema :: proc(
 
 
 		if (class_name == "Attachment" ||
-		class_name == "BoneAttachment" || class_name == "BoneAttachment") &&
+			   class_name == "BoneAttachment" ||
+			   class_name == "BoneAttachment") &&
 		   (property == "CFrame" ||
 				   property == "WorldCFrame" ||
 				   property == "WorldPosition" ||
@@ -289,9 +292,11 @@ replication_schema :: proc(
 		if (class_name == "Seat" || class_name == "VehicleSeat") &&
 		   property == "Occupant" {continue}
 		if class_name == "VehicleSeat" &&
-		   (property == "Throttle" || property == "ThrottleFloat" ||
-		    property == "Steer" || property == "SteerFloat" ||
-		    property == "AreHingesDetected") {continue}
+		   (property == "Throttle" ||
+				   property == "ThrottleFloat" ||
+				   property == "Steer" ||
+				   property == "SteerFloat" ||
+				   property == "AreHingesDetected") {continue}
 		switch property {
 		case "Parent",
 		     "Name",
@@ -406,12 +411,16 @@ replication_builtin_property :: proc(object: ^classes.Object, property: string) 
 	return(
 		object != nil &&
 		((classes.Is_A_Class(object, &classes.Attachment_Class) && property == "CFrame") ||
-		 (object.class == &classes.BoneAttachment_Class && property == "BoneName") ||
-		 (classes.Is_A_Class(object, &classes.Part_Class) &&
-					(property == "CanTouch" || property == "Gravity" ||
-						property == "TopSurface" || property == "BottomSurface" ||
-						property == "FrontSurface" || property == "BackSurface" ||
-						property == "LeftSurface" || property == "RightSurface")) ||
+				(object.class == &classes.BoneAttachment_Class && property == "BoneName") ||
+				(classes.Is_A_Class(object, &classes.Part_Class) &&
+						(property == "CanTouch" ||
+								property == "Gravity" ||
+								property == "TopSurface" ||
+								property == "BottomSurface" ||
+								property == "FrontSurface" ||
+								property == "BackSurface" ||
+								property == "LeftSurface" ||
+								property == "RightSurface")) ||
 				(classes.Is_A_Class(object, &classes.PartOperation_Class) &&
 						(property == "UsePartColor" ||
 								property == "CanQuery" ||
@@ -459,8 +468,8 @@ replication_player_gui_owner :: proc(
 	   object == nil ||
 	   object.destroyed ||
 	   (object.class != &PlayerGui_Class &&
-	    object.class != &Backpack_Class &&
-	    object.class != &StarterGear_Class) {return nil}
+			   object.class != &Backpack_Class &&
+			   object.class != &StarterGear_Class) {return nil}
 	player := object.parent
 	if player == nil || player.destroyed || player.class != &Player_Class {return nil}
 	players := player.parent
@@ -632,8 +641,6 @@ replication_relevant_to :: proc(
 	if !service.streaming_enabled {return true}
 	if !has_focus {return connection != nil && connection.handshake_complete && connection.player != nil}
 
-	// Persistent models always stream; Atomic models stream as one unit,
-	// decided by whether any of their parts is in range.
 	player: ^classes.Object
 	if connection != nil && connection.player != nil {player = &connection.player.object}
 	for current := object;
@@ -650,7 +657,14 @@ replication_relevant_to :: proc(
 	    current != nil && !classes.Is_A(current, "Service");
 	    current = current.parent {
 		if classes.Is_A(current, "Part") &&
-		   !replication_part_in_range(service, connection, cast(^classes.Part)current, fx, fy, fz) {return false}
+		   !replication_part_in_range(
+				   service,
+				   connection,
+				   cast(^classes.Part)current,
+				   fx,
+				   fy,
+				   fz,
+			   ) {return false}
 	}
 	return true
 }
@@ -684,23 +698,32 @@ replication_any_part_in_range :: proc(
 	fx, fy, fz: f64,
 ) -> bool {
 	if classes.Is_A(object, "Part") &&
-	   replication_part_in_range(service, connection, cast(^classes.Part)object, fx, fy, fz) {return true}
+	   replication_part_in_range(
+		   service,
+		   connection,
+		   cast(^classes.Part)object,
+		   fx,
+		   fy,
+		   fz,
+	   ) {return true}
 	for child in object.children {
-		if child != nil && !child.destroyed && replication_any_part_in_range(service, connection, child, fx, fy, fz) {
+		if child != nil &&
+		   !child.destroyed &&
+		   replication_any_part_in_range(service, connection, child, fx, fy, fz) {
 			return true
 		}
 	}
 	return false
 }
 
-// Cached per model, peer and tick so large atomic models are walked once.
 replication_atomic_relevant :: proc(
 	service: ^ReplicatorService,
 	connection: ^Replication_Peer,
 	model: ^classes.Object,
 	fx, fy, fz: f64,
 ) -> bool {
-	if cached, found := service.atomic_relevance[model]; found && cached.tick == service.tick && cached.peer == connection {
+	if cached, found := service.atomic_relevance[model];
+	   found && cached.tick == service.tick && cached.peer == connection {
 		return cached.relevant
 	}
 	relevant := replication_any_part_in_range(service, connection, model, fx, fy, fz)
@@ -1500,7 +1523,14 @@ replication_initialise_entity :: proc(
 	}
 
 	if item.object.class == &classes.Cloth_Class {
-		sent = sent && replication_send_cloth_config(service, connection, item, cast(^classes.Cloth)item.object)
+		sent =
+			sent &&
+			replication_send_cloth_config(
+				service,
+				connection,
+				item,
+				cast(^classes.Cloth)item.object,
+			)
 	}
 	extra_sent := replication_send_extra_properties(service, connection, item, true)
 	sent = sent && extra_sent
@@ -2082,7 +2112,7 @@ replication_send_deformables :: proc(service: ^ReplicatorService, connection: ^R
 	count := len(service.entity_list)
 	if count == 0 {return}
 	sent := 0
-	for _ in 0..<count {
+	for _ in 0 ..< count {
 		if sent >= REPLICATION_MAX_DEFORMABLES_PER_TICK {break}
 		index := connection.deformable_cursor % count
 		connection.deformable_cursor = index + 1
@@ -2134,7 +2164,17 @@ replication_send_extra_properties :: proc(
 	if classes.Is_A_Class(item.object, &classes.Attachment_Class) {append(&sendable, "CFrame")}
 	if item.object.class == &classes.BoneAttachment_Class {append(&sendable, "BoneName")}
 	if replication_builtin_property(item.object, "CanTouch") {
-		append(&sendable, "CanTouch", "Gravity", "TopSurface", "BottomSurface", "FrontSurface", "BackSurface", "LeftSurface", "RightSurface")
+		append(
+			&sendable,
+			"CanTouch",
+			"Gravity",
+			"TopSurface",
+			"BottomSurface",
+			"FrontSurface",
+			"BackSurface",
+			"LeftSurface",
+			"RightSurface",
+		)
 	}
 	if replication_builtin_property(item.object, "MeshId") {
 		append(&sendable, "MeshId")

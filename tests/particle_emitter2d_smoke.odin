@@ -1,7 +1,7 @@
 package main
 
-import classes "../src/engine/classes"
 import kineffi "../src/engine/bindings"
+import classes "../src/engine/classes"
 import renderer "../src/engine/renderer"
 import runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
@@ -20,7 +20,9 @@ main :: proc() {
 	defer runtime.Environment_Destroy(&environment)
 	defer vm.Close(&script_vm)
 
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 screen = Instance.new("ScreenGui")
 frame = Instance.new("Frame", screen)
 frame.Size = UDim2.fromOffset(240, 120)
@@ -74,7 +76,8 @@ clone:Destroy()
 emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.None
 emitter.FlipbookStartRandom = false
 emitter:Emit(5)
-`)
+`,
+	)
 	vm.GetGlobal(script_vm.L, "emitter")
 	emitter := cast(^classes.ParticleEmitter2D)classes.Object_From_Argument(script_vm.L, -1)
 	vm.Pop(script_vm.L)
@@ -84,7 +87,10 @@ emitter:Emit(5)
 
 	classes.Step(&environment.classes, script_vm.L, 0.25, phase = .Update)
 	assert(len(emitter.particles) == 5, "particles did not survive before their lifetime")
-	assert(emitter.particles[0].position.Y < -2.4, "particle integration did not advance the position")
+	assert(
+		emitter.particles[0].position.Y < -2.4,
+		"particle integration did not advance the position",
+	)
 
 	surface := kineffi.Kine_Skia_Surface_Create(256, 256)
 	assert(surface != nil, "Skia test surface could not be created")
@@ -120,7 +126,9 @@ emitter:Emit(5)
 	run(&script_vm, "emitter:Clear()")
 	assert(len(emitter.particles) == 0, "Clear did not remove particles")
 
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.Custom
 emitter.FlipbookSizeX = 3
 emitter.FlipbookSizeY = 2
@@ -128,11 +136,17 @@ emitter.EmissionMode = Enum.ParticleEmitter2DEmissionMode.BoundingBox
 emitter.EmissionSpread = Vector2.new(0.5, 0.25)
 emitter.Rate = 20
 emitter.Enabled = true
-`)
+`,
+	)
 	classes.Step(&environment.classes, script_vm.L, 0.1, phase = .Update)
 	assert(len(emitter.particles) == 2, "Rate did not emit two particles in 0.1 seconds")
-	assert(emitter.flipbook_size_x == 3 && emitter.flipbook_size_y == 2, "custom flipbook dimensions were not applied")
-	run(&script_vm, `
+	assert(
+		emitter.flipbook_size_x == 3 && emitter.flipbook_size_y == 2,
+		"custom flipbook dimensions were not applied",
+	)
+	run(
+		&script_vm,
+		`
 emitter.Enabled = false
 emitter:Clear()
 emitter.LockedToParent = true
@@ -143,7 +157,8 @@ emitter.Speed = NumberRange.new(0)
 emitter.Lifetime = NumberRange.new(5)
 emitter:Emit(1)
 frame.Position = UDim2.fromOffset(80, 70)
-`)
+`,
+	)
 	classes.Step(&environment.classes, script_vm.L, 0.1, phase = .Update)
 	assert(len(emitter.particles) == 1, "locked-particle setup failed")
 	before_world_x := emitter.particles[0].parent_center.X + emitter.particles[0].position.X
@@ -155,8 +170,14 @@ frame.Position = UDim2.fromOffset(120, 110)
 	classes.Step(&environment.classes, script_vm.L, 0.1, phase = .Update)
 	after_world_x := emitter.particles[0].parent_center.X + emitter.particles[0].position.X
 	after_world_y := emitter.particles[0].parent_center.Y + emitter.particles[0].position.Y
-	assert(abs(after_world_x - before_world_x) < 0.01, "unlocking particles snapped their canvas X position")
-	assert(abs(after_world_y - before_world_y) < 0.01, "unlocking particles snapped their canvas Y position")
+	assert(
+		abs(after_world_x - before_world_x) < 0.01,
+		"unlocking particles snapped their canvas X position",
+	)
+	assert(
+		abs(after_world_y - before_world_y) < 0.01,
+		"unlocking particles snapped their canvas Y position",
+	)
 	run(&script_vm, "emitter:Clear(); screen:Destroy()")
 
 	fmt.println("PARTICLE_EMITTER_2D_SMOKE_PASSED")

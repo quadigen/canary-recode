@@ -11,7 +11,6 @@ Request :: struct {
 	// Is true if the request is actually a HEAD request,
 	// line.method will be .Get if Server_Opts.redirect_head_to_get is set.
 	is_head:    bool,
-
 	headers:    Headers,
 	url:        URL,
 	client:     net.Endpoint,
@@ -58,7 +57,8 @@ headers_validate :: proc(headers: ^Headers) -> bool {
 	// Content-Length.  Such a message might indicate an attempt to
 	// perform request smuggling (Section 9.5) or response splitting
 	// (Section 9.4) and ought to be handled as an error.
-	if headers_has_unsafe(headers^, "transfer-encoding") && headers_has_unsafe(headers^, "content-length") {
+	if headers_has_unsafe(headers^, "transfer-encoding") &&
+	   headers_has_unsafe(headers^, "content-length") {
 		headers_delete_unsafe(headers, "content-length")
 	}
 

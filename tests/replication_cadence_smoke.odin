@@ -148,20 +148,39 @@ assert(r:ConnectClient("127.0.0.1", 39320))
 		step_network(&client, &client_vm)
 		peak_x = max(peak_x, ramp_x(&client))
 	}
-	assert(peak_x <= server_x + 1, fmt.tprintf("a stopped part coasted %.2f studs", peak_x - server_x))
+	assert(
+		peak_x <= server_x + 1,
+		fmt.tprintf("a stopped part coasted %.2f studs", peak_x - server_x),
+	)
 
-	run_script(&server_vm, `game:GetService("ReplicatorService").SnapshotRate = 10`, "cadence_slow_down")
+	run_script(
+		&server_vm,
+		`game:GetService("ReplicatorService").SnapshotRate = 10`,
+		"cadence_slow_down",
+	)
 	for _ in 0 ..< 140 {
 		run_script(&server_vm, ADVANCE_RAMP, "cadence_slow_ramp")
 		step_network(&server, &server_vm)
 		step_network(&client, &client_vm)
 	}
-	assert(client_service.states_applied - states_after >= 15, "lowering SnapshotRate must not stall state reception")
-	assert(ramp_x(&client) > client_x + 100, "the client must keep rendering motion after the rate changes")
+	assert(
+		client_service.states_applied - states_after >= 15,
+		"lowering SnapshotRate must not stall state reception",
+	)
+	assert(
+		ramp_x(&client) > client_x + 100,
+		"the client must keep rendering motion after the rate changes",
+	)
 	if fixed_clock {
-		assert(client_service.snapshot_rate == 10, "the interpolation delay should follow the server cadence")
+		assert(
+			client_service.snapshot_rate == 10,
+			"the interpolation delay should follow the server cadence",
+		)
 	}
-	assert(client_service.malformed_packets == 0, "the peer must receive the negotiated packet formats")
+	assert(
+		client_service.malformed_packets == 0,
+		"the peer must receive the negotiated packet formats",
+	)
 
 	run_script(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "cadence_client_stop")
 	run_script(&server_vm, `game:GetService("ReplicatorService"):Stop()`, "cadence_server_stop")

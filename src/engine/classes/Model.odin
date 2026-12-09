@@ -12,16 +12,14 @@ Model_Class := Class_Info {
 }
 
 Model :: struct {
-	using object: Object,
-	pivot:        datatypes.CFrame,
-	pivot_set:    bool,
-	scale:        f32,
-	primary_part: ^Object,
+	using object:   Object,
+	pivot:          datatypes.CFrame,
+	pivot_set:      bool,
+	scale:          f32,
+	primary_part:   ^Object,
 	streaming_mode: enums.ModelStreamingMode,
 }
 
-// Players a PersistentPerPlayer model always streams to, kept beside the
-// model so every Model subclass shares the cleanup in Model_Object_Released.
 model_persistent_players: map[^Object][dynamic]^Object
 
 Model_Persistent_For :: proc(model: ^Model, player: ^Object) -> bool {
@@ -278,7 +276,12 @@ model_get :: proc(
 		part := Model_Primary_Part(cast(^Model)object)
 		Push_Object(L, &part.object if part != nil else nil)
 	case "ModelStreamingMode":
-		_ = enums.Push_Item_By_Value(L, enum_registry, "ModelStreamingMode", i64((cast(^Model)object).streaming_mode))
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"ModelStreamingMode",
+			i64((cast(^Model)object).streaming_mode),
+		)
 	case "AddPersistentPlayer", "RemovePersistentPlayer", "GetPersistentPlayers":
 		vm.PushUserdataMethod(L, key)
 	case "MakeJoints",

@@ -7,9 +7,9 @@ import "core:container/queue"
 import "core:mem"
 import "core:net"
 import "core:os"
-import "core:time"
-import "core:sys/posix"
 import "core:sys/kqueue"
+import "core:sys/posix"
+import "core:time"
 
 MAX_EVENTS :: 256
 
@@ -68,10 +68,10 @@ Op_Read :: struct {
 	callback: On_Read,
 	fd:       os.Handle,
 	buf:      []byte,
-	offset:	  int,
-	all:   	  bool,
-	read:  	  int,
-	len:   	  int,
+	offset:   int,
+	all:      bool,
+	read:     int,
+	len:      int,
 }
 
 Op_Write :: struct {
@@ -120,7 +120,7 @@ flush :: proc(io: ^IO) -> os.Errno {
 		ts: posix.timespec
 		ts.tv_nsec = min(min_timeout.? or_else i64(max_timeout), i64(max_timeout))
 		new_events, err := kqueue.kevent(io.kq, events[:change_events], events[:], &ts)
-		if err != nil { return ev_err_to_os_err(err) }
+		if err != nil {return ev_err_to_os_err(err)}
 
 		// PERF: this is ordered and O(N), can this be made unordered?
 		remove_range(&io.io_pending, 0, change_events)
@@ -144,18 +144,30 @@ flush :: proc(io: ^IO) -> os.Errno {
 		context = completed.ctx
 
 		switch &op in completed.operation {
-		case Op_Accept:      do_accept     (io, completed, &op)
-		case Op_Close:       do_close      (io, completed, &op)
-		case Op_Connect:     do_connect    (io, completed, &op)
-		case Op_Read:        do_read       (io, completed, &op)
-		case Op_Recv:        do_recv       (io, completed, &op)
-		case Op_Send:        do_send       (io, completed, &op)
-		case Op_Write:       do_write      (io, completed, &op)
-		case Op_Timeout:     do_timeout    (io, completed, &op)
-		case Op_Next_Tick:   do_next_tick  (io, completed, &op)
-		case Op_Poll:        do_poll       (io, completed, &op)
-		case Op_Poll_Remove: do_poll_remove(io, completed, &op)
-		case: unreachable()
+		case Op_Accept:
+			do_accept(io, completed, &op)
+		case Op_Close:
+			do_close(io, completed, &op)
+		case Op_Connect:
+			do_connect(io, completed, &op)
+		case Op_Read:
+			do_read(io, completed, &op)
+		case Op_Recv:
+			do_recv(io, completed, &op)
+		case Op_Send:
+			do_send(io, completed, &op)
+		case Op_Write:
+			do_write(io, completed, &op)
+		case Op_Timeout:
+			do_timeout(io, completed, &op)
+		case Op_Next_Tick:
+			do_next_tick(io, completed, &op)
+		case Op_Poll:
+			do_poll(io, completed, &op)
+		case Op_Poll_Remove:
+			do_poll_remove(io, completed, &op)
+		case:
+			unreachable()
 		}
 	}
 
@@ -165,7 +177,7 @@ flush :: proc(io: ^IO) -> os.Errno {
 flush_io :: proc(io: ^IO, events: []kqueue.KEvent) -> int {
 	events := events
 	events_loop: for &event, i in events {
-		if len(io.io_pending) <= i { return i }
+		if len(io.io_pending) <= i {return i}
 		completion := io.io_pending[i]
 
 		switch op in completion.operation {
@@ -190,9 +202,12 @@ flush_io :: proc(io: ^IO, events: []kqueue.KEvent) -> int {
 		case Op_Poll:
 			event.ident = uintptr(op.fd)
 			switch op.event {
-			case .Read:  event.filter = .Read
-			case .Write: event.filter = .Write
-			case:        unreachable()
+			case .Read:
+				event.filter = .Read
+			case .Write:
+				event.filter = .Write
+			case:
+				unreachable()
 			}
 
 			event.flags = {.Add, .Enable}
@@ -206,9 +221,12 @@ flush_io :: proc(io: ^IO, events: []kqueue.KEvent) -> int {
 		case Op_Poll_Remove:
 			event.ident = uintptr(op.fd)
 			switch op.event {
-			case .Read:  event.filter = .Read
-			case .Write: event.filter = .Write
-			case:        unreachable()
+			case .Read:
+				event.filter = .Read
+			case .Write:
+				event.filter = .Write
+			case:
+				unreachable()
 			}
 
 			event.flags = {.Delete, .Disable, .One_Shot}
@@ -230,13 +248,13 @@ flush_io :: proc(io: ^IO, events: []kqueue.KEvent) -> int {
 flush_timeouts :: proc(io: ^IO) -> (min_timeout: Maybe(i64)) {
 	now: time.Time
 	// PERF: is there a faster way to compare time? Or time since program start and compare that?
-	if len(io.timeouts) > 0 { now = time.now() }
+	if len(io.timeouts) > 0 {now = time.now()}
 
 	for i := len(io.timeouts) - 1; i >= 0; i -= 1 {
 		completion := io.timeouts[i]
 
 		timeout, ok := &completion.operation.(Op_Timeout)
-		if !ok { panic("non-timeout operation found in the timeouts queue") }
+		if !ok {panic("non-timeout operation found in the timeouts queue")}
 
 		unow := time.to_unix_nanoseconds(now)
 		expires := time.to_unix_nanoseconds(timeout.expires)
@@ -394,9 +412,9 @@ do_recv :: proc(io: ^IO, completion: ^Completion, op: ^Op_Recv) {
 }
 
 do_send :: proc(io: ^IO, completion: ^Completion, op: ^Op_Send) {
-	sent:  u32
+	sent: u32
 	errno: os.Errno
-	err:   net.Network_Error
+	err: net.Network_Error
 
 	switch sock in op.socket {
 	case net.TCP_Socket:
@@ -407,7 +425,13 @@ do_send :: proc(io: ^IO, completion: ^Completion, op: ^Op_Send) {
 
 	case net.UDP_Socket:
 		toaddr := _endpoint_to_sockaddr(op.endpoint.(net.Endpoint))
-		sent, errno = os.sendto(os.Socket(sock), op.buf, 0, cast(^os.SOCKADDR)&toaddr, i32(toaddr.len))
+		sent, errno = os.sendto(
+			os.Socket(sock),
+			op.buf,
+			0,
+			cast(^os.SOCKADDR)&toaddr,
+			i32(toaddr.len),
+		)
 		if errno != nil {
 			err = net._udp_send_error()
 		}

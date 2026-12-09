@@ -40,7 +40,15 @@ sdk_push_value :: proc(ctx: ^Context, value: SDK_Value) -> bool {
 	case .Integer:
 		vm.PushInteger(L, value.integer)
 	case .Color3:
-		datatypes.Push_Color3(L, ctx.datatypes, datatypes.Color3{R = f32(value.vector.x), G = f32(value.vector.y), B = f32(value.vector.z)})
+		datatypes.Push_Color3(
+			L,
+			ctx.datatypes,
+			datatypes.Color3 {
+				R = f32(value.vector.x),
+				G = f32(value.vector.y),
+				B = f32(value.vector.z),
+			},
+		)
 	case .String:
 		if value.text == nil {return false}
 		vm.PushString(L, string(value.text))

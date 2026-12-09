@@ -20,18 +20,30 @@ workspace_surface_slot :: proc(surface: enums.SurfaceType) -> int {
 	}
 }
 
-workspace_surface_texture :: proc(workspace: ^Workspace, ctx: ^kineffi.KineFilamentContext, slot: int) -> ^kineffi.KineFilamentTex {
+workspace_surface_texture :: proc(
+	workspace: ^Workspace,
+	ctx: ^kineffi.KineFilamentContext,
+	slot: int,
+) -> ^kineffi.KineFilamentTex {
 	if workspace.surface_textures[slot] != nil {return workspace.surface_textures[slot]}
 	albedo, normal: string
 	switch slot {
 	case 0:
-		albedo, normal = #load("../assets/surfaces/studs-albedo.png"), #load("../assets/surfaces/studs-normal.png")
+		albedo, normal =
+			#load("../assets/surfaces/studs-albedo.png"),
+			#load("../assets/surfaces/studs-normal.png")
 	case 1:
-		albedo, normal = #load("../assets/surfaces/inlet-albedo.png"), #load("../assets/surfaces/inlet-normal.png")
+		albedo, normal =
+			#load("../assets/surfaces/inlet-albedo.png"),
+			#load("../assets/surfaces/inlet-normal.png")
 	case 2:
-		albedo, normal = #load("../assets/surfaces/glue-albedo.png"), #load("../assets/surfaces/glue-normal.png")
+		albedo, normal =
+			#load("../assets/surfaces/glue-albedo.png"),
+			#load("../assets/surfaces/glue-normal.png")
 	case 3:
-		albedo, normal = #load("../assets/surfaces/universal-albedo.png"), #load("../assets/surfaces/universal-normal.png")
+		albedo, normal =
+			#load("../assets/surfaces/universal-albedo.png"),
+			#load("../assets/surfaces/universal-normal.png")
 	}
 	when ODIN_OS != .JS {
 		w, h, channels, nw, nh, nc: i32
@@ -41,13 +53,33 @@ workspace_surface_texture :: proc(workspace: ^Workspace, ctx: ^kineffi.KineFilam
 		defer image.image_free(n)
 		if a == nil || n == nil {return nil}
 		workspace.surface_textures[slot] = kineffi.Kine_Filament_CreatePbrTexFromPixels(
-			ctx, w, h, w * 4, a, nw, nh, nw * 4, n, 0, 0, 0, nil, 0, 0, 0, nil, 0,
+			ctx,
+			w,
+			h,
+			w * 4,
+			a,
+			nw,
+			nh,
+			nw * 4,
+			n,
+			0,
+			0,
+			0,
+			nil,
+			0,
+			0,
+			0,
+			nil,
+			0,
 		)
 	}
 	return workspace.surface_textures[slot]
 }
 
-workspace_surface_mesh :: proc(workspace: ^Workspace, ctx: ^kineffi.KineFilamentContext) -> ^kineffi.KineFilamentMesh {
+workspace_surface_mesh :: proc(
+	workspace: ^Workspace,
+	ctx: ^kineffi.KineFilamentContext,
+) -> ^kineffi.KineFilamentMesh {
 	if workspace.surface_mesh != nil {return workspace.surface_mesh}
 	vertices := [4][8]f32 {
 		{-0.5, 0, -0.5, 0, 1, 0, 0, 0},
@@ -56,7 +88,13 @@ workspace_surface_mesh :: proc(workspace: ^Workspace, ctx: ^kineffi.KineFilament
 		{-0.5, 0, 0.5, 0, 1, 0, 0, 1},
 	}
 	indices := [6]u16{0, 2, 1, 0, 3, 2}
-	workspace.surface_mesh = kineffi.Kine_Filament_CreateCustomMesh(ctx, &vertices[0][0], 4, &indices[0], 6)
+	workspace.surface_mesh = kineffi.Kine_Filament_CreateCustomMesh(
+		ctx,
+		&vertices[0][0],
+		4,
+		&indices[0],
+		6,
+	)
 	return workspace.surface_mesh
 }
 

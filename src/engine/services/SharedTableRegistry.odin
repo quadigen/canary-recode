@@ -1,9 +1,6 @@
 package services
 // wire:service
 
-// SharedTableRegistry: named SharedTables reachable from every Actor, in
-// serial and parallel phases.
-
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
@@ -31,7 +28,10 @@ shared_table_registry_construct :: proc(
 	return &service.object
 }
 
-shared_table_registry_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+shared_table_registry_destroy :: proc(
+	object: ^classes.Object,
+	renderer: ^classes.Renderer_Object,
+) {
 	service := cast(^SharedTableRegistry)object
 	for name, t in service.tables {
 		delete(name)

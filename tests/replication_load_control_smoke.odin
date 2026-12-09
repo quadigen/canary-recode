@@ -76,7 +76,10 @@ assert(r:ConnectClient("127.0.0.1", 39217))
 	)
 
 	settle(&server, &server_vm, &client, &client_vm, 90)
-	server_replication := cast(^services.ReplicatorService)services.Ensure_Service(&server.services, "ReplicatorService")
+	server_replication := cast(^services.ReplicatorService)services.Ensure_Service(
+		&server.services,
+		"ReplicatorService",
+	)
 	assert(len(server_replication.peers) == 1)
 	peer := &server_replication.peers[0]
 	join_pending :=
@@ -93,13 +96,17 @@ assert(r.BandwidthBudget == 1024, "steady-state budget setter should apply")
 		"load_control_enter_steady_state",
 	)
 	for _ in 0 ..< 30 {
-		run_script(&server_vm, `
+		run_script(
+			&server_vm,
+			`
 local workspace = game:GetService("Workspace")
 for index = 1, 40 do
     local part = workspace:FindFirstChild("LoadPart" .. tostring(index))
     part.CFrame = part.CFrame + Vector3.new(0, 0.05, 0)
 end
-`, "load_control_pressure")
+`,
+			"load_control_pressure",
+		)
 		step_network(&server, &server_vm)
 		step_network(&client, &client_vm)
 	}
@@ -140,13 +147,17 @@ scale_after_backoff = game:GetService("ReplicatorService"):GetStats().adaptiveSc
 
 
 	for _ in 0 ..< 240 {
-		run_script(&server_vm, `
+		run_script(
+			&server_vm,
+			`
 local workspace = game:GetService("Workspace")
 for index = 1, 40 do
     local part = workspace:FindFirstChild("LoadPart" .. tostring(index))
     part.CFrame = part.CFrame + Vector3.new(0, 0.05, 0)
 end
-`, "load_control_sustained_pressure")
+`,
+			"load_control_sustained_pressure",
+		)
 		step_network(&server, &server_vm)
 		step_network(&client, &client_vm)
 	}

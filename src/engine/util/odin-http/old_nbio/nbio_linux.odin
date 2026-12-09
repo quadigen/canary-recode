@@ -64,18 +64,18 @@ _tick :: proc(io: ^IO) -> os.Errno {
 
 			sqe, err = io_uring.timeout(&io.ring, 0, &t, 1, 0)
 		}
-		if err != nil { return ring_err_to_os_err(err) }
+		if err != nil {return ring_err_to_os_err(err)}
 
 		timeouts += 1
 		io.ios_queued += 1
 
 		ferr := flush(io, 1, &timeouts, &etime)
-		if ferr != os.ERROR_NONE { return ferr }
+		if ferr != os.ERROR_NONE {return ferr}
 	}
 
 	for timeouts > 0 {
 		fcerr := flush_completions(io, 0, &timeouts, &etime)
-		if fcerr != os.ERROR_NONE { return fcerr }
+		if fcerr != os.ERROR_NONE {return fcerr}
 	}
 
 	return os.ERROR_NONE
@@ -89,7 +89,12 @@ _listen :: proc(socket: net.TCP_Socket, backlog := 1000) -> net.Network_Error {
 	return nil
 }
 
-_accept :: proc(io: ^IO, socket: net.TCP_Socket, user: rawptr, callback: On_Accept) -> ^Completion {
+_accept :: proc(
+	io: ^IO,
+	socket: net.TCP_Socket,
+	user: rawptr,
+	callback: On_Accept,
+) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
 	completion.ctx = context
@@ -128,7 +133,15 @@ _close :: proc(io: ^IO, fd: Closable, user: rawptr, callback: On_Close) -> ^Comp
 	return completion
 }
 
-_connect :: proc(io: ^IO, endpoint: net.Endpoint, user: rawptr, callback: On_Connect) -> (^Completion, net.Network_Error) {
+_connect :: proc(
+	io: ^IO,
+	endpoint: net.Endpoint,
+	user: rawptr,
+	callback: On_Connect,
+) -> (
+	^Completion,
+	net.Network_Error,
+) {
 	if endpoint.port == 0 {
 		return nil, net.Dial_Error.Port_Required
 	}
@@ -184,7 +197,14 @@ _read :: proc(
 	return completion
 }
 
-_recv :: proc(io: ^IO, socket: net.Any_Socket, buf: []byte, user: rawptr, callback: On_Recv, all := false) -> ^Completion {
+_recv :: proc(
+	io: ^IO,
+	socket: net.Any_Socket,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Recv,
+	all := false,
+) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
 	completion.ctx = context
@@ -261,8 +281,8 @@ _timeout :: proc(io: ^IO, dur: time.Duration, user: rawptr, callback: On_Timeout
 	nsec := time.duration_nanoseconds(dur)
 	completion.operation = Op_Timeout {
 		callback = callback,
-		expires = linux.Time_Spec{
-			time_sec  = uint(nsec / NANOSECONDS_PER_SECOND),
+		expires = linux.Time_Spec {
+			time_sec = uint(nsec / NANOSECONDS_PER_SECOND),
 			time_nsec = uint(nsec % NANOSECONDS_PER_SECOND),
 		},
 	}
@@ -285,13 +305,20 @@ _next_tick :: proc(io: ^IO, user: rawptr, callback: On_Next_Tick) -> ^Completion
 	return completion
 }
 
-_poll :: proc(io: ^IO, fd: os.Handle, event: Poll_Event, multi: bool, user: rawptr, callback: On_Poll) -> ^Completion {
+_poll :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	event: Poll_Event,
+	multi: bool,
+	user: rawptr,
+	callback: On_Poll,
+) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
 	completion.ctx = context
 	completion.user_data = user
 
-	completion.operation = Op_Poll{
+	completion.operation = Op_Poll {
 		callback = callback,
 		fd       = fd,
 		event    = event,
@@ -306,7 +333,7 @@ _poll_remove :: proc(io: ^IO, fd: os.Handle, event: Poll_Event) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
 	completion.ctx = context
-	completion.operation = Op_Poll_Remove{
+	completion.operation = Op_Poll_Remove {
 		fd    = fd,
 		event = event,
 	}

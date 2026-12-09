@@ -9,10 +9,10 @@ package main
 // a round trip through the service, and separately that the settings the engine
 // believes it pushed carry the same number.
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -30,23 +30,31 @@ main :: proc() {
 
 	// The defaults are raised above Jolt's own, which is the whole point: a pile
 	// of thousands of interpenetrating parts never settles at 0.03.
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local p = game:GetService("Physics")
 assert(p.SleepThreshold > 0.03, "sleep threshold is still Jolt's default")
 assert(p.SleepDelay < 0.5, "sleep delay is still Jolt's default")
 print("defaults:", p.SleepThreshold, p.SleepDelay)
-`, "defaults")
+`,
+		"defaults",
+	)
 
 	// Round trip through the setter.
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local p = game:GetService("Physics")
 p.SleepThreshold = 0.42
 p.SleepDelay = 0.75
 assert(math.abs(p.SleepThreshold - 0.42) < 1e-6, "threshold did not round trip: " .. tostring(p.SleepThreshold))
 assert(math.abs(p.SleepDelay - 0.75) < 1e-6, "delay did not round trip: " .. tostring(p.SleepDelay))
-`, "roundtrip")
+`,
+		"roundtrip",
+	)
 
-	physics := cast(^services.Physics) services.Ensure_Service(&environment.services, "Physics")
+	physics := cast(^services.Physics)services.Ensure_Service(&environment.services, "Physics")
 	if physics == nil {
 		panic("no physics service")
 	}
@@ -63,13 +71,17 @@ assert(math.abs(p.SleepDelay - 0.75) < 1e-6, "delay did not round trip: " .. tos
 
 	// Out-of-range values are clamped rather than rejected, so a bad script
 	// cannot leave the scene with nothing asleep at all.
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local p = game:GetService("Physics")
 p.SleepThreshold = 1000
 assert(p.SleepThreshold <= 2.0, "threshold was not clamped: " .. tostring(p.SleepThreshold))
 p.SleepThreshold = -5
 assert(p.SleepThreshold >= 0, "threshold was not clamped at the low end: " .. tostring(p.SleepThreshold))
-`, "clamp")
+`,
+		"clamp",
+	)
 
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)

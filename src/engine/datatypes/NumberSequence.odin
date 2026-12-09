@@ -9,17 +9,11 @@ NumberSequenceKeypoint :: struct {
 }
 
 NumberSequenceKeypoint_New :: proc(time, value: f32, envelope: f32 = 0) -> NumberSequenceKeypoint {
-	return NumberSequenceKeypoint{
-		Time     = time,
-		Value    = value,
-		Envelope = max(envelope, 0),
-	}
+	return NumberSequenceKeypoint{Time = time, Value = value, Envelope = max(envelope, 0)}
 }
 
 NumberSequenceKeypoint_Equal :: proc(a, b: NumberSequenceKeypoint) -> bool {
-	return a.Time == b.Time &&
-	       a.Value == b.Value &&
-	       a.Envelope == b.Envelope
+	return a.Time == b.Time && a.Value == b.Value && a.Envelope == b.Envelope
 }
 
 NumberSequence :: struct {
@@ -44,7 +38,12 @@ NumberSequence_Clone :: proc(sequence: NumberSequence) -> NumberSequence {
 	return NumberSequence{Keypoints = slice.clone(sequence.Keypoints)}
 }
 
-NumberSequence_FromKeypoints :: proc(keypoints: []NumberSequenceKeypoint) -> (NumberSequence, bool) {
+NumberSequence_FromKeypoints :: proc(
+	keypoints: []NumberSequenceKeypoint,
+) -> (
+	NumberSequence,
+	bool,
+) {
 	if len(keypoints) < 2 {
 		return NumberSequence{}, false
 	}
@@ -59,13 +58,12 @@ NumberSequence_FromKeypoints :: proc(keypoints: []NumberSequenceKeypoint) -> (Nu
 			return NumberSequence{}, false
 		}
 
-		if i > 0 && keypoints[i-1].Time >= keypoint.Time {
+		if i > 0 && keypoints[i - 1].Time >= keypoint.Time {
 			return NumberSequence{}, false
 		}
 	}
 
-	if keypoints[0].Time != 0 ||
-	   keypoints[len(keypoints)-1].Time != 1 {
+	if keypoints[0].Time != 0 || keypoints[len(keypoints) - 1].Time != 1 {
 		return NumberSequence{}, false
 	}
 
@@ -102,14 +100,14 @@ NumberSequence_At :: proc(sequence: NumberSequence, time: f32) -> (value, envelo
 		return k.Value, k.Envelope
 	}
 
-	last := sequence.Keypoints[len(sequence.Keypoints)-1]
+	last := sequence.Keypoints[len(sequence.Keypoints) - 1]
 	if t >= last.Time {
 		return last.Value, last.Envelope
 	}
 
-	for i in 0 ..< len(sequence.Keypoints)-1 {
+	for i in 0 ..< len(sequence.Keypoints) - 1 {
 		a := sequence.Keypoints[i]
-		b := sequence.Keypoints[i+1]
+		b := sequence.Keypoints[i + 1]
 
 		if t >= a.Time && t <= b.Time {
 			span := b.Time - a.Time
@@ -118,8 +116,8 @@ NumberSequence_At :: proc(sequence: NumberSequence, time: f32) -> (value, envelo
 				alpha = (t - a.Time) / span
 			}
 
-			value := a.Value + (b.Value-a.Value)*alpha
-			envelope := a.Envelope + (b.Envelope-a.Envelope)*alpha
+			value := a.Value + (b.Value - a.Value) * alpha
+			envelope := a.Envelope + (b.Envelope - a.Envelope) * alpha
 			return value, envelope
 		}
 	}

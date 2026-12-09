@@ -22,13 +22,13 @@ workspace_append_cloth :: proc(
 	pin := classes.Cloth_World_Pin(cloth)
 	item := kineffi.KineFilamentDrawItem {
 		worldPosition = {pin.x, pin.y, pin.z},
-		mesh      = mesh,
-		shader    = shader,
-		transform = classes.Cloth_Surface_Transform(cloth),
-		r         = cloth.color.R,
-		g         = cloth.color.G,
-		b         = cloth.color.B,
-		flags     = kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS | kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+		mesh          = mesh,
+		shader        = shader,
+		transform     = classes.Cloth_Surface_Transform(cloth),
+		r             = cloth.color.R,
+		g             = cloth.color.G,
+		b             = cloth.color.B,
+		flags         = kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS | kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
 	}
 	if params != nil {
 		params.hash = workspace_hash_u64(params.hash, u64(uintptr(mesh)))
@@ -48,7 +48,8 @@ workspace_cloth_mesh :: proc(
 	ctx: ^kineffi.KineFilamentContext,
 ) -> ^kineffi.KineFilamentMesh {
 	classes.Cloth_Build_Surface(cloth)
-	if cloth.mesh != nil && (cloth.mesh_context != ctx || cloth.mesh_topology_revision != cloth.topology_revision) {
+	if cloth.mesh != nil &&
+	   (cloth.mesh_context != ctx || cloth.mesh_topology_revision != cloth.topology_revision) {
 		kineffi.Kine_Filament_DestroyMesh(cloth.mesh_context, cloth.mesh)
 		cloth.mesh = nil
 	}

@@ -1710,7 +1710,12 @@ workspace_stream_list :: proc(L: ^vm.State, workspace: ^Workspace) -> i32 {
 
 workspace_replicator :: proc(workspace: ^Workspace) -> ^ReplicatorService {
 	if workspace == nil || workspace.data_model == nil {return nil}
-	return cast(^ReplicatorService)DataModel_Get_Service(cast(^DataModel)workspace.data_model, "ReplicatorService")
+	return(
+		cast(^ReplicatorService)DataModel_Get_Service(
+			cast(^DataModel)workspace.data_model,
+			"ReplicatorService",
+		) \
+	)
 }
 
 workspace_get :: proc(
@@ -1830,7 +1835,8 @@ workspace_set :: proc(
 				_ = vm.RaiseError(L, fmt.tprintf("%s must be between 0 and 1000000", key))
 				return true
 			}
-			if key == "StreamingTargetRadius" {replicator.relevancy_distance = f32(radius)} else {replicator.streaming_min_radius = f32(radius)}
+			if key ==
+			   "StreamingTargetRadius" {replicator.relevancy_distance = f32(radius)} else {replicator.streaming_min_radius = f32(radius)}
 		}
 	case "CurrentCamera":
 		camera := classes.object_from_argument(L, value_index)

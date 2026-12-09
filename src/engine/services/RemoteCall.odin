@@ -105,7 +105,10 @@ remote_can_send_to_peer :: proc(
 	return false
 }
 
-remote_client_send_permitted :: proc(service: ^ReplicatorService, wire_size, expanded_size: int) -> bool {
+remote_client_send_permitted :: proc(
+	service: ^ReplicatorService,
+	wire_size, expanded_size: int,
+) -> bool {
 	if service.mode != .Client {return true}
 	now := transport_time_get()
 	if now - service.client_remote_window_ms >= 1000 {
@@ -114,9 +117,12 @@ remote_client_send_permitted :: proc(service: ^ReplicatorService, wire_size, exp
 		service.client_remote_window_bytes = 0
 		service.client_remote_window_expanded_bytes = 0
 	}
-	return service.client_remote_window_count < REMOTE_CLIENT_RPC_LIMIT &&
-	       wire_size <= REMOTE_CLIENT_RPC_BYTES - int(service.client_remote_window_bytes) &&
-	       expanded_size <= REMOTE_CLIENT_RPC_EXPANDED_BYTES - int(service.client_remote_window_expanded_bytes)
+	return(
+		service.client_remote_window_count < REMOTE_CLIENT_RPC_LIMIT &&
+		wire_size <= REMOTE_CLIENT_RPC_BYTES - int(service.client_remote_window_bytes) &&
+		expanded_size <=
+			REMOTE_CLIENT_RPC_EXPANDED_BYTES - int(service.client_remote_window_expanded_bytes) \
+	)
 }
 
 remote_client_record_send :: proc(service: ^ReplicatorService, wire_size, expanded_size: int) {
@@ -222,13 +228,13 @@ remote_yield_for_invoke :: proc(
 }
 
 remote_loopback_player :: proc(service: ^ReplicatorService) -> ^classes.Object {
-	if service == nil || service.data_model == nil ||
+	if service == nil ||
+	   service.data_model == nil ||
 	   service.data_model.registry == nil {return nil}
 	mode := service.data_model.registry.mode
 	if mode != .Singleplayer && mode != .Standalone {return nil}
 	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
-	if players == nil || players.local_player == nil ||
-	   players.local_player.destroyed {return nil}
+	if players == nil || players.local_player == nil || players.local_player.destroyed {return nil}
 	return &players.local_player.object
 }
 
@@ -270,10 +276,18 @@ remote_call_dispatch :: proc(
 					&bytes,
 					remote_common_capabilities(replicator, replicator.remote),
 				) {
-					return vm.RaiseError(L, "FireServer arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)"), true
+					return vm.RaiseError(
+							L,
+							"FireServer arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+						),
+						true
 				}
 				if unreliable && len(bytes) > UNRELIABLE_REMOTE_MAX_PAYLOAD {
-					return vm.RaiseError(L, "UnreliableRemoteEvent serialized arguments exceed 1000 bytes"), true
+					return vm.RaiseError(
+							L,
+							"UnreliableRemoteEvent serialized arguments exceed 1000 bytes",
+						),
+						true
 				}
 				if !remote_send_fire(
 					replicator,
@@ -282,7 +296,11 @@ remote_call_dispatch :: proc(
 					bytes[:],
 					unreliable,
 				) {
-					return vm.RaiseError(L, "FireServer rejected: remote is not ready, payload is too large, transport is congested, or the 200 RPC/s client limit was reached"), true
+					return vm.RaiseError(
+							L,
+							"FireServer rejected: remote is not ready, payload is too large, transport is congested, or the 200 RPC/s client limit was reached",
+						),
+						true
 				}
 			case .Server:
 
@@ -324,15 +342,28 @@ remote_call_dispatch :: proc(
 					&bytes,
 					remote_common_capabilities(replicator, peer),
 				) {
-					return vm.RaiseError(L, "RemoteEvent arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)"), true
+					return vm.RaiseError(
+							L,
+							"RemoteEvent arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+						),
+						true
 				}
 				if unreliable && len(bytes) > UNRELIABLE_REMOTE_MAX_PAYLOAD {
-					return vm.RaiseError(L, "UnreliableRemoteEvent serialized arguments exceed 1000 bytes"), true
+					return vm.RaiseError(
+							L,
+							"UnreliableRemoteEvent serialized arguments exceed 1000 bytes",
+						),
+						true
 				}
 				entity_id := replication_entity_id(replicator, instance)
 				if method == "FireClient" {
-					if peer == nil || !remote_send_fire(replicator, peer, entity_id, bytes[:], unreliable) {
-						return vm.RaiseError(L, "FireClient rejected: remote unavailable, payload too large, transport congested, or 200 RPC/s limit reached"), true
+					if peer == nil ||
+					   !remote_send_fire(replicator, peer, entity_id, bytes[:], unreliable) {
+						return vm.RaiseError(
+								L,
+								"FireClient rejected: remote unavailable, payload too large, transport congested, or 200 RPC/s limit reached",
+							),
+							true
 					}
 				} else {
 					failed := false
@@ -348,7 +379,11 @@ remote_call_dispatch :: proc(
 						}
 					}
 					if failed {
-						return vm.RaiseError(L, "FireAllClients rejected by one or more clients: payload too large or transport congested"), true
+						return vm.RaiseError(
+								L,
+								"FireAllClients rejected by one or more clients: payload too large or transport congested",
+							),
+							true
 					}
 				}
 			case .Client:
@@ -379,7 +414,11 @@ remote_call_dispatch :: proc(
 					&bytes,
 					remote_common_capabilities(replicator, replicator.remote),
 				) {
-					return vm.RaiseError(L, "InvokeServer arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)"), true
+					return vm.RaiseError(
+							L,
+							"InvokeServer arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+						),
+						true
 				}
 				invoke_id := replicator.next_invoke_id
 				entity_id := replication_entity_id(replicator, instance)
@@ -424,7 +463,11 @@ remote_call_dispatch :: proc(
 					&bytes,
 					remote_common_capabilities(replicator, peer),
 				) {
-					return vm.RaiseError(L, "RemoteFunction arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)"), true
+					return vm.RaiseError(
+							L,
+							"RemoteFunction arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+						),
+						true
 				}
 				invoke_id := replicator.next_invoke_id
 				entity_id := replication_entity_id(replicator, instance)
@@ -716,7 +759,13 @@ remote_run_invoke :: proc(
 		&results,
 		remote_common_capabilities(service, request_peer),
 	) {
-		_ = remote_send_invoke_error(service, request_peer, entity_id, invoke_id, "RemoteFunction result cannot be serialized")
+		_ = remote_send_invoke_error(
+			service,
+			request_peer,
+			entity_id,
+			invoke_id,
+			"RemoteFunction result cannot be serialized",
+		)
 		return
 	}
 	if !remote_send_invoke_result(service, request_peer, entity_id, invoke_id, results[:]) {

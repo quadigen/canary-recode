@@ -15,19 +15,19 @@ import odin_runtime "base:runtime"
 Context :: native_api.Context
 
 Owned_Context :: struct {
-	script_vm:          vm.VM,
-	environment:        engine_runtime.Environment,
-	sdk_renderer:       renderer.RendererObject,
-	headless_surface:       ^kineffi.KineSkiaSurface,
-	framebuffer_pixels:     []u8,
-	framebuffer_width:      i32,
-	framebuffer_height:     i32,
-	framebuffer_row_bytes:  u32,
-	framebuffer_flip_y:     bool,
-	framebuffer_alpha:      u8,
-	compositor_backend:     native_compositor.Backend,
-	gl_compositor:          ^kineffi.KineGLCompositor,
-	owns_renderer:          bool,
+	script_vm:             vm.VM,
+	environment:           engine_runtime.Environment,
+	sdk_renderer:          renderer.RendererObject,
+	headless_surface:      ^kineffi.KineSkiaSurface,
+	framebuffer_pixels:    []u8,
+	framebuffer_width:     i32,
+	framebuffer_height:    i32,
+	framebuffer_row_bytes: u32,
+	framebuffer_flip_y:    bool,
+	framebuffer_alpha:     u8,
+	compositor_backend:    native_compositor.Backend,
+	gl_compositor:         ^kineffi.KineGLCompositor,
+	owns_renderer:         bool,
 }
 
 owned_context :: proc(ctx: ^Context) -> ^Owned_Context {

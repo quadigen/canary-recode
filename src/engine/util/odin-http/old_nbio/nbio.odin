@@ -136,7 +136,13 @@ Returns:
 - socket: The opened, bound and listening socket
 - err:    A network error that happened while opening
 */
-open_and_listen_tcp :: proc(io: ^IO, ep: net.Endpoint) -> (socket: net.TCP_Socket, err: net.Network_Error) {
+open_and_listen_tcp :: proc(
+	io: ^IO,
+	ep: net.Endpoint,
+) -> (
+	socket: net.TCP_Socket,
+	err: net.Network_Error,
+) {
 	family := net.family_from_endpoint(ep)
 	sock := open_socket(io, family, .TCP) or_return
 	socket = sock.(net.TCP_Socket)
@@ -175,7 +181,7 @@ Inputs:
 */
 On_Close :: #type proc(user: rawptr, ok: bool)
 
-@private
+@(private)
 empty_on_close :: proc(_: rawptr, _: bool) {}
 
 /*
@@ -212,7 +218,12 @@ Inputs:
 - source: The origin of the client
 - err:    A network error that occured during the accept process
 */
-On_Accept :: #type proc(user: rawptr, client: net.TCP_Socket, source: net.Endpoint, err: net.Network_Error)
+On_Accept :: #type proc(
+	user: rawptr,
+	client: net.TCP_Socket,
+	source: net.Endpoint,
+	err: net.Network_Error,
+)
 
 /*
 Using the given socket, accepts the next incoming connection, calling the callback when that happens
@@ -264,7 +275,12 @@ Inputs:
 - udp_client: If the given socket was a `net.UDP_Socket`, this will be the client that was received from
 - err:        A network error if it occured
 */
-On_Recv :: #type proc(user: rawptr, received: int, udp_client: Maybe(net.Endpoint), err: net.Network_Error)
+On_Recv :: #type proc(
+	user: rawptr,
+	received: int,
+	udp_client: Maybe(net.Endpoint),
+	err: net.Network_Error,
+)
 
 /*
 Receives from the given socket, at most `len(buf)` bytes, and calls the given callback
@@ -378,7 +394,13 @@ Inputs:
 - user:     A pointer that will be passed through to the callback, free to use by you and untouched by us
 - callback: The callback that is called when the operation completes, see docs for `On_Sent` for its arguments
 */
-send_all_tcp :: proc(io: ^IO, socket: net.TCP_Socket, buf: []byte, user: rawptr, callback: On_Sent) {
+send_all_tcp :: proc(
+	io: ^IO,
+	socket: net.TCP_Socket,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Sent,
+) {
 	_send(io, socket, buf, user, callback, all = true)
 }
 
@@ -437,7 +459,15 @@ Returns:
 - handle: The file handle
 - err:    The error code when an error occured, 0 otherwise
 */
-open :: proc(io: ^IO, path: string, mode: int = os.O_RDONLY, perm: int = 0) -> (handle: os.Handle, err: os.Errno) {
+open :: proc(
+	io: ^IO,
+	path: string,
+	mode: int = os.O_RDONLY,
+	perm: int = 0,
+) -> (
+	handle: os.Handle,
+	err: os.Errno,
+) {
 	return _open(io, path, mode, perm)
 }
 
@@ -469,7 +499,15 @@ Returns:
 - new_offset: The offset that the file is at when the operation completed
 - err:        The error when an error occured, 0 otherwise
 */
-seek :: proc(io: ^IO, fd: os.Handle, offset: int, whence: Whence = .Set) -> (new_offset: int, err: os.Errno) {
+seek :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	offset: int,
+	whence: Whence = .Set,
+) -> (
+	new_offset: int,
+	err: os.Errno,
+) {
 	return _seek(io, fd, offset, whence)
 }
 
@@ -528,7 +566,14 @@ Inputs:
 - user:     A pointer that will be passed through to the callback, free to use by you and untouched by us
 - callback: The callback that is called when the operation completes, see docs for `On_Read` for its arguments
 */
-read_at :: proc(io: ^IO, fd: os.Handle, offset: int, buf: []byte, user: rawptr, callback: On_Read) {
+read_at :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	offset: int,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Read,
+) {
 	_read(io, fd, offset, buf, user, callback)
 }
 
@@ -545,7 +590,14 @@ Inputs:
 - user:     A pointer that will be passed through to the callback, free to use by you and untouched by us
 - callback: The callback that is called when the operation completes, see docs for `On_Read` for its arguments
 */
-read_at_all :: proc(io: ^IO, fd: os.Handle, offset: int, buf: []byte, user: rawptr, callback: On_Read) {
+read_at_all :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	offset: int,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Read,
+) {
 	_read(io, fd, offset, buf, user, callback, all = true)
 }
 
@@ -566,7 +618,13 @@ Inputs:
 Returns:
 - buf:      The buffer allocated to the size retrieved by seeking to the end of the file that is filled before calling the callback
 */
-read_full :: proc(io: ^IO, fd: os.Handle, user: rawptr, callback: On_Read, allocator := context.allocator) -> []byte {
+read_full :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	user: rawptr,
+	callback: On_Read,
+	allocator := context.allocator,
+) -> []byte {
 	size, err := seek(io, fd, 0, .End)
 	if err != os.ERROR_NONE {
 		callback(user, 0, err)
@@ -640,7 +698,14 @@ Inputs:
 - user:     A pointer that will be passed through to the callback, free to use by you and untouched by us
 - callback: The callback that is called when the operation completes, see docs for `On_Write` for its arguments
 */
-write_at :: proc(io: ^IO, fd: os.Handle, offset: int, buf: []byte, user: rawptr, callback: On_Write) {
+write_at :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	offset: int,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Write,
+) {
 	_write(io, fd, offset, buf, user, callback)
 }
 
@@ -659,7 +724,14 @@ Inputs:
 - user:     A pointer that will be passed through to the callback, free to use by you and untouched by us
 - callback: The callback that is called when the operation completes, see docs for `On_Write` for its arguments
 */
-write_at_all :: proc(io: ^IO, fd: os.Handle, offset: int, buf: []byte, user: rawptr, callback: On_Write) {
+write_at_all :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	offset: int,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Write,
+) {
 	_write(io, fd, offset, buf, user, callback, true)
 }
 
@@ -690,7 +762,14 @@ Inputs:
 - user:     An optional pointer that will be passed through to the callback, free to use by you and untouched by us
 - callback: The callback that is called when the operation completes, see docs for `On_Poll` for its arguments
 */
-poll :: proc(io: ^IO, fd: os.Handle, event: Poll_Event, multi: bool, user: rawptr, callback: On_Poll) {
+poll :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	event: Poll_Event,
+	multi: bool,
+	user: rawptr,
+	callback: On_Poll,
+) {
 	_poll(io, fd, event, multi, user, callback)
 }
 
@@ -713,7 +792,6 @@ MAX_USER_ARGUMENTS :: size_of(rawptr) * 5
 Completion :: struct {
 	// Implementation specifics, don't use outside of implementation/os.
 	using _:   _Completion,
-
 	user_data: rawptr,
 
 	// Callback pointer and user args passed in poly variants.

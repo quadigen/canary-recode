@@ -244,7 +244,7 @@ IORing_Poll_Bits :: enum {
 	ADD_LEVEL,
 }
 
-IORing_Poll_Flags :: bit_set[IORing_Poll_Bits; u32]
+IORing_Poll_Flags :: bit_set[IORing_Poll_Bits;u32]
 
 /*
   * send/sendmsg and recv/recvmsg flags (sq.ioprio)
@@ -473,6 +473,19 @@ sys_io_uring_enter :: proc "contextless" (
 	)
 }
 
-sys_io_uring_register :: proc "contextless" (fd: u32, opcode: IORING_REGISTER, arg: rawptr, nr_args: u32) -> int {
-	return int(intrinsics.syscall(SYS_io_uring_register, uintptr(fd), uintptr(opcode), uintptr(arg), uintptr(nr_args)))
+sys_io_uring_register :: proc "contextless" (
+	fd: u32,
+	opcode: IORING_REGISTER,
+	arg: rawptr,
+	nr_args: u32,
+) -> int {
+	return int(
+		intrinsics.syscall(
+			SYS_io_uring_register,
+			uintptr(fd),
+			uintptr(opcode),
+			uintptr(arg),
+			uintptr(nr_args),
+		),
+	)
 }

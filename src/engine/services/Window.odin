@@ -1,9 +1,9 @@
 package services
 // wire:service
-import platform "../platform"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
+import platform "../platform"
 import vm "../vm"
 
 Window_Class := classes.Class_Info {
@@ -47,9 +47,14 @@ Window_namecall :: proc(
 	datatype_registry: ^datatypes.Registry,
 	enum_registry: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	service := cast(^Window)object
-	if method != "GetResolution" && method != "SetResolution" && method != "SetUIScale" {return 0, false}
+	if method != "GetResolution" &&
+	   method != "SetResolution" &&
+	   method != "SetUIScale" {return 0, false}
 
 	if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {return 0, false}
 	registry := service.data_model.registry

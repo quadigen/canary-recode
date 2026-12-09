@@ -1,8 +1,8 @@
 package profiling
 
-import "base:runtime"
 import platform "../platform"
 import luauh "../vm/luauh"
+import "base:runtime"
 
 GC_Frame_Stats :: struct {
 	steps:    u64,

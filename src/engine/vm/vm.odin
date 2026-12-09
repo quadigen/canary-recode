@@ -58,7 +58,6 @@ Userdata_Destroy_Proc :: proc(value, ctx: rawptr)
 Userdata_Binary_Proc :: proc(L: ^State, value, ctx: rawptr, self_index, other_index: int) -> bool
 Userdata_Unary_Proc :: proc(L: ^State, value, ctx: rawptr) -> bool
 Userdata_Equal_Proc :: proc(value, other, ctx: rawptr) -> bool
-// Raw handlers see the key at stack index 2 (and the value at 3) of any type.
 Userdata_Raw_Proc :: proc(L: ^State, value, ctx: rawptr) -> i32
 
 Userdata_Binding :: struct {

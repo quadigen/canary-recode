@@ -1,15 +1,15 @@
 // The client used to hold the character with a `continue` placed before
 // CharacterController_Tick, which meant the controller's GroundDetector,
-	// CollisionController and jump handling never ran. That presented as a
-	// character that could not jump, could not collide, and sat at a fixed Y.
-	// This asserts a character standing on a real collidable floor can jump: the
-	// controller must own gravity, collision and jumping, with nothing in the
-	// character service short-circuiting it.
+// CollisionController and jump handling never ran. That presented as a
+// character that could not jump, could not collide, and sat at a fixed Y.
+// This asserts a character standing on a real collidable floor can jump: the
+// controller must own gravity, collision and jumping, with nothing in the
+// character service short-circuiting it.
 package main
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -48,7 +48,9 @@ main :: proc() {
 	// floor. That is the shape that made the old client-side ground probe
 	// misreport "no support" and freeze the character instead of letting the
 	// controller jump and collide.
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39228))
 local floor = Instance.new("Part", workspace)
 floor.Name = "Floor"
@@ -62,31 +64,47 @@ marker.CFrame = CFrame.new(0, 6, 0)
 marker.Anchored = true
 marker.CanCollide = false
 marker.CanQuery = false
-`, "jump_server_start")
-	run_script(&client_vm, `
+`,
+		"jump_server_start",
+	)
+	run_script(
+		&client_vm,
+		`
 assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39228))
-`, "jump_client_start")
+`,
+		"jump_client_start",
+	)
 
 	// Let the character spawn, land and settle on the floor.
 	step_pair(&server, &server_vm, &client, &client_vm, 180)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 assert(character and character.RootPart, "the client never got a character")
 jump_ground_y = character.RootPart.Position.Y
 assert(jump_ground_y > 5, "the character was not standing on the floor, y=" .. tostring(jump_ground_y))
-`, "jump_client_grounded")
+`,
+		"jump_client_grounded",
+	)
 
 	// Jump, and sample while airborne.
 	run_script(&client_vm, `
 game:GetService("CharacterService"):Jump()
 `, "jump_client_do")
 	step_pair(&server, &server_vm, &client, &client_vm, 12)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 jump_peak_y = character.RootPart.Position.Y
-`, "jump_client_sample")
+`,
+		"jump_client_sample",
+	)
 
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 local peak = jump_peak_y
 assert(
@@ -94,18 +112,24 @@ assert(
 	"the character did not jump: ground y=" .. tostring(jump_ground_y) ..
 		" peak y=" .. tostring(peak)
 )
-`, "jump_client_rose")
+`,
+		"jump_client_rose",
+	)
 
 	// And it must come back down onto the floor rather than falling through it.
 	step_pair(&server, &server_vm, &client, &client_vm, 120)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 local y = character.RootPart.Position.Y
 assert(
 	y > 5,
 	"the character fell through the floor after jumping, y=" .. tostring(y)
 )
-`, "jump_client_landed")
+`,
+		"jump_client_landed",
+	)
 
 	run_script(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "jump_client_stop")
 	step_pair(&server, &server_vm, &client, &client_vm, 30)

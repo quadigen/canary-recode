@@ -43,10 +43,10 @@ workspace_append_softbody :: proc(
 	}
 	frame := classes.SoftBody_Current_CFrame(body)
 	item := kineffi.KineFilamentDrawItem {
-		mesh         = mesh,
-		shader       = shader,
-		tex          = material.texture,
-		transform    = {
+		mesh          = mesh,
+		shader        = shader,
+		tex           = material.texture,
+		transform     = {
 			f32(frame.r00),
 			f32(frame.r01),
 			f32(frame.r02),
@@ -64,16 +64,16 @@ workspace_append_softbody :: proc(
 			0,
 			1,
 		},
-		r            = body.color.R,
-		g            = body.color.G,
-		b            = body.color.B,
-		param1       = surface.param1,
-		param2       = surface.param2,
-		param3       = surface.param3,
-		transmission = surface.transmission,
-		materialKind = surface.kind,
-		reserved     = alpha_bits,
-		flags        = kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS | kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+		r             = body.color.R,
+		g             = body.color.G,
+		b             = body.color.B,
+		param1        = surface.param1,
+		param2        = surface.param2,
+		param3        = surface.param3,
+		transmission  = surface.transmission,
+		materialKind  = surface.kind,
+		reserved      = alpha_bits,
+		flags         = kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS | kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
 		worldPosition = {frame.x, frame.y, frame.z},
 	}
 	if params != nil {

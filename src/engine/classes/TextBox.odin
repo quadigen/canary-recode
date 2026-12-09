@@ -5963,215 +5963,215 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 // Editing and navigation keys for the primary cursor. Multi-cursor edits call
 // this once per cursor.
 text_box_handle_edit_key :: proc(box: ^TextBox, scancode: sdl3.Scancode, shift, shortcut: bool) {
-		#partial switch scancode {
+	#partial switch scancode {
 
-		case .PAGEUP:
-			if box.code_editor {
-				amount := max(int(box.absolute_size.Y / text_box_line_height(box)) - 1, 1)
-				text_box_move_vertical(box, -1, shift, amount)
-			}
+	case .PAGEUP:
+		if box.code_editor {
+			amount := max(int(box.absolute_size.Y / text_box_line_height(box)) - 1, 1)
+			text_box_move_vertical(box, -1, shift, amount)
+		}
 
-		case .PAGEDOWN:
-			if box.code_editor {
-				amount := max(int(box.absolute_size.Y / text_box_line_height(box)) - 1, 1)
-				text_box_move_vertical(box, 1, shift, amount)
-			}
+	case .PAGEDOWN:
+		if box.code_editor {
+			amount := max(int(box.absolute_size.Y / text_box_line_height(box)) - 1, 1)
+			text_box_move_vertical(box, 1, shift, amount)
+		}
 
-		case .UP:
-			text_box_move_vertical(box, -1, shift)
+	case .UP:
+		text_box_move_vertical(box, -1, shift)
 
-		case .DOWN:
-			text_box_move_vertical(box, 1, shift)
+	case .DOWN:
+		text_box_move_vertical(box, 1, shift)
 
-		case .TAB:
-			if box.code_editor {
-				text_box_indent_selection(box, shift)
-			}
+	case .TAB:
+		if box.code_editor {
+			text_box_indent_selection(box, shift)
+		}
 
 
-		case .BACKSPACE:
-			if !box.text_editable {
-				return
-			}
+	case .BACKSPACE:
+		if !box.text_editable {
+			return
+		}
 
-			if text_box_delete_selection(box) {
-				return
-			}
+		if text_box_delete_selection(box) {
+			return
+		}
 
-			if box.cursor_byte > 0 {
-				previous := text_box_utf8_prev_boundary(box.text, box.cursor_byte)
-				if shortcut && box.code_editor {
-					previous = text_box_word_left(box.text, box.cursor_byte)
-				} else if box.code_editor && box.smart_backspace && box.tab_spaces {
-					line_start := text_box_line_start(box.text, box.cursor_byte)
-					whitespace_only := true
-					for i := line_start; i < box.cursor_byte; i += 1 {
-						if box.text[i] != ' ' {whitespace_only = false; break}
-					}
-					if whitespace_only && box.cursor_byte - line_start > 0 {
-						column := box.cursor_byte - line_start
-						amount := (column - 1) % max(box.tab_size, 1) + 1
-						previous = box.cursor_byte - amount
-					}
+		if box.cursor_byte > 0 {
+			previous := text_box_utf8_prev_boundary(box.text, box.cursor_byte)
+			if shortcut && box.code_editor {
+				previous = text_box_word_left(box.text, box.cursor_byte)
+			} else if box.code_editor && box.smart_backspace && box.tab_spaces {
+				line_start := text_box_line_start(box.text, box.cursor_byte)
+				whitespace_only := true
+				for i := line_start; i < box.cursor_byte; i += 1 {
+					if box.text[i] != ' ' {whitespace_only = false; break}
 				}
-				text_box_erase(box, previous, box.cursor_byte)
-			}
-
-
-		case .DELETE:
-			if !box.text_editable {
-				return
-			}
-
-			if text_box_delete_selection(box) {
-				return
-			}
-
-			if box.cursor_byte < len(box.text) {
-				next := text_box_utf8_next_boundary(box.text, box.cursor_byte)
-				if shortcut && box.code_editor {
-					next = text_box_word_right(box.text, box.cursor_byte)
-				}
-				text_box_erase(box, box.cursor_byte, next)
-			}
-
-
-		case .LEFT:
-			selection_start, selection_finish, selected := text_box_selection_bounds(box)
-
-			_ = selection_finish
-
-			if selected && !shift {
-				box.cursor_byte = selection_start
-
-				box.selection_anchor = selection_start
-			} else {
-				old_cursor := box.cursor_byte
-
-				if !shift {
-					box.selection_anchor = old_cursor
-				}
-
-				if shortcut {
-					box.cursor_byte = text_box_word_left(box.text, old_cursor)
-				} else {
-					box.cursor_byte = text_box_utf8_prev_boundary(box.text, old_cursor)
-				}
-
-				if !shift {
-					box.selection_anchor = box.cursor_byte
+				if whitespace_only && box.cursor_byte - line_start > 0 {
+					column := box.cursor_byte - line_start
+					amount := (column - 1) % max(box.tab_size, 1) + 1
+					previous = box.cursor_byte - amount
 				}
 			}
+			text_box_erase(box, previous, box.cursor_byte)
+		}
 
-			text_box_restart_caret(box)
 
+	case .DELETE:
+		if !box.text_editable {
+			return
+		}
 
-		case .RIGHT:
-			selection_start, selection_finish, selected := text_box_selection_bounds(box)
+		if text_box_delete_selection(box) {
+			return
+		}
 
-			_ = selection_start
-
-			if selected && !shift {
-				box.cursor_byte = selection_finish
-
-				box.selection_anchor = selection_finish
-			} else {
-				old_cursor := box.cursor_byte
-
-				if !shift {
-					box.selection_anchor = old_cursor
-				}
-
-				if shortcut {
-					box.cursor_byte = text_box_word_right(box.text, old_cursor)
-				} else {
-					box.cursor_byte = text_box_utf8_next_boundary(box.text, old_cursor)
-				}
-
-				if !shift {
-					box.selection_anchor = box.cursor_byte
-				}
+		if box.cursor_byte < len(box.text) {
+			next := text_box_utf8_next_boundary(box.text, box.cursor_byte)
+			if shortcut && box.code_editor {
+				next = text_box_word_right(box.text, box.cursor_byte)
 			}
+			text_box_erase(box, box.cursor_byte, next)
+		}
 
-			text_box_restart_caret(box)
 
+	case .LEFT:
+		selection_start, selection_finish, selected := text_box_selection_bounds(box)
 
-		case .HOME:
+		_ = selection_finish
+
+		if selected && !shift {
+			box.cursor_byte = selection_start
+
+			box.selection_anchor = selection_start
+		} else {
 			old_cursor := box.cursor_byte
 
-			target := 0
-
-			if !shortcut && (box.code_editor || box.multi_line) {
-				target = text_box_line_start(box.text, old_cursor)
-				if box.smart_home {
-					end := text_box_line_end(box.text, old_cursor)
-					first_nonspace := target
-					for first_nonspace < end &&
-					    (box.text[first_nonspace] == ' ' || box.text[first_nonspace] == '\t') {
-						first_nonspace += 1
-					}
-					if old_cursor != first_nonspace {target = first_nonspace}
-				}
+			if !shift {
+				box.selection_anchor = old_cursor
 			}
 
-			if shift {
-				if box.selection_anchor == box.cursor_byte {
-					box.selection_anchor = old_cursor
-				}
-
-				box.cursor_byte = target
+			if shortcut {
+				box.cursor_byte = text_box_word_left(box.text, old_cursor)
 			} else {
-				box.cursor_byte = target
-				box.selection_anchor = target
+				box.cursor_byte = text_box_utf8_prev_boundary(box.text, old_cursor)
 			}
 
-			box.preferred_x_valid = false
-
-			text_box_restart_caret(box)
-
-
-		case .END:
-			old_cursor := box.cursor_byte
-
-			end := len(box.text)
-
-			if !shortcut && (box.code_editor || box.multi_line) {
-				end = text_box_line_end(box.text, old_cursor)
-			}
-
-			if shift {
-				if box.selection_anchor == box.cursor_byte {
-					box.selection_anchor = old_cursor
-				}
-
-				box.cursor_byte = end
-			} else {
-				box.cursor_byte = end
-				box.selection_anchor = end
-			}
-
-			box.preferred_x_valid = false
-
-			text_box_restart_caret(box)
-
-
-		case .RETURN, .KP_ENTER:
-			if box.code_editor {
-				text_box_insert_newline(box)
-			} else if box.multi_line {
-				if box.text_editable {text_box_insert(box, "\n")}
-			} else {
-				TextBox_blur(box, true)
-			}
-
-
-		case .ESCAPE:
-			if box.find_visible {
-				text_box_close_find(box)
-			} else {
-				TextBox_blur(box)
+			if !shift {
+				box.selection_anchor = box.cursor_byte
 			}
 		}
+
+		text_box_restart_caret(box)
+
+
+	case .RIGHT:
+		selection_start, selection_finish, selected := text_box_selection_bounds(box)
+
+		_ = selection_start
+
+		if selected && !shift {
+			box.cursor_byte = selection_finish
+
+			box.selection_anchor = selection_finish
+		} else {
+			old_cursor := box.cursor_byte
+
+			if !shift {
+				box.selection_anchor = old_cursor
+			}
+
+			if shortcut {
+				box.cursor_byte = text_box_word_right(box.text, old_cursor)
+			} else {
+				box.cursor_byte = text_box_utf8_next_boundary(box.text, old_cursor)
+			}
+
+			if !shift {
+				box.selection_anchor = box.cursor_byte
+			}
+		}
+
+		text_box_restart_caret(box)
+
+
+	case .HOME:
+		old_cursor := box.cursor_byte
+
+		target := 0
+
+		if !shortcut && (box.code_editor || box.multi_line) {
+			target = text_box_line_start(box.text, old_cursor)
+			if box.smart_home {
+				end := text_box_line_end(box.text, old_cursor)
+				first_nonspace := target
+				for first_nonspace < end &&
+				    (box.text[first_nonspace] == ' ' || box.text[first_nonspace] == '\t') {
+					first_nonspace += 1
+				}
+				if old_cursor != first_nonspace {target = first_nonspace}
+			}
+		}
+
+		if shift {
+			if box.selection_anchor == box.cursor_byte {
+				box.selection_anchor = old_cursor
+			}
+
+			box.cursor_byte = target
+		} else {
+			box.cursor_byte = target
+			box.selection_anchor = target
+		}
+
+		box.preferred_x_valid = false
+
+		text_box_restart_caret(box)
+
+
+	case .END:
+		old_cursor := box.cursor_byte
+
+		end := len(box.text)
+
+		if !shortcut && (box.code_editor || box.multi_line) {
+			end = text_box_line_end(box.text, old_cursor)
+		}
+
+		if shift {
+			if box.selection_anchor == box.cursor_byte {
+				box.selection_anchor = old_cursor
+			}
+
+			box.cursor_byte = end
+		} else {
+			box.cursor_byte = end
+			box.selection_anchor = end
+		}
+
+		box.preferred_x_valid = false
+
+		text_box_restart_caret(box)
+
+
+	case .RETURN, .KP_ENTER:
+		if box.code_editor {
+			text_box_insert_newline(box)
+		} else if box.multi_line {
+			if box.text_editable {text_box_insert(box, "\n")}
+		} else {
+			TextBox_blur(box, true)
+		}
+
+
+	case .ESCAPE:
+		if box.find_visible {
+			text_box_close_find(box)
+		} else {
+			TextBox_blur(box)
+		}
+	}
 }
 
 

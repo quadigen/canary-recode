@@ -116,7 +116,9 @@ sound_service_namecall :: proc(
 	case "SetListener":
 		item := enums.Arg_Item(L, 2, en, "ListenerType")
 		kind := enums.ListenerType(item.value)
-		listener := classes.Audio_Listener_State{kind = kind}
+		listener := classes.Audio_Listener_State {
+			kind = kind,
+		}
 		switch kind {
 		case .Camera:
 		case .CFrame:
@@ -124,7 +126,11 @@ sound_service_namecall :: proc(
 		case .ObjectPosition, .ObjectCFrame:
 			target := classes.Object_From_Argument(L, 3)
 			if target == nil {
-				return vm.RaiseError(L, "SetListener expects an Instance for ObjectPosition and ObjectCFrame"), true
+				return vm.RaiseError(
+						L,
+						"SetListener expects an Instance for ObjectPosition and ObjectCFrame",
+					),
+					true
 			}
 			listener.object = target
 		}

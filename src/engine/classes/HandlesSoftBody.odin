@@ -61,7 +61,8 @@ Handles_Apply_SoftBody_Axis :: proc(
 
 handles_softbody_bounds :: proc(positions: []kineffi.JPH_Vec3) -> (low, high: datatypes.Vector3) {
 	first := positions[0]
-	low, high = {f64(first.x), f64(first.y), f64(first.z)}, {f64(first.x), f64(first.y), f64(first.z)}
+	low, high =
+		{f64(first.x), f64(first.y), f64(first.z)}, {f64(first.x), f64(first.y), f64(first.z)}
 	for position in positions[1:] {
 		point := datatypes.Vector3{f64(position.x), f64(position.y), f64(position.z)}
 		low = datatypes.Vec3_Min(low, point)

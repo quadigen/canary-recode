@@ -6,28 +6,30 @@ import vm "../src/engine/vm"
 import "core:fmt"
 
 run :: proc(script_vm: ^vm.VM, source, name: string) {
-    ok, err := vm.Run(script_vm, source, name)
-    if !ok {
-        fmt.eprintln(name, err)
-        delete(err)
-        panic("seat/backpack test failed")
-    }
+	ok, err := vm.Run(script_vm, source, name)
+	if !ok {
+		fmt.eprintln(name, err)
+		delete(err)
+		panic("seat/backpack test failed")
+	}
 }
 
 main :: proc() {
-    script_vm := vm.New()
-    environment: engine_runtime.Environment
-    engine_runtime.Environment_Init(&environment, &script_vm)
-    engine_runtime.Environment_Set_Mode(&environment, .Singleplayer)
-    defer {
-        vm.Close(&script_vm)
-        engine_runtime.Environment_Destroy(&environment)
-    }
-    players := cast(^services.Players)services.Ensure_Service(&environment.services, "Players")
-    players.local_player = services.Players_Add(players, script_vm.L, 1, "SeatUser")
-    assert(players.local_player != nil)
+	script_vm := vm.New()
+	environment: engine_runtime.Environment
+	engine_runtime.Environment_Init(&environment, &script_vm)
+	engine_runtime.Environment_Set_Mode(&environment, .Singleplayer)
+	defer {
+		vm.Close(&script_vm)
+		engine_runtime.Environment_Destroy(&environment)
+	}
+	players := cast(^services.Players)services.Ensure_Service(&environment.services, "Players")
+	players.local_player = services.Players_Add(players, script_vm.L, 1, "SeatUser")
+	assert(players.local_player != nil)
 
-    run(&script_vm, `
+	run(
+		&script_vm,
+		`
 local player = game:GetService("Players").LocalPlayer
 local starter = game:GetService("StarterPack")
 local defaultTool = Instance.new("Tool", starter)
@@ -139,6 +141,8 @@ assert(player.Backpack:FindFirstChild("DefaultHammer") ~= tool)
 assert(#player.Backpack:GetChildren() == 1)
 assert(player.StarterGear:FindFirstChild("PermanentLantern") == nil)
 print("SEAT_BACKPACK_LUAU_PASSED")
-`, "seat_backpack_roundtrip")
-    fmt.println("SEAT_BACKPACK_SMOKE_PASSED")
+`,
+		"seat_backpack_roundtrip",
+	)
+	fmt.println("SEAT_BACKPACK_SMOKE_PASSED")
 }

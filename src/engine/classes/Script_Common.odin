@@ -19,21 +19,21 @@ Script_Module_State :: enum {
 }
 
 Script_Common :: struct {
-	source:              string,
-	source_revision:     u64,
-	module_state:        Script_Module_State,
-	module_ref:          i32,
-	require_frame_stack: ^Require_Frame_Stack,
-	execution_state:     Script_Execution_State,
-	enabled:             bool,
-	run_as_plugin:       bool,
-	plugin_security:     bool,
-	plugin_id:           string,
-	plugin_name:         string,
+	source:                string,
+	source_revision:       u64,
+	module_state:          Script_Module_State,
+	module_ref:            i32,
+	require_frame_stack:   ^Require_Frame_Stack,
+	execution_state:       Script_Execution_State,
+	enabled:               bool,
+	run_as_plugin:         bool,
+	plugin_security:       bool,
+	plugin_id:             string,
+	plugin_name:           string,
 	security_capabilities: vm.Thread_Security_Capabilities,
-	restart_requested:   bool,
-	thread:              ^vm.State,
-	thread_ref:          i32,
+	restart_requested:     bool,
+	thread:                ^vm.State,
+	thread_ref:            i32,
 }
 
 Script_Kind :: enum {
@@ -58,7 +58,10 @@ Script_Kind_Of :: proc(object: ^Object) -> (Script_Kind, bool) {
 }
 
 Script_Runs_On_Client :: proc(object: ^Object, kind: Script_Kind) -> bool {
-	return kind == .LocalScript || (kind == .Script && (cast(^Script)object).run_context == .Client)
+	return(
+		kind == .LocalScript ||
+		(kind == .Script && (cast(^Script)object).run_context == .Client) \
+	)
 }
 
 Script_Is_Script :: proc(object: ^Object) -> bool {

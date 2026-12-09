@@ -120,8 +120,10 @@ RopeConstraint_step :: proc(
 	}
 
 	if rope.jolt_system != system ||
-	   rope.jolt_body0 != id0 || rope.jolt_body1 != id1 ||
-	   rope.jolt_offset0 != local0 || rope.jolt_offset1 != local1 {
+	   rope.jolt_body0 != id0 ||
+	   rope.jolt_body1 != id1 ||
+	   rope.jolt_offset0 != local0 ||
+	   rope.jolt_offset1 != local1 {
 		RopeConstraint_release(rope)
 		rope.jolt_system = system
 		rope.jolt_body0, rope.jolt_body1 = id0, id1
@@ -160,12 +162,20 @@ RopeConstraint_step :: proc(
 	// Let the distance constraint close an initially overextended span before adding the links.
 	if rope.jolt_rope == nil && length >= 0.01 && span <= f64(length) * 1.02 {
 		rope.jolt_rope = kineffi.JPH_Rope_Create(
-			system, id0, id1, &world0, &world1, length, rope.thickness * 0.5,
-			rope.can_collide ? 1 : 0, jolt.OBJECT_LAYER_MOVING,
+			system,
+			id0,
+			id1,
+			&world0,
+			&world1,
+			length,
+			rope.thickness * 0.5,
+			rope.can_collide ? 1 : 0,
+			jolt.OBJECT_LAYER_MOVING,
 		)
 		rope.jolt_length = length
 	}
-	if (rope.static_end0 && rope.jolt_world0 != world0) || (rope.static_end1 && rope.jolt_world1 != world1) {
+	if (rope.static_end0 && rope.jolt_world0 != world0) ||
+	   (rope.static_end1 && rope.jolt_world1 != world1) {
 		kineffi.JPH_Rope_Wake(rope.jolt_rope)
 	}
 	rope.jolt_world0, rope.jolt_world1 = world0, world1
@@ -219,7 +229,8 @@ RopeConstraint_set :: proc(
 	case "Attachment0", "Attachment1":
 		value := object_from_argument(L, value_index)
 
-		if !vm.IsNil(L, value_index) && (value == nil || value.destroyed || !Is_A_Class(value, &Attachment_Class)) {
+		if !vm.IsNil(L, value_index) &&
+		   (value == nil || value.destroyed || !Is_A_Class(value, &Attachment_Class)) {
 			return false
 		}
 
@@ -281,6 +292,13 @@ Register_RopeConstraint :: proc(registry: ^Registry) {
 		get = RopeConstraint_get,
 		set = RopeConstraint_set,
 		clone = RopeConstraint_clone,
-		properties = []string{"Attachment0", "Attachment1", "Length", "Thickness", "Visible", "CanCollide"},
+		properties = []string {
+			"Attachment0",
+			"Attachment1",
+			"Length",
+			"Thickness",
+			"Visible",
+			"CanCollide",
+		},
 	)
 }

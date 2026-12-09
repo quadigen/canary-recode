@@ -5,15 +5,10 @@ import "core:strings"
 
 Error_Kind :: enum {
 	None,
-
 	Invalid_Argument,
-
 	Truncated,
-
 	Bad_Magic,
-
 	Unsupported_Version,
-
 	Malformed_Record,
 
 	// The stream decoded cleanly but had bytes left over, which means the reader
@@ -105,11 +100,7 @@ error_tprintf :: proc(format: string, args: ..any) -> string {
 
 // Error_Make builds a failure with a freshly formatted detail.
 Error_Make :: proc(kind: Error_Kind, offset: int, format: string, args: ..any) -> Error {
-	return Error {
-		kind    = kind,
-		offset  = offset,
-		message = error_tprintf(format, ..args),
-	}
+	return Error{kind = kind, offset = offset, message = error_tprintf(format, ..args)}
 }
 
 // Error_Set records a failure unless one is already recorded. The first failure
@@ -283,7 +274,13 @@ reader_fail :: proc(r: ^Reader, kind: Error_Kind, format: string, args: ..any) -
 
 // reader_fail_at is reader_fail for a position the caller has already read past,
 // used when the blame belongs to an earlier byte than the cursor.
-reader_fail_at :: proc(r: ^Reader, kind: Error_Kind, offset: int, format: string, args: ..any) -> bool {
+reader_fail_at :: proc(
+	r: ^Reader,
+	kind: Error_Kind,
+	offset: int,
+	format: string,
+	args: ..any,
+) -> bool {
 	if r != nil {
 		Error_Set(&r.err, kind, offset, format, ..args)
 	}

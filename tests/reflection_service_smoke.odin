@@ -10,7 +10,9 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-	ok, err := vm.RunInternal(&script_vm, `
+	ok, err := vm.RunInternal(
+		&script_vm,
+		`
 	local ReflectionService = game:GetService("ReflectionService")
 	assert(ReflectionService ~= nil)
 	assert(ReflectionService:IsA("Service"))
@@ -118,7 +120,9 @@ main :: proc() {
 
 	-- Restricted services hide their class metadata from a plain script, while
 	-- public services stay visible.
-	`, "reflection_service_smoke")
+	`,
+		"reflection_service_smoke",
+	)
 
 	if !ok {
 		fmt.eprintln(err)
@@ -128,7 +132,9 @@ main :: proc() {
 		panic("ReflectionService smoke test failed")
 	}
 
-	ok, err = vm.Run(&script_vm, `
+	ok, err = vm.Run(
+		&script_vm,
+		`
 	local ReflectionService = game:GetService("ReflectionService")
 	-- ScriptContext is gated behind an internal capability.
 	assert(ReflectionService:GetClass("ScriptContext") == nil)
@@ -136,7 +142,9 @@ main :: proc() {
 	-- Public services and ordinary classes remain visible.
 	assert(ReflectionService:GetClass("Workspace") ~= nil)
 	assert(ReflectionService:GetClass("Part") ~= nil)
-	`, "reflection_service_restricted")
+	`,
+		"reflection_service_restricted",
+	)
 
 	if !ok {
 		fmt.eprintln(err)

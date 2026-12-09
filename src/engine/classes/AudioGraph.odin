@@ -1,25 +1,12 @@
 package classes
 
-// Wire-based audio API: AudioPlayer, AudioEmitter, AudioListener,
-// AudioDeviceOutput/Input, Wire, AudioFader, the Audio* effects and
-// AudioAnalyzer. The legacy SoundGroup and *SoundEffect classes share the
-// same machinery (see SoundLegacy.odin).
-//
-// Every audio instance owns one audio.Node. Wires attach a source node's
-// fan-out bus to a target node's input bus. Emitters and listeners in the
-// same AudioInteractionGroup are paired through per-pair Spatial nodes whose
-// gain and pan are recomputed each frame from their parents' positions.
-//
-// Instances reference each other (wires, Sound.SoundGroup, the SoundService
-// listener object) through raw pointers. Audio_Object_Released clears every
-// such pointer when an instance is freed, so pointers seen here are live.
 
+import assetstore "../assetstore"
 import audio "../audio"
 import datatypes "../datatypes"
 import enums "../enum"
 import signals "../signals"
 import vm "../vm"
-import assetstore "../assetstore"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -27,10 +14,10 @@ import "core:strings"
 AUDIO_MAX_PARAMS :: 20
 AUDIO_SPECTRUM_BINS :: audio.ANALYZER_WINDOW / 2
 
-AUDIO_SLOT_NONE :: -1 // stored on the instance only
-AUDIO_SLOT_GAIN :: -2 // node output gain
-AUDIO_SLOT_BYPASS :: -3 // node bypass
-AUDIO_SLOT_WINDOW :: -4 // AudioWindowSize -> pitch shifter window seconds
+AUDIO_SLOT_NONE :: -1
+AUDIO_SLOT_GAIN :: -2
+AUDIO_SLOT_BYPASS :: -3
+AUDIO_SLOT_WINDOW :: -4
 
 Audio_Role :: enum u8 {
 	Effect,
@@ -46,24 +33,24 @@ Audio_Role :: enum u8 {
 
 Audio_Param_Kind :: enum u8 {
 	Number,
-	Decibel, // property in dB, node slot receives a linear gain
+	Decibel,
 	Boolean,
 	Enum,
-	Range, // NumberRange; slot receives Min, slot2 receives Max
+	Range,
 	Instance,
 }
 
 Audio_Param :: struct {
-	name:      string,
-	kind:      Audio_Param_Kind,
-	default:   f64,
-	min, max:  f64,
-	slot:      int,
-	slot2:     int,
-	enum_name: string,
-	range_min: f64,
-	range_max: f64,
-	class_name: string, // Instance params: required class name ("" = any)
+	name:       string,
+	kind:       Audio_Param_Kind,
+	default:    f64,
+	min, max:   f64,
+	slot:       int,
+	slot2:      int,
+	enum_name:  string,
+	range_min:  f64,
+	range_max:  f64,
+	class_name: string,
 }
 
 Audio_Constant :: struct {
@@ -101,8 +88,6 @@ AudioInstance :: struct {
 	refs:              [AUDIO_MAX_PARAMS]^Object,
 	node:              ^audio.Node,
 	wiring_changed:    ^signals.Signal,
-
-	// AudioPlayer
 	asset:             string,
 	sound:             audio.Sound,
 	sound_routed:      bool,
@@ -110,19 +95,11 @@ AudioInstance :: struct {
 	last_cursor:       f64,
 	ended_event:       ^signals.Signal,
 	looped_event:      ^signals.Signal,
-
-	// AudioEmitter / AudioListener
 	interaction_group: string,
 	curve:             [dynamic][2]f64,
 	pairs:             [dynamic]Audio_Spatial_Pair,
-
-	// AudioDeviceOutput
 	endpoint_bus:      int,
-
-	// AudioDeviceInput
 	access_list:       [dynamic]i64,
-
-	// SoundGroup / SoundEffect
 	chain:             Audio_Chain_Signature,
 	entry:             ^audio.Node,
 }
@@ -145,16 +122,16 @@ Wire :: struct {
 	link_target_bus:    int,
 	link_bus:           int,
 	connected:          bool,
-	pending_unlink:     ^AudioInstance, // survivor to notify after a release
+	pending_unlink:     ^AudioInstance,
 	pending_unlink_pin: string,
 }
 
-// Live audio instances and wires. Maintained by construct/destroy.
+
 audio_instances: map[^AudioInstance]struct{}
 audio_wires: [dynamic]^Wire
 audio_sounds: map[^Sound]struct{}
 
-// SoundService state shared with Sound stepping.
+
 Audio_Listener_State :: struct {
 	kind:   enums.ListenerType,
 	cframe: datatypes.CFrame,
@@ -162,33 +139,91 @@ Audio_Listener_State :: struct {
 }
 audio_listener: Audio_Listener_State
 audio_rolloff_scale: f64 = 1
-// Installed by the Players service; returns the local Player or nil.
+
 audio_local_player_proc: proc() -> ^Object
 
-// ---------------------------------------------------------------- specs
 
-audio_param_number :: proc(name: string, default, lo, hi: f64, slot := AUDIO_SLOT_NONE) -> Audio_Param {
-	return {name = name, kind = .Number, default = default, min = lo, max = hi, slot = slot, slot2 = AUDIO_SLOT_NONE}
+audio_param_number :: proc(
+	name: string,
+	default, lo, hi: f64,
+	slot := AUDIO_SLOT_NONE,
+) -> Audio_Param {
+	return {
+		name = name,
+		kind = .Number,
+		default = default,
+		min = lo,
+		max = hi,
+		slot = slot,
+		slot2 = AUDIO_SLOT_NONE,
+	}
 }
 
 audio_param_db :: proc(name: string, default, lo, hi: f64, slot: int) -> Audio_Param {
-	return {name = name, kind = .Decibel, default = default, min = lo, max = hi, slot = slot, slot2 = AUDIO_SLOT_NONE}
+	return {
+		name = name,
+		kind = .Decibel,
+		default = default,
+		min = lo,
+		max = hi,
+		slot = slot,
+		slot2 = AUDIO_SLOT_NONE,
+	}
 }
 
 audio_param_bool :: proc(name: string, default: bool, slot := AUDIO_SLOT_NONE) -> Audio_Param {
-	return {name = name, kind = .Boolean, default = default ? 1 : 0, min = 0, max = 1, slot = slot, slot2 = AUDIO_SLOT_NONE}
+	return {
+		name = name,
+		kind = .Boolean,
+		default = default ? 1 : 0,
+		min = 0,
+		max = 1,
+		slot = slot,
+		slot2 = AUDIO_SLOT_NONE,
+	}
 }
 
-audio_param_enum :: proc(name, enum_name: string, default: f64, slot := AUDIO_SLOT_NONE) -> Audio_Param {
-	return {name = name, kind = .Enum, default = default, enum_name = enum_name, slot = slot, slot2 = AUDIO_SLOT_NONE}
+audio_param_enum :: proc(
+	name, enum_name: string,
+	default: f64,
+	slot := AUDIO_SLOT_NONE,
+) -> Audio_Param {
+	return {
+		name = name,
+		kind = .Enum,
+		default = default,
+		enum_name = enum_name,
+		slot = slot,
+		slot2 = AUDIO_SLOT_NONE,
+	}
 }
 
-audio_param_range :: proc(name: string, lo, hi: f64, slot := AUDIO_SLOT_NONE, slot2 := AUDIO_SLOT_NONE) -> Audio_Param {
-	return {name = name, kind = .Range, range_min = lo, range_max = hi, slot = slot, slot2 = slot2, min = 0, max = 1e9}
+audio_param_range :: proc(
+	name: string,
+	lo, hi: f64,
+	slot := AUDIO_SLOT_NONE,
+	slot2 := AUDIO_SLOT_NONE,
+) -> Audio_Param {
+	return {
+		name = name,
+		kind = .Range,
+		range_min = lo,
+		range_max = hi,
+		slot = slot,
+		slot2 = slot2,
+		min = 0,
+		max = 1e9,
+	}
 }
 
 audio_param_instance :: proc(name: string, class_name: string) -> Audio_Param {
-	return {name = name, kind = .Instance, slot = AUDIO_SLOT_NONE, slot2 = AUDIO_SLOT_NONE, class_name = class_name}
+	return {
+		name = name,
+		kind = .Instance,
+		slot = AUDIO_SLOT_NONE,
+		slot2 = AUDIO_SLOT_NONE,
+		class_name = class_name,
+	}
 }
 
 AUDIO_BYPASS :: Audio_Param {
@@ -263,9 +298,7 @@ audio_register :: proc(
 	)
 }
 
-// ---------------------------------------------------------------- lifecycle
 
-// Unused: every audio class registers construct_with_ctx with its spec.
 audio_instance_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	return nil
 }
@@ -348,13 +381,15 @@ audio_instance_ensure_node :: proc(a: ^AudioInstance) -> ^audio.Node {
 @(private = "file")
 window_seconds :: proc(size: f64) -> f32 {
 	switch int(size) {
-	case 0: return 0.03
-	case 2: return 0.12
+	case 0:
+		return 0.03
+	case 2:
+		return 0.12
 	}
 	return 0.06
 }
 
-// Push every parameter to the node.
+
 audio_instance_apply :: proc(a: ^AudioInstance) {
 	if a.node == nil || a.spec == nil {return}
 	for constant in a.spec.constants {audio.node_set_param(a.node, constant.slot, constant.value)}
@@ -375,7 +410,8 @@ audio_instance_apply :: proc(a: ^AudioInstance) {
 				audio.node_set_param(a.node, param.slot, audio.db_to_linear(f32(value)))
 			case .Range:
 				audio.node_set_param(a.node, param.slot, a.ranges[index].Min)
-				if param.slot2 >= 0 {audio.node_set_param(a.node, param.slot2, a.ranges[index].Max)}
+				if param.slot2 >=
+				   0 {audio.node_set_param(a.node, param.slot2, a.ranges[index].Max)}
 			case .Number, .Boolean, .Enum, .Instance:
 				audio.node_set_param(a.node, param.slot, f32(value))
 			}
@@ -400,7 +436,6 @@ audio_instance_ref :: proc(a: ^AudioInstance, name: string) -> ^Object {
 	return nil
 }
 
-// ---------------------------------------------------------------- Lua access
 
 @(private = "file")
 audio_push_pins :: proc(L: ^vm.State, pins: []string) {
@@ -460,7 +495,10 @@ audio_instance_get :: proc(
 			vm.PushNumber(L, audio.get_length_seconds(&a.sound))
 			return true
 		case "TimePosition":
-			vm.PushNumber(L, audio.is_loaded(&a.sound) ? audio.get_cursor_seconds(&a.sound) : a.values[audio_player_time_index(a)])
+			vm.PushNumber(
+				L,
+				audio.is_loaded(&a.sound) ? audio.get_cursor_seconds(&a.sound) : a.values[audio_player_time_index(a)],
+			)
 			return true
 		case "Ended":
 			Sound_Push_Event(L, object, &a.ended_event)
@@ -515,12 +553,18 @@ is_audio_method :: proc(spec: ^Audio_Class_Spec, name: string) -> bool {
 		return name == "Play" || name == "Stop"
 	case .Emitter:
 		switch name {
-		case "GetDistanceAttenuation", "SetDistanceAttenuation", "GetAudibilityFor", "GetInteractingListeners":
+		case "GetDistanceAttenuation",
+		     "SetDistanceAttenuation",
+		     "GetAudibilityFor",
+		     "GetInteractingListeners":
 			return true
 		}
 	case .Listener:
 		switch name {
-		case "GetDistanceAttenuation", "SetDistanceAttenuation", "GetAudibilityFor", "GetInteractingEmitters":
+		case "GetDistanceAttenuation",
+		     "SetDistanceAttenuation",
+		     "GetAudibilityFor",
+		     "GetInteractingEmitters":
 			return true
 		}
 	case .Analyzer:
@@ -548,7 +592,8 @@ audio_instance_set :: proc(
 	a := cast(^AudioInstance)object
 	if !audio_instance_bind(a) {return false}
 	if param, index, ok := audio_find_param(a.spec, key); ok {
-		if a.spec.role == .Player && (key == "IsPlaying" || key == "IsReady" || key == "TimeLength") {
+		if a.spec.role == .Player &&
+		   (key == "IsPlaying" || key == "IsReady" || key == "TimeLength") {
 			return false
 		}
 		switch param.kind {
@@ -568,7 +613,17 @@ audio_instance_set :: proc(
 			if !vm.IsNoneOrNil(L, value_index) {
 				target = object_from_argument(L, value_index)
 				if target == nil || (param.class_name != "" && !Is_A(target, param.class_name)) {
-					_ = vm.RaiseError(L, strings.concatenate({"expected ", param.class_name != "" ? param.class_name : "Instance", " or nil"}, context.temp_allocator))
+					_ = vm.RaiseError(
+						L,
+						strings.concatenate(
+							{
+								"expected ",
+								param.class_name != "" ? param.class_name : "Instance",
+								" or nil",
+							},
+							context.temp_allocator,
+						),
+					)
 					return true
 				}
 			}
@@ -672,17 +727,28 @@ audio_instance_namecall :: proc(
 		}
 		return 1, true
 	case "SetDistanceAttenuation":
-		if !vm.IsTable(L, 2) {return vm.RaiseError(L, "SetDistanceAttenuation expects a table of distance = volume"), true}
+		if !vm.IsTable(
+			L,
+			2,
+		) {return vm.RaiseError(L, "SetDistanceAttenuation expects a table of distance = volume"), true}
 		clear(&a.curve)
 		vm.PushNil(L)
 		for vm.Next(L, 2) {
 			distance, distance_ok := vm.ToNumber(L, -2)
 			volume, volume_ok := vm.ToNumber(L, -1)
 			vm.Pop(L)
-			if !distance_ok || !volume_ok || distance < 0 || math.is_nan(distance) || math.is_nan(volume) {
+			if !distance_ok ||
+			   !volume_ok ||
+			   distance < 0 ||
+			   math.is_nan(distance) ||
+			   math.is_nan(volume) {
 				clear(&a.curve)
 				vm.Pop(L)
-				return vm.RaiseError(L, "SetDistanceAttenuation expects non-negative number keys and number values"), true
+				return vm.RaiseError(
+						L,
+						"SetDistanceAttenuation expects non-negative number keys and number values",
+					),
+					true
 			}
 			append(&a.curve, [2]f64{distance, clamp(volume, 0, 1)})
 		}
@@ -697,7 +763,9 @@ audio_instance_namecall :: proc(
 		vm.NewTable(L)
 		count := 0
 		for other in audio_instances {
-			if other.spec == nil || other.spec.role != want || other.interaction_group != a.interaction_group {continue}
+			if other.spec == nil ||
+			   other.spec.role != want ||
+			   other.interaction_group != a.interaction_group {continue}
 			count += 1
 			Push_Object(L, &other.object)
 			vm.RawSetIndex(L, -2, count)
@@ -723,7 +791,10 @@ audio_instance_namecall :: proc(
 		}
 		return 1, true
 	case "SetUserIdAccessList":
-		if !vm.IsTable(L, 2) {return vm.RaiseError(L, "SetUserIdAccessList expects an array of user ids"), true}
+		if !vm.IsTable(
+			L,
+			2,
+		) {return vm.RaiseError(L, "SetUserIdAccessList expects an array of user ids"), true}
 		clear(&a.access_list)
 		for i in 1 ..= vm.RawLen(L, 2) {
 			vm.RawGetIndex(L, 2, i)
@@ -735,7 +806,6 @@ audio_instance_namecall :: proc(
 	return 0, false
 }
 
-// ---------------------------------------------------------------- player
 
 audio_player_load :: proc(a: ^AudioInstance) -> bool {
 	if audio.is_loaded(&a.sound) {return true}
@@ -830,19 +900,19 @@ Sound_Fire_Event_On :: proc(object: ^Object, signal: ^signals.Signal, L: ^vm.Sta
 	signals.Fire(L, signal, 0)
 }
 
-// ---------------------------------------------------------------- spatial
 
-// World frame of an instance's position source: a part, attachment, camera
-// or model (through its primary part). Returns false for non-positional
-// parents, which keeps emitters and listeners silent like the reference API.
 audio_world_frame :: proc(object: ^Object) -> (datatypes.CFrame, bool) {
 	if object == nil {return {}, false}
 	if Is_A_Class(object, &Part_Class) {return (cast(^Part)object).cframe, true}
-	if Is_A_Class(object, &Attachment_Class) {return Attachment_World_Frame(cast(^Attachment)object), true}
+	if Is_A_Class(
+		object,
+		&Attachment_Class,
+	) {return Attachment_World_Frame(cast(^Attachment)object), true}
 	if Is_A_Class(object, &Camera_Class) {return (cast(^Camera)object).CFrame, true}
 	if Is_A_Class(object, &Model_Class) {
 		primary := (cast(^Model)object).primary_part
-		if primary != nil && Is_A_Class(primary, &Part_Class) {return (cast(^Part)primary).cframe, true}
+		if primary != nil &&
+		   Is_A_Class(primary, &Part_Class) {return (cast(^Part)primary).cframe, true}
 	}
 	return {}, false
 }
@@ -869,14 +939,22 @@ audio_curve_value :: proc(curve: []([2]f64), distance: f64, default_inverse: boo
 	return curve[len(curve) - 1][1]
 }
 
-// Gain and pan for an emitter heard by a listener.
+
 @(private = "file")
 audio_pair_mix :: proc(emitter, listener: ^AudioInstance) -> (gain, pan: f64, ok: bool) {
 	emitter_frame := audio_world_frame(emitter.parent) or_return
 	listener_frame := audio_world_frame(listener.parent) or_return
-	ex, ey, ez := emitter_frame.x - listener_frame.x, emitter_frame.y - listener_frame.y, emitter_frame.z - listener_frame.z
+	ex, ey, ez :=
+		emitter_frame.x -
+		listener_frame.x,
+		emitter_frame.y -
+		listener_frame.y,
+		emitter_frame.z -
+		listener_frame.z
 	distance := math.sqrt(ex * ex + ey * ey + ez * ez)
-	gain = audio_curve_value(emitter.curve[:], distance, true) * audio_curve_value(listener.curve[:], distance, false)
+	gain =
+		audio_curve_value(emitter.curve[:], distance, true) *
+		audio_curve_value(listener.curve[:], distance, false)
 	if distance > 0.001 {
 		right := datatypes.CFrame_RightVector(listener_frame)
 		pan = clamp((ex * right.x + ey * right.y + ez * right.z) / distance, -1, 1)
@@ -911,7 +989,7 @@ audio_instance_release_pairs :: proc(a: ^AudioInstance) {
 @(private = "file")
 audio_emitter_step :: proc(a: ^AudioInstance) {
 	if a.node == nil {return}
-	// Drop pairs whose listener left the group or lost its node.
+
 	for i := len(a.pairs) - 1; i >= 0; i -= 1 {
 		pair := a.pairs[i]
 		if pair.listener.interaction_group != a.interaction_group || pair.listener.node == nil {
@@ -924,7 +1002,7 @@ audio_emitter_step :: proc(a: ^AudioInstance) {
 		if listener.interaction_group != a.interaction_group || listener.node == nil {continue}
 		index := -1
 		for pair, i in a.pairs {
-			if pair.listener == listener {index = i;break}
+			if pair.listener == listener {index = i; break}
 		}
 		gain, pan, positional := audio_pair_mix(a, listener)
 		if !positional {gain = 0}
@@ -932,7 +1010,8 @@ audio_emitter_step :: proc(a: ^AudioInstance) {
 			if len(a.pairs) >= audio.NODE_FANOUT {continue}
 			spatial := audio.node_create(.Spatial)
 			if spatial == nil {continue}
-			if audio.node_connect(a.node, spatial) < 0 || audio.node_connect(spatial, listener.node) < 0 {
+			if audio.node_connect(a.node, spatial) < 0 ||
+			   audio.node_connect(spatial, listener.node) < 0 {
 				audio.node_destroy(spatial)
 				continue
 			}
@@ -945,7 +1024,6 @@ audio_emitter_step :: proc(a: ^AudioInstance) {
 	}
 }
 
-// ---------------------------------------------------------------- stepping
 
 audio_instance_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	a := cast(^AudioInstance)object
@@ -972,7 +1050,6 @@ audio_instance_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	}
 }
 
-// ---------------------------------------------------------------- wire
 
 wire_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	w := new(Wire)
@@ -1005,7 +1082,7 @@ pin_index :: proc(pins: []string, name: string) -> int {
 	return -1
 }
 
-// Detach the live link. `L` fires WiringChanged on both sides when non-nil.
+
 @(private = "file")
 wire_unlink :: proc(w: ^Wire, L: ^vm.State) {
 	if !w.connected {return}
@@ -1022,7 +1099,14 @@ wire_unlink :: proc(w: ^Wire, L: ^vm.State) {
 }
 
 @(private = "file")
-wire_fire :: proc(L: ^vm.State, a: ^AudioInstance, connected: bool, pin: string, w: ^Wire, other: ^AudioInstance) {
+wire_fire :: proc(
+	L: ^vm.State,
+	a: ^AudioInstance,
+	connected: bool,
+	pin: string,
+	w: ^Wire,
+	other: ^AudioInstance,
+) {
 	if a == nil || a.wiring_changed == nil || L == nil {return}
 	vm.PushBoolean(L, connected)
 	vm.PushString(L, pin)
@@ -1040,13 +1124,21 @@ wire_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	}
 	source := audio_instance_of(w.source)
 	target := audio_instance_of(w.target)
-	if source != nil && (!audio_instance_bind(source) || pin_index(source.spec.outputs, w.source_name) < 0) {source = nil}
+	if source != nil &&
+	   (!audio_instance_bind(source) ||
+			   pin_index(source.spec.outputs, w.source_name) < 0) {source = nil}
 	target_bus := -1
-	if target != nil && audio_instance_bind(target) {target_bus = pin_index(target.spec.inputs, w.target_name)}
+	if target != nil &&
+	   audio_instance_bind(target) {target_bus = pin_index(target.spec.inputs, w.target_name)}
 	if target_bus < 0 {target = nil}
 	if source != nil {_ = audio_instance_ensure_node(source)}
 	if target != nil {_ = audio_instance_ensure_node(target)}
-	valid := source != nil && target != nil && source.node != nil && target.node != nil && source != target
+	valid :=
+		source != nil &&
+		target != nil &&
+		source.node != nil &&
+		target.node != nil &&
+		source != target
 
 	if w.connected &&
 	   (!valid ||
@@ -1150,17 +1242,23 @@ Register_Wire :: proc(registry: ^Registry) {
 		_step = wire_step,
 		_step_phase = .Update,
 		clone = wire_clone,
-		properties = []string{"SourceInstance", "SourceName", "TargetInstance", "TargetName", "Connected"},
+		properties = []string {
+			"SourceInstance",
+			"SourceName",
+			"TargetInstance",
+			"TargetName",
+			"Connected",
+		},
 	)
 }
 
-// ---------------------------------------------------------------- hooks
 
-// Called from both instance destruction paths before the class destructor,
-// so every audio pointer to `object` is cleared while its node still exists.
 Audio_Object_Released :: proc(object: ^Object) {
 	if object == nil {return}
-	if len(audio_wires) == 0 && len(audio_instances) == 0 && len(audio_sounds) == 0 && audio_listener.object == nil {
+	if len(audio_wires) == 0 &&
+	   len(audio_instances) == 0 &&
+	   len(audio_sounds) == 0 &&
+	   audio_listener.object == nil {
 		return
 	}
 	if audio_listener.object == object {audio_listener.object = nil}
@@ -1194,7 +1292,7 @@ Audio_Object_Released :: proc(object: ^Object) {
 	}
 }
 
-// Point references inside a cloned subtree at the copies.
+
 Audio_Remap_Cloned :: proc(original, copy: ^Object, clones: map[^Object]^Object) {
 	if original.class == &Wire_Class {
 		w := cast(^Wire)copy
@@ -1214,7 +1312,7 @@ Audio_Remap_Cloned :: proc(original, copy: ^Object, clones: map[^Object]^Object)
 	}
 }
 
-// Heap-allocate a spec; parameter lists are built at registration time.
+
 audio_spec_make :: proc(
 	info: ^Class_Info,
 	role: Audio_Role,
@@ -1238,7 +1336,7 @@ audio_spec_make :: proc(
 	return spec
 }
 
-// Serializer support: runtime-only audio properties are never saved.
+
 Audio_Property_Is_Read_Only :: proc(object: ^Object, property: string) -> bool {
 	if object.class == &Wire_Class {return property == "Connected"}
 	if Is_A_Class(object, &Sound_Class) {

@@ -26,7 +26,9 @@ main :: proc() {
 	defer engine_runtime.Environment_Destroy(&environment)
 	defer vm.Close(&script_vm)
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 JointTestGravity = Vector3.new(0, -40, 0)
 function part(x, y, z, anchored)
 	local result = Instance.new("Part", workspace)
@@ -76,17 +78,25 @@ rod = joint("RodConstraint", arm, weight, zero, zero)
 rod.Length = 3
 assert(not pcall(function() rod.Length = -1 end))
 assert(not pcall(function() rod.Length = 0 / 0 end))
-`, "setup a prismatic, weld, ball-socket and rod chain")
+`,
+		"setup a prismatic, weld, ball-socket and rod chain",
+	)
 
 	step(&environment, &script_vm, 45)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(slider.Active and socket.Active and rod.Active)
 assert(math.abs(slider.CurrentPosition - 2) < 0.05, tostring(slider.CurrentPosition))
 payload.AssemblyLinearVelocity = vector.create(20, 0, 0)
-`, "drive the carriage through its welded payload")
+`,
+		"drive the carriage through its welded payload",
+	)
 
 	step(&environment, &script_vm, 100)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(slider.CurrentPosition - 3) < 0.06, tostring(slider.CurrentPosition))
 assert(vector.magnitude(carriage.Position - vector.create(3, 20, 0)) < 0.08)
 local payloadOffset = carriage.CFrame:PointToObjectSpace(payload.Position)
@@ -96,33 +106,49 @@ assert(vector.magnitude(pivot - payload.Position) < 0.12)
 assert(math.abs(vector.magnitude(weight.Position - arm.Position) - 3) < 0.08)
 rod.Length = 2
 slider.LowerLimit, slider.UpperLimit = 0.5, 0.5
-`, "verify combined constraints and change limits at runtime")
+`,
+		"verify combined constraints and change limits at runtime",
+	)
 
 	step(&environment, &script_vm, 100)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(slider.CurrentPosition - 0.5) < 0.06, tostring(slider.CurrentPosition))
 assert(math.abs(vector.magnitude(weight.Position - arm.Position) - 2) < 0.08)
 slider.Enabled = false
 assert(not slider.Active)
 socket.Parent = nil
-`, "disable the slider and detach the ball-socket")
+`,
+		"disable the slider and detach the ball-socket",
+	)
 
 	step(&environment, &script_vm, 10)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(not slider.Active and not socket.Active and rod.Active)
 assert(carriage.Position.y < 19.9, tostring(carriage.Position))
 slider.Enabled = true
 socket.Parent = workspace
-`, "re-enable both joints")
+`,
+		"re-enable both joints",
+	)
 
 	step(&environment, &script_vm, 50)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(slider.Active and socket.Active and rod.Active)
 weight:Destroy()
-`, "release the joint when a part is destroyed")
+`,
+		"release the joint when a part is destroyed",
+	)
 
 	step(&environment, &script_vm, 2)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(rod.Attachment1 == nil and not rod.Active)
 
 -- A separate ball-socket starts outside its angular limit.
@@ -143,23 +169,33 @@ tip = part(41, 20, 0, false)
 spacer = joint("RodConstraint", fixed, tip, center, center)
 spacer.Parent = limited
 spacer.Length = 3
-`, "set up an angular limit")
+`,
+		"set up an angular limit",
+	)
 
 	step(&environment, &script_vm, 90)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(ball.CFrame.RightVector.x > math.cos(math.rad(22)), tostring(ball.CFrame.RightVector))
 assert(spacer.Active and math.abs(tip.Position.x - 43) < 0.05, tostring(tip.Position))
 spacer.Length = 0
 limited.LimitsEnabled = false
 ball.CFrame = CFrame.new(20, 20, 0) * CFrame.Angles(math.rad(70), 0, 0)
-`, "remove the angular limit and rotate the ball freely")
+`,
+		"remove the angular limit and rotate the ball freely",
+	)
 
 	step(&environment, &script_vm, 45)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(limited.Active and ball.CFrame.UpVector.y < 0.5, tostring(ball.CFrame.UpVector))
 assert(vector.magnitude(ball.Position - vector.create(20, 20, 0)) < 0.02)
 assert(vector.magnitude(tip.Position - vector.create(40, 20, 0)) < 0.02)
-`, "verify the free ball-socket keeps its pivot")
+`,
+		"verify the free ball-socket keeps its pivot",
+	)
 
 	fmt.println("ATTACHMENT_JOINT_SMOKE_PASSED")
 }

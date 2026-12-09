@@ -1,9 +1,9 @@
 package main
 
-import "core:fmt"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -19,7 +19,9 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 TweenService = game:GetService("TweenService")
 assert(TweenService ~= nil)
 assert(TweenService.ClassName == "TweenService")
@@ -58,39 +60,59 @@ end)
 -- Play
 tweenA:Play()
 assert(tweenA.PlaybackState == Enum.PlaybackState.Playing)
-`, "tween_service_setup")
+`,
+		"tween_service_setup",
+	)
 
 	// Step halfway (linear: alpha 0.5)
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.5)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(partA.Transparency - 0.5) < 0.02)
 assert(tweenA.PlaybackState == Enum.PlaybackState.Playing)
 assert(math.abs(tweenA.TimePosition - 0.5) < 0.05)
-`, "tween_service_halfway")
+`,
+		"tween_service_halfway",
+	)
 
 	// Pause and step (should not change)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 tweenA:Pause()
 assert(tweenA.PlaybackState == Enum.PlaybackState.Paused)
-`, "tween_service_pause")
+`,
+		"tween_service_pause",
+	)
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.5)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(partA.Transparency - 0.5) < 0.02)
-`, "tween_service_paused")
+`,
+		"tween_service_paused",
+	)
 
 	// Resume and complete
 	run_script(&script_vm, `
 tweenA:Play()
 `, "tween_service_resume")
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(partA.Transparency - 1) < 0.02)
 assert(tweenA.PlaybackState == Enum.PlaybackState.Completed)
 assert(completedValueA == Enum.PlaybackState.Completed)
-`, "tween_service_completed")
+`,
+		"tween_service_completed",
+	)
 
 	// Cancel test
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 partB = Instance.new("Part")
 tweenB = TweenService:Create(
 	partB,
@@ -105,10 +127,14 @@ tweenB:Cancel()
 assert(tweenB.PlaybackState == Enum.PlaybackState.Cancelled)
 assert(completedValueB == Enum.PlaybackState.Cancelled)
 assert(partB.Transparency == 0)
-`, "tween_service_cancel")
+`,
+		"tween_service_cancel",
+	)
 
 	// Delay test
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 partC = Instance.new("Part")
 tweenC = TweenService:Create(
 	partC,
@@ -116,28 +142,44 @@ tweenC = TweenService:Create(
 	{ Transparency = 1 }
 )
 tweenC:Play()
-`, "tween_service_delay_setup")
+`,
+		"tween_service_delay_setup",
+	)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.1)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(tweenC.PlaybackState == Enum.PlaybackState.Delayed)
 assert(partC.Transparency == 0)
-`, "tween_service_delay_during")
+`,
+		"tween_service_delay_during",
+	)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.3)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(partC.Transparency - 0.3) < 0.15)
 assert(tweenC.PlaybackState == Enum.PlaybackState.Playing)
-`, "tween_service_delay_after")
+`,
+		"tween_service_delay_after",
+	)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.5)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(tweenC.PlaybackState == Enum.PlaybackState.Completed)
 assert(math.abs(partC.Transparency - 1) < 0.02)
-`, "tween_service_delay_done")
+`,
+		"tween_service_delay_done",
+	)
 
 	// Repeat test
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 partD = Instance.new("Part")
 tweenD = TweenService:Create(
 	partD,
@@ -146,30 +188,48 @@ tweenD = TweenService:Create(
 )
 assert(math.abs(tweenD.Duration - 1) < 1e-6)
 tweenD:Play()
-`, "tween_service_repeat_setup")
+`,
+		"tween_service_repeat_setup",
+	)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.75)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(math.abs(partD.Transparency - 0.5) < 0.05)
 assert(tweenD.PlaybackState == Enum.PlaybackState.Playing)
-`, "tween_service_repeat_mid")
+`,
+		"tween_service_repeat_mid",
+	)
 
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.5)
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(tweenD.PlaybackState == Enum.PlaybackState.Completed)
 assert(math.abs(partD.Transparency - 1) < 0.02)
-`, "tween_service_repeat_done")
+`,
+		"tween_service_repeat_done",
+	)
 
 	// Error cases
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 assert(not pcall(function() TweenService:Create(1, TweenInfo.new(1), {Transparency=1}) end))
 assert(not pcall(function() TweenService:Create(partA, nil, {Transparency=1}) end))
 assert(not pcall(function() TweenService:Create(partA, TweenInfo.new(1), {}) end))
-`, "tween_service_errors")
+`,
+		"tween_service_errors",
+	)
 
 	// Tween writes must retain the creator thread's security grant when the
 	// scheduler advances the tween on its own VM thread.
-	run_script(&script_vm, `protectedFrame = Instance.new("Frame"); protectedFrame.Size = UDim2.fromOffset(0, 0)`, "tween_service_security_target")
+	run_script(
+		&script_vm,
+		`protectedFrame = Instance.new("Frame"); protectedFrame.Size = UDim2.fromOffset(0, 0)`,
+		"tween_service_security_target",
+	)
 	vm.GetGlobal(script_vm.L, "protectedFrame")
 	protected_frame := classes.Object_From_Argument(script_vm.L, -1)
 	vm.Pop(script_vm.L)
@@ -194,7 +254,10 @@ protectedTween:Play()`,
 		delete(protected_error)
 		panic("authorized tween creation failed for protected UI")
 	}
-	assert(!vm.ThreadMeetsSecurityRequirement(script_vm.L, protected_requirement), "test VM unexpectedly retained the creator capability")
+	assert(
+		!vm.ThreadMeetsSecurityRequirement(script_vm.L, protected_requirement),
+		"test VM unexpectedly retained the creator capability",
+	)
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 0.5)
 	security_check_ok, security_check_error := vm.RunWithSecurityCapabilities(
 		&script_vm,

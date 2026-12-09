@@ -14,26 +14,9 @@ when ODIN_OS == .Windows {
 	REG_SZ :: 1
 
 	foreign kernel32 {
-		RegCreateKeyExW :: proc(
-			hKey: HKEY,
-			lpSubKey: [^]u16,
-			Reserved: u32,
-			lpClass: [^]u16,
-			dwOptions: u32,
-			samDesired: u32,
-			lpSecurityAttributes: rawptr,
-			phkResult: ^HKEY,
-			lpdwDisposition: ^u32,
-		) -> i32 ---
+		RegCreateKeyExW :: proc(hKey: HKEY, lpSubKey: [^]u16, Reserved: u32, lpClass: [^]u16, dwOptions: u32, samDesired: u32, lpSecurityAttributes: rawptr, phkResult: ^HKEY, lpdwDisposition: ^u32) -> i32 ---
 
-		RegSetValueExW :: proc(
-			hKey: HKEY,
-			lpValueName: [^]u16,
-			Reserved: u32,
-			dwType: u32,
-			lpData: rawptr,
-			cbData: u32,
-		) -> i32 ---
+		RegSetValueExW :: proc(hKey: HKEY, lpValueName: [^]u16, Reserved: u32, dwType: u32, lpData: rawptr, cbData: u32) -> i32 ---
 
 		RegCloseKey :: proc(hKey: HKEY) -> i32 ---
 	}
@@ -51,7 +34,7 @@ utf8_to_wstring :: proc(s: string) -> []u16 {
 
 when ODIN_OS == .Windows {
 	register_protocol :: proc(exe_path: string) -> bool {
-		subkeys := []string{
+		subkeys := []string {
 			"Software\\Classes\\kinemium",
 			"Software\\Classes\\kinemium\\shell\\open\\command",
 		}
@@ -90,14 +73,7 @@ when ODIN_OS == .Windows {
 
 				empty: u8 = 0
 
-				RegSetValueExW(
-					key,
-					raw_data(name),
-					0,
-					REG_SZ,
-					&empty,
-					1,
-				)
+				RegSetValueExW(key, raw_data(name), 0, REG_SZ, &empty, 1)
 
 				description := utf8_to_wstring("URL:Kinemium Protocol")
 				defer delete(description)

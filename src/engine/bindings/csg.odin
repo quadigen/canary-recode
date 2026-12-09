@@ -21,11 +21,7 @@ Csg_Output :: struct {
 
 when ODIN_OS != .JS && !#config(KINE_ANDROID, false) {
 	when ODIN_OS == .Windows {
-		foreign import csg_lib {
-			"../../../vendor/build/lib/kine_csg.lib",
-			"../../../vendor/build/lib/kine_manifold.lib",
-			"../../../vendor/build/lib/kine_assimp.lib",
-		}
+		foreign import csg_lib {"../../../vendor/build/lib/kine_csg.lib", "../../../vendor/build/lib/kine_manifold.lib", "../../../vendor/build/lib/kine_assimp.lib"}
 	} else {
 		foreign import csg_lib "../../../vendor/build/lib/KinemiumLibs.a"
 	}

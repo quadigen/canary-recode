@@ -55,7 +55,10 @@ splashing.Size = Vector3.new(2,2,2); splashing.CFrame = CFrame.new(15,12,0)
 	run(&v, "customFloat.CustomPhysicalProperties = PhysicalProperties.new(0.25, 0.3, 0.5, 1, 1)")
 	services.Physics_Synchronize(physics, workspace)
 	run(&v, "splashing.Velocity = Vector3.new(0,-25,0)")
-	run(&v, `assert(customFloat.Mass < floating.Mass, "custom density was not applied to body mass")`)
+	run(
+		&v,
+		`assert(customFloat.Mass < floating.Mass, "custom density was not applied to body mass")`,
+	)
 	water := services.Water_Context_Create(physics)
 	wet, _ := services.Water_Submersion(&water, {0, -1, 0}, 1)
 	assert(wet > 0.99, "submerged object not recognized")
@@ -64,13 +67,20 @@ splashing.Size = Vector3.new(2,2,2); splashing.CFrame = CFrame.new(15,12,0)
 	assert(outside == 0 && below == 0, "water force escaped its volume")
 	services.Water_Context_Destroy(&water)
 	step(&env, &v, 20)
-	assert(services.Water_Splash_Count(physics) > 0, "fast-moving body entering water did not create a splash event")
+	assert(
+		services.Water_Splash_Count(physics) > 0,
+		"fast-moving body entering water did not create a splash event",
+	)
 	event, has_event := services.Water_Splash_Last(physics)
-	assert(has_event && event.strength > 0 && abs(event.x - 15) < 1 && abs(event.z) < 1,
-		"water splash event did not preserve the impact location/strength")
+	assert(
+		has_event && event.strength > 0 && abs(event.x - 15) < 1 && abs(event.z) < 1,
+		"water splash event did not preserve the impact location/strength",
+	)
 	step(&env, &v, 220)
-	assert(services.Water_Splash_Count(physics) == 0,
-		"expired water splash events were not removed after their lifetime")
+	assert(
+		services.Water_Splash_Count(physics) == 0,
+		"expired water splash events were not removed after their lifetime",
+	)
 	run(
 		&v,
 		`
@@ -157,8 +167,11 @@ floating.Size = Vector3.new(2,2,2); floating.CFrame = CFrame.new(2,-2,2)
 `,
 	)
 	water = services.Water_Context_Create(physics)
-	assert(services.Water_Point_Is_Wet(&water, {2, -2, 2}) &&
-		!services.Water_Point_Is_Wet(&water, {2, 20, 2}), "terrain water camera boundary was incorrect")
+	assert(
+		services.Water_Point_Is_Wet(&water, {2, -2, 2}) &&
+		!services.Water_Point_Is_Wet(&water, {2, 20, 2}),
+		"terrain water camera boundary was incorrect",
+	)
 	services.Water_Context_Destroy(&water)
 	step(&env, &v, 240)
 	run(
@@ -192,17 +205,22 @@ root.Size = Vector3.new(2,5,2); root.CFrame = CFrame.new(0,-2,0); root.Anchored 
 	root := classes.CharacterModel_Root(character)
 	fmt.println("Floating character height:", root.cframe.y)
 	assert(root.cframe.y > 1 && root.cframe.y < 6, "character did not rise and float")
-	assert(services.Water_Splash_Count(physics) <= spawn_splash_count,
-		"character spawned underwater and incorrectly generated an entry splash")
+	assert(
+		services.Water_Splash_Count(physics) <= spawn_splash_count,
+		"character spawned underwater and incorrectly generated an entry splash",
+	)
 
-	run(&v, `
+	run(
+		&v,
+		`
  splashCharacter = Instance.new("CharacterModel", workspace)
 local splashRoot = Instance.new("Part", splashCharacter)
 splashRoot.Name = "HumanoidRootPart"
 splashRoot.Size = Vector3.new(2, 5, 2)
 splashRoot.CFrame = CFrame.new(12, 12, 0)
 splashRoot.Anchored = true
-`)
+`,
+	)
 	vm.GetGlobal(v.L, "splashCharacter")
 	splash_character := cast(^classes.CharacterModel)classes.Object_From_Argument(v.L, -1)
 	vm.Pop(v.L)
@@ -214,13 +232,19 @@ splashRoot.Anchored = true
 		services.CharacterController_Tick(splash_cc, physics, v.L, 1.0 / 60.0)
 		step(&env, &v, 1)
 	}
-	assert(services.Water_Splash_Count(physics) > before_character_impact,
-		"falling character entering water did not create a splash event")
+	assert(
+		services.Water_Splash_Count(physics) > before_character_impact,
+		"falling character entering water did not create a splash event",
+	)
 	character_splash, has_character_splash := services.Water_Splash_Last(physics)
-	assert(has_character_splash && abs(character_splash.x - 12) < 1 && abs(character_splash.z) < 1,
-		"character splash event did not preserve the impact position")
+	assert(
+		has_character_splash && abs(character_splash.x - 12) < 1 && abs(character_splash.z) < 1,
+		"character splash event did not preserve the impact position",
+	)
 
-	run(&v, `
+	run(
+		&v,
+		`
 local water = Instance.new("Water", workspace)
 water.Strength = 0
 local aero = game:GetService("Aerodynamics")
@@ -275,7 +299,8 @@ rotatedMeshHull.Anchored = true
 rotatedMeshHull.CFrame = CFrame.new(33, -8, 0) * CFrame.Angles(0.6, 0.3, 0.4)
 rotatedMeshHull.Cabin.CFrame = CFrame.new()
 rotatedMeshHull.Parent = workspace
-`)
+`,
+	)
 	water = services.Water_Context_Create(physics)
 	dry_cabin, _ := services.Water_Submersion(&water, {14, -7.75, 0}, 1)
 	open_cabin, _ := services.Water_Submersion(&water, {24, -7.75, 0}, 1)
@@ -284,27 +309,39 @@ rotatedMeshHull.Parent = workspace
 	assert(dry_cabin == 0 && open_cabin > 0.99 && next_to_hull > 0.99)
 	assert(abs(at_edge - 0.5) < 0.001, "water outside the compartment was removed")
 	assert(!services.Water_Point_Is_Wet(&water, {-25, -7.75, 1}), "closed mesh interior got wet")
-	assert(services.Water_Point_Is_Wet(&water, {-23, -7.75, 1}), "concave notch was treated as sealed")
+	assert(
+		services.Water_Point_Is_Wet(&water, {-23, -7.75, 1}),
+		"concave notch was treated as sealed",
+	)
 	mesh_edge, _ := services.Water_Submersion(&water, {-25, -5.75, 1}, 1)
 	assert(abs(mesh_edge - 0.5) < 0.001, "mesh sealed water above its roof")
-	assert(!services.Water_Point_Is_Wet(&water, {-23, 4.01, 1}) &&
-		!services.Water_Point_Is_Wet(&water, {-23, -16.01, 1}), "water camera check escaped the pool")
+	assert(
+		!services.Water_Point_Is_Wet(&water, {-23, 4.01, 1}) &&
+		!services.Water_Point_Is_Wet(&water, {-23, -16.01, 1}),
+		"water camera check escaped the pool",
+	)
 	vm.GetGlobal(v.L, "rotatedMeshHull")
 	rotated := cast(^classes.Part)classes.Object_From_Argument(v.L, -1)
 	vm.Pop(v.L)
 	assert(rotated != nil)
 	rotated_interior := datatypes.CFrame_Mul_Vector3(rotated.cframe, {-1, 0.5, 1})
 	rotated_notch := datatypes.CFrame_Mul_Vector3(rotated.cframe, {1, 0.5, 1})
-	assert(!services.Water_Point_Is_Wet(&water, rotated_interior) &&
-		services.Water_Point_Is_Wet(&water, rotated_notch), "mesh exclusion did not follow the rotated hull")
+	assert(
+		!services.Water_Point_Is_Wet(&water, rotated_interior) &&
+		services.Water_Point_Is_Wet(&water, rotated_notch),
+		"mesh exclusion did not follow the rotated hull",
+	)
 	services.Water_Context_Destroy(&water)
 	step(&env, &v, 60)
-	run(&v, `
+	run(
+		&v,
+		`
 assert(workspace.SealedHull.Position.Y > -8, "sealed hull did not rise")
 assert(workspace.FloodedHull.Position.Y < -15, "flooded hull did not sink")
 assert(math.abs(workspace.NeutralHull.Position.Y + 10) < 0.05, "neutral hull changed depth")
 assert(workspace.MeshHull.Position.Y < -11, "mesh hull displaced its bounding box instead of its interior")
-`)
+`,
+	)
 	run(&v, `workspace.NeutralHull.Cabin.Sealed = false`)
 	water = services.Water_Context_Create(physics)
 	reopened, _ := services.Water_Submersion(&water, {-14, -8, 0}, 1)

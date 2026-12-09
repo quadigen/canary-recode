@@ -10,7 +10,7 @@ InstancedModel_Class := Class_Info {
 }
 
 InstancedModel :: struct {
-	using model: Model,
+	using model:     Model,
 	physics_enabled: bool,
 }
 
@@ -94,7 +94,10 @@ instanced_model_parallel_namecall :: proc(
 	d: ^datatypes.Registry,
 	e: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	return model_parallel_namecall(L, object, d, e, method)
 }
 

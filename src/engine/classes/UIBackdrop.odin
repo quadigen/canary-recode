@@ -10,23 +10,23 @@ UIBackdrop_Class := Class_Info {
 }
 
 UIBackdrop :: struct {
-	using object:      Object,
-	enabled:           bool,
-	blur_radius:       f64,
-	transparency:      f64,
-	exponent:          f64,
-	tint_color:        datatypes.Color3,
-	tint_transparency: f64,
-	brightness:        f64,
-	contrast:          f64,
-	saturation:        f64,
-	hue_shift:         f64,
-	morphology:        f64,
-	displacement:      f64,
-	pixelate:          f64,
-	zoom:              f64,
-	offset:            datatypes.UDim2,
-	parallax:          datatypes.Vector2,
+	using object:       Object,
+	enabled:            bool,
+	blur_radius:        f64,
+	transparency:       f64,
+	exponent:           f64,
+	tint_color:         datatypes.Color3,
+	tint_transparency:  f64,
+	brightness:         f64,
+	contrast:           f64,
+	saturation:         f64,
+	hue_shift:          f64,
+	morphology:         f64,
+	displacement:       f64,
+	pixelate:           f64,
+	zoom:               f64,
+	offset:             datatypes.UDim2,
+	parallax:           datatypes.Vector2,
 	sample_3d_viewport: bool,
 }
 
@@ -46,7 +46,7 @@ UIBackdrop_Samples_Background :: proc(backdrop: ^UIBackdrop) -> bool {
 				backdrop.zoom != 1 ||
 				backdrop.offset != (datatypes.UDim2{}) ||
 				backdrop.parallax != (datatypes.Vector2{}) ||
-			backdrop.sample_3d_viewport) \
+				backdrop.sample_3d_viewport) \
 	)
 }
 

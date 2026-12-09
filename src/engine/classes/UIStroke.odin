@@ -4,14 +4,13 @@ import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
 
-UIStroke_Class := Class_Info{
+UIStroke_Class := Class_Info {
 	name   = "UIStroke",
 	parent = &Instance_Class,
 }
 
 UIStroke :: struct {
-	using object: Object,
-
+	using object:      Object,
 	enabled:           bool,
 	color:             datatypes.Color3,
 	transparency:      f64,
@@ -20,7 +19,7 @@ UIStroke :: struct {
 }
 
 UIStroke_Init :: proc() -> UIStroke {
-	return UIStroke{
+	return UIStroke {
 		object = Object_Init(&UIStroke_Class),
 		enabled = true,
 		color = datatypes.Color3{R = 0, G = 0, B = 0},
@@ -55,14 +54,14 @@ UIStroke_get :: proc(
 	case "Enabled":
 		vm.PushBoolean(L, stroke.enabled)
 	case "Color":
-		if datatype_registry == nil { return false }
+		if datatype_registry == nil {return false}
 		datatypes.Push_Color3(L, datatype_registry, stroke.color)
 	case "Transparency":
 		vm.PushNumber(L, stroke.transparency)
 	case "Thickness":
 		vm.PushNumber(L, stroke.thickness)
 	case "ApplyStrokeMode":
-		if enum_registry == nil { return false }
+		if enum_registry == nil {return false}
 		_ = enums.Push_Item_By_Value(
 			L,
 			enum_registry,
@@ -89,14 +88,14 @@ UIStroke_set :: proc(
 	case "Enabled":
 		stroke.enabled = vm.ArgBoolean(L, value_index)
 	case "Color":
-		if datatype_registry == nil { return false }
+		if datatype_registry == nil {return false}
 		stroke.color = datatypes.Arg_Color3(L, value_index, datatype_registry)
 	case "Transparency":
 		stroke.transparency = clamp(vm.ArgNumber(L, value_index), 0.0, 1.0)
 	case "Thickness":
 		stroke.thickness = max(0.0, vm.ArgNumber(L, value_index))
 	case "ApplyStrokeMode":
-		if enum_registry == nil { return false }
+		if enum_registry == nil {return false}
 		stroke.apply_stroke_mode = enums.ApplyStrokeMode(
 			enums.Arg_Item(L, value_index, enum_registry, "ApplyStrokeMode").value,
 		)
@@ -110,10 +109,10 @@ UIStroke_clone :: proc(source: ^Object, destination: ^Object) {
 	src := cast(^UIStroke)source
 	dst := cast(^UIStroke)destination
 
-	dst.enabled           = src.enabled
-	dst.color             = src.color
-	dst.transparency      = src.transparency
-	dst.thickness         = src.thickness
+	dst.enabled = src.enabled
+	dst.color = src.color
+	dst.transparency = src.transparency
+	dst.thickness = src.thickness
 	dst.apply_stroke_mode = src.apply_stroke_mode
 }
 

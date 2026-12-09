@@ -1,8 +1,8 @@
 #+build linux, windows
 package gpucompute
 
-import vk "vendor:vulkan"
 import "core:fmt"
+import vk "vendor:vulkan"
 
 Custom_Buffer :: struct {
 	id:      u32,
@@ -237,8 +237,11 @@ custom_zero_buffer :: proc(device: ^Device, id: u32) -> string {
 	defer custom_clear_job(device)
 	if reason := command_begin(device); reason != "" {return reason}
 	d.CmdFillBuffer(c.command, entry.storage.buffer, 0, vk.DeviceSize(entry.storage.size), 0)
-	if d.EndCommandBuffer(c.command) != .SUCCESS {return "could not finish GPUCompute initialization"}
-	fi := vk.FenceCreateInfo{sType = .FENCE_CREATE_INFO}
+	if d.EndCommandBuffer(c.command) !=
+	   .SUCCESS {return "could not finish GPUCompute initialization"}
+	fi := vk.FenceCreateInfo {
+		sType = .FENCE_CREATE_INFO,
+	}
 	if d.CreateFence(device.handle, &fi, nil, &c.fence) != .SUCCESS {
 		return "could not create GPUCompute initialization fence"
 	}
@@ -292,9 +295,7 @@ write_buffer :: proc(device: ^Device, id: u32, data: []u8, offset: int) -> strin
 	entry := custom_get_buffer(device, id)
 	if task_resource_busy(device, id) {return "GPUCompute resource is in use by a task"}
 	if entry == nil {return "unknown GPUCompute buffer"}
-	if offset < 0 ||
-	   offset > entry.storage.size ||
-	   len(data) > entry.storage.size - offset {
+	if offset < 0 || offset > entry.storage.size || len(data) > entry.storage.size - offset {
 		return "GPUCompute buffer write is out of bounds"
 	}
 	if len(data) == 0 {return ""}
@@ -358,7 +359,14 @@ write_buffer :: proc(device: ^Device, id: u32, data: []u8, offset: int) -> strin
 	return ""
 }
 
-read_buffer :: proc(device: ^Device, id: u32, offset, requested_size: int) -> (result: []u8, err: string) {
+read_buffer :: proc(
+	device: ^Device,
+	id: u32,
+	offset, requested_size: int,
+) -> (
+	result: []u8,
+	err: string,
+) {
 	if reason := parallel_cpu_idle(device); reason != "" {return nil, reason}
 	entry := custom_get_buffer(device, id)
 	if task_resource_busy(device, id) {return nil, "GPUCompute resource is in use by a task"}
@@ -368,7 +376,9 @@ read_buffer :: proc(device: ^Device, id: u32, offset, requested_size: int) -> (r
 	size := requested_size
 	if size == -1 {size = entry.storage.size - offset}
 	if size <= 0 ||
-	   size > entry.storage.size - offset {return nil, "GPUCompute buffer read is out of bounds or empty"}
+	   size >
+		   entry.storage.size -
+			   offset {return nil, "GPUCompute buffer read is out of bounds or empty"}
 
 	copy_offset := offset &~ 3
 	copy_end := min((offset + size + 3) &~ 3, entry.storage.size)
@@ -504,7 +514,9 @@ dispatch_shader :: proc(device: ^Device, x, y, z: u32) -> (err: string) {
 			if entry == nil {
 				return fmt.aprintf(
 					"GPUCompute texture binding %d for pipeline %d is unbound (resource ID %d)",
-					i, c.active_pipeline, c.bindings[i],
+					i,
+					c.active_pipeline,
+					c.bindings[i],
 				)
 			}
 			images[i] = {
@@ -818,7 +830,10 @@ buffer_transfer :: proc(
 	}
 	dst := custom_get_buffer(device, destination)
 	if dst == nil {return "unknown destination GPUCompute buffer"}
-	if task_resource_busy(device, destination) {return "GPUCompute destination is in use by a task"}
+	if task_resource_busy(
+		device,
+		destination,
+	) {return "GPUCompute destination is in use by a task"}
 	size := requested_size
 	if size == -1 {size = dst.storage.size - destination_offset}
 	if size <= 0 ||

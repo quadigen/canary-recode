@@ -25,7 +25,12 @@ respond_plain :: proc(r: ^Response, text: string, status: Status = .OK, loc := #
 }
 
 
-respond_file :: proc(r: ^Response, path: string, content_type: Maybe(Mime_Type) = nil, loc := #caller_location) {
+respond_file :: proc(
+	r: ^Response,
+	path: string,
+	content_type: Maybe(Mime_Type) = nil,
+	loc := #caller_location,
+) {
 
 
 	assert_has_td(loc)
@@ -159,7 +164,8 @@ respond_with_none :: proc(r: ^Response, loc := #caller_location) {
 	req := conn.loop.req
 
 
-	if rline, ok := req.line.(Requestline); ok && req.is_head && conn.server.opts.redirect_head_to_get {
+	if rline, ok := req.line.(Requestline);
+	   ok && req.is_head && conn.server.opts.redirect_head_to_get {
 		rline.method = .Head
 	}
 

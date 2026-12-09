@@ -11,18 +11,18 @@ CylinderHandleAdornment_Class := Class_Info {
 }
 
 CylinderHandleAdornment :: struct {
-	using object: Object,
-	adornee:      ^Object,
-	color:        datatypes.Color3,
-	transparency: f32,
-	height:       f32,
-	radius:       f32,
-	inner_radius: f32,
-	angle:        f32,
-	cframe:       datatypes.CFrame,
-	shading:      enums.AdornShading,
-	z_index:      i32,
-	always_on_top: bool,
+	using object:       Object,
+	adornee:            ^Object,
+	color:              datatypes.Color3,
+	transparency:       f32,
+	height:             f32,
+	radius:             f32,
+	inner_radius:       f32,
+	angle:              f32,
+	cframe:             datatypes.CFrame,
+	shading:            enums.AdornShading,
+	z_index:            i32,
+	always_on_top:      bool,
 	adorn_culling_mode: enums.AdornCullingMode,
 }
 
@@ -86,7 +86,12 @@ CylinderHandleAdornment_get :: proc(
 	case "AlwaysOnTop":
 		vm.PushBoolean(L, adornment.always_on_top)
 	case "AdornCullingMode":
-		return enums.Push_Item_By_Value(L, enum_registry, "AdornCullingMode", i64(adornment.adorn_culling_mode))
+		return enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"AdornCullingMode",
+			i64(adornment.adorn_culling_mode),
+		)
 	case:
 		return false
 	}
@@ -120,7 +125,9 @@ CylinderHandleAdornment_set :: proc(
 	case "CFrame":
 		adornment.cframe = datatypes.Arg_CFrame(L, value_index, datatype_registry)
 	case "Shading":
-		adornment.shading = enums.AdornShading(enums.Arg_Item(L, value_index, enum_registry, "AdornShading").value)
+		adornment.shading = enums.AdornShading(
+			enums.Arg_Item(L, value_index, enum_registry, "AdornShading").value,
+		)
 	case "ZIndex":
 		adornment.z_index = i32(clamp(vm.ArgNumber(L, value_index), -100000, 100000))
 	case "AlwaysOnTop":
@@ -243,6 +250,19 @@ Register_CylinderHandleAdornment :: proc(registry: ^Registry) {
 		clone = CylinderHandleAdornment_clone,
 		_step = CylinderHandleAdornment_step,
 		_step_phase = .Render_3D,
-		properties = []string{"Adornee", "Color3", "Transparency", "Height", "Radius", "InnerRadius", "Angle", "CFrame", "Shading", "ZIndex", "AlwaysOnTop", "AdornCullingMode"},
+		properties = []string {
+			"Adornee",
+			"Color3",
+			"Transparency",
+			"Height",
+			"Radius",
+			"InnerRadius",
+			"Angle",
+			"CFrame",
+			"Shading",
+			"ZIndex",
+			"AlwaysOnTop",
+			"AdornCullingMode",
+		},
 	)
 }

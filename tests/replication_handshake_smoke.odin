@@ -62,7 +62,11 @@ settle_until :: proc(
 }
 
 both_handshaken :: proc(server, client: ^services.ReplicatorService) -> bool {
-	return len(server.peers) == 1 && server.peers[0].handshake_complete && client.handshake_complete
+	return(
+		len(server.peers) == 1 &&
+		server.peers[0].handshake_complete &&
+		client.handshake_complete \
+	)
 }
 
 client_handshaken :: proc(server, client: ^services.ReplicatorService) -> bool {

@@ -21,7 +21,10 @@ Sets a header, given key is first sanitized, final (sanitized) key is returned.
 */
 headers_set :: proc(h: ^Headers, k: string, v: string, loc := #caller_location) -> string {
 	if h.readonly {
-		panic("these headers are readonly, did you accidentally try to set a header on the request?", loc)
+		panic(
+			"these headers are readonly, did you accidentally try to set a header on the request?",
+			loc,
+		)
 	}
 
 	l := sanitize_key(h^, k)
@@ -32,8 +35,17 @@ headers_set :: proc(h: ^Headers, k: string, v: string, loc := #caller_location) 
 /*
 Unsafely set header, given key is assumed to be a lowercase string and to be without newlines.
 */
-headers_set_unsafe :: #force_inline proc(h: ^Headers, k: string, v: string, loc := #caller_location) {
-	assert(!h.readonly, "these headers are readonly, did you accidentally try to set a header on the request?", loc)
+headers_set_unsafe :: #force_inline proc(
+	h: ^Headers,
+	k: string,
+	v: string,
+	loc := #caller_location,
+) {
+	assert(
+		!h.readonly,
+		"these headers are readonly, did you accidentally try to set a header on the request?",
+		loc,
+	)
 	h._kv[k] = v
 }
 
@@ -48,14 +60,38 @@ headers_get_unsafe :: #force_inline proc(h: Headers, k: string) -> (string, bool
 	return h._kv[k]
 }
 
-headers_entry :: proc(h: ^Headers, k: string, loc := #caller_location) -> (key_ptr: ^string, value_ptr: ^string, just_inserted: bool) {
-	assert(!h.readonly, "these headers are readonly, did you accidentally try to set a header on the request?", loc)
+headers_entry :: proc(
+	h: ^Headers,
+	k: string,
+	loc := #caller_location,
+) -> (
+	key_ptr: ^string,
+	value_ptr: ^string,
+	just_inserted: bool,
+) {
+	assert(
+		!h.readonly,
+		"these headers are readonly, did you accidentally try to set a header on the request?",
+		loc,
+	)
 	key_ptr, value_ptr, just_inserted, _ = map_entry(&h._kv, sanitize_key(h^, k))
 	return
 }
 
-headers_entry_unsafe :: #force_inline proc(h: ^Headers, k: string, loc := #caller_location) -> (key_ptr: ^string, value_ptr: ^string, just_inserted: bool) {
-	assert(!h.readonly, "these headers are readonly, did you accidentally try to set a header on the request?", loc)
+headers_entry_unsafe :: #force_inline proc(
+	h: ^Headers,
+	k: string,
+	loc := #caller_location,
+) -> (
+	key_ptr: ^string,
+	value_ptr: ^string,
+	just_inserted: bool,
+) {
+	assert(
+		!h.readonly,
+		"these headers are readonly, did you accidentally try to set a header on the request?",
+		loc,
+	)
 	key_ptr, value_ptr, just_inserted, _ = map_entry(&h._kv, k)
 	return
 }
@@ -104,17 +140,20 @@ headers_set_close :: #force_inline proc(h: ^Headers) {
 /*
 Escapes any newlines and converts ASCII to lowercase.
 */
-@(private="package")
+@(private = "package")
 sanitize_key :: proc(h: Headers, k: string) -> string {
 	allocator := h._kv.allocator if h._kv.allocator.procedure != nil else context.temp_allocator
 
 	// general +4 in rare case of newlines, so we might not need to reallocate.
-	b := strings.builder_make(0, len(k)+4, allocator)
+	b := strings.builder_make(0, len(k) + 4, allocator)
 	for c in k {
 		switch c {
-		case 'A'..='Z': strings.write_rune(&b, c + 32)
-		case '\n':      strings.write_string(&b, "\\n")
-		case:           strings.write_rune(&b, c)
+		case 'A' ..= 'Z':
+			strings.write_rune(&b, c + 32)
+		case '\n':
+			strings.write_string(&b, "\\n")
+		case:
+			strings.write_rune(&b, c)
 		}
 	}
 	return strings.to_string(b)

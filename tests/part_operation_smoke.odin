@@ -1,15 +1,15 @@
 package main
 
-import "core:fmt"
-import "core:os"
-import "core:strings"
-import "core:time"
 import assetstore "../src/engine/assetstore"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import serializer "../src/engine/serializer"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:time"
 
 main :: proc() {
 	script_vm := vm.New()
@@ -19,7 +19,9 @@ main :: proc() {
 	defer engine_runtime.Environment_Destroy(&environment)
 	defer assetstore.Clear()
 
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 local function block(x)
 	local part = Instance.new("Part")
 	part.Size = Vector3.new(4, 4, 4)
@@ -55,7 +57,9 @@ assert((copied.Size - rotated.Size).Magnitude < 0.001)
 assert((copied.CFrame.RightVector - rotated.CFrame.RightVector).Magnitude < 0.001)
 SavedUnion = union
 SavedCutter = b
-`, "solid_operations")
+`,
+		"solid_operations",
+	)
 
 	vm.GetGlobal(script_vm.L, "SavedUnion")
 	solid := classes.Object_From_Argument(script_vm.L, -1)
@@ -75,17 +79,24 @@ SavedCutter = b
 	bytes, found := assetstore.Resolve_Bytes(mesh.mesh_id)
 	assert(found && len(bytes) > 0)
 	obj := string(bytes)
-	assert(strings.contains(obj, "\nvn 1 0 0\n") &&
-	       strings.contains(obj, "\nvn 0 1 0\n") &&
-	       strings.contains(obj, "//"), "a box union must keep hard face normals after reload")
+	assert(
+		strings.contains(obj, "\nvn 1 0 0\n") &&
+		strings.contains(obj, "\nvn 0 1 0\n") &&
+		strings.contains(obj, "//"),
+		"a box union must keep hard face normals after reload",
+	)
 	classes.Push_Object(script_vm.L, reloaded)
 	vm.SetGlobalFromStack(&script_vm, "ReloadedUnion")
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 assert(ReloadedUnion.ClassName == "UnionOperation" and not ReloadedUnion.UsePartColor)
 assert(ReloadedUnion.Size == Vector3.new(6, 4, 4))
 local trimmed = ReloadedUnion:SubtractAsync({SavedCutter})
 assert(trimmed.Size == Vector3.new(2, 4, 4))
-`, "solid_roundtrip")
+`,
+		"solid_roundtrip",
+	)
 	test_collision(&script_vm)
 	when #config(TEST_CSG_REPLICATION, false) {
 		test_replication(&environment, &script_vm)
@@ -95,7 +106,9 @@ assert(trimmed.Size == Vector3.new(2, 4, 4))
 }
 
 test_collision :: proc(script_vm: ^vm.VM) {
-	run(script_vm, `
+	run(
+		script_vm,
+		`
 local function block(size, position)
 	local part = Instance.new("Part")
 	part.Size = size
@@ -140,7 +153,9 @@ probe.Position = Vector3.new(34, 1, 0)
 assert(workspace:GetPartsInPart(probe)[1] == ring, "a block overlaps the wall")
 probe:Destroy()
 ring:Destroy()
-`, "solid_collision_queries")
+`,
+		"solid_collision_queries",
+	)
 }
 
 test_construct :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM, path: string) {
@@ -155,7 +170,9 @@ test_construct :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.
 		count += 1
 	}
 	assert(count == 25, fmt.tprintf("expected 25 Construct unions, got %d", count))
-	run(script_vm, `
+	run(
+		script_vm,
+		`
 local blocks = game:GetService("ReplicatedStorage").Shared.Storage.Blocks
 assert(blocks.Motor.Detail:IsA("UnionOperation"))
 assert(blocks["Delta Wing"].Union:IsA("UnionOperation"))
@@ -172,7 +189,9 @@ local count = physics.BodyCount
 imported:Destroy()
 workspace:Raycast(Vector3.new(0, 220, 0), Vector3.new(0, -40, 0))
 assert(physics.BodyCount == count - 1, "an imported union should have a Jolt body")
-`, "construct_union_catalog")
+`,
+		"construct_union_catalog",
+	)
 }
 
 test_replication :: proc(server: ^engine_runtime.Environment, server_vm: ^vm.VM) {
@@ -181,13 +200,21 @@ test_replication :: proc(server: ^engine_runtime.Environment, server_vm: ^vm.VM)
 	client: engine_runtime.Environment
 	engine_runtime.Environment_Init(&client, &client_vm)
 	defer engine_runtime.Environment_Destroy(&client)
-	run(server_vm, `
+	run(
+		server_vm,
+		`
 local replication = game:GetService("ReplicatorService")
 assert(replication:StartServer("127.0.0.1", 39274))
 replication.RelevancyDistance = 10000
 workspace.SimulatePhysics = false
-`, "solid_server")
-	run(&client_vm, `assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39274))`, "solid_client")
+`,
+		"solid_server",
+	)
+	run(
+		&client_vm,
+		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39274))`,
+		"solid_client",
+	)
 	for _ in 0 ..< 180 {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
@@ -195,7 +222,9 @@ workspace.SimulatePhysics = false
 	}
 	replicator := cast(^services.ReplicatorService)services.Find_Service(&server.services, "ReplicatorService").object
 	sent_before := replicator.assets_sent
-	run(server_vm, `
+	run(
+		server_vm,
+		`
 local solid = ReloadedUnion:UnionAsync({SavedCutter:Clone()})
 local extension = Instance.new("Part")
 extension.Position = Vector3.new(4, 0, 0)
@@ -203,17 +232,23 @@ extension.Size = Vector3.new(4, 4, 4)
 solid = solid:UnionAsync({extension})
 solid.Name = "RuntimeUnion"
 solid.Parent = workspace
-`, "solid_server_create")
+`,
+		"solid_server_create",
+	)
 	for _ in 0 ..< 180 {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
 		time.sleep(2 * time.Millisecond)
 	}
-	run(&client_vm, `
+	run(
+		&client_vm,
+		`
 local solid = game:GetService("Workspace"):FindFirstChild("RuntimeUnion")
 assert(solid and solid.ClassName == "UnionOperation", "union should replicate")
 assert(string.find(solid.MeshId, "^kineasset://") and solid.Size == Vector3.new(8, 4, 4))
-`, "solid_client_verify")
+`,
+		"solid_client_verify",
+	)
 	assert(replicator.assets_sent == sent_before + 1)
 	run(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "solid_client_stop")
 	run(server_vm, `game:GetService("ReplicatorService"):Stop()`, "solid_server_stop")

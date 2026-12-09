@@ -70,8 +70,14 @@ studio_theme_palette_token :: proc(role: string) -> string {
 		return "AccentColor"
 	case "MainText", "BrightText", "ButtonText", "InputFieldText", "TabText", "TooltipText":
 		return "TextColor"
-	case "SubText", "DimmedText", "DisabledText", "SubTextColor", "PlaceholderText",
-	     "InfoText", "CheckedFieldBorder", "CheckedFieldIndicator":
+	case "SubText",
+	     "DimmedText",
+	     "DisabledText",
+	     "SubTextColor",
+	     "PlaceholderText",
+	     "InfoText",
+	     "CheckedFieldBorder",
+	     "CheckedFieldIndicator":
 		return "SecondaryTextColor"
 	case "InputField", "InputFieldBackground", "DropdownText":
 		return "InputColor"

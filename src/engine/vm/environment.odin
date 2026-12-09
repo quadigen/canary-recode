@@ -24,11 +24,7 @@ Environment_Add :: proc(
 ) {
 	assert(environment != nil)
 	assert(install != nil)
-	append(&environment.modules, Environment_Module{
-		name    = name,
-		ctx     = ctx,
-		install = install,
-	})
+	append(&environment.modules, Environment_Module{name = name, ctx = ctx, install = install})
 }
 
 Environment_Install :: proc(environment: ^Environment, vm: ^VM) {
@@ -47,4 +43,3 @@ Environment_Destroy :: proc(environment: ^Environment) {
 	delete(environment.modules)
 	environment.modules = nil
 }
-

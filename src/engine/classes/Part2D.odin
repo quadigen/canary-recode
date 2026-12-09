@@ -8,9 +8,6 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 
-// Part2D is the 2D BasePart. Workspace2D owns its Box2D body; the fields
-// below are the script-facing state that Workspace2D reads and writes back.
-
 Part2D_Class := Class_Info {
 	name   = "Part2D",
 	parent = &WorldObject2D_Class,
@@ -120,13 +117,15 @@ Part2D_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Obj
 	return &part.object
 }
 
-// Shared by every Part2D subclass's destroy.
 Part2D_Release :: proc(part: ^Part2D) {
 	if part.physics_release != nil && part.physics_owner != nil {
 		part.physics_release(part.physics_owner, part)
 	}
 	registry := part.signal_registry
-	if registry != nil && registry.vm_state != nil && registry.vm_state.L != nil && !vm.Is_Closing() {
+	if registry != nil &&
+	   registry.vm_state != nil &&
+	   registry.vm_state.L != nil &&
+	   !vm.Is_Closing() {
 		for _, ref in part.touching {vm.ReleaseValue(registry.vm_state.L, ref)}
 	}
 	delete(part.touching)
@@ -147,7 +146,9 @@ Part2D_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 }
 
 part2d_signal :: proc(L: ^vm.State, object: ^Object, slot: ^^signals.Signal) -> bool {
-	if slot^ == nil && object.signal_registry != nil && object.signal_registry.signal_registry != nil {
+	if slot^ == nil &&
+	   object.signal_registry != nil &&
+	   object.signal_registry.signal_registry != nil {
 		slot^ = signals.Create(object.signal_registry.signal_registry)
 	}
 	if slot^ == nil {return false}
@@ -168,7 +169,11 @@ Part2D_get :: proc(
 ) -> bool {
 	part := cast(^Part2D)object
 	switch key {
-	case "ApplyImpulse", "ApplyAngularImpulse", "ApplyImpulseAtPosition", "GetMass", "GetTouchingParts":
+	case "ApplyImpulse",
+	     "ApplyAngularImpulse",
+	     "ApplyImpulseAtPosition",
+	     "GetMass",
+	     "GetTouchingParts":
 		vm.PushUserdataMethod(L, key)
 		return true
 	case "Touched":
@@ -212,7 +217,8 @@ Part2D_get :: proc(
 			return true
 		}
 		props := datatypes.PhysicalProperties_Default
-		props.Density, props.Friction, props.Elasticity = part.density, part.friction, part.elasticity
+		props.Density, props.Friction, props.Elasticity =
+			part.density, part.friction, part.elasticity
 		datatypes.Push_PhysicalProperties(L, datatype_registry, props)
 		return true
 	case "Velocity", "AssemblyLinearVelocity":
@@ -299,7 +305,15 @@ Part2D_set :: proc(
 			part.is_ball = true
 		case .Block:
 			part.is_ball = false
-		case .Cylinder, .Wedge, .CornerWedge, .Cone, .Pyramid, .Truss, .Torus, .TriangleWedge, .Capsule:
+		case .Cylinder,
+		     .Wedge,
+		     .CornerWedge,
+		     .Cone,
+		     .Pyramid,
+		     .Truss,
+		     .Torus,
+		     .TriangleWedge,
+		     .Capsule:
 			_ = vm.RaiseError(L, "Part2D.Shape supports Block and Ball")
 			return true
 		}
@@ -336,13 +350,17 @@ Part2D_set :: proc(
 		return true
 	case "AngularVelocity", "AssemblyAngularVelocity":
 		value := f32(vm.ArgNumber(L, value_index))
-		if !part2d_finite(value) {_ = vm.RaiseError(L, fmt.tprintf("%s must be finite", key)); return true}
+		if !part2d_finite(
+			value,
+		) {_ = vm.RaiseError(L, fmt.tprintf("%s must be finite", key)); return true}
 		part.angular_velocity = value
 		part.angular_dirty = true
 		return true
 	case "VelocityX", "VelocityY":
 		value := f32(vm.ArgNumber(L, value_index))
-		if !part2d_finite(value) {_ = vm.RaiseError(L, fmt.tprintf("%s must be finite", key)); return true}
+		if !part2d_finite(
+			value,
+		) {_ = vm.RaiseError(L, fmt.tprintf("%s must be finite", key)); return true}
 		part.velocity[0 if key == "VelocityX" else 1] = value
 		part.velocity_dirty = true
 		return true
@@ -360,7 +378,10 @@ Part2D_set :: proc(
 
 part2d_add_impulse :: proc(L: ^vm.State, part: ^Part2D, impulse: [2]f32) -> bool {
 	total := part.pending_impulse + impulse
-	if !part2d_finite(total[0]) || !part2d_finite(total[1]) || abs(total[0]) > 1.0e8 || abs(total[1]) > 1.0e8 {
+	if !part2d_finite(total[0]) ||
+	   !part2d_finite(total[1]) ||
+	   abs(total[0]) > 1.0e8 ||
+	   abs(total[1]) > 1.0e8 {
 		_ = vm.RaiseError(L, "Impulse exceeds safe physics limits")
 		return false
 	}
@@ -392,7 +413,6 @@ Part2D_namecall :: proc(
 			return vm.RaiseError(L, "Impulse position must be finite"), true
 		}
 		if part.anchored {return 0, true}
-		// Off-center impulses also spin the part: torque = r x J.
 		center, _, _ := Part2D_Get_Transform(part)
 		r := [2]f32{position.X, position.Y} - center
 		if !part2d_add_impulse(L, part, {impulse.X, impulse.Y}) {return 0, true}
@@ -414,7 +434,6 @@ Part2D_namecall :: proc(
 	return 0, true
 }
 
-// Fills by Workspace2D; nil when the part is outside any 2D world.
 part2d_touching_query: proc(part: ^Part2D, results: ^[dynamic]^Part2D)
 
 Part2D_Push_Touching :: proc(L: ^vm.State, part: ^Part2D) -> i32 {
@@ -432,8 +451,6 @@ Part2D_Push_Touching :: proc(L: ^vm.State, part: ^Part2D) -> i32 {
 	return 1
 }
 
-// Fires Touched/TouchEnded by diffing the current touching set against the
-// previous one. `current` holds parts touching `part` this step.
 Part2D_Update_Touches :: proc(L: ^vm.State, part: ^Part2D, current: []^Part2D) {
 	if L == nil || vm.Is_Closing() {return}
 	next := make(map[datatypes.UniqueId]i32)
@@ -489,7 +506,6 @@ Part2D_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.angular_dirty = true
 	dst.shape_dirty = true
 	dst.filter_dirty = true
-	// Runtime state is not copied: a clone starts with no body and no touches.
 	dst.touched, dst.touch_ended, dst.touching = nil, nil, nil
 	dst.physics_owner, dst.physics_release = nil, nil
 	dst.mass, dst.assembly_mass = 0, 0
@@ -525,10 +541,18 @@ PART2D_METHODS :: []string {
 	"GetTouchingParts",
 }
 
-// Aliases and runtime values that must not be written to .kine files.
 Part2D_Property_Is_Derived :: proc(property: string) -> bool {
 	switch property {
-	case "Mass", "AssemblyMass", "AssemblyLinearVelocity", "AssemblyAngularVelocity", "VelocityX", "VelocityY", "IsBall", "Density", "Friction", "Elasticity":
+	case "Mass",
+	     "AssemblyMass",
+	     "AssemblyLinearVelocity",
+	     "AssemblyAngularVelocity",
+	     "VelocityX",
+	     "VelocityY",
+	     "IsBall",
+	     "Density",
+	     "Friction",
+	     "Elasticity":
 		return true
 	}
 	return false

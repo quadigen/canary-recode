@@ -6,11 +6,11 @@ package main
 // the offset is measured, that it survives into rendering, and that interpolation
 // still behaves when no estimate has arrived yet.
 
-import "core:fmt"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -23,7 +23,11 @@ run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 
 step_network :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM) {
 	descriptor := services.Find_Service(&environment.services, "ReplicatorService")
-	services.Replication_Step(cast(^services.ReplicatorService)descriptor.object, script_vm.L, 1.0 / 60.0)
+	services.Replication_Step(
+		cast(^services.ReplicatorService)descriptor.object,
+		script_vm.L,
+		1.0 / 60.0,
+	)
 }
 
 // step_pair drives the server and the client in lockstep so both clocks stay
@@ -69,8 +73,16 @@ pair_start :: proc(pair: ^Pair, server_script, client_script: string) {
 }
 
 pair_stop :: proc(pair: ^Pair) {
-	run_script(&pair.client_vm, `game:GetService("ReplicatorService"):Stop()`, "timebase_client_stop")
-	run_script(&pair.server_vm, `game:GetService("ReplicatorService"):Stop()`, "timebase_server_stop")
+	run_script(
+		&pair.client_vm,
+		`game:GetService("ReplicatorService"):Stop()`,
+		"timebase_client_stop",
+	)
+	run_script(
+		&pair.server_vm,
+		`game:GetService("ReplicatorService"):Stop()`,
+		"timebase_server_stop",
+	)
 	vm.Close(&pair.server_vm)
 	vm.Close(&pair.client_vm)
 	engine_runtime.Environment_Destroy(&pair.server)
@@ -131,13 +143,18 @@ assert(r:StartServer("127.0.0.1", 39311))
 	client_service := service_of(&pair.client)
 	client_service.time_offset = 4.0
 	client_service.time_sync_sequence = 9
-	run_script(&pair.client_vm, `game:GetService("ReplicatorService"):Stop()`, "timebase_stop_client")
-	assert(client_service.time_offset == 0, "stop left a stale time offset behind")
-	assert(
-		client_service.time_sync_sequence == 0,
-		"stop left a stale time sync sequence behind",
+	run_script(
+		&pair.client_vm,
+		`game:GetService("ReplicatorService"):Stop()`,
+		"timebase_stop_client",
 	)
-	run_script(&pair.server_vm, `game:GetService("ReplicatorService"):Stop()`, "timebase_stop_server")
+	assert(client_service.time_offset == 0, "stop left a stale time offset behind")
+	assert(client_service.time_sync_sequence == 0, "stop left a stale time sync sequence behind")
+	run_script(
+		&pair.server_vm,
+		`game:GetService("ReplicatorService"):Stop()`,
+		"timebase_stop_server",
+	)
 	vm.Close(&pair.server_vm)
 	vm.Close(&pair.client_vm)
 	engine_runtime.Environment_Destroy(&pair.server)

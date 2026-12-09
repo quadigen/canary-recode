@@ -12,15 +12,15 @@ WaterCompartment_Class := Class_Info {
 }
 
 WaterCompartment :: struct {
-	using object: Object,
-	cframe:       datatypes.CFrame,
-	size:         datatypes.Vector3,
-	sealed:       bool,
-	mesh_id:      string,
-	mesh_index:   u32,
-	mesh_voxels:  []u8,
-	mesh_fill:    f64,
-	mesh_revision: u64,
+	using object:   Object,
+	cframe:         datatypes.CFrame,
+	size:           datatypes.Vector3,
+	sealed:         bool,
+	mesh_id:        string,
+	mesh_index:     u32,
+	mesh_voxels:    []u8,
+	mesh_fill:      f64,
+	mesh_revision:  u64,
 	mesh_attempted: bool,
 }
 
@@ -58,7 +58,11 @@ water_compartment_invalidate_mesh :: proc(compartment: ^WaterCompartment) {
 }
 
 water_compartment_get :: proc(
-	L: ^vm.State, object: ^Object, dt: ^datatypes.Registry, en: ^enums.Registry, key: string,
+	L: ^vm.State,
+	object: ^Object,
+	dt: ^datatypes.Registry,
+	en: ^enums.Registry,
+	key: string,
 ) -> bool {
 	compartment := cast(^WaterCompartment)object
 	switch key {
@@ -80,7 +84,12 @@ water_compartment_get :: proc(
 }
 
 water_compartment_set :: proc(
-	L: ^vm.State, object: ^Object, dt: ^datatypes.Registry, en: ^enums.Registry, key: string, index: int,
+	L: ^vm.State,
+	object: ^Object,
+	dt: ^datatypes.Registry,
+	en: ^enums.Registry,
+	key: string,
+	index: int,
 ) -> bool {
 	compartment := cast(^WaterCompartment)object
 	switch key {

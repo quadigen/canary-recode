@@ -36,7 +36,7 @@ Sound :: struct {
 	looping:                      bool,
 	pcm_id, pcm_rate, pcm_frames: u32,
 	// Sample payload size supplied to the browser PCM backend; excludes browser allocator overhead.
-	pcm_sample_bytes: u64,
+	pcm_sample_bytes:             u64,
 }
 
 init :: proc() -> bool {

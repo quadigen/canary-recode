@@ -2,9 +2,9 @@ package native_api
 
 import classes "../classes"
 import services "../services"
-import box2d "vendor:box2d"
 import odin_runtime "base:runtime"
 import "core:math"
+import box2d "vendor:box2d"
 
 SDK_Physics2D_Pixels_Per_Meter :: classes.Query2D_PIXELS_PER_METER
 SDK_Physics2D_Max_Speed :: f32(1_000_000)
@@ -36,11 +36,16 @@ sdk_physics2d_finite :: proc(value: f64) -> bool {
 	return !math.is_nan(value) && !math.is_inf(value)
 }
 
-sdk_physics2d_valid_vector :: proc(value: SDK_Vector2, maximum: f32 = SDK_Physics2D_Max_Speed) -> bool {
-	return sdk_physics2d_finite(value.x) &&
-	       sdk_physics2d_finite(value.y) &&
-	       abs(value.x) <= f64(maximum) &&
-	       abs(value.y) <= f64(maximum)
+sdk_physics2d_valid_vector :: proc(
+	value: SDK_Vector2,
+	maximum: f32 = SDK_Physics2D_Max_Speed,
+) -> bool {
+	return(
+		sdk_physics2d_finite(value.x) &&
+		sdk_physics2d_finite(value.y) &&
+		abs(value.x) <= f64(maximum) &&
+		abs(value.y) <= f64(maximum) \
+	)
 }
 
 @(export)
@@ -97,7 +102,11 @@ Kinemium_Physics2DSetLinearVelocity :: proc "c" (
 }
 
 @(export)
-Kinemium_Physics2DGetAngularVelocity :: proc "c" (ctx: ^Context, handle: u64, output: ^f64) -> bool {
+Kinemium_Physics2DGetAngularVelocity :: proc "c" (
+	ctx: ^Context,
+	handle: u64,
+	output: ^f64,
+) -> bool {
 	context = odin_runtime.default_context()
 	part := sdk_physics2d_part(ctx, handle)
 	ws := sdk_physics2d_workspace(ctx)
@@ -111,10 +120,16 @@ Kinemium_Physics2DGetAngularVelocity :: proc "c" (ctx: ^Context, handle: u64, ou
 }
 
 @(export)
-Kinemium_Physics2DSetAngularVelocity :: proc "c" (ctx: ^Context, handle: u64, velocity: f64) -> bool {
+Kinemium_Physics2DSetAngularVelocity :: proc "c" (
+	ctx: ^Context,
+	handle: u64,
+	velocity: f64,
+) -> bool {
 	context = odin_runtime.default_context()
 	part := sdk_physics2d_part(ctx, handle)
-	if part == nil || !sdk_physics2d_finite(velocity) || abs(velocity) > f64(SDK_Physics2D_Max_Angular_Speed) {
+	if part == nil ||
+	   !sdk_physics2d_finite(velocity) ||
+	   abs(velocity) > f64(SDK_Physics2D_Max_Angular_Speed) {
 		return false
 	}
 	part.angular_velocity = f32(velocity)
@@ -130,10 +145,14 @@ Kinemium_Physics2DApplyImpulse :: proc "c" (
 ) -> bool {
 	context = odin_runtime.default_context()
 	part := sdk_physics2d_part(ctx, handle)
-	if part == nil || !sdk_physics2d_valid_vector(impulse, SDK_Physics2D_Max_Impulse) {return false}
+	if part == nil ||
+	   !sdk_physics2d_valid_vector(impulse, SDK_Physics2D_Max_Impulse) {return false}
 	if part.anchored {return true}
 	total := part.pending_impulse + [2]f32{f32(impulse.x), f32(impulse.y)}
-	if !sdk_physics2d_valid_vector(SDK_Vector2{f64(total[0]), f64(total[1])}, SDK_Physics2D_Max_Impulse) {
+	if !sdk_physics2d_valid_vector(
+		SDK_Vector2{f64(total[0]), f64(total[1])},
+		SDK_Physics2D_Max_Impulse,
+	) {
 		return false
 	}
 	part.pending_impulse = total
@@ -141,10 +160,16 @@ Kinemium_Physics2DApplyImpulse :: proc "c" (
 }
 
 @(export)
-Kinemium_Physics2DApplyAngularImpulse :: proc "c" (ctx: ^Context, handle: u64, impulse: f64) -> bool {
+Kinemium_Physics2DApplyAngularImpulse :: proc "c" (
+	ctx: ^Context,
+	handle: u64,
+	impulse: f64,
+) -> bool {
 	context = odin_runtime.default_context()
 	part := sdk_physics2d_part(ctx, handle)
-	if part == nil || !sdk_physics2d_finite(impulse) || abs(impulse) > f64(SDK_Physics2D_Max_Impulse) {
+	if part == nil ||
+	   !sdk_physics2d_finite(impulse) ||
+	   abs(impulse) > f64(SDK_Physics2D_Max_Impulse) {
 		return false
 	}
 	if part.anchored {return true}
@@ -165,8 +190,8 @@ Kinemium_Physics2DGetTransform :: proc "c" (
 	if part == nil || output == nil {return false}
 	center, size, angle := classes.Part2D_Get_Transform(part)
 	output^ = SDK_Physics2DTransform {
-		position = {f64(center[0]), f64(center[1])},
-		size = {f64(size[0]), f64(size[1])},
+		position         = {f64(center[0]), f64(center[1])},
+		size             = {f64(size[0]), f64(size[1])},
 		rotation_degrees = f64(angle),
 	}
 	return true
@@ -189,8 +214,10 @@ Kinemium_Physics2DSetTransform :: proc "c" (
 		return false
 	}
 	size := SDK_UDim2 {
-		x_scale = 0, x_offset = transform.size.x,
-		y_scale = 0, y_offset = transform.size.y,
+		x_scale  = 0,
+		x_offset = transform.size.x,
+		y_scale  = 0,
+		y_offset = transform.size.y,
 	}
 	if !sdk_property_set(ctx, &part.object, "Size", .UDim2, udim2 = size) {return false}
 	classes.Part2D_Set_Transform(
@@ -209,7 +236,8 @@ Kinemium_Physics2DRaycast :: proc "c" (
 ) -> bool {
 	context = odin_runtime.default_context()
 	ws := sdk_physics2d_workspace(ctx)
-	if ws == nil || output == nil ||
+	if ws == nil ||
+	   output == nil ||
 	   !sdk_physics2d_valid_vector(origin, 10_000_000) ||
 	   !sdk_physics2d_valid_vector(direction) ||
 	   (direction.x == 0 && direction.y == 0) ||
@@ -232,7 +260,7 @@ Kinemium_Physics2DRaycast :: proc "c" (
 			f64(hit.point[0] * SDK_Physics2D_Pixels_Per_Meter),
 			f64(hit.point[1] * SDK_Physics2D_Pixels_Per_Meter),
 		},
-		normal = {f64(hit.normal[0]), f64(hit.normal[1])},
+		normal   = {f64(hit.normal[0]), f64(hit.normal[1])},
 		distance = length * f64(hit.fraction),
 	}
 	return true

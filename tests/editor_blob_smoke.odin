@@ -15,11 +15,7 @@ expect :: proc(ok: bool, message: string) {
 }
 
 main :: proc() {
-	temp_dir, temp_err := os.make_directory_temp(
-		"",
-		"kinemium-editor-blob-*",
-		context.allocator,
-	)
+	temp_dir, temp_err := os.make_directory_temp("", "kinemium-editor-blob-*", context.allocator)
 	expect(temp_err == nil, "failed to create temporary directory")
 	defer {
 		_ = os.remove_all(temp_dir)
@@ -38,10 +34,7 @@ main :: proc() {
 	delete(cache_archive)
 	delete(cache_version)
 
-	archive_path, path_err := filepath.join(
-		[]string{temp_dir, "editor.zip"},
-		context.allocator,
-	)
+	archive_path, path_err := filepath.join([]string{temp_dir, "editor.zip"}, context.allocator)
 	expect(path_err == nil, "failed to create archive path")
 	defer delete(archive_path)
 
@@ -65,10 +58,7 @@ main :: proc() {
 	)
 	expect(kineffi.Zip_Close(archive), "failed to finalize editor blob")
 
-	expect(
-		services.EditorService_Validate_Blob(archive_path),
-		"valid editor blob was rejected",
-	)
+	expect(services.EditorService_Validate_Blob(archive_path), "valid editor blob was rejected")
 	expect(
 		!services.EditorService_Needs_Download(
 			true,
@@ -98,7 +88,10 @@ main :: proc() {
 		"failed to load modules directly from editor blob",
 	)
 	expect(len(registry.internal_modules) == 2, "wrong editor module count")
-	expect(registry.internal_modules[0].name == "editor_ui", "entrypoint module name was not normalized")
+	expect(
+		registry.internal_modules[0].name == "editor_ui",
+		"entrypoint module name was not normalized",
+	)
 	expect(
 		registry.internal_modules[0].source == "return { source = 'remote editor' }",
 		"entrypoint module source did not come from the blob",

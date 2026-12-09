@@ -58,7 +58,13 @@ io_uring_make :: proc(
 }
 
 // Initialize and setup a io_uring with more control than io_uring_make.
-io_uring_init :: proc(ring: ^IO_Uring, entries: u32, params: ^io_uring_params) -> (err: IO_Uring_Error) {
+io_uring_init :: proc(
+	ring: ^IO_Uring,
+	entries: u32,
+	params: ^io_uring_params,
+) -> (
+	err: IO_Uring_Error,
+) {
 	check_entries(entries) or_return
 
 	res := sys_io_uring_setup(entries, params)
@@ -96,7 +102,7 @@ io_uring_init :: proc(ring: ^IO_Uring, entries: u32, params: ^io_uring_params) -
 	assert((params.flags & IORING_SETUP_SQE128) == 0)
 
 	sq, ok := submission_queue_make(fd, params)
-	if !ok { return .System_Resources }
+	if !ok {return .System_Resources}
 
 	ring.fd = fd
 	ring.sq = sq
@@ -241,7 +247,7 @@ flush_sq :: proc(ring: ^IO_Uring) -> (n_pending: u32) {
 // Matches the implementation of sq_ring_needs_enter() in liburing.
 sq_ring_needs_enter :: proc(ring: ^IO_Uring, flags: ^u32) -> bool {
 	assert(flags^ == 0)
-	if ring.flags & IORING_SETUP_SQPOLL == 0 { return true }
+	if ring.flags & IORING_SETUP_SQPOLL == 0 {return true}
 	if sync.atomic_load_explicit(ring.sq.flags, .Relaxed) & IORING_SQ_NEED_WAKEUP != 0 {
 		flags^ |= IORING_ENTER_SQ_WAKEUP
 		return true
@@ -265,9 +271,16 @@ cq_ready :: proc(ring: ^IO_Uring) -> (n_ready: u32) {
 // If none are available, enters into the kernel to wait for at most `wait_nr` CQEs.
 // Returns the number of CQEs copied, advancing the CQ ring.
 // Provides all the wait/peek methods found in liburing, but with batching and a single method.
-copy_cqes :: proc(ring: ^IO_Uring, cqes: []io_uring_cqe, wait_nr: u32) -> (n_copied: u32, err: IO_Uring_Error) {
+copy_cqes :: proc(
+	ring: ^IO_Uring,
+	cqes: []io_uring_cqe,
+	wait_nr: u32,
+) -> (
+	n_copied: u32,
+	err: IO_Uring_Error,
+) {
 	n_copied = copy_cqes_ready(ring, cqes)
-	if n_copied > 0 { return }
+	if n_copied > 0 {return}
 	if wait_nr > 0 || cq_ring_needs_flush(ring) {
 		_ = enter(ring, 0, wait_nr, IORING_ENTER_GETEVENTS) or_return
 		n_copied = copy_cqes_ready(ring, cqes)
@@ -307,7 +320,7 @@ cqe_seen :: proc(ring: ^IO_Uring) {
 // For advanced use cases only that implement custom completion queue methods.
 // Matches the implementation of cq_advance() in liburing.
 cq_advance :: proc(ring: ^IO_Uring, count: u32) {
-	if count == 0 { return }
+	if count == 0 {return}
 	sync.atomic_store_explicit(ring.cq.head, ring.cq.head^ + count, .Release)
 }
 
@@ -492,7 +505,14 @@ openat :: proc(
 }
 
 // Queues (but does not submit) an SQE to perform a `close(2)`.
-close :: proc(ring: ^IO_Uring, user_data: u64, fd: os.Handle) -> (sqe: ^io_uring_sqe, err: IO_Uring_Error) {
+close :: proc(
+	ring: ^IO_Uring,
+	user_data: u64,
+	fd: os.Handle,
+) -> (
+	sqe: ^io_uring_sqe,
+	err: IO_Uring_Error,
+) {
 	sqe, err = get_sqe(ring)
 	if err != .None {return}
 	sqe.opcode = IORING_OP.CLOSE
@@ -597,38 +617,38 @@ link_timeout :: proc(
 }
 
 poll_add :: proc(
-	ring:      ^IO_Uring,
+	ring: ^IO_Uring,
 	user_data: u64,
-	fd:        os.Handle,
-	events:    linux.Fd_Poll_Events,
-	flags:     IORing_Poll_Flags,
+	fd: os.Handle,
+	events: linux.Fd_Poll_Events,
+	flags: IORing_Poll_Flags,
 ) -> (
 	sqe: ^io_uring_sqe,
 	err: IO_Uring_Error,
 ) {
-	sqe             = get_sqe(ring) or_return
-	sqe.opcode      = IORING_OP.POLL_ADD
-	sqe.fd          = i32(fd)
+	sqe = get_sqe(ring) or_return
+	sqe.opcode = IORING_OP.POLL_ADD
+	sqe.fd = i32(fd)
 	sqe.poll_events = transmute(u16)events
-	sqe.len         = transmute(u32)flags
-	sqe.user_data   = user_data
+	sqe.len = transmute(u32)flags
+	sqe.user_data = user_data
 	return
 }
 
 poll_remove :: proc(
-	ring:      ^IO_Uring,
+	ring: ^IO_Uring,
 	user_data: u64,
-	fd:        os.Handle,
-	events:    linux.Fd_Poll_Events,
+	fd: os.Handle,
+	events: linux.Fd_Poll_Events,
 ) -> (
 	sqe: ^io_uring_sqe,
 	err: IO_Uring_Error,
 ) {
-	sqe             = get_sqe(ring) or_return
-	sqe.opcode      = IORING_OP.POLL_REMOVE
-	sqe.fd          = i32(fd)
+	sqe = get_sqe(ring) or_return
+	sqe.opcode = IORING_OP.POLL_REMOVE
+	sqe.fd = i32(fd)
 	sqe.poll_events = transmute(u16)events
-	sqe.user_data   = user_data
+	sqe.user_data = user_data
 	return
 }
 
@@ -651,7 +671,13 @@ Submission_Queue :: struct {
 	sqe_tail:  u32,
 }
 
-submission_queue_make :: proc(fd: os.Handle, params: ^io_uring_params) -> (sq: Submission_Queue, ok: bool) {
+submission_queue_make :: proc(
+	fd: os.Handle,
+	params: ^io_uring_params,
+) -> (
+	sq: Submission_Queue,
+	ok: bool,
+) {
 	assert(fd >= 0)
 	// Unsupported feature.
 	assert((params.features & IORING_FEAT_SINGLE_MMAP) != 0)
@@ -669,8 +695,8 @@ submission_queue_make :: proc(fd: os.Handle, params: ^io_uring_params) -> (sq: S
 		int(fd),
 		IORING_OFF_SQ_RING,
 	)
-	if mmap_result < 0 { return }
-	defer if !ok { unix.sys_munmap(rawptr(uintptr(mmap_result)), uint(size)) }
+	if mmap_result < 0 {return}
+	defer if !ok {unix.sys_munmap(rawptr(uintptr(mmap_result)), uint(size))}
 
 	mmap := transmute([^]u8)uintptr(mmap_result)
 
@@ -684,7 +710,7 @@ submission_queue_make :: proc(fd: os.Handle, params: ^io_uring_params) -> (sq: S
 		int(fd),
 		IORING_OFF_SQES,
 	)
-	if mmap_sqes_result < 0 { return }
+	if mmap_sqes_result < 0 {return}
 
 	array := cast([^]u32)&mmap[params.sq_off.array]
 	sqes := cast([^]io_uring_sqe)uintptr(mmap_sqes_result)
@@ -718,7 +744,11 @@ Completion_Queue :: struct {
 	cqes:     []io_uring_cqe,
 }
 
-completion_queue_make :: proc(fd: os.Handle, params: ^io_uring_params, sq: ^Submission_Queue) -> Completion_Queue {
+completion_queue_make :: proc(
+	fd: os.Handle,
+	params: ^io_uring_params,
+	sq: ^Submission_Queue,
+) -> Completion_Queue {
 	assert(fd >= 0)
 	// Unsupported feature.
 	assert((params.features & IORING_FEAT_SINGLE_MMAP) != 0)
@@ -726,13 +756,11 @@ completion_queue_make :: proc(fd: os.Handle, params: ^io_uring_params, sq: ^Subm
 	mmap := sq.mmap
 	cqes := cast([^]io_uring_cqe)&mmap[params.cq_off.cqes]
 
-	return(
-		{
-			head = cast(^u32)&mmap[params.cq_off.head],
-			tail = cast(^u32)&mmap[params.cq_off.tail],
-			mask = (cast(^u32)&mmap[params.cq_off.ring_mask])^,
-			overflow = cast(^u32)&mmap[params.cq_off.overflow],
-			cqes = cqes[:params.cq_entries],
-		} \
-	)
+	return ({
+				head = cast(^u32)&mmap[params.cq_off.head],
+				tail = cast(^u32)&mmap[params.cq_off.tail],
+				mask = (cast(^u32)&mmap[params.cq_off.ring_mask])^,
+				overflow = cast(^u32)&mmap[params.cq_off.overflow],
+				cqes = cqes[:params.cq_entries],
+			})
 }

@@ -10,4 +10,4 @@ Faces :: struct {
 }
 
 Faces_None :: Faces{}
-Faces_All  :: Faces{true, true, true, true, true, true}
+Faces_All :: Faces{true, true, true, true, true, true}

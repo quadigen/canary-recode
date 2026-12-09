@@ -1,8 +1,5 @@
 package services
 
-// Workspace2D's Roblox-style layer over Box2D: collision groups, touch
-// events, assemblies, constraints and filtered spatial queries.
-
 import classes "../classes"
 import datatypes "../datatypes"
 import tracy "../util/odin-tracy"
@@ -10,10 +7,7 @@ import vm "../vm"
 import "core:math"
 import box2d "vendor:box2d"
 
-// The Workspace2D that serves GetTouchingParts; set when one is constructed.
 workspace2d_active: ^Workspace2D
-
-// ---- collision groups -------------------------------------------------------
 
 workspace2d_refresh_groups :: proc(ws: ^Workspace2D) {
 	groups := physics_service_groups_for(ws.data_model)
@@ -30,7 +24,11 @@ workspace2d_group_id :: proc(ws: ^Workspace2D, name: string) -> int {
 	return max(physics_service_group_id(physics_service_groups_for(ws.data_model), name), 0)
 }
 
-workspace2d_part_filter :: proc(ws: ^Workspace2D, part: ^classes.Part2D, group_index: i32) -> box2d.Filter {
+workspace2d_part_filter :: proc(
+	ws: ^Workspace2D,
+	part: ^classes.Part2D,
+	group_index: i32,
+) -> box2d.Filter {
 	id := workspace2d_group_id(ws, part.collision_group)
 	mask: u64
 	if part.can_collide {mask |= ws.group_masks[id] | classes.PHYSICS2D_BOUNDS_BIT}
@@ -39,18 +37,16 @@ workspace2d_part_filter :: proc(ws: ^Workspace2D, part: ^classes.Part2D, group_i
 	return {categoryBits = u64(1) << u64(id), maskBits = mask, groupIndex = group_index}
 }
 
-// Finds shapes that would physically collide with `part`.
 workspace2d_collide_filter :: proc(ws: ^Workspace2D, part: ^classes.Part2D) -> box2d.QueryFilter {
 	id := workspace2d_group_id(ws, part.collision_group)
-	return {categoryBits = u64(1) << u64(id), maskBits = ws.group_masks[id] | classes.PHYSICS2D_BOUNDS_BIT}
+	return {
+		categoryBits = u64(1) << u64(id),
+		maskBits = ws.group_masks[id] | classes.PHYSICS2D_BOUNDS_BIT,
+	}
 }
-
-// ---- viewport border --------------------------------------------------------
 
 WORLD2D_BOUNDS_THICKNESS :: f32(512)
 
-// Keeps a static body of four walls around the world rectangle from (0, 0)
-// to ViewportSize, rebuilt when the viewport is resized.
 workspace2d_sync_bounds :: proc(ws: ^Workspace2D) {
 	size := [2]i32{ws.width, ws.height}
 	if box2d.Body_IsValid(ws.bounds_body) {
@@ -71,7 +67,6 @@ workspace2d_sync_bounds :: proc(ws: ^Workspace2D) {
 	shape_def.material.friction = 0.3
 	w, h, t := f32(size[0]), f32(size[1]), WORLD2D_BOUNDS_THICKNESS
 	walls := [4][4]f32 {
-		// center x, center y, half width, half height (pixels)
 		{-t * 0.5, h * 0.5, t * 0.5, h * 0.5 + t},
 		{w + t * 0.5, h * 0.5, t * 0.5, h * 0.5 + t},
 		{w * 0.5, -t * 0.5, w * 0.5 + t, t * 0.5},
@@ -92,16 +87,16 @@ workspace2d_is_bounds_shape :: proc "contextless" (id: box2d.ShapeId) -> bool {
 	return box2d.Shape_GetFilter(id).categoryBits == classes.PHYSICS2D_BOUNDS_BIT
 }
 
-// Groups a query in `group_name` may hit: those that collide with it.
 workspace2d_query_groups :: proc(ws: ^Workspace2D, group_name: string) -> u64 {
 	if group_name == "" {return classes.PHYSICS2D_ALL_GROUPS}
 	return ws.group_masks[workspace2d_group_id(ws, group_name)]
 }
 
-// ---- shared geometry --------------------------------------------------------
-
-// The part's shape in meters around its center, grown by `inflate` pixels.
-workspace2d_part_proxy :: proc(part: ^classes.Part2D, size: [2]f32, angle, inflate: f32) -> box2d.ShapeProxy {
+workspace2d_part_proxy :: proc(
+	part: ^classes.Part2D,
+	size: [2]f32,
+	angle, inflate: f32,
+) -> box2d.ShapeProxy {
 	points: [4]box2d.Vec2
 	if part.is_ball {
 		radius := (min(size[0], size[1]) * 0.5 + inflate) / WORLD2D_PIXELS_PER_METER
@@ -112,8 +107,6 @@ workspace2d_part_proxy :: proc(part: ^classes.Part2D, size: [2]f32, angle, infla
 	for &p in points {p = classes.world2d_rotate(p, angle) / WORLD2D_PIXELS_PER_METER}
 	return box2d.MakeProxy(points[:], inflate / WORLD2D_PIXELS_PER_METER)
 }
-
-// ---- assemblies and mass ----------------------------------------------------
 
 workspace2d_part_mass :: proc(part: ^classes.Part2D, size: [2]f32) -> f32 {
 	w, h := size[0] / WORLD2D_PIXELS_PER_METER, size[1] / WORLD2D_PIXELS_PER_METER
@@ -131,8 +124,6 @@ workspace2d_find :: proc(parent: []int, i: int) -> int {
 	return root
 }
 
-// Parts joined by a RigidBody2D or an active WeldConstraint2D form one
-// assembly: they share AssemblyMass and never touch each other.
 workspace2d_compute_assemblies :: proc(ws: ^Workspace2D) {
 	clear(&ws.assembly_of)
 	count := len(ws.parts)
@@ -148,7 +139,8 @@ workspace2d_compute_assemblies :: proc(ws: ^Workspace2D) {
 	for part, i in ws.parts {
 		group := ws.part_groups[i]
 		if group >= 0 {continue}
-		if first, found := group_first[group]; found {join(parent, i, first)} else {group_first[group] = i}
+		if first, found := group_first[group];
+		   found {join(parent, i, first)} else {group_first[group] = i}
 	}
 	for c in ws.constraints {
 		if c.kind != .Weld || !c.active {continue}
@@ -170,8 +162,6 @@ workspace2d_compute_assemblies :: proc(ws: ^Workspace2D) {
 	}
 }
 
-// ---- touch events -----------------------------------------------------------
-
 Workspace2D_Touch_Query :: struct {
 	ws:       ^Workspace2D,
 	self:     ^classes.Part2D,
@@ -184,7 +174,6 @@ workspace2d_touch_callback :: proc "c" (id: box2d.ShapeId, data: rawptr) -> bool
 	q := cast(^Workspace2D_Touch_Query)data
 	other := cast(^classes.Part2D)box2d.Shape_GetUserData(id)
 	if other == nil || other == q.self || other.destroyed {return true}
-	// Anchored parts only report touches with something that can move.
 	if other.anchored && q.self.anchored {return true}
 	if assembly, found := q.ws.assembly_of[other]; found && assembly == q.assembly {return true}
 	for existing in q.results {if existing == other {return true}}
@@ -192,8 +181,11 @@ workspace2d_touch_callback :: proc "c" (id: box2d.ShapeId, data: rawptr) -> bool
 	return true
 }
 
-// Parts whose shapes overlap or rest against `part` (within one pixel).
-workspace2d_touching :: proc(ws: ^Workspace2D, part: ^classes.Part2D, results: ^[dynamic]^classes.Part2D) {
+workspace2d_touching :: proc(
+	ws: ^Workspace2D,
+	part: ^classes.Part2D,
+	results: ^[dynamic]^classes.Part2D,
+) {
 	if !part.can_touch {return}
 	body, found := ws.body_map[part]
 	if !found || !box2d.Body_IsValid(body.id) {return}
@@ -232,9 +224,6 @@ workspace2d_update_touches :: proc(ws: ^Workspace2D, L: ^vm.State) {
 	}
 }
 
-// ---- constraints ------------------------------------------------------------
-
-// An attachment's center and rotation in world pixels/degrees.
 workspace2d_attachment_frame :: proc(
 	attachment: ^classes.Object,
 	ctx: ^classes.Class_Step_Context,
@@ -254,9 +243,12 @@ workspace2d_local_frame :: proc(body: box2d.BodyId, point: [2]f32, angle: f32) -
 	}
 }
 
-// Box2D springs take a frequency and damping ratio; Roblox-style springs
-// take stiffness and damping. Convert using the pair's effective mass.
-workspace2d_spring_params :: proc(c: ^classes.Constraint2D, a, b: box2d.BodyId) -> (hertz, ratio: f32) {
+workspace2d_spring_params :: proc(
+	c: ^classes.Constraint2D,
+	a, b: box2d.BodyId,
+) -> (
+	hertz, ratio: f32,
+) {
 	ma, mb := box2d.Body_GetMass(a), box2d.Body_GetMass(b)
 	m: f32
 	switch {
@@ -281,7 +273,10 @@ workspace2d_create_joint :: proc(
 ) -> box2d.JointId {
 	frame_a, frame_b := box2d.Transform_identity, box2d.Transform_identity
 	if c.kind == .Weld {
-		frame_a = box2d.InvMulTransforms(box2d.Body_GetTransform(body_a), box2d.Body_GetTransform(body_b))
+		frame_a = box2d.InvMulTransforms(
+			box2d.Body_GetTransform(body_a),
+			box2d.Body_GetTransform(body_b),
+		)
 	} else {
 		pa, angle_a := workspace2d_attachment_frame(c.attachment0, ctx)
 		pb, angle_b := workspace2d_attachment_frame(c.attachment1, ctx)
@@ -321,7 +316,6 @@ workspace2d_create_joint :: proc(
 		def := box2d.DefaultDistanceJointDef()
 		def.base = base
 		def.length = max(c.length, 0.5) / ppm
-		// A free distance joint with a max length behaves like a rope.
 		def.enableSpring = true
 		def.hertz = 0
 		def.enableLimit = true
@@ -354,7 +348,11 @@ workspace2d_sync_constraints :: proc(ws: ^Workspace2D, ctx: ^classes.Class_Step_
 		body_b, found_b := ws.body_map[b]
 		valid := c.enabled && a != nil && b != nil && a != b && found_a && found_b
 		joint, exists := ws.joints[c]
-		if exists && (!valid || joint.revision != c.revision || joint.body_a != body_a.id || joint.body_b != body_b.id) {
+		if exists &&
+		   (!valid ||
+				   joint.revision != c.revision ||
+				   joint.body_a != body_a.id ||
+				   joint.body_b != body_b.id) {
 			if box2d.Joint_IsValid(joint.id) {box2d.DestroyJoint(joint.id)}
 			delete_key(&ws.joints, c)
 			exists = false
@@ -368,7 +366,6 @@ workspace2d_sync_constraints :: proc(ws: ^Workspace2D, ctx: ^classes.Class_Step_
 				body_a   = body_a.id,
 				body_b   = body_b.id,
 			}
-			// Two anchored parts need no joint; the constraint is still active.
 			if !(a.anchored && b.anchored) {
 				joint.id = workspace2d_create_joint(ws, c, a, b, body_a.id, body_b.id, ctx)
 			}
@@ -376,19 +373,15 @@ workspace2d_sync_constraints :: proc(ws: ^Workspace2D, ctx: ^classes.Class_Step_
 		joint.epoch = ws.epoch
 		ws.joints[c] = joint
 	}
-	// Constraints that left the world this step.
 	stale := make([dynamic]^classes.Constraint2D, context.temp_allocator)
 	for c, joint in ws.joints {if joint.epoch != ws.epoch {append(&stale, c)}}
 	for c in stale {workspace2d_release_joint(ws, c)}
 }
 
 workspace2d_servo_speed :: proc(error, max_speed: f32) -> f32 {
-	// Close the remaining error within a few steps, capped at the servo speed.
 	return clamp(error * 20, -max_speed, max_speed)
 }
 
-// Box2D limits are soft, so an unbounded motor can push straight through
-// them. Stop driving outward once the joint sits at a limit.
 workspace2d_limit_speed :: proc(c: ^classes.Constraint2D, current, speed, scale: f32) -> f32 {
 	if !c.limits_enabled {return speed}
 	lower, upper := min(c.lower, c.upper) * scale, max(c.lower, c.upper) * scale
@@ -412,7 +405,10 @@ workspace2d_drive_servos :: proc(ws: ^Workspace2D) {
 				box2d.RevoluteJoint_SetMaxMotorTorque(joint.id, c.motor_max / (ppm * ppm))
 			case .Servo:
 				error := c.target * (math.PI / 180) - box2d.RevoluteJoint_GetCurrentAngle(joint.id)
-				box2d.RevoluteJoint_SetTargetMotorSpeed(joint.id, workspace2d_servo_speed(error, c.servo_speed))
+				box2d.RevoluteJoint_SetTargetMotorSpeed(
+					joint.id,
+					workspace2d_servo_speed(error, c.servo_speed),
+				)
 				box2d.RevoluteJoint_SetMaxMotorTorque(joint.id, c.servo_max / (ppm * ppm))
 			}
 		case .Prismatic:
@@ -425,7 +421,10 @@ workspace2d_drive_servos :: proc(ws: ^Workspace2D) {
 				box2d.PrismaticJoint_SetMaxMotorForce(joint.id, c.motor_max / ppm)
 			case .Servo:
 				error := c.target / ppm - box2d.PrismaticJoint_GetCurrentTranslation(joint.id)
-				box2d.PrismaticJoint_SetTargetMotorSpeed(joint.id, workspace2d_servo_speed(error, c.servo_speed / ppm))
+				box2d.PrismaticJoint_SetTargetMotorSpeed(
+					joint.id,
+					workspace2d_servo_speed(error, c.servo_speed / ppm),
+				)
 				box2d.PrismaticJoint_SetMaxMotorForce(joint.id, c.servo_max / ppm)
 			}
 		}
@@ -433,29 +432,27 @@ workspace2d_drive_servos :: proc(ws: ^Workspace2D) {
 	}
 }
 
-// ---- movers -----------------------------------------------------------------
-//
-// VectorForce2D, LineForce2D, Torque2D, LinearVelocity2D, AngularVelocity2D,
-// AlignPosition2D and AlignOrientation2D act on Attachment0's part. Each frame
-// the attachments are pinned to their bodies; every physics step then reads
-// them back from the bodies' current transforms and applies a force or a
-// force-limited impulse. Forces are in mass * pixels / s^2, torques in
-// mass * pixels^2 / s^2, angles in degrees and angular speeds in rad/s.
-
 World2D_Mover :: struct {
 	c:            ^classes.Constraint2D,
 	body:         box2d.BodyId,
 	local:        box2d.Vec2,
 	local_angle:  f32,
-	// Attachment1: on a body when it has one, otherwise fixed in the world.
 	has_target:   bool,
 	target_body:  box2d.BodyId,
 	target_local: box2d.Vec2,
 	target_angle: f32,
 }
 
-workspace2d_mover_body :: proc(ws: ^Workspace2D, attachment: ^classes.Object) -> (box2d.BodyId, bool) {
-	if attachment == nil || attachment.parent == nil || !classes.Is_A_Class(attachment.parent, &classes.Part2D_Class) {
+workspace2d_mover_body :: proc(
+	ws: ^Workspace2D,
+	attachment: ^classes.Object,
+) -> (
+	box2d.BodyId,
+	bool,
+) {
+	if attachment == nil ||
+	   attachment.parent == nil ||
+	   !classes.Is_A_Class(attachment.parent, &classes.Part2D_Class) {
 		return {}, false
 	}
 	body, found := ws.body_map[cast(^classes.Part2D)attachment.parent]
@@ -475,13 +472,20 @@ workspace2d_mover_needs_target :: proc(c: ^classes.Constraint2D) -> bool {
 	return false
 }
 
-workspace2d_prepare_mover :: proc(ws: ^Workspace2D, c: ^classes.Constraint2D, ctx: ^classes.Class_Step_Context) {
+workspace2d_prepare_mover :: proc(
+	ws: ^Workspace2D,
+	c: ^classes.Constraint2D,
+	ctx: ^classes.Class_Step_Context,
+) {
 	c.active = false
 	part := classes.Constraint2D_Endpoint_Part(c, 0)
 	if !c.enabled || part == nil || part.anchored {return}
 	body, ok := workspace2d_mover_body(ws, c.attachment0)
 	if !ok || box2d.Body_GetType(body) != .dynamicBody {return}
-	m := World2D_Mover{c = c, body = body}
+	m := World2D_Mover {
+		c    = c,
+		body = body,
+	}
 	point, angle := workspace2d_attachment_frame(c.attachment0, ctx)
 	m.local = box2d.Body_GetLocalPoint(body, point / WORLD2D_PIXELS_PER_METER)
 	m.local_angle = angle * (math.PI / 180) - box2d.Rot_GetAngle(box2d.Body_GetRotation(body))
@@ -501,7 +505,6 @@ workspace2d_prepare_mover :: proc(ws: ^Workspace2D, c: ^classes.Constraint2D, ct
 	append(&ws.movers, m)
 }
 
-// Attachment1's world point (meters) and angle (radians) right now.
 workspace2d_mover_target :: proc(m: ^World2D_Mover) -> (box2d.Vec2, f32) {
 	if box2d.Body_IsValid(m.target_body) {
 		return box2d.Body_GetWorldPoint(m.target_body, m.target_local),
@@ -547,7 +550,6 @@ workspace2d_drive_movers :: proc(ws: ^Workspace2D, dt: f32) {
 		}
 		mass := box2d.Body_GetMass(body)
 		inertia := box2d.Body_GetRotationalInertia(body)
-		// Responsiveness is a rate; above 1/dt it would overshoot every step.
 		gain := min(c.responsiveness, 1 / dt)
 		#partial switch c.kind {
 		case .VectorForce:
@@ -574,7 +576,9 @@ workspace2d_drive_movers :: proc(ws: ^Workspace2D, dt: f32) {
 			} else {
 				box2d.Body_ApplyForce(body, force, point, true)
 			}
-			if c.reaction && box2d.Body_IsValid(m.target_body) && box2d.Body_GetType(m.target_body) == .dynamicBody {
+			if c.reaction &&
+			   box2d.Body_IsValid(m.target_body) &&
+			   box2d.Body_GetType(m.target_body) == .dynamicBody {
 				box2d.Body_ApplyForce(m.target_body, -force, target_point, true)
 			}
 		case .Torque:
@@ -636,24 +640,26 @@ workspace2d_read_constraints :: proc(ws: ^Workspace2D) {
 	}
 }
 
-// ---- camera -----------------------------------------------------------------
-
 workspace2d_camera_valid :: proc(object: ^classes.Object) -> bool {
-	return object != nil && !object.destroyed && classes.Is_A_Class(object, &classes.Camera2D_Class) &&
-		(cast(^classes.Camera2D)object).enabled
+	return(
+		object != nil &&
+		!object.destroyed &&
+		classes.Is_A_Class(object, &classes.Camera2D_Class) &&
+		(cast(^classes.Camera2D)object).enabled \
+	)
 }
 
 workspace2d_active_camera :: proc(ws: ^Workspace2D, workspace: ^Workspace) -> ^classes.Camera2D {
 	camera: ^classes.Camera2D
 	workspace2d_find_camera(&workspace.object, &camera)
 	workspace2d_find_camera(&ws.object, &camera)
-	// An editor helper camera overrides the game's camera in Studio.
 	if camera != nil && camera.editor_scene_helper {return camera}
-	if workspace2d_camera_valid(ws.current_camera) {return cast(^classes.Camera2D)ws.current_camera}
+	if workspace2d_camera_valid(
+		ws.current_camera,
+	) {return cast(^classes.Camera2D)ws.current_camera}
 	return camera
 }
 
-// CurrentCamera as scripts see it: the assigned camera, else the one in use.
 workspace2d_current_camera_object :: proc(ws: ^Workspace2D) -> ^classes.Object {
 	if workspace2d_camera_valid(ws.current_camera) {return ws.current_camera}
 	if ws.data_model == nil || ws.data_model.registry == nil {return nil}
@@ -664,20 +670,20 @@ workspace2d_current_camera_object :: proc(ws: ^Workspace2D) -> ^classes.Object {
 	return &camera.object
 }
 
-// ---- spatial queries --------------------------------------------------------
-
 Workspace2D_Query_Params :: struct {
 	raycast: ^datatypes.RaycastParams,
 	overlap: ^datatypes.OverlapParams,
 }
 
-workspace2d_query_candidate :: proc(part: ^classes.Part2D, params: Workspace2D_Query_Params) -> bool {
+workspace2d_query_candidate :: proc(
+	part: ^classes.Part2D,
+	params: Workspace2D_Query_Params,
+) -> bool {
 	if params.raycast != nil {return workspace2d_candidate(part, params.raycast)}
 	if params.overlap != nil {return workspace2d_candidate(part, params.overlap)}
 	return part.can_query
 }
 
-// Same rules as the 3D physics_is_query_candidate, for Part2D.
 workspace2d_candidate :: proc(part: ^classes.Part2D, params: ^$Params) -> bool {
 	if !params.BruteForceAllSlow {
 		if params.RespectCanCollide {
@@ -685,8 +691,10 @@ workspace2d_candidate :: proc(part: ^classes.Part2D, params: ^$Params) -> bool {
 		} else if !part.can_query {return false}
 	}
 	object := &part.object
-	if params.ExcludeFilterSet && physics_filter_matches(object, params.ExcludeInstances[:]) {return false}
-	if params.IncludeFilterSet && !physics_filter_matches(object, params.IncludeInstances[:]) {return false}
+	if params.ExcludeFilterSet &&
+	   physics_filter_matches(object, params.ExcludeInstances[:]) {return false}
+	if params.IncludeFilterSet &&
+	   !physics_filter_matches(object, params.IncludeInstances[:]) {return false}
 	if params.LegacyFilterSet {
 		matches := physics_filter_matches(object, params.FilterDescendantsInstances[:])
 		if params.FilterType == .Exclude && matches {return false}
@@ -695,14 +703,17 @@ workspace2d_candidate :: proc(part: ^classes.Part2D, params: ^$Params) -> bool {
 	return true
 }
 
-workspace2d_params_filter :: proc(ws: ^Workspace2D, params: Workspace2D_Query_Params) -> box2d.QueryFilter {
+workspace2d_params_filter :: proc(
+	ws: ^Workspace2D,
+	params: Workspace2D_Query_Params,
+) -> box2d.QueryFilter {
 	group := ""
 	brute := false
-	if params.raycast != nil {group, brute = params.raycast.CollisionGroup, params.raycast.BruteForceAllSlow}
-	if params.overlap != nil {group, brute = params.overlap.CollisionGroup, params.overlap.BruteForceAllSlow}
+	if params.raycast !=
+	   nil {group, brute = params.raycast.CollisionGroup, params.raycast.BruteForceAllSlow}
+	if params.overlap !=
+	   nil {group, brute = params.overlap.CollisionGroup, params.overlap.BruteForceAllSlow}
 	filter := classes.Physics2D_Query_Filter(workspace2d_query_groups(ws, group))
-	// CanQuery=false parts lack the QUERY bit; BruteForceAllSlow still sees
-	// them, so accept any shape and filter in the callback instead.
 	if brute {filter.categoryBits = ~u64(0)}
 	return filter
 }
@@ -716,7 +727,13 @@ Workspace2D_Cast :: struct {
 	fraction: f32,
 }
 
-workspace2d_cast_callback :: proc "c" (id: box2d.ShapeId, point: box2d.Pos, normal: box2d.Vec2, fraction: f32, data: rawptr) -> f32 {
+workspace2d_cast_callback :: proc "c" (
+	id: box2d.ShapeId,
+	point: box2d.Pos,
+	normal: box2d.Vec2,
+	fraction: f32,
+	data: rawptr,
+) -> f32 {
 	context = tracy.DefaultContext()
 	q := cast(^Workspace2D_Cast)data
 	part := cast(^classes.Part2D)box2d.Shape_GetUserData(id)
@@ -743,11 +760,20 @@ workspace2d_overlap_callback :: proc "c" (id: box2d.ShapeId, data: rawptr) -> bo
 	return q.limit <= 0 || len(q.results) < q.limit
 }
 
-workspace2d_push_hit :: proc(L: ^vm.State, dr: ^datatypes.Registry, q: ^Workspace2D_Cast, distance: f32) {
+workspace2d_push_hit :: proc(
+	L: ^vm.State,
+	dr: ^datatypes.Registry,
+	q: ^Workspace2D_Cast,
+	distance: f32,
+) {
 	vm.NewTable(L, 0, 4)
 	classes.Push_Object(L, &q.part.object)
 	vm.SetField(L, -2, "Instance")
-	datatypes.Push_Vector2(L, dr, {q.point[0] * WORLD2D_PIXELS_PER_METER, q.point[1] * WORLD2D_PIXELS_PER_METER})
+	datatypes.Push_Vector2(
+		L,
+		dr,
+		{q.point[0] * WORLD2D_PIXELS_PER_METER, q.point[1] * WORLD2D_PIXELS_PER_METER},
+	)
 	vm.SetField(L, -2, "Position")
 	datatypes.Push_Vector2(L, dr, {q.normal[0], q.normal[1]})
 	vm.SetField(L, -2, "Normal")
@@ -767,7 +793,12 @@ workspace2d_push_parts :: proc(L: ^vm.State, parts: []^classes.Part2D) {
 	}
 }
 
-workspace2d_arg_params :: proc(L: ^vm.State, index: int, dr: ^datatypes.Registry, raycast: bool) -> Workspace2D_Query_Params {
+workspace2d_arg_params :: proc(
+	L: ^vm.State,
+	index: int,
+	dr: ^datatypes.Registry,
+	raycast: bool,
+) -> Workspace2D_Query_Params {
 	if vm.IsNoneOrNil(L, index) {return {}}
 	if raycast {return {raycast = datatypes.Arg_RaycastParams(L, index, dr)}}
 	return {overlap = datatypes.Arg_OverlapParams(L, index, dr)}
@@ -777,7 +808,6 @@ workspace2d_overlap_limit :: proc(params: Workspace2D_Query_Params) -> int {
 	return int(params.overlap.MaxParts) if params.overlap != nil else 0
 }
 
-// Raycast, Spherecast, GetPartsInPart, GetPartBoundsInBox, GetPartBoundsInRadius.
 Workspace2D_Query :: proc(
 	L: ^vm.State,
 	ws: ^Workspace2D,
@@ -793,25 +823,46 @@ Workspace2D_Query :: proc(
 		next := 3
 		if method == "Spherecast" {
 			radius = f32(vm.ArgNumber(L, 3))
-			if !world2d_finite(radius) || radius <= 0 {return vm.RaiseError(L, "Spherecast radius must be positive")}
+			if !world2d_finite(radius) ||
+			   radius <= 0 {return vm.RaiseError(L, "Spherecast radius must be positive")}
 			next = 4
 		}
 		direction := datatypes.Arg_Vector2(L, next, dr)
 		params := workspace2d_arg_params(L, next + 1, dr, true)
-		if !world2d_finite(origin.X) || !world2d_finite(origin.Y) || !world2d_finite(direction.X) || !world2d_finite(direction.Y) {
+		if !world2d_finite(origin.X) ||
+		   !world2d_finite(origin.Y) ||
+		   !world2d_finite(direction.X) ||
+		   !world2d_finite(direction.Y) {
 			return vm.RaiseError(L, "Raycast origin and direction must be finite")
 		}
 		if !world_ready || (direction.X == 0 && direction.Y == 0) {vm.PushNil(L); return 1}
-		q := Workspace2D_Cast{params = params}
+		q := Workspace2D_Cast {
+			params = params,
+		}
 		translation := [2]f32{direction.X, direction.Y} / ppm
 		start := [2]f32{origin.X, origin.Y} / ppm
 		filter := workspace2d_params_filter(ws, params)
 		if method == "Raycast" {
-			_ = box2d.World_CastRay(ws.world, start, translation, filter, workspace2d_cast_callback, &q)
+			_ = box2d.World_CastRay(
+				ws.world,
+				start,
+				translation,
+				filter,
+				workspace2d_cast_callback,
+				&q,
+			)
 		} else {
 			points: [1]box2d.Vec2
 			proxy := box2d.MakeProxy(points[:], radius / ppm)
-			_ = box2d.World_CastShape(ws.world, start, proxy, translation, filter, workspace2d_cast_callback, &q)
+			_ = box2d.World_CastShape(
+				ws.world,
+				start,
+				proxy,
+				translation,
+				filter,
+				workspace2d_cast_callback,
+				&q,
+			)
 		}
 		if !q.hit || q.part == nil {vm.PushNil(L); return 1}
 		workspace2d_push_hit(L, dr, &q, datatypes.Vec2_Magnitude(direction) * q.fraction)
@@ -831,7 +882,10 @@ Workspace2D_Query :: proc(
 			}
 			ignore = cast(^classes.Part2D)target
 			q.params = workspace2d_arg_params(L, 3, dr, false)
-			ctx := classes.Class_Step_Context{viewport_width = ws.width, viewport_height = ws.height}
+			ctx := classes.Class_Step_Context {
+				viewport_width  = ws.width,
+				viewport_height = ws.height,
+			}
 			c, size, angle := classes.Part2D_Resolve_Transform(ignore, &ctx)
 			center = c
 			proxy = workspace2d_part_proxy(ignore, size, angle, 0)
@@ -852,12 +906,19 @@ Workspace2D_Query :: proc(
 			center = {p.X, p.Y}
 			proxy = box2d.MakeProxy(points[:1], max(radius, 0) / ppm)
 		}
-		if !world2d_finite(center[0]) || !world2d_finite(center[1]) {return vm.RaiseError(L, "Query position must be finite")}
+		if !world2d_finite(center[0]) ||
+		   !world2d_finite(center[1]) {return vm.RaiseError(L, "Query position must be finite")}
 		q.limit = workspace2d_overlap_limit(q.params)
-		// The queried part itself is removed afterwards; leave room for it.
 		if ignore != nil && q.limit > 0 {q.limit += 1}
 		if world_ready {
-			_ = box2d.World_OverlapShape(ws.world, center / ppm, proxy, workspace2d_params_filter(ws, q.params), workspace2d_overlap_callback, &q)
+			_ = box2d.World_OverlapShape(
+				ws.world,
+				center / ppm,
+				proxy,
+				workspace2d_params_filter(ws, q.params),
+				workspace2d_overlap_callback,
+				&q,
+			)
 		}
 		if ignore != nil {
 			for part, i in q.results {if part == ignore {ordered_remove(&q.results, i); break}}

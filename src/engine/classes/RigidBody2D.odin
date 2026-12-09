@@ -5,11 +5,6 @@ import enums "../enum"
 import vm "../vm"
 import "core:math"
 
-// Model2D groups 2D objects the way Model does in 3D: a pivot, a
-// PrimaryPart and a bounding box. Parts inside stay independent bodies.
-// RigidBody2D is a Model2D whose Part2D descendants are welded into one
-// rigid assembly by Workspace2D.
-
 Model2D_Class := Class_Info {
 	name   = "Model2D",
 	parent = &Instance_Class,
@@ -71,17 +66,11 @@ rigidbody2d_context :: proc() -> Class_Step_Context {
 	}
 }
 
-model2d_bounds :: proc(
-	object: ^Object,
-	ctx: ^Class_Step_Context,
-	lo, hi: ^[2]f32,
-	found: ^bool,
-) {
+model2d_bounds :: proc(object: ^Object, ctx: ^Class_Step_Context, lo, hi: ^[2]f32, found: ^bool) {
 	for child in object.children {
 		if child == nil || child.destroyed {continue}
 		if Is_A_Class(child, &Part2D_Class) {
 			center, size, angle := Part2D_Resolve_Transform(cast(^Part2D)child, ctx)
-			// Rotated parts contribute their rotated corners.
 			hw, hh := size[0] * 0.5, size[1] * 0.5
 			for corner in ([4][2]f32{{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}}) {
 				p := center + world2d_rotate(corner, angle)
@@ -94,7 +83,9 @@ model2d_bounds :: proc(
 }
 
 Model2D_Get_Pivot :: proc(model: ^Model2D, ctx: ^Class_Step_Context) -> datatypes.CFrame {
-	if model.primary_part != nil && !model.primary_part.destroyed && Is_A_Class(model.primary_part, &Part2D_Class) {
+	if model.primary_part != nil &&
+	   !model.primary_part.destroyed &&
+	   Is_A_Class(model.primary_part, &Part2D_Class) {
 		center, _, angle := Part2D_Resolve_Transform(cast(^Part2D)model.primary_part, ctx)
 		return datatypes.CFrame_Mul_CFrame(
 			datatypes.CFrame_New_Position({f64(center[0]), f64(center[1]), 0}),
@@ -109,7 +100,6 @@ Model2D_Get_Pivot :: proc(model: ^Model2D, ctx: ^Class_Step_Context) -> datatype
 	return datatypes.CFrame_New_Position({f64(center[0]), f64(center[1]), 0})
 }
 
-// Kept for callers that predate Model2D.
 RigidBody2D_Get_Pivot :: Model2D_Get_Pivot
 
 model2d_transform :: proc(object: ^Object, delta: datatypes.CFrame, ctx: ^Class_Step_Context) {
@@ -135,12 +125,26 @@ model2d_transform :: proc(object: ^Object, delta: datatypes.CFrame, ctx: ^Class_
 	}
 }
 
-model2d_arg_xy_cframe :: proc(L: ^vm.State, index: int, dr: ^datatypes.Registry) -> (datatypes.CFrame, bool) {
+model2d_arg_xy_cframe :: proc(
+	L: ^vm.State,
+	index: int,
+	dr: ^datatypes.Registry,
+) -> (
+	datatypes.CFrame,
+	bool,
+) {
 	target := datatypes.Arg_CFrame(L, index, dr)
 	rx, ry, rz := datatypes.CFrame_ToEulerAnglesXYZ(target)
-	ok := abs(rx) <= 0.0001 && abs(ry) <= 0.0001 && abs(target.z) <= 0.0001 &&
-		!math.is_nan(target.x) && !math.is_nan(target.y) && !math.is_nan(rz) &&
-		!math.is_inf(target.x) && !math.is_inf(target.y) && !math.is_inf(rz)
+	ok :=
+		abs(rx) <= 0.0001 &&
+		abs(ry) <= 0.0001 &&
+		abs(target.z) <= 0.0001 &&
+		!math.is_nan(target.x) &&
+		!math.is_nan(target.y) &&
+		!math.is_nan(rz) &&
+		!math.is_inf(target.x) &&
+		!math.is_inf(target.y) &&
+		!math.is_inf(rz)
 	return target, ok
 }
 
@@ -205,7 +209,10 @@ Model2D_namecall :: proc(
 		if !ok {
 			return vm.RaiseError(L, "Model2D pivot must be a finite XY transform"), true
 		}
-		delta := datatypes.CFrame_Mul_CFrame(target, datatypes.CFrame_Inverse(Model2D_Get_Pivot(model, &ctx)))
+		delta := datatypes.CFrame_Mul_CFrame(
+			target,
+			datatypes.CFrame_Inverse(Model2D_Get_Pivot(model, &ctx)),
+		)
 		model2d_transform(object, delta, &ctx)
 		model.pivot, model.pivot_set = target, true
 		return 0, true
@@ -222,7 +229,11 @@ Model2D_namecall :: proc(
 			return 1, true
 		}
 		center := (lo + hi) * 0.5
-		datatypes.Push_CFrame(L, datatype_registry, datatypes.CFrame_New_Position({f64(center[0]), f64(center[1]), 0}))
+		datatypes.Push_CFrame(
+			L,
+			datatype_registry,
+			datatypes.CFrame_New_Position({f64(center[0]), f64(center[1]), 0}),
+		)
 		datatypes.Push_Vector2(L, datatype_registry, {size[0], size[1]})
 		return 2, true
 	}

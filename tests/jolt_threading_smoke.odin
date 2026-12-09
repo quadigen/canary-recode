@@ -1,15 +1,15 @@
 package main
 
-import "core:fmt"
-import "core:time"
 import kineffi "../src/engine/bindings"
 import physics "../src/engine/physics"
+import "core:fmt"
+import "core:time"
 
-FLOOR_HALF  :: kineffi.JPH_Vec3{40, 1, 40}
-BOX_HALF    :: kineffi.JPH_Vec3{0.5, 0.5, 0.5}
-GRID        :: 14
-BOX_COUNT   :: GRID * GRID * 6
-STEP_COUNT  :: 90
+FLOOR_HALF :: kineffi.JPH_Vec3{40, 1, 40}
+BOX_HALF :: kineffi.JPH_Vec3{0.5, 0.5, 0.5}
+GRID :: 14
+BOX_COUNT :: GRID * GRID * 6
+STEP_COUNT :: 90
 
 // Threads the engine would spawn on this machine. Zero means there is nothing to
 // prove and the test reports a skip instead of a pass.
@@ -48,9 +48,9 @@ build_scene :: proc(system: ^physics.System, ids: ^[BOX_COUNT + 1]kineffi.JPH_Bo
 	// Boxes exactly touching, so the whole pile collapses into one island. A
 	// pile of separate boxes would give one island per box and the pool would
 	// have nothing to parallelise.
-	for layer in 0..<6 {
-		for row in 0..<GRID {
-			for column in 0..<GRID {
+	for layer in 0 ..< 6 {
+		for row in 0 ..< GRID {
+			for column in 0 ..< GRID {
 				i := layer * GRID * GRID + row * GRID + column
 				position := kineffi.JPH_RVec3 {
 					f64(column) - f64(GRID) / 2,
@@ -79,7 +79,7 @@ build_scene :: proc(system: ^physics.System, ids: ^[BOX_COUNT + 1]kineffi.JPH_Bo
 }
 
 tear_down_scene :: proc(system: ^physics.System, ids: ^[BOX_COUNT + 1]kineffi.JPH_BodyID) {
-	for i in 0..=BOX_COUNT {
+	for i in 0 ..= BOX_COUNT {
 		if ids[i] != kineffi.JPH_BODY_ID_INVALID {
 			kineffi.JPH_BodyInterface_RemoveAndDestroyBody(system.body_interface, ids[i])
 		}
@@ -105,13 +105,13 @@ run_pile :: proc(num_threads: u32, observe: bool) -> (resting_y: f64, ms: f64) {
 	build_scene(&system, &ids)
 
 	start := time.now()
-	for _ in 0..<STEP_COUNT {
+	for _ in 0 ..< STEP_COUNT {
 		physics.System_Step(&system, 1.0 / 60.0, 1)
 	}
 	ms = time.duration_seconds(time.since(start)) * 1000
 
 	resting_y = 1.0e30
-	for i in 0..<BOX_COUNT {
+	for i in 0 ..< BOX_COUNT {
 		position: kineffi.JPH_RVec3
 		kineffi.JPH_BodyInterface_GetPosition(system.body_interface, ids[i + 1], &position)
 		assert(finite_f64(position.x) && finite_f64(position.y) && finite_f64(position.z))
@@ -127,10 +127,7 @@ run_pile :: proc(num_threads: u32, observe: bool) -> (resting_y: f64, ms: f64) {
 			physics.System_Num_Threads(&system),
 		)
 		if num_threads == 1 {
-			assert(
-				observed == 1,
-				"a single-threaded job system reported extra threads",
-			)
+			assert(observed == 1, "a single-threaded job system reported extra threads")
 		} else {
 			assert(
 				observed >= 2,

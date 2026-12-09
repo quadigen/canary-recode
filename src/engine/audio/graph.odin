@@ -1,19 +1,6 @@
 #+build !js
 package audio
 
-// Audio processing graph shared by the legacy Sound/SoundGroup/SoundEffect
-// classes and the wire-based audio API (AudioPlayer, Wire, AudioEmitter...).
-//
-// Every graph instance owns one Node: a custom miniaudio node with one input
-// bus (two for nodes with a sidechain) and NODE_FANOUT + 1 output buses.
-// Each output bus carries the same signal, so one node can feed many wires.
-// The last bus is the keep-alive bus: it feeds a silent sink attached to the
-// endpoint so a node keeps processing (players advance, analyzers measure)
-// even when nothing audible is connected downstream.
-//
-// Parameters are written by the main thread into `params` and published by
-// bumping `version`; the audio thread recomputes coefficients when it sees a
-// new version. Meters flow the other way through plain f32 stores.
 
 import "base:intrinsics"
 import "base:runtime"
@@ -24,32 +11,28 @@ NODE_KEEPALIVE_BUS :: NODE_FANOUT
 NODE_OUTPUT_BUSES :: NODE_FANOUT + 1
 
 Node :: struct {
-	base:         miniaudio.node_base, // must stay first: the node is cast to ^miniaudio.node
-	kind:         Node_Kind,
-	sample_rate:  f32,
-	params:       [NODE_MAX_PARAMS]f32,
-	version:      u32,
-	seen_version: u32,
-	bypass:       b32,
-	gain:         f32, // output gain applied after processing
-	pan:          f32, // Spatial only: -1 left .. 1 right
+	base:          miniaudio.node_base,
+	kind:          Node_Kind,
+	sample_rate:   f32,
+	params:        [NODE_MAX_PARAMS]f32,
+	version:       u32,
+	seen_version:  u32,
+	bypass:        b32,
+	gain:          f32,
+	pan:           f32,
 	has_sidechain: bool,
-
-	// Meters written by the audio thread.
-	peak:         f32,
-	rms:          f32,
-	analyzer:     []f32,
-	analyzer_pos: u32,
-
-	// DSP state.
-	filters:      [6]Biquad,
-	filter_count: int,
-	delay:        Delay_Line,
-	reverb:       ^Reverb,
-	envelope:     f32,
-	gain_state:   f32,
-	phase:        f32,
-	coeffs:       [8]f32,
+	peak:          f32,
+	rms:           f32,
+	analyzer:      []f32,
+	analyzer_pos:  u32,
+	filters:       [6]Biquad,
+	filter_count:  int,
+	delay:         Delay_Line,
+	reverb:        ^Reverb,
+	envelope:      f32,
+	gain_state:    f32,
+	phase:         f32,
+	coeffs:        [8]f32,
 }
 
 @(private)
@@ -144,7 +127,16 @@ node_create :: proc(kind: Node_Kind, sidechain := false) -> ^Node {
 		reverb_init(n.reverb, n.sample_rate)
 	case .Analyzer:
 		n.analyzer = make([]f32, ANALYZER_WINDOW)
-	case .Gain, .Equalizer, .Filter, .Compressor, .Limiter, .Gate, .Distortion, .Tremolo, .Spatial, .Sink:
+	case .Gain,
+	     .Equalizer,
+	     .Filter,
+	     .Compressor,
+	     .Limiter,
+	     .Gate,
+	     .Distortion,
+	     .Tremolo,
+	     .Spatial,
+	     .Sink:
 	}
 
 	input_channels := [2]u32{GRAPH_CHANNELS, GRAPH_CHANNELS}
@@ -253,7 +245,7 @@ node_set_param :: proc(n: ^Node, index: int, value: f32) {
 	n.params[index] = value
 }
 
-// Publish parameter writes to the audio thread.
+
 node_commit :: proc(n: ^Node) {
 	if n == nil {return}
 	intrinsics.atomic_add(&n.version, 1)
@@ -281,7 +273,7 @@ node_meters :: proc(n: ^Node) -> (peak, rms: f32) {
 	return
 }
 
-// Copy the most recent ANALYZER_WINDOW mono samples, oldest first.
+
 node_analyzer_window :: proc(n: ^Node, out: []f32) -> bool {
 	if n == nil || n.analyzer == nil || len(out) < ANALYZER_WINDOW {return false}
 	start := int(intrinsics.atomic_load(&n.analyzer_pos)) % ANALYZER_WINDOW
@@ -296,8 +288,7 @@ node_output_is_attached :: proc(n: ^Node, bus: int) -> bool {
 	return bool(intrinsics.atomic_load(&n.base.pOutputBuses[bus].isAttached))
 }
 
-// Route one free fan-out bus of `source` into `target`'s input bus. Returns
-// the bus index used, or -1 when every fan-out bus is taken.
+
 node_connect :: proc(source, target: ^Node, target_bus := 0) -> int {
 	if source == nil || target == nil {return -1}
 	if target_bus < 0 || target_bus >= int(target.base.inputBusCount) {return -1}
@@ -349,7 +340,7 @@ node_disconnect_all :: proc(source: ^Node) {
 	}
 }
 
-// Feed a loaded sound into a graph node instead of the endpoint.
+
 sound_route :: proc(sound: ^Sound, target: ^Node) -> bool {
 	if sound == nil || !sound.loaded || target == nil {return false}
 	return(
@@ -378,7 +369,6 @@ sound_route_endpoint :: proc(sound: ^Sound) -> bool {
 	)
 }
 
-// ---------------------------------------------------------------- processing
 
 @(private)
 node_update_coefficients :: proc "contextless" (n: ^Node) {
@@ -403,18 +393,30 @@ node_update_coefficients :: proc "contextless" (n: ^Node) {
 		kind := Biquad_Kind.Peak
 		stages := 1
 		#partial switch filter_type {
-		case .Peak: kind = .Peak
-		case .LowShelf: kind = .LowShelf
-		case .HighShelf: kind = .HighShelf
-		case .Lowpass6dB: kind = .Lowpass1
-		case .Lowpass12dB: kind = .Lowpass
-		case .Lowpass24dB: kind = .Lowpass;stages = 2
-		case .Lowpass48dB: kind = .Lowpass;stages = 4
-		case .Highpass12dB: kind = .Highpass
-		case .Highpass24dB: kind = .Highpass;stages = 2
-		case .Highpass48dB: kind = .Highpass;stages = 4
-		case .Bandpass: kind = .Bandpass
-		case .Notch: kind = .Notch
+		case .Peak:
+			kind = .Peak
+		case .LowShelf:
+			kind = .LowShelf
+		case .HighShelf:
+			kind = .HighShelf
+		case .Lowpass6dB:
+			kind = .Lowpass1
+		case .Lowpass12dB:
+			kind = .Lowpass
+		case .Lowpass24dB:
+			kind = .Lowpass; stages = 2
+		case .Lowpass48dB:
+			kind = .Lowpass; stages = 4
+		case .Highpass12dB:
+			kind = .Highpass
+		case .Highpass24dB:
+			kind = .Highpass; stages = 2
+		case .Highpass48dB:
+			kind = .Highpass; stages = 4
+		case .Bandpass:
+			kind = .Bandpass
+		case .Notch:
+			kind = .Notch
 		}
 		for i in 0 ..< stages {biquad_design(&n.filters[i], kind, fs, frequency, q, gain)}
 		n.filter_count = stages
@@ -435,14 +437,23 @@ node_update_coefficients :: proc "contextless" (n: ^Node) {
 	case .Compressor, .Limiter, .Gate:
 		n.coeffs[0] = time_coefficient(max(p[P_DYN_ATTACK], 0.0001), fs)
 		n.coeffs[1] = time_coefficient(max(p[P_DYN_RELEASE], 0.0001), fs)
-	case .Gain, .Echo, .Chorus, .Flanger, .Distortion, .PitchShifter, .Tremolo, .Analyzer, .Spatial, .Sink:
+	case .Gain,
+	     .Echo,
+	     .Chorus,
+	     .Flanger,
+	     .Distortion,
+	     .PitchShifter,
+	     .Tremolo,
+	     .Analyzer,
+	     .Spatial,
+	     .Sink:
 	}
 }
 
 @(private)
 tremolo_wave :: proc "contextless" (phase, duty, shape, skew: f32) -> f32 {
-	// Skew shifts where the peak sits inside the cycle; duty sets how much
-	// of the cycle the gain is "on"; shape blends a square into a sine.
+
+
 	peak := clamp(0.5 + 0.5 * skew, 0.01, 0.99)
 	t := phase
 	tri: f32
@@ -491,7 +502,7 @@ node_process :: proc "c" (
 		for i in 0 ..< frames * channels {dst[i] = src[i]}
 	}
 
-	// A bypassed node passes its input through untouched, gain included.
+
 	bypass := bool(intrinsics.atomic_load(&n.bypass))
 	if !bypass {node_process_kind(n, dst, side, frames, channels)}
 
@@ -538,7 +549,12 @@ node_process :: proc "c" (
 }
 
 @(private)
-node_process_kind :: proc "contextless" (n: ^Node, buf: [^]f32, side: [^]f32, frames, channels: int) {
+node_process_kind :: proc "contextless" (
+	n: ^Node,
+	buf: [^]f32,
+	side: [^]f32,
+	frames, channels: int,
+) {
 	p := &n.params
 	fs := n.sample_rate
 	switch n.kind {
@@ -624,7 +640,19 @@ node_process_kind :: proc "contextless" (n: ^Node, buf: [^]f32, side: [^]f32, fr
 				if level > threshold {target = db_to_linear(threshold - level)}
 			case .Gate:
 				target = level >= threshold ? 1 : 0
-			case .Gain, .Equalizer, .Filter, .Echo, .Chorus, .Flanger, .Reverb, .Distortion, .PitchShifter, .Tremolo, .Analyzer, .Spatial, .Sink:
+			case .Gain,
+			     .Equalizer,
+			     .Filter,
+			     .Echo,
+			     .Chorus,
+			     .Flanger,
+			     .Reverb,
+			     .Distortion,
+			     .PitchShifter,
+			     .Tremolo,
+			     .Analyzer,
+			     .Spatial,
+			     .Sink:
 			}
 			if n.kind == .Gate {
 				smoothing := target > n.gain_state ? attack : release
@@ -642,8 +670,6 @@ node_process_kind :: proc "contextless" (n: ^Node, buf: [^]f32, side: [^]f32, fr
 			buf[i] = math.tanh(buf[i] * drive) * normalize
 		}
 	case .PitchShifter:
-		// Two crossfaded read heads sweep a delay window at (1 - ratio)
-		// samples per sample, which shifts pitch without changing length.
 		ratio := clamp(p[P_PITCH_RATIO], 0.5, 2)
 		window := clamp(p[P_PITCH_WINDOW], 0.01, 0.2) * fs
 		increment := (1 - ratio) / window
@@ -682,10 +708,7 @@ node_process_kind :: proc "contextless" (n: ^Node, buf: [^]f32, side: [^]f32, fr
 	}
 }
 
-// ---------------------------------------------------------------- offline
 
-// Replace the device-backed engine with one that only renders when asked.
-// Used by tests to measure graph output without an audio device.
 init_offline :: proc(sample_rate: u32 = 48000) -> bool {
 	if initialized {shutdown()}
 	config := miniaudio.engine_config_init()
@@ -697,7 +720,7 @@ init_offline :: proc(sample_rate: u32 = 48000) -> bool {
 	return true
 }
 
-// Pull `frames` stereo frames through the graph (offline engines only).
+
 render :: proc(frames: int, allocator := context.temp_allocator) -> []f32 {
 	engine := get_engine()
 	if engine == nil || frames <= 0 {return nil}
@@ -707,8 +730,7 @@ render :: proc(frames: int, allocator := context.temp_allocator) -> []f32 {
 	return out
 }
 
-// Detach `bus` only if it still feeds `expected`; the bus may have been
-// reused by another connection after `expected` was destroyed.
+
 node_disconnect_from :: proc(source: ^Node, bus: int, expected: ^Node) {
 	if source == nil || bus < 0 || bus >= NODE_FANOUT {return}
 	attached := intrinsics.atomic_load(&source.base.pOutputBuses[bus].pInputNode)

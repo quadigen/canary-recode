@@ -1,7 +1,7 @@
 package datatypes
 
-import "core:strings"
 import engine_enums "../enum"
+import "core:strings"
 
 PathWaypoint :: struct {
 	Position: Vector3,
@@ -14,18 +14,14 @@ PathWaypoint_New :: proc(
 	action: engine_enums.PathWaypointAction = .Walk,
 	label: string = "",
 ) -> PathWaypoint {
-	return PathWaypoint{
-		Position = position,
-		Action   = action,
-		Label    = strings.clone(label),
-	}
+	return PathWaypoint{Position = position, Action = action, Label = strings.clone(label)}
 }
 
 PathWaypoint_Clone :: proc(value: PathWaypoint) -> PathWaypoint {
-	return PathWaypoint{
+	return PathWaypoint {
 		Position = value.Position,
-		Action   = value.Action,
-		Label    = strings.clone(value.Label),
+		Action = value.Action,
+		Label = strings.clone(value.Label),
 	}
 }
 

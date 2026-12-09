@@ -35,8 +35,6 @@ Player :: struct {
 	jump_power:           f32,
 	ragdoll:              bool,
 	respawn_timer:        f32,
-	// Streaming: a part to stream around instead of the character, and a
-	// temporary point from RequestStreamAroundAsync.
 	replication_focus:    ^classes.Object,
 	stream_point:         datatypes.Vector3,
 	stream_until:         time.Tick,
@@ -48,7 +46,6 @@ player_clear_reference :: proc(holder: ^classes.Object, released: ^classes.Objec
 	if player.replication_focus == released {player.replication_focus = nil}
 }
 
-// The point RequestStreamAroundAsync asked for, while its hold lasts.
 Player_Stream_Point :: proc(player: ^Player) -> (datatypes.Vector3, bool) {
 	if player == nil || !player.stream_active {return {}, false}
 	if time.tick_diff(player.stream_until, time.tick_now()) > 0 {
@@ -161,7 +158,11 @@ player_get :: proc(
 		} else {
 			classes.Push_Object(L, player.replication_focus)
 		}
-	case "LoadCharacter", "GetMouse", "GetNetworkPing", "DistanceFromCharacter", "RequestStreamAroundAsync":
+	case "LoadCharacter",
+	     "GetMouse",
+	     "GetNetworkPing",
+	     "DistanceFromCharacter",
+	     "RequestStreamAroundAsync":
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -279,11 +280,12 @@ player_namecall :: proc(
 		vm.PushNumber(L, player.network_ping)
 		return 1, true
 	case "RequestStreamAroundAsync":
-		// Streams the area around the point to this player and keeps it
-		// relevant for the timeout (default 30 seconds) or until replaced.
 		hold := vm.IsNoneOrNil(L, 3) ? 30.0 : clamp(vm.ArgNumber(L, 3), 0, 3600)
 		player.stream_point = datatypes.Arg_Vector3(L, 2)
-		player.stream_until = time.tick_add(time.tick_now(), time.Duration(hold * f64(time.Second)))
+		player.stream_until = time.tick_add(
+			time.tick_now(),
+			time.Duration(hold * f64(time.Second)),
+		)
 		player.stream_active = true
 		return 0, true
 	case "Teleport":
@@ -360,7 +362,6 @@ players_construct :: proc(
 	return &service.object
 }
 
-// Lets AudioDeviceOutput.Player decide whether output reaches this device.
 @(private = "file")
 players_audio_service: ^Players
 

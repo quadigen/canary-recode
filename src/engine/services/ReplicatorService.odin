@@ -114,10 +114,10 @@ Replication_Peer :: struct {
 	acked_property:            map[u32]u32,
 	acked_extra:               map[u32]u32,
 	deformable:                map[u32]u64,
-	cloth_states:             map[u32]Replication_Cloth_Send_State,
-	attachment_generations:   map[u32]u64,
-	attachment_generation:    u64,
-	deformable_cursor:        int,
+	cloth_states:              map[u32]Replication_Cloth_Send_State,
+	attachment_generations:    map[u32]u64,
+	attachment_generation:     u64,
+	deformable_cursor:         int,
 	bytes_this_tick:           u32,
 	join_batch:                [dynamic]u8,
 	join_batch_enabled:        bool,
@@ -264,7 +264,6 @@ ReplicatorService :: struct {
 	interpolation_delay_ticks:              f32,
 	teleport_threshold:                     f32,
 	relevancy_distance:                     f32,
-	// Workspace.StreamingEnabled; relevancy_distance is StreamingTargetRadius.
 	streaming_enabled:                      bool,
 	streaming_min_radius:                   f32,
 	atomic_relevance:                       map[^classes.Object]Replication_Atomic_Relevance,
@@ -282,9 +281,9 @@ ReplicatorService :: struct {
 	client_event_policy:                    map[string]bool,
 	group_members:                          [dynamic]Replication_Group_Member,
 	schemas:                                [dynamic]Replication_Schema,
-	remote_zstd_sent:                      u64,
-	remote_zstd_received:                  u64,
-	remote_zstd_bytes_saved:               u64,
+	remote_zstd_sent:                       u64,
+	remote_zstd_received:                   u64,
+	remote_zstd_bytes_saved:                u64,
 	packets_sent:                           u64,
 	bytes_sent:                             u64,
 	packets_received:                       u64,
@@ -1045,8 +1044,14 @@ replication_namecall :: proc(
 
 
 		vm.PushNumber(L, f64(service.remote_zstd_sent)); vm.SetField(L, -2, "remoteZstdSent")
-		vm.PushNumber(L, f64(service.remote_zstd_received)); vm.SetField(L, -2, "remoteZstdReceived")
-		vm.PushNumber(L, f64(service.remote_zstd_bytes_saved)); vm.SetField(L, -2, "remoteZstdBytesSaved")
+		vm.PushNumber(
+			L,
+			f64(service.remote_zstd_received),
+		); vm.SetField(L, -2, "remoteZstdReceived")
+		vm.PushNumber(
+			L,
+			f64(service.remote_zstd_bytes_saved),
+		); vm.SetField(L, -2, "remoteZstdBytesSaved")
 		vm.PushNumber(L, f64(service.rejected_packets)); vm.SetField(L, -2, "rejectedPackets")
 		vm.PushNumber(L, f64(service.version_mismatches)); vm.SetField(L, -2, "versionMismatches")
 		vm.PushNumber(L, f64(service.schema_mismatches)); vm.SetField(L, -2, "schemaMismatches")

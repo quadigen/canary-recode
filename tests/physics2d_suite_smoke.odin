@@ -1,10 +1,5 @@
 package main
 
-// Exercises every 2D class through real simulation and rendering:
-// World2D, Part2D, CharacterController2D, Trigger2D, Model2D, RigidBody2D,
-// the 2D constraints, Attachment2D, Camera2D, Sprite2D, Shape2D,
-// ParticleEmitter2D and Workspace2D's queries, plus save/load and Clone.
-
 import kineffi "../src/engine/bindings"
 import classes "../src/engine/classes"
 import renderer "../src/engine/renderer"
@@ -46,8 +41,10 @@ main :: proc() {
 	assert(s != nil)
 	defer kineffi.Kine_Skia_Surface_Destroy(s)
 
-	// ---- class tree and shared helpers
-	run(&v, "setup", `
+	run(
+		&v,
+		"setup",
+		`
 workspace.Dimension = Enum.Dimension.D2
 physics = game:GetService("Workspace2D")
 function scene(gravity)
@@ -87,10 +84,13 @@ assert(Instance.new("RigidBody2D"):IsA("Model2D"))
 assert(Instance.new("HingeConstraint2D"):IsA("Constraint2D"))
 assert(Instance.new("CharacterController2D"):IsA("Part2D"))
 assert(Instance.new("Part2D"):IsA("WorldObject2D"))
-`)
+`,
+	)
 
-	// ---- Part2D: falling, shape, mass, materials, velocity aliases
-	run(&v, "part", `
+	run(
+		&v,
+		"part",
+		`
 scene()
 floor = box("Floor", 160, 200, 320, 20, true)
 ball = box("Ball", 60, 40, 32, 32, false)
@@ -102,9 +102,13 @@ ball.CustomPhysicalProperties = PhysicalProperties.new(2, 0.5, 0)
 assert(ball.Density == 2 and ball.Friction == 0.5 and ball.CustomPhysicalProperties.Density == 2)
 crate = box("Crate", 200, 40, 32, 32, false)
 assert(not pcall(function() crate.Mass = 5 end), "Mass is read-only")
-`)
+`,
+	)
 	steps(&e, &v, 120)
-	run(&v, "part check", `
+	run(
+		&v,
+		"part check",
+		`
 -- 32 px = 1 m: a 1x1 m crate at density 1 has mass 1, the ball pi*0.25*2.
 assert(math.abs(crate.Mass - 1) < 1e-3, "crate mass " .. crate.Mass)
 assert(math.abs(crate:GetMass() - 1) < 1e-3)
@@ -118,15 +122,22 @@ assert(crate.Velocity.Y == -200)
 spinner = box("Spinner", 250, 100, 40, 10, false)
 spinner.CanCollide = false
 spinner:ApplyImpulseAtPosition(Vector2.new(0, -5), center(spinner) + Vector2.new(20, 0))
-`)
+`,
+	)
 	steps(&e, &v, 10)
-	run(&v, "impulse check", `
+	run(
+		&v,
+		"impulse check",
+		`
 assert(crate.Velocity.Y < 0, "velocity alias must reach the body")
 assert(spinner.AssemblyAngularVelocity ~= 0, "an off-center impulse must spin the part")
-`)
+`,
+	)
 
-	// ---- Touched / TouchEnded / GetTouchingParts / CanTouch
-	run(&v, "touch", `
+	run(
+		&v,
+		"touch",
+		`
 scene()
 floor = box("Floor", 160, 200, 320, 20, true)
 pad = box("Pad", 60, 180, 60, 20, true)
@@ -136,9 +147,13 @@ floor.TouchEnded:Connect(function(other) table.insert(ended, other) end)
 faller = box("Faller", 160, 100, 20, 20, false)
 mute = box("Mute", 260, 100, 20, 20, false)
 mute.CanTouch = false
-`)
+`,
+	)
 	steps(&e, &v, 90)
-	run(&v, "touch check", `
+	run(
+		&v,
+		"touch check",
+		`
 local names = {}
 for _, p in touches do names[p.Name] = (names[p.Name] or 0) + 1 end
 assert(names.Faller == 1, "Faller must touch the floor once, got " .. tostring(names.Faller))
@@ -149,14 +164,21 @@ local found = false
 for _, p in touching do if p == faller then found = true end end
 assert(found, "GetTouchingParts must include the resting part")
 faller.Parent = nil
-`)
+`,
+	)
 	steps(&e, &v, 3)
-	run(&v, "touch ended", `
+	run(
+		&v,
+		"touch ended",
+		`
 assert(#ended == 1 and ended[1] == faller, "removing the part must fire TouchEnded")
-`)
+`,
+	)
 
-	// ---- CanCollide / CanQuery / collision groups / raycasts / overlaps
-	run(&v, "queries", `
+	run(
+		&v,
+		"queries",
+		`
 scene()
 local PhysicsService = game:GetService("PhysicsService")
 PhysicsService:RegisterCollisionGroup("Ghosts")
@@ -169,9 +191,13 @@ sensor = box("Sensor", 160, 150, 40, 40, true)
 sensor.CanCollide = false
 hidden = box("Hidden", 260, 150, 40, 40, true)
 hidden.CanQuery = false
-`)
+`,
+	)
 	steps(&e, &v, 120)
-	run(&v, "query check", `
+	run(
+		&v,
+		"query check",
+		`
 assert(center(ghost).Y > 230, "a non-colliding group must fall through the floor: " .. center(ghost).Y)
 -- CanCollide=false parts are still hit by raycasts; CanQuery=false are not.
 local hit = physics:Raycast(Vector2.new(160, 0), Vector2.new(0, 300))
@@ -215,10 +241,13 @@ assert(not inPart.Sensor, "GetPartsInPart excludes the part itself")
 local limited = OverlapParams.new()
 limited.MaxParts = 1
 assert(#physics:GetPartBoundsInRadius(Vector2.new(160, 185), 30, limited) == 1)
-`)
+`,
+	)
 
-	// ---- constraints
-	run(&v, "constraints", `
+	run(
+		&v,
+		"constraints",
+		`
 scene(Vector2.new(0, 130))
 -- Weld: an unanchored part welded to an anchored one stays put.
 weldBase = box("WeldBase", 40, 40, 20, 20, true)
@@ -266,9 +295,13 @@ prism.Velocity = 100
 prism.MotorMaxForce = 1e9
 prism.LimitsEnabled = true
 prism.LowerLimit, prism.UpperLimit = -100, 50
-`)
+`,
+	)
 	steps(&e, &v, 300)
-	run(&v, "constraint check", `
+	run(
+		&v,
+		"constraint check",
+		`
 for _, c in {weld, hinge, rope, spring, prism} do assert(c.Active, c.Name .. " must be active") end
 assert(math.abs(center(welded).Y - 40) < 1, "welded part must not fall: " .. center(welded).Y)
 assert(math.abs(welded.AssemblyMass - (welded.Mass + weldBase.Mass)) < 1e-4, "weld joins the assembly")
@@ -286,26 +319,41 @@ hinge.ActuatorType = Enum.ActuatorType.Motor
 hinge.MotorMaxTorque = 1e9
 hinge.AngularVelocity = 4
 startAngle = hinge.CurrentAngle
-`)
+`,
+	)
 	steps(&e, &v, 30)
-	run(&v, "motor check", `
+	run(
+		&v,
+		"motor check",
+		`
 local moved = hinge.CurrentAngle - startAngle
 assert(math.abs(math.abs(moved) - 114.6) < 15, "4 rad/s for 0.5 s is ~115 degrees, got " .. moved)
 -- Destroying an endpoint deactivates the constraint and clears the reference.
 rope.Attachment1:Destroy()
-`)
+`,
+	)
 	steps(&e, &v, 2)
-	run(&v, "endpoint destroy", `
+	run(
+		&v,
+		"endpoint destroy",
+		`
 assert(rope.Attachment1 == nil and not rope.Active)
 weld.Enabled = false
-`)
+`,
+	)
 	steps(&e, &v, 60)
-	run(&v, "weld disabled", `
+	run(
+		&v,
+		"weld disabled",
+		`
 assert(center(welded).Y > 50, "a disabled weld releases the part")
-`)
+`,
+	)
 
-	// ---- Model2D, RigidBody2D, CharacterController2D, Trigger2D
-	run(&v, "models", `
+	run(
+		&v,
+		"models",
+		`
 scene()
 floor = box("Floor", 160, 200, 320, 20, true)
 model = Instance.new("Model2D", world)
@@ -334,27 +382,38 @@ dropper = box("Dropper", 280, 60, 10, 10, false)
 hero = Instance.new("CharacterController2D", world)
 hero.Position = UDim2.fromOffset(20, 120)
 hero.Size = UDim2.fromOffset(20, 30)
-`)
+`,
+	)
 	steps(&e, &v, 2)
-	run(&v, "hero", `
+	run(
+		&v,
+		"hero",
+		`
 for _ = 1, 60 do
 	hero.Velocity = Vector2.new(0, 300)
 	hero:Move(1 / 60)
 end
 assert(hero.Grounded, "the controller lands on the floor")
 assert(math.abs(center(hero).Y - 175) < 2, "hero stands on the floor: " .. center(hero).Y)
-`)
+`,
+	)
 	steps(&e, &v, 120)
-	run(&v, "model check", `
+	run(
+		&v,
+		"model check",
+		`
 local offset = center(r2) - center(r1)
 assert(math.abs(offset.Magnitude - 20) < 0.5, "a RigidBody2D keeps its parts together")
 assert(center(r1).Y > 150, "the rigid body falls as one")
 assert(math.abs(r1.AssemblyMass - (r1.Mass + r2.Mass)) < 1e-4)
 assert(triggerHits.Dropper, "Trigger2D sees the falling part")
-`)
+`,
+	)
 
-	// ---- Camera2D, Sprite2D, Shape2D, ParticleEmitter2D rendering
-	run(&v, "camera", `
+	run(
+		&v,
+		"camera",
+		`
 scene(Vector2.new(0, 0))
 target = box("Target", 500, 500, 20, 20, true)
 target.BackgroundColor3 = Color3.new(1, 0, 0)
@@ -376,14 +435,17 @@ sprite:Play()
 emitter = Instance.new("ParticleEmitter2D", target)
 emitter.Enabled = false
 emitter:Emit(5)
-`)
+`,
+	)
 	steps(&e, &v, 1)
 	render(&e, &v, s)
 	assert(pixel(s, W / 2, H / 2) == [4]u8{255, 0, 0, 255}, "camera centers its subject")
-	// Shape2D occupies world (480..520, 400..430): 100 px above the target's center.
 	assert(pixel(s, W / 2, H / 2 - 85) == [4]u8{0, 0, 255, 255}, "Shape2D draws its polygon")
 	steps(&e, &v, 15)
-	run(&v, "camera check", `
+	run(
+		&v,
+		"camera check",
+		`
 local screen = cam:WorldToScreenPoint(Vector2.new(500, 500))
 assert(screen == Vector2.new(160, 120), "WorldToScreenPoint " .. tostring(screen))
 assert(cam:ScreenToWorldPoint(Vector2.new(170, 130)) == Vector2.new(510, 510))
@@ -391,17 +453,24 @@ cam.Zoom = 2
 assert(cam:WorldToScreenPoint(Vector2.new(510, 500)) == Vector2.new(180, 120))
 assert(sprite.Frame == 2, "10 fps for 0.25 s advances two frames, got " .. sprite.Frame)
 target:Destroy()
-`)
+`,
+	)
 	steps(&e, &v, 30)
-	run(&v, "sprite end", `
+	run(
+		&v,
+		"sprite end",
+		`
 assert(cam.CameraSubject == nil, "destroying the subject clears CameraSubject")
 assert(sprite.Frame == 3 and not sprite.Playing, "a non-looped sprite stops on its last frame")
 sprite:Stop()
 assert(sprite.Frame == 0)
-`)
+`,
+	)
 
-	// ---- save/load and Clone keep references and settings
-	run(&v, "persist", `
+	run(
+		&v,
+		"persist",
+		`
 scene()
 local m = Instance.new("Model2D", world)
 m.Name = "Saved"
@@ -453,7 +522,8 @@ function verify(copy, label)
 	assert(b.CustomPhysicalProperties == nil, label .. ": default materials stay default")
 end
 verify(m:Clone(), "Clone")
-`)
+`,
+	)
 	vm.GetGlobal(v.L, "saved")
 	saved := classes.Object_From_Argument(v.L, -1)
 	vm.Pop(v.L)
@@ -466,8 +536,10 @@ verify(m:Clone(), "Clone")
 	vm.SetGlobal(v.L, "loaded")
 	run(&v, "load", `verify(loaded, "Load")`)
 
-	// ---- Movers: forces and velocity actuators on Attachment0's part
-	run(&v, "movers", `
+	run(
+		&v,
+		"movers",
+		`
 scene(Vector2.new(0, 0))
 -- The test viewport is 320x240; these parts sit outside it.
 physics.ViewportBounds = false
@@ -509,9 +581,13 @@ stuck = box("Stuck", 900, 300, 32, 32, true)
 stuckForce = mover("VectorForce2D", stuck)
 off = box("Off", 700, 300, 32, 32, false)
 mover("VectorForce2D", off, {Enabled = false})
-`)
+`,
+	)
 	steps(&e, &v, 60)
-	run(&v, "movers check", `
+	run(
+		&v,
+		"movers check",
+		`
 local function near(a, b, tol, what) assert(math.abs(a - b) <= tol, what .. ": " .. a .. " vs " .. b) end
 -- One second of 100 px/s^2: 100 px/s and about 50 px.
 near(pushed.Velocity.X, 100, 3, "VectorForce velocity")
@@ -539,16 +615,23 @@ seek.Mode = Enum.PositionAlignmentMode.TwoAttachment
 copy = seek:Clone()
 assert(copy.Mode == Enum.PositionAlignmentMode.TwoAttachment and copy.Position == Vector2.new(560, 140), "Clone copies mover settings")
 copy:Destroy()
-`)
+`,
+	)
 	steps(&e, &v, 120)
-	run(&v, "movers follow", `
+	run(
+		&v,
+		"movers follow",
+		`
 local s = center(seeker)
 assert(math.abs(s.X - 640) < 3 and math.abs(s.Y - 400) < 3, "TwoAttachment target reached: " .. tostring(s))
 physics.ViewportBounds = true
-`)
+`,
+	)
 
-	// ---- Viewport border: walls around (0, 0)..ViewportSize
-	run(&v, "bounds", `
+	run(
+		&v,
+		"bounds",
+		`
 scene(Vector2.new(0, 0))
 assert(physics.ViewportBounds == true, "border is on by default")
 local size = physics.ViewportSize
@@ -561,9 +644,13 @@ ghost.CanCollide = false
 ghost.AssemblyLinearVelocity = Vector2.new(2000, 0)
 -- The border is not a part: queries never return it.
 assert(physics:Raycast(Vector2.new(20, 20), Vector2.new(-200, 0)) == nil, "raycast ignores the border")
-`)
+`,
+	)
 	steps(&e, &v, 60)
-	run(&v, "bounds check", `
+	run(
+		&v,
+		"bounds check",
+		`
 local size = physics.ViewportSize
 local l, d = center(leftward), center(downward)
 assert(l.X >= 9 and l.X <= size.X, "left wall holds: " .. l.X)
@@ -571,12 +658,17 @@ assert(d.Y <= size.Y - 9 and d.Y >= 0, "bottom wall holds: " .. d.Y)
 assert(center(ghost).X > size.X, "non-colliding parts pass through")
 physics.ViewportBounds = false
 leftward.AssemblyLinearVelocity = Vector2.new(-2000, 0)
-`)
+`,
+	)
 	steps(&e, &v, 30)
-	run(&v, "bounds off", `
+	run(
+		&v,
+		"bounds off",
+		`
 assert(center(leftward).X < 0, "disabled border lets parts leave: " .. center(leftward).X)
 physics.ViewportBounds = true
-`)
+`,
+	)
 
 	runtime.Environment_Destroy(&e)
 	fmt.println("PHYSICS2D_SUITE_SMOKE_PASSED")

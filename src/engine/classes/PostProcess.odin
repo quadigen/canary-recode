@@ -116,8 +116,11 @@ PostProcess_set :: proc(
 	if key == "Enabled" {process.enabled = vm.ArgBoolean(L, index); return true}
 	if key == "Priority" {
 		value := vm.ArgNumber(L, index)
-		if math.is_nan(value) || math.is_inf(value) || value != math.floor(value) ||
-		   value < -2147483648 || value > 2147483647 {
+		if math.is_nan(value) ||
+		   math.is_inf(value) ||
+		   value != math.floor(value) ||
+		   value < -2147483648 ||
+		   value > 2147483647 {
 			_ = vm.RaiseError(L, "Priority must be a 32-bit integer")
 			return true
 		}
@@ -285,7 +288,8 @@ PostProcess_Update_Chain :: proc(registry: ^Registry, ctx: ^Class_Step_Context) 
 	if !kineffi.Kine_Filament_SetPostProcessChain(filament, &shaders[0], i32(count)) {
 		message := string(kineffi.Kine_Filament_Shader_GetLastError())
 		for i in 0 ..< count {
-			if passes[i].last_error != message {Runtime_Shader_Error(&passes[i].shader_state, message)}
+			if passes[i].last_error !=
+			   message {Runtime_Shader_Error(&passes[i].shader_state, message)}
 		}
 		kineffi.Kine_Filament_SetPostProcessChain(filament, nil, 0)
 	}

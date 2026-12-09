@@ -89,7 +89,8 @@ physics_collect_character_capsules :: proc(service: ^Physics, workspace: ^classe
 	controllers := classes.Find_Class(service.signal_registry, "CollisionController")
 	if controllers == nil {return}
 	for instance in controllers.instances {
-		if instance == nil || instance.destroyed ||
+		if instance == nil ||
+		   instance.destroyed ||
 		   !classes.Is_A_Class(instance.parent, &classes.CharacterController_Class) ||
 		   !classes.Is_Descendant_Of(instance, workspace) {continue}
 		controller := cast(^classes.CollisionController)instance
@@ -99,15 +100,24 @@ physics_collect_character_capsules :: proc(service: ^Physics, workspace: ^classe
 	}
 }
 
-physics_report_deformable_contact :: proc(service: ^Physics, object: ^classes.Object, body_id: kineffi.JPH_BodyID) {
+physics_report_deformable_contact :: proc(
+	service: ^Physics,
+	object: ^classes.Object,
+	body_id: kineffi.JPH_BodyID,
+) {
 	root := service.character_capsules[body_id]
-	if root == nil && object.class == &classes.Cloth_Class {root = physics_part_for_body(service, body_id)}
+	if root == nil &&
+	   object.class == &classes.Cloth_Class {root = physics_part_for_body(service, body_id)}
 	if root == nil || root.destroyed || !root.can_touch {return}
 	key := Deformable_Contact_Key{object.unique_id, root.unique_id}
 	service.deformable_contacts[key] = {object, root}
 }
 
-physics_fire_deformable_touched :: proc(L: ^vm.State, object: ^classes.Object, root: ^classes.Part) {
+physics_fire_deformable_touched :: proc(
+	L: ^vm.State,
+	object: ^classes.Object,
+	root: ^classes.Part,
+) {
 	if L == nil || object.destroyed || root.destroyed || !root.can_touch {return}
 	signal: ^signals.Signal
 	if object.class == &classes.Cloth_Class {
@@ -130,7 +140,11 @@ physics_fire_deformable_touched :: proc(L: ^vm.State, object: ^classes.Object, r
 physics_drain_deformable_contacts :: proc(service: ^Physics) {
 	for key, contact in service.deformable_contacts {
 		if key in service.previous_deformable_contacts {continue}
-		physics_fire_deformable_touched(service.signal_registry.vm_state.L, contact.object, contact.root)
+		physics_fire_deformable_touched(
+			service.signal_registry.vm_state.L,
+			contact.object,
+			contact.root,
+		)
 	}
 	service.previous_deformable_contacts, service.deformable_contacts =
 		service.deformable_contacts, service.previous_deformable_contacts

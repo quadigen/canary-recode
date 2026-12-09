@@ -27,27 +27,16 @@ ishared_find :: proc(registry: ^Registry, key: string) -> int {
 }
 
 ishared_check_access :: proc(L: ^vm.State) -> bool {
-	if vm.ThreadHasSecurityCapability(
-		L,
-		datatypes.SECURITY_CAPABILITY_INTERNAL_SHARED_ACCESS,
-	) {
+	if vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_SHARED_ACCESS) {
 		return true
 	}
 
-	_ = vm.RaiseError(
-		L,
-		"ishared is restricted to internal scripts",
-	)
+	_ = vm.RaiseError(L, "ishared is restricted to internal scripts")
 
 	return false
 }
 
-ishared_get :: proc(
-	L: ^vm.State,
-	value: rawptr,
-	ctx: rawptr,
-	key: string,
-) -> bool {
+ishared_get :: proc(L: ^vm.State, value: rawptr, ctx: rawptr, key: string) -> bool {
 	if !ishared_check_access(L) {
 		return true
 	}
@@ -65,10 +54,7 @@ ishared_get :: proc(
 		return true
 	}
 
-	vm.PushRegistryReference(
-		L,
-		registry.ishared_entries[index].value_ref,
-	)
+	vm.PushRegistryReference(L, registry.ishared_entries[index].value_ref)
 
 	return true
 }
@@ -93,10 +79,7 @@ ishared_set :: proc(
 
 	if vm.IsNil(L, value_index) {
 		if index >= 0 {
-			vm.ReleaseValue(
-				L,
-				registry.ishared_entries[index].value_ref,
-			)
+			vm.ReleaseValue(L, registry.ishared_entries[index].value_ref)
 
 			delete(registry.ishared_entries[index].key)
 			ordered_remove(&registry.ishared_entries, index)
@@ -110,22 +93,13 @@ ishared_set :: proc(
 	vm.Pop(L)
 
 	if index >= 0 {
-		vm.ReleaseValue(
-			L,
-			registry.ishared_entries[index].value_ref,
-		)
+		vm.ReleaseValue(L, registry.ishared_entries[index].value_ref)
 
 		registry.ishared_entries[index].value_ref = new_ref
 		return true
 	}
 
-	append(
-		&registry.ishared_entries,
-		IShared_Entry{
-			key       = strings.clone(key),
-			value_ref = new_ref,
-		},
-	)
+	append(&registry.ishared_entries, IShared_Entry{key = strings.clone(key), value_ref = new_ref})
 
 	return true
 }
@@ -134,14 +108,11 @@ ishared_tostring :: proc(value: rawptr, ctx: rawptr) -> string {
 	return "ishared"
 }
 
-Install_IShared :: proc(
-	registry: ^Registry,
-	vm_state: ^vm.VM,
-) {
+Install_IShared :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	assert(registry != nil)
 	assert(vm_state != nil)
 
-	registry.ishared_binding = vm.Userdata_Binding{
+	registry.ishared_binding = vm.Userdata_Binding {
 		name   = "ishared",
 		tag    = ISHARED_USERDATA_TAG,
 		ctx    = registry,
@@ -151,19 +122,12 @@ Install_IShared :: proc(
 		string = ishared_tostring,
 	}
 
-	vm.PushUserdata(
-		vm_state,
-		registry,
-		&registry.ishared_binding,
-	)
+	vm.PushUserdata(vm_state, registry, &registry.ishared_binding)
 
 	vm.SetGlobalFromStack(vm_state, "ishared")
 }
 
-Destroy_IShared :: proc(
-	registry: ^Registry,
-	L: ^vm.State = nil,
-) {
+Destroy_IShared :: proc(registry: ^Registry, L: ^vm.State = nil) {
 	if registry == nil {
 		return
 	}

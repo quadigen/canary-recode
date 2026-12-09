@@ -150,8 +150,12 @@ user_input_fire_touch_moved :: proc(
 	classes.Destroy_Hierarchy(&input.object)
 }
 
-// Set by the Plugin service on native builds: runs PluginAction shortcuts.
-plugin_shortcut_handler: proc(registry: ^Registry, L: ^vm.State, key: enums.KeyCode, mods: bit_set[enums.ModifierKey]) -> bool
+plugin_shortcut_handler: proc(
+	registry: ^Registry,
+	L: ^vm.State,
+	key: enums.KeyCode,
+	mods: bit_set[enums.ModifierKey],
+) -> bool
 
 user_input_service_step :: proc(service: ^UserInputService, L: ^vm.State, event: sdl3.Event) {
 	if service == nil || L == nil {return}
@@ -165,8 +169,15 @@ user_input_service_step :: proc(service: ^UserInputService, L: ^vm.State, event:
 		if user_input_key_index(service, key_code) < 0 {append(&service.keys_down, key_code)}
 		user_input_update_modifiers(service)
 		service.last_input_type = .Keyboard
-		if plugin_shortcut_handler != nil && classes.TextBox_Focused() == nil && service.data_model != nil {
-			if plugin_shortcut_handler(service.data_model.registry, L, key_code, service.signal_registry.input_modifiers) {return}
+		if plugin_shortcut_handler != nil &&
+		   classes.TextBox_Focused() == nil &&
+		   service.data_model != nil {
+			if plugin_shortcut_handler(
+				service.data_model.registry,
+				L,
+				key_code,
+				service.signal_registry.input_modifiers,
+			) {return}
 		}
 		Mouse_Handle_Key(L, service.mouse, key_code, true)
 		user_input_fire(

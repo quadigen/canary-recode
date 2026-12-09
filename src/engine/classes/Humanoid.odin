@@ -14,55 +14,54 @@ Humanoid_Class := Class_Info {
 }
 
 Humanoid :: struct {
-	using object:          Object,
-	health:                f32,
-	max_health:            f32,
-	health_changed:        ^signals.Signal,
-	died:                  ^signals.Signal,
-	move_to_finished:      ^signals.Signal,
-	state_enabled_changed: ^signals.Signal,
-	seated:               ^signals.Signal,
-	seat_part:            ^Object,
-	sit:                  bool,
-	seat_cooldown:        f32,
-	walk_to_target:        datatypes.Vector3,
-	walk_to_active:        bool,
-	walk_elapsed:          f32,
-	dead_notified:         bool,
-	disabled_states:       [19]bool,
-	animation_played:      ^signals.Signal,
-	// Stored copies so values survive without a controller and serialize.
-	walk_speed:            f32,
-	jump_height:           f32,
-	jump_power:            f32,
-	use_jump_power:        bool,
-	hip_height:            f32,
-	auto_rotate:           bool,
-	auto_jump_enabled:     bool,
-	platform_stand:        bool,
-	break_joints_on_death: bool,
-	requires_neck:         bool,
-	evaluate_state_machine: bool,
-	rig_type:              i64,
-	display_distance_type: i64,
-	name_display_distance: f32,
+	using object:            Object,
+	health:                  f32,
+	max_health:              f32,
+	health_changed:          ^signals.Signal,
+	died:                    ^signals.Signal,
+	move_to_finished:        ^signals.Signal,
+	state_enabled_changed:   ^signals.Signal,
+	seated:                  ^signals.Signal,
+	seat_part:               ^Object,
+	sit:                     bool,
+	seat_cooldown:           f32,
+	walk_to_target:          datatypes.Vector3,
+	walk_to_active:          bool,
+	walk_elapsed:            f32,
+	dead_notified:           bool,
+	disabled_states:         [19]bool,
+	animation_played:        ^signals.Signal,
+	walk_speed:              f32,
+	jump_height:             f32,
+	jump_power:              f32,
+	use_jump_power:          bool,
+	hip_height:              f32,
+	auto_rotate:             bool,
+	auto_jump_enabled:       bool,
+	platform_stand:          bool,
+	break_joints_on_death:   bool,
+	requires_neck:           bool,
+	evaluate_state_machine:  bool,
+	rig_type:                i64,
+	display_distance_type:   i64,
+	name_display_distance:   f32,
 	health_display_distance: f32,
-	display_name:          string,
-	camera_offset:         datatypes.Vector3,
-	walk_to_part:          ^Object,
-	walk_to_offset:        datatypes.Vector3,
-	floor_material:        enums.Material,
-	last_state:            string,
-	running:               ^signals.Signal,
-	jumping:               ^signals.Signal,
-	free_falling:          ^signals.Signal,
-	climbing:              ^signals.Signal,
-	swimming:              ^signals.Signal,
-	falling_down:          ^signals.Signal,
-	getting_up:            ^signals.Signal,
-	ragdoll_event:         ^signals.Signal,
-	platform_standing:     ^signals.Signal,
-	last_speed:            f32,
+	display_name:            string,
+	camera_offset:           datatypes.Vector3,
+	walk_to_part:            ^Object,
+	walk_to_offset:          datatypes.Vector3,
+	floor_material:          enums.Material,
+	last_state:              string,
+	running:                 ^signals.Signal,
+	jumping:                 ^signals.Signal,
+	free_falling:            ^signals.Signal,
+	climbing:                ^signals.Signal,
+	swimming:                ^signals.Signal,
+	falling_down:            ^signals.Signal,
+	getting_up:              ^signals.Signal,
+	ragdoll_event:           ^signals.Signal,
+	platform_standing:       ^signals.Signal,
+	last_speed:              f32,
 }
 
 HUMANOID_DEFAULT_GRAVITY :: 196.2
@@ -136,13 +135,16 @@ humanoid_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.seat_part = nil
 	dst.sit = false
 	dst.seat_cooldown = 0
-	dst.walk_speed, dst.jump_height, dst.jump_power = src.walk_speed, src.jump_height, src.jump_power
-	dst.use_jump_power, dst.hip_height, dst.auto_rotate = src.use_jump_power, src.hip_height, src.auto_rotate
+	dst.walk_speed, dst.jump_height, dst.jump_power =
+		src.walk_speed, src.jump_height, src.jump_power
+	dst.use_jump_power, dst.hip_height, dst.auto_rotate =
+		src.use_jump_power, src.hip_height, src.auto_rotate
 	dst.auto_jump_enabled, dst.platform_stand = src.auto_jump_enabled, src.platform_stand
 	dst.break_joints_on_death, dst.requires_neck = src.break_joints_on_death, src.requires_neck
 	dst.evaluate_state_machine, dst.rig_type = src.evaluate_state_machine, src.rig_type
 	dst.display_distance_type = src.display_distance_type
-	dst.name_display_distance, dst.health_display_distance = src.name_display_distance, src.health_display_distance
+	dst.name_display_distance, dst.health_display_distance =
+		src.name_display_distance, src.health_display_distance
 	dst.display_name = strings.clone(src.display_name)
 	dst.camera_offset = src.camera_offset
 	dst.walk_to_part = nil
@@ -205,7 +207,6 @@ humanoid_fire_number :: proc(L: ^vm.State, signal: ^signals.Signal, value: f32) 
 	vm.Pop(L)
 }
 
-// The boolean state events fire true on entering their state and false on leaving it.
 humanoid_state_signal :: proc(h: ^Humanoid, state: string) -> ^signals.Signal {
 	switch state {
 	case "Jumping":
@@ -234,14 +235,18 @@ Humanoid_Root_Part :: proc(h: ^Humanoid) -> ^Part {
 	if Is_A(h.object.parent, "CharacterModel") {
 		return CharacterModel_Root(cast(^CharacterModel)h.object.parent)
 	}
-	if root := Find_Child(h.object.parent, "HumanoidRootPart"); root != nil && Is_A_Class(root, &Part_Class) {
+	if root := Find_Child(h.object.parent, "HumanoidRootPart");
+	   root != nil && Is_A_Class(root, &Part_Class) {
 		return cast(^Part)root
 	}
 	return nil
 }
 
 Humanoid_Move_Direction :: proc(h: ^Humanoid) -> datatypes.Vector3 {
-	movement := cast(^MovementController)CharacterController_Find(humanoid_controller(h), "MovementController")
+	movement := cast(^MovementController)CharacterController_Find(
+		humanoid_controller(h),
+		"MovementController",
+	)
 	if movement == nil {return {}}
 	d := movement.input_direction
 	d.y = 0
@@ -251,8 +256,6 @@ Humanoid_Move_Direction :: proc(h: ^Humanoid) -> datatypes.Vector3 {
 	return d
 }
 
-// Installed by the services package: casts below the root part so every
-// peer, not only the one simulating the character, sees the floor.
 humanoid_floor_probe: proc(h: ^Humanoid, root: ^Part) -> (enums.Material, bool)
 
 Humanoid_Floor_Material :: proc(h: ^Humanoid) -> enums.Material {
@@ -264,7 +267,6 @@ Humanoid_Floor_Material :: proc(h: ^Humanoid) -> enums.Material {
 	return h.floor_material
 }
 
-// Reported by the character tick after its ground probe.
 Humanoid_Set_Floor :: proc(h: ^Humanoid, floor: ^Part) {
 	if h == nil {return}
 	h.floor_material = floor == nil ? .Air : floor.material
@@ -423,8 +425,6 @@ humanoid_sync_events :: proc(h: ^Humanoid, sm: ^StateMachine, L: ^vm.State) {
 		delete(h.last_state)
 		h.last_state = strings.clone(state)
 	}
-	// The controller moves the root kinematically, so the requested
-	// movement is the character's ground speed.
 	d := Humanoid_Move_Direction(h)
 	speed := f32(math.sqrt(d.x * d.x + d.z * d.z)) * humanoid_walk_speed(h)
 	if math.abs(speed - h.last_speed) > 0.05 {
@@ -450,11 +450,13 @@ Humanoid_Sync :: proc(h: ^Humanoid, cc: ^CharacterController, L: ^vm.State, dt: 
 	}
 	humanoid_sync_events(h, sm, L)
 	if h.platform_stand && h.health > 0 {
-		if movement := cast(^MovementController)CharacterController_Find(cc, "MovementController"); movement != nil {
+		if movement := cast(^MovementController)CharacterController_Find(cc, "MovementController");
+		   movement != nil {
 			movement.input_direction = {}
 			movement.jump_buffered = false
 		}
-		if sm != nil && sm.state != "PlatformStanding" {StateMachine_Set_State(sm, L, "PlatformStanding")}
+		if sm != nil &&
+		   sm.state != "PlatformStanding" {StateMachine_Set_State(sm, L, "PlatformStanding")}
 	}
 	if h.walk_to_active && h.walk_to_part != nil {
 		if h.walk_to_part.destroyed || !Is_A_Class(h.walk_to_part, &Part_Class) {
@@ -530,7 +532,12 @@ humanoid_get :: proc(
 	case "RigType":
 		_ = enums.Push_Item_By_Value(L, enum_registry, "HumanoidRigType", h.rig_type)
 	case "DisplayDistanceType":
-		_ = enums.Push_Item_By_Value(L, enum_registry, "HumanoidDisplayDistanceType", h.display_distance_type)
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"HumanoidDisplayDistanceType",
+			h.display_distance_type,
+		)
 	case "NameDisplayDistance":
 		vm.PushNumber(L, f64(h.name_display_distance))
 	case "HealthDisplayDistance":
@@ -542,13 +549,15 @@ humanoid_get :: proc(
 	case "MoveDirection":
 		datatypes.push_vector3(L, Humanoid_Move_Direction(h))
 	case "RootPart":
-		if root := Humanoid_Root_Part(h); root != nil {Push_Object(L, &root.object)} else {vm.PushNil(L)}
+		if root := Humanoid_Root_Part(h);
+		   root != nil {Push_Object(L, &root.object)} else {vm.PushNil(L)}
 	case "FloorMaterial":
 		_ = enums.Push_Item_By_Value(L, enum_registry, "Material", i64(Humanoid_Floor_Material(h)))
 	case "WalkToPoint":
 		datatypes.push_vector3(L, h.walk_to_part != nil ? h.walk_to_offset : h.walk_to_target)
 	case "WalkToPart":
-		if h.walk_to_part == nil || h.walk_to_part.destroyed {vm.PushNil(L)} else {Push_Object(L, h.walk_to_part)}
+		if h.walk_to_part == nil ||
+		   h.walk_to_part.destroyed {vm.PushNil(L)} else {Push_Object(L, h.walk_to_part)}
 	case "Sit":
 		vm.PushBoolean(L, h.sit)
 	case "SeatPart":
@@ -633,7 +642,8 @@ humanoid_set :: proc(
 	case "PlatformStand":
 		h.platform_stand = vm.ArgBoolean(L, value_index)
 		if !h.platform_stand {
-			if sm := Humanoid_StateMachine(h, humanoid_controller(h)); sm != nil && sm.state == "PlatformStanding" {
+			if sm := Humanoid_StateMachine(h, humanoid_controller(h));
+			   sm != nil && sm.state == "PlatformStanding" {
 				StateMachine_Set_State(sm, L, "GettingUp")
 			}
 		}
@@ -644,9 +654,11 @@ humanoid_set :: proc(
 	case "EvaluateStateMachine":
 		h.evaluate_state_machine = vm.ArgBoolean(L, value_index)
 	case "RigType":
-		if item := enums.Arg_Item(L, value_index, enum_registry, "HumanoidRigType"); item != nil {h.rig_type = item.value}
+		if item := enums.Arg_Item(L, value_index, enum_registry, "HumanoidRigType");
+		   item != nil {h.rig_type = item.value}
 	case "DisplayDistanceType":
-		if item := enums.Arg_Item(L, value_index, enum_registry, "HumanoidDisplayDistanceType"); item != nil {
+		if item := enums.Arg_Item(L, value_index, enum_registry, "HumanoidDisplayDistanceType");
+		   item != nil {
 			h.display_distance_type = item.value
 		}
 	case "NameDisplayDistance":
@@ -705,7 +717,8 @@ humanoid_set :: proc(
 		if cc := humanoid_controller(h); cc != nil {cc.walk_speed = h.walk_speed}
 	case "JumpHeight":
 		h.jump_height = max(f32(vm.ArgNumber(L, value_index)), 0)
-		if cc := humanoid_controller(h); cc != nil && !h.use_jump_power {cc.jump_height = h.jump_height}
+		if cc := humanoid_controller(h);
+		   cc != nil && !h.use_jump_power {cc.jump_height = h.jump_height}
 	case "AutoRotate":
 		h.auto_rotate = vm.ArgBoolean(L, value_index)
 		if cc := humanoid_controller(h); cc != nil {cc.auto_rotate = h.auto_rotate}
@@ -788,7 +801,10 @@ humanoid_namecall :: proc(
 				return vm.RaiseError(L, "Humanoid:MoveTo part must be a BasePart"), true
 			}
 			h.walk_to_part = part
-			h.walk_to_offset = datatypes.CFrame_PointToObjectSpace((cast(^Part)part).cframe, h.walk_to_target)
+			h.walk_to_offset = datatypes.CFrame_PointToObjectSpace(
+				(cast(^Part)part).cframe,
+				h.walk_to_target,
+			)
 		}
 		h.walk_to_active = true
 		h.walk_elapsed = 0
@@ -836,7 +852,8 @@ humanoid_namecall :: proc(
 	case "LoadAnimation", "GetPlayingAnimationTracks":
 		animator := Humanoid_Find_Animator(h, L, method == "LoadAnimation")
 		if animator == nil {
-			if method == "LoadAnimation" {return vm.RaiseError(L, "Humanoid has no Animator"), true}
+			if method ==
+			   "LoadAnimation" {return vm.RaiseError(L, "Humanoid has no Animator"), true}
 			vm.NewTable(L)
 			return 1, true
 		}
@@ -905,7 +922,6 @@ Register_Humanoid :: proc(registry: ^Registry) {
 	)
 }
 
-// Saved and listed properties; derived values such as MoveDirection stay out.
 HUMANOID_PROPERTIES := [?]string {
 	"Health",
 	"MaxHealth",

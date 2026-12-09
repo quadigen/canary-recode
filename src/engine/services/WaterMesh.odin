@@ -17,7 +17,9 @@ water_load_compartment_mesh :: proc(compartment: ^classes.WaterCompartment) -> b
 	}
 	compartment.mesh_attempted = true
 	vertices, indices, loaded := physics_load_mesh_asset(
-		compartment.mesh_id, compartment.mesh_index, "Water compartment mesh",
+		compartment.mesh_id,
+		compartment.mesh_index,
+		"Water compartment mesh",
 	)
 	defer delete(vertices)
 	defer delete(indices)
@@ -25,7 +27,11 @@ water_load_compartment_mesh :: proc(compartment: ^classes.WaterCompartment) -> b
 		compartment.mesh_voxels, compartment.mesh_fill = water_voxelize_mesh(vertices, indices[:])
 	}
 	if len(compartment.mesh_voxels) == 0 {
-		fmt.eprintfln("WaterCompartment %s needs a closed mesh with a nonzero interior: %s", compartment.name, compartment.mesh_id)
+		fmt.eprintfln(
+			"WaterCompartment %s needs a closed mesh with a nonzero interior: %s",
+			compartment.name,
+			compartment.mesh_id,
+		)
 		return false
 	}
 	water_mesh_revision += 1
@@ -35,8 +41,12 @@ water_load_compartment_mesh :: proc(compartment: ^classes.WaterCompartment) -> b
 
 // Walk the local voxel grid along a vertical world ray to find its next solid span.
 water_mesh_interval :: proc(
-	compartment: Water_Compartment, x, z, bottom, top: f64,
-) -> (low, high: f64, found: bool) {
+	compartment: Water_Compartment,
+	x, z, bottom, top: f64,
+) -> (
+	low, high: f64,
+	found: bool,
+) {
 	R :: k.KINE_WATER_MESH_RESOLUTION
 	half, inverse := compartment.half, compartment.inverse
 	origin := dt.CFrame_Mul_Vector3(inverse, {x, bottom, z})
@@ -109,7 +119,7 @@ water_voxelize_mesh :: proc(vertices: []k.JPH_Vec3, indices: []u32) -> (voxels: 
 	for vertex, i in vertices {
 		point := ([3]f64{f64(vertex.x), f64(vertex.y), f64(vertex.z)} - low) / size
 		normalized[i] = point
-		key := [3]i32{
+		key := [3]i32 {
 			i32(math.round(point[0] * 1e6)),
 			i32(math.round(point[1] * 1e6)),
 			i32(math.round(point[2] * 1e6)),
@@ -131,7 +141,9 @@ water_voxelize_mesh :: proc(vertices: []k.JPH_Vec3, indices: []u32) -> (voxels: 
 			if u64(vertex) >= u64(len(vertices)) {return}
 			face_ids[corner] = vertex_ids[vertex]
 		}
-		if face_ids[0] == face_ids[1] || face_ids[0] == face_ids[2] || face_ids[1] == face_ids[2] {continue}
+		if face_ids[0] == face_ids[1] ||
+		   face_ids[0] == face_ids[2] ||
+		   face_ids[1] == face_ids[2] {continue}
 		for corner in 0 ..< 3 {
 			a, b := face_ids[corner], face_ids[(corner + 1) % 3]
 			edge := [2]u32{min(a, b), max(a, b)}
@@ -145,7 +157,8 @@ water_voxelize_mesh :: proc(vertices: []k.JPH_Vec3, indices: []u32) -> (voxels: 
 	R :: k.KINE_WATER_MESH_RESOLUTION
 	grid := make([]u8, R * R * R)
 	for face := 0; face < len(indices); face += 3 {
-		a, b, c := normalized[indices[face]], normalized[indices[face + 1]], normalized[indices[face + 2]]
+		a, b, c :=
+			normalized[indices[face]], normalized[indices[face + 1]], normalized[indices[face + 2]]
 		ab, ac := b - a, c - a
 		det := ab[1] * ac[2] - ab[2] * ac[1]
 		if abs(det) < 1e-12 {continue}

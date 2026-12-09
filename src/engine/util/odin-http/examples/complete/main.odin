@@ -50,9 +50,16 @@ serve :: proc() {
 
 	// Matches /users followed by any word (alphanumeric) followed by /comments and then / with any number.
 	// The word is available as params[0], and the number as params[1].
-	http.route_get(&router, "/users/(%w+)/comments/(%d+)", http.handler(proc(req: ^http.Request, res: ^http.Response) {
-		http.respond_plain(res, fmt.tprintf("user %s, comment: %s", req.url_params[0], req.url_params[1]))
-	}))
+	http.route_get(
+		&router,
+		"/users/(%w+)/comments/(%d+)",
+		http.handler(proc(req: ^http.Request, res: ^http.Response) {
+				http.respond_plain(
+					res,
+					fmt.tprintf("user %s, comment: %s", req.url_params[0], req.url_params[1]),
+				)
+			}),
+	)
 
 	cookies := http.handler(cookies)
 
@@ -64,7 +71,11 @@ serve :: proc() {
 	limited_cookies := http.rate_limit(
 		&rate_limit_data,
 		&cookies,
-		&http.Rate_Limit_Opts{window = time.Second, max = 1, on_limit = http.rate_limit_message(&limit_msg)},
+		&http.Rate_Limit_Opts {
+			window = time.Second,
+			max = 1,
+			on_limit = http.rate_limit_message(&limit_msg),
+		},
 	)
 
 	http.route_get(&router, "/cookies", limited_cookies)
@@ -77,17 +88,17 @@ serve :: proc() {
 	// Can also have specific middleware for each route:
 	index_handler := http.handler(index)
 	index_with_middleware := http.middleware_proc(
-		&index_handler,
-		proc(handler: ^http.Handler, req: ^http.Request, res: ^http.Response) {
-			// Before calling the actual handler, can check the request and decide to pass to handler or not, or set a header for example.
-			log.info("about to call the index handler")
+	&index_handler,
+	proc(handler: ^http.Handler, req: ^http.Request, res: ^http.Response) {
+		// Before calling the actual handler, can check the request and decide to pass to handler or not, or set a header for example.
+		log.info("about to call the index handler")
 
-			// Pass the request to the next handler.
-			next := handler.next.(^http.Handler)
-			next.handle(next, req, res)
+		// Pass the request to the next handler.
+		next := handler.next.(^http.Handler)
+		next.handle(next, req, res)
 
-			// NOTE: You can't assume that the handler is done/the response is sent here.
-		},
+		// NOTE: You can't assume that the handler is done/the response is sent here.
+	},
 	)
 	http.route_get(&router, "/", index_with_middleware)
 
@@ -97,7 +108,11 @@ serve :: proc() {
 	route_handler := http.router_handler(&router)
 
 	// Start the server on 127.0.0.1:6969.
-	err := http.listen_and_serve(&s, route_handler, net.Endpoint{address = net.IP4_Loopback, port = 6969})
+	err := http.listen_and_serve(
+		&s,
+		route_handler,
+		net.Endpoint{address = net.IP4_Loopback, port = 6969},
+	)
 	fmt.assertf(err == nil, "server stopped with error: %v", err)
 }
 
@@ -107,13 +122,13 @@ Adds a cookie to the response.
 cookies :: proc(req: ^http.Request, res: ^http.Response) {
 	append(
 		&res.cookies,
-		http.Cookie{
-			name         = "Session",
-			value        = "123",
-			expires_gmt  = time.now(),
+		http.Cookie {
+			name = "Session",
+			value = "123",
+			expires_gmt = time.now(),
 			max_age_secs = 10,
-			http_only    = true,
-			same_site    = .Lax,
+			http_only = true,
+			same_site = .Lax,
 		},
 	)
 	http.respond_plain(res, "Yo!")

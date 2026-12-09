@@ -161,7 +161,11 @@ Aerodynamics_Settings :: proc(service: ^Aerodynamics, workspace: ^Workspace) -> 
 		f32((workspace != nil ? workspace.global_wind.y : 0) + service.wind.y),
 		f32((workspace != nil ? workspace.global_wind.z : 0) + service.wind.z),
 	}
-	settings.wind_shear = {f32(service.wind_shear.x), f32(service.wind_shear.y), f32(service.wind_shear.z)}
+	settings.wind_shear = {
+		f32(service.wind_shear.x),
+		f32(service.wind_shear.y),
+		f32(service.wind_shear.z),
+	}
 	settings.gust = {f32(service.gust.x), f32(service.gust.y), f32(service.gust.z)}
 	settings.gust_frequency = service.gust_frequency
 	settings.gust_wavelength = service.gust_wavelength

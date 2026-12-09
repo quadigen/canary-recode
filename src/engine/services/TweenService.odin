@@ -10,8 +10,8 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import signals "../signals"
-import luauh "../vm/luauh"
 import vm "../vm"
+import luauh "../vm/luauh"
 
 TweenService_Class := classes.Class_Info {
 	name   = "TweenService",
@@ -48,16 +48,16 @@ Tween_Class := classes.Class_Info {
 }
 
 Tween :: struct {
-	using object:         classes.Object,
-	instance_ref:         i32,
-	info:                 datatypes.TweenInfo,
-	state:                enums.PlaybackState,
-	properties:           [dynamic]Tween_Property,
-	elapsed:              f64,
-	time_position:        f64,
-	duration:             f64,
-	total_cycles:         i64,
-	completed_signal_ref: i32,
+	using object:          classes.Object,
+	instance_ref:          i32,
+	info:                  datatypes.TweenInfo,
+	state:                 enums.PlaybackState,
+	properties:            [dynamic]Tween_Property,
+	elapsed:               f64,
+	time_position:         f64,
+	duration:              f64,
+	total_cycles:          i64,
+	completed_signal_ref:  i32,
 	security_capabilities: vm.Thread_Security_Capabilities,
 }
 

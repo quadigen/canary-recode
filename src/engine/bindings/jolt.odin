@@ -105,9 +105,9 @@ JPH_SIX_DOF_AXIS_COUNT :: u32(6)
 JPH_SIX_DOF_TRANSLATION_AXIS_COUNT :: u32(3)
 
 JPH_RayFilterMode :: enum i32 {
-	None    = 0,
-	Exclude = 1,
-	Include = 2,
+	None           = 0,
+	Exclude        = 1,
+	Include        = 2,
 	Include_Sorted = 3,
 }
 

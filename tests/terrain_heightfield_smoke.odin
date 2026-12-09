@@ -23,7 +23,9 @@ main :: proc() {
 		assetstore.Clear()
 	}
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local terrain = game:GetService("Terrain")
 local initialChildren = #workspace:GetChildren()
 local function create(callback, spacing)
@@ -67,7 +69,8 @@ function checkHeightfield(model)
     assert(sample(52, -20, 4).Y > 0.99)
     assert(sample(32, -12, 10).Z > 0.5)
 end
-`)
+`,
+	)
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	run_script(&script_vm, "checkHeightfield(saved)")
 

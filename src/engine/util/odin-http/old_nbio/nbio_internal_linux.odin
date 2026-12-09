@@ -112,15 +112,15 @@ Op_Poll_Remove :: struct {
 
 flush :: proc(io: ^IO, wait_nr: u32, timeouts: ^uint, etime: ^bool) -> os.Errno {
 	err := flush_submissions(io, wait_nr, timeouts, etime)
-	if err != os.ERROR_NONE { return err }
+	if err != os.ERROR_NONE {return err}
 
 	err = flush_completions(io, 0, timeouts, etime)
-	if err != os.ERROR_NONE { return err }
+	if err != os.ERROR_NONE {return err}
 
 	// Store length at this time, so we don't infinite loop if any of the enqueue
 	// procs below then add to the queue again.
 	n := queue.len(io.unqueued)
-
+	
 	// odinfmt: disable
 	for _ in 0..<n {
 		unqueued := queue.pop_front(&io.unqueued)
@@ -169,7 +169,7 @@ flush_completions :: proc(io: ^IO, wait_nr: u32, timeouts: ^uint, etime: ^bool) 
 	wait_remaining := wait_nr
 	for {
 		completed, err := io_uring.copy_cqes(&io.ring, cqes[:], wait_remaining)
-		if err != .None { return ring_err_to_os_err(err) }
+		if err != .None {return ring_err_to_os_err(err)}
 
 		if wait_remaining < completed {
 			wait_remaining = 0
@@ -198,7 +198,7 @@ flush_completions :: proc(io: ^IO, wait_nr: u32, timeouts: ^uint, etime: ^bool) 
 			}
 		}
 
-		if completed < len(cqes) { break }
+		if completed < len(cqes) {break}
 	}
 
 	return os.ERROR_NONE
@@ -214,7 +214,7 @@ flush_submissions :: proc(io: ^IO, wait_nr: u32, timeouts: ^uint, etime: ^bool) 
 			continue
 		case .Completion_Queue_Overcommitted, .System_Resources:
 			ferr := flush_completions(io, 1, timeouts, etime)
-			if ferr != os.ERROR_NONE { return ferr }
+			if ferr != os.ERROR_NONE {return ferr}
 			continue
 		case:
 			return ring_err_to_os_err(err)
@@ -258,7 +258,7 @@ accept_callback :: proc(io: ^IO, completion: ^Completion, op: ^Op_Accept) {
 	}
 
 	client := net.TCP_Socket(completion.result)
-	err    := _prepare_socket(client)
+	err := _prepare_socket(client)
 	source := sockaddr_storage_to_endpoint(&op.sockaddr)
 
 	op.callback(completion.user_data, client, source, err)
@@ -514,8 +514,10 @@ next_tick_callback :: proc(io: ^IO, completion: ^Completion, op: ^Op_Next_Tick) 
 poll_enqueue :: proc(io: ^IO, completion: ^Completion, op: ^Op_Poll) {
 	events: linux.Fd_Poll_Events
 	switch op.event {
-	case .Read:  events = linux.Fd_Poll_Events{.IN}
-	case .Write: events = linux.Fd_Poll_Events{.OUT}
+	case .Read:
+		events = linux.Fd_Poll_Events{.IN}
+	case .Write:
+		events = linux.Fd_Poll_Events{.OUT}
 	}
 
 	flags: io_uring.IORing_Poll_Flags
@@ -542,8 +544,10 @@ poll_callback :: proc(io: ^IO, completion: ^Completion, op: ^Op_Poll) {
 poll_remove_enqueue :: proc(io: ^IO, completion: ^Completion, op: ^Op_Poll_Remove) {
 	events: linux.Fd_Poll_Events
 	switch op.event {
-	case .Read:  events = linux.Fd_Poll_Events{.IN}
-	case .Write: events = linux.Fd_Poll_Events{.OUT}
+	case .Read:
+		events = linux.Fd_Poll_Events{.IN}
+	case .Write:
+		events = linux.Fd_Poll_Events{.OUT}
 	}
 
 	_, err := io_uring.poll_remove(&io.ring, u64(uintptr(completion)), op.fd, events)
@@ -563,9 +567,17 @@ ring_err_to_os_err :: proc(err: io_uring.IO_Uring_Error) -> os.Errno {
 	switch err {
 	case .None:
 		return os.ERROR_NONE
-	case .Params_Outside_Accessible_Address_Space, .Buffer_Invalid, .File_Descriptor_Invalid, .Submission_Queue_Entry_Invalid, .Ring_Shutting_Down:
+	case .Params_Outside_Accessible_Address_Space,
+	     .Buffer_Invalid,
+	     .File_Descriptor_Invalid,
+	     .Submission_Queue_Entry_Invalid,
+	     .Ring_Shutting_Down:
 		return os.EFAULT
-	case .Arguments_Invalid, .Entries_Zero, .Entries_Too_Large, .Entries_Not_Power_Of_Two, .Opcode_Not_Supported:
+	case .Arguments_Invalid,
+	     .Entries_Zero,
+	     .Entries_Too_Large,
+	     .Entries_Not_Power_Of_Two,
+	     .Opcode_Not_Supported:
 		return os.EINVAL
 	case .Process_Fd_Quota_Exceeded:
 		return os.EMFILE

@@ -67,10 +67,13 @@ char:PivotTo(CFrame.new(0,-5,0))
 	vm.SetGlobalFromStack(&sv, "cabinMesh")
 	vm.PushString(cv.L, mesh_uri)
 	vm.SetGlobalFromStack(&cv, "cabinMesh")
-	run(&sv, `
+	run(
+		&sv,
+		`
 workspace.CabinHull.Cabin.MeshId = cabinMesh
 workspace.CabinHull.Cabin.Sealed = false
-`)
+`,
+	)
 	for _ in 0 ..< 240 {
 		engine_runtime.Environment_Render_Step(&server, &sv, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &cv, 1.0 / 60.0)

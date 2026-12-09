@@ -28,10 +28,13 @@ append_instance_references :: proc(
 		binding := vm.UserdataBindingOf(L, -1)
 		valid := true
 		if binding != nil && binding.name == "Instance" {
-			append(references, Raycast_Instance_Reference {
-				object = vm.UserdataValue(L, -1),
-				lua_ref = vm.RetainValue(L, -1),
-			})
+			append(
+				references,
+				Raycast_Instance_Reference {
+					object = vm.UserdataValue(L, -1),
+					lua_ref = vm.RetainValue(L, -1),
+				},
+			)
 		} else {
 			valid = append_instance_references(L, vm.StackTop(L), references, depth + 1)
 		}
@@ -53,7 +56,10 @@ read_instance_references :: proc(
 	parsed: [dynamic]Raycast_Instance_Reference
 	if !append_instance_references(L, index, &parsed, 0) {
 		release_instance_references(L, &parsed)
-		_ = vm.RaiseError(L, "raycast filters must contain Instances or nested arrays of Instances")
+		_ = vm.RaiseError(
+			L,
+			"raycast filters must contain Instances or nested arrays of Instances",
+		)
 		return false
 	}
 	release_instance_references(L, references)

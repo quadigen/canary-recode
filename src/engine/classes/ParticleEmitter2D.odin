@@ -50,24 +50,24 @@ ParticleEmitter2D_Settings :: struct {
 }
 
 ParticleEmitter2D_Particle :: struct {
-	position:          datatypes.Vector2,
-	velocity:          datatypes.Vector2,
-	parent_center:     datatypes.Vector2,
-	parent_rotation:   f32,
-	parent_sin:        f32,
-	parent_cos:        f32,
-	age:               f32,
-	lifetime:          f32,
-	rotation:          f32,
-	rot_speed:         f32,
-	flipbook_fps:      f32,
-	flipbook_start:    int,
-	variation_seed:    u32,
+	position:        datatypes.Vector2,
+	velocity:        datatypes.Vector2,
+	parent_center:   datatypes.Vector2,
+	parent_rotation: f32,
+	parent_sin:      f32,
+	parent_cos:      f32,
+	age:             f32,
+	lifetime:        f32,
+	rotation:        f32,
+	rot_speed:       f32,
+	flipbook_fps:    f32,
+	flipbook_start:  int,
+	variation_seed:  u32,
 }
 
 ParticleEmitter2D :: struct {
-	using object: Object,
-	using settings: ParticleEmitter2D_Settings,
+	using object:    Object,
+	using settings:  ParticleEmitter2D_Settings,
 	texture_content: datatypes.Content,
 	texture_owned:   string,
 	texture_image:   ^kineffi.KineSkiaImage,
@@ -215,7 +215,12 @@ particle_emitter2d_get :: proc(
 	case "EmissionAngle":
 		vm.PushNumber(L, f64(emitter.emission_angle))
 	case "EmissionMode":
-		_ = enums.Push_Item_By_Value(L, enum_registry, "ParticleEmitter2DEmissionMode", i64(emitter.emission_mode))
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"ParticleEmitter2DEmissionMode",
+			i64(emitter.emission_mode),
+		)
 	case "EmissionOffset":
 		datatypes.Push_Vector2(L, types, emitter.emission_offset)
 	case "EmissionSpread":
@@ -227,9 +232,19 @@ particle_emitter2d_get :: proc(
 	case "FlipbookFramerate":
 		datatypes.Push_NumberRange(L, types, emitter.flipbook_framerate)
 	case "FlipbookLayout":
-		_ = enums.Push_Item_By_Value(L, enum_registry, "ParticleFlipbookLayout", i64(emitter.flipbook_layout))
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"ParticleFlipbookLayout",
+			i64(emitter.flipbook_layout),
+		)
 	case "FlipbookMode":
-		_ = enums.Push_Item_By_Value(L, enum_registry, "ParticleFlipbookMode", i64(emitter.flipbook_mode))
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"ParticleFlipbookMode",
+			i64(emitter.flipbook_mode),
+		)
 	case "FlipbookSizeX":
 		vm.PushNumber(L, f64(emitter.flipbook_size_x))
 	case "FlipbookSizeY":
@@ -310,30 +325,21 @@ particle_emitter2d_set :: proc(
 			_ = vm.RaiseError(L, "EmissionOffset must contain finite numbers")
 			return true
 		}
-		emitter.emission_offset = {
-			clamp(value.X, -1000, 1000),
-			clamp(value.Y, -1000, 1000),
-		}
+		emitter.emission_offset = {clamp(value.X, -1000, 1000), clamp(value.Y, -1000, 1000)}
 	case "EmissionSpread":
 		value := datatypes.Arg_Vector2(L, index, types)
 		if !particle_emitter2d_vector_finite(value) {
 			_ = vm.RaiseError(L, "EmissionSpread must contain finite numbers")
 			return true
 		}
-		emitter.emission_spread = {
-			clamp(value.X, 0, 1000),
-			clamp(value.Y, 0, 1000),
-		}
+		emitter.emission_spread = {clamp(value.X, 0, 1000), clamp(value.Y, 0, 1000)}
 	case "Enabled":
 		emitter.enabled = vm.ArgBoolean(L, index)
 	case "FlipbookBlendFrames":
 		emitter.flipbook_blend_frames = vm.ArgBoolean(L, index)
 	case "FlipbookFramerate":
 		value := datatypes.Arg_NumberRange(L, index, types)
-		emitter.flipbook_framerate = {
-			clamp(value.Min, 0, 30),
-			clamp(value.Max, 0, 30),
-		}
+		emitter.flipbook_framerate = {clamp(value.Min, 0, 30), clamp(value.Max, 0, 30)}
 	case "FlipbookLayout":
 		item := enums.Arg_Item(L, index, enum_registry, "ParticleFlipbookLayout")
 		emitter.flipbook_layout = enums.ParticleFlipbookLayout(item.value)
@@ -348,10 +354,7 @@ particle_emitter2d_set :: proc(
 		emitter.flipbook_start_random = vm.ArgBoolean(L, index)
 	case "Lifetime":
 		value := datatypes.Arg_NumberRange(L, index, types)
-		emitter.lifetime = {
-			clamp(value.Min, 0, 120),
-			clamp(value.Max, 0, 120),
-		}
+		emitter.lifetime = {clamp(value.Min, 0, 120), clamp(value.Max, 0, 120)}
 	case "LightInfluence":
 		emitter.light_influence = particle_emitter2d_number(L, index, 0, 1)
 	case "LockedToParent":
@@ -360,26 +363,17 @@ particle_emitter2d_set :: proc(
 		emitter.rate = particle_emitter2d_number(L, index, 0, 100000)
 	case "Rotation":
 		value := datatypes.Arg_NumberRange(L, index, types)
-		emitter.rotation = {
-			clamp(value.Min, -100000, 100000),
-			clamp(value.Max, -100000, 100000),
-		}
+		emitter.rotation = {clamp(value.Min, -100000, 100000), clamp(value.Max, -100000, 100000)}
 	case "RotSpeed":
 		value := datatypes.Arg_NumberRange(L, index, types)
-		emitter.rot_speed = {
-			clamp(value.Min, -100000, 100000),
-			clamp(value.Max, -100000, 100000),
-		}
+		emitter.rot_speed = {clamp(value.Min, -100000, 100000), clamp(value.Max, -100000, 100000)}
 	case "Size":
 		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
 		datatypes.NumberSequence_Destroy(emitter.size)
 		emitter.size = value
 	case "Speed":
 		value := datatypes.Arg_NumberRange(L, index, types)
-		emitter.speed = {
-			clamp(value.Min, -100000, 100000),
-			clamp(value.Max, -100000, 100000),
-		}
+		emitter.speed = {clamp(value.Min, -100000, 100000), clamp(value.Max, -100000, 100000)}
 	case "SpreadAngle":
 		emitter.spread_angle = particle_emitter2d_number(L, index, 0, 360)
 	case "Squash":
@@ -418,10 +412,12 @@ particle_emitter2d_number :: proc(L: ^vm.State, index: int, minimum, maximum: f3
 }
 
 particle_emitter2d_vector_finite :: proc(value: datatypes.Vector2) -> bool {
-	return !math.is_nan(value.X) &&
-	       !math.is_nan(value.Y) &&
-	       !math.is_inf(value.X) &&
-	       !math.is_inf(value.Y)
+	return(
+		!math.is_nan(value.X) &&
+		!math.is_nan(value.Y) &&
+		!math.is_inf(value.X) &&
+		!math.is_inf(value.Y) \
+	)
 }
 
 particle_emitter2d_namecall :: proc(
@@ -430,7 +426,10 @@ particle_emitter2d_namecall :: proc(
 	types: ^datatypes.Registry,
 	enum_registry: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	emitter := cast(^ParticleEmitter2D)object
 	switch method {
 	case "Emit":
@@ -503,10 +502,7 @@ particle_emitter2d_rotate_components :: proc(
 	value: datatypes.Vector2,
 	sine, cosine: f32,
 ) -> datatypes.Vector2 {
-	return {
-		value.X * cosine - value.Y * sine,
-		value.X * sine + value.Y * cosine,
-	}
+	return {value.X * cosine - value.Y * sine, value.X * sine + value.Y * cosine}
 }
 
 particle_emitter2d_parent_transform :: proc(
@@ -535,7 +531,10 @@ particle_emitter2d_parent_transform :: proc(
 		}
 		x, y, width, height = GuiObject_get_absolute_transform(parent, &layout_context)
 	}
-	return {x + width * 0.5, y + height * 0.5}, {max(0, width), max(0, height)}, f32(gui.rotation) * PARTICLE_EMITTER_2D_DEGREES, true
+	return {x + width * 0.5, y + height * 0.5},
+		{max(0, width), max(0, height)},
+		f32(gui.rotation) * PARTICLE_EMITTER_2D_DEGREES,
+		true
 }
 
 particle_emitter2d_hash :: proc(seed, salt: u32) -> u32 {
@@ -563,14 +562,20 @@ particle_emitter2d_sequence_at :: proc(
 	if t <= first.Time {return first_value}
 	last_index := len(sequence.Keypoints) - 1
 	last := sequence.Keypoints[last_index]
-	last_value := last.Value + last.Envelope * particle_emitter2d_random_signed(seed, salt + u32(last_index) + 1)
+	last_value :=
+		last.Value +
+		last.Envelope * particle_emitter2d_random_signed(seed, salt + u32(last_index) + 1)
 	if t >= last.Time {return last_value}
 	for index in 0 ..< last_index {
 		a := sequence.Keypoints[index]
 		b := sequence.Keypoints[index + 1]
 		if t >= a.Time && t <= b.Time {
-			a_value := a.Value + a.Envelope * particle_emitter2d_random_signed(seed, salt + u32(index) + 1)
-			b_value := b.Value + b.Envelope * particle_emitter2d_random_signed(seed, salt + u32(index) + 2)
+			a_value :=
+				a.Value +
+				a.Envelope * particle_emitter2d_random_signed(seed, salt + u32(index) + 1)
+			b_value :=
+				b.Value +
+				b.Envelope * particle_emitter2d_random_signed(seed, salt + u32(index) + 2)
 			span := b.Time - a.Time
 			alpha: f32 = 0
 			if span > 0 {alpha = (t - a.Time) / span}
@@ -614,7 +619,8 @@ particle_emitter2d_spawn :: proc(
 			local_position.X += (rand.float32() * 2 - 1) * half_width
 			local_position.Y += (rand.float32() * 2 - 1) * half_height
 		}
-		angle := (emitter.emission_angle + (rand.float32() - 0.5) * emitter.spread_angle) *
+		angle :=
+			(emitter.emission_angle + (rand.float32() - 0.5) * emitter.spread_angle) *
 			PARTICLE_EMITTER_2D_DEGREES
 		direction := datatypes.Vector2{f32(math.sin(f64(angle))), -f32(math.cos(f64(angle)))}
 		speed := particle_emitter2d_sample_range(emitter.speed)
@@ -629,20 +635,23 @@ particle_emitter2d_spawn :: proc(
 		// transformed into the new parent-local frame each update so they
 		// remain at their previous canvas-space position when the parent moves.
 		position := local_position
-		append(&emitter.particles, ParticleEmitter2D_Particle {
-			position         = position,
-			velocity         = {direction.X * speed, direction.Y * speed},
-			parent_center    = center,
-			parent_rotation  = rotation,
-			parent_sin       = parent_sin,
-			parent_cos       = parent_cos,
-			lifetime         = lifetime,
-			rotation         = particle_emitter2d_sample_range(emitter.rotation),
-			rot_speed        = particle_emitter2d_sample_range(emitter.rot_speed),
-			flipbook_fps     = particle_emitter2d_sample_range(emitter.flipbook_framerate),
-			flipbook_start   = start_frame,
-			variation_seed   = seed,
-		})
+		append(
+			&emitter.particles,
+			ParticleEmitter2D_Particle {
+				position = position,
+				velocity = {direction.X * speed, direction.Y * speed},
+				parent_center = center,
+				parent_rotation = rotation,
+				parent_sin = parent_sin,
+				parent_cos = parent_cos,
+				lifetime = lifetime,
+				rotation = particle_emitter2d_sample_range(emitter.rotation),
+				rot_speed = particle_emitter2d_sample_range(emitter.rot_speed),
+				flipbook_fps = particle_emitter2d_sample_range(emitter.flipbook_framerate),
+				flipbook_start = start_frame,
+				variation_seed = seed,
+			},
+		)
 	}
 }
 
@@ -661,7 +670,10 @@ particle_emitter2d_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	if delta_time <= 0 {return}
 	if len(emitter.particles) == 0 && (!emitter.enabled || emitter.rate <= 0) {return}
 
-	center, _, parent_rotation, parent_ok := particle_emitter2d_parent_transform(emitter.parent, ctx)
+	center, _, parent_rotation, parent_ok := particle_emitter2d_parent_transform(
+		emitter.parent,
+		ctx,
+	)
 	parent_sin := f32(math.sin(f64(parent_rotation)))
 	parent_cos := f32(math.cos(f64(parent_rotation)))
 	drag_retention: f32 = 1
@@ -679,7 +691,9 @@ particle_emitter2d_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 		if !emitter.locked_to_parent && parent_ok {
 			if particle.parent_center != center || particle.parent_rotation != parent_rotation {
 				old_world_offset := particle_emitter2d_rotate_components(
-					particle.position, particle.parent_sin, particle.parent_cos,
+					particle.position,
+					particle.parent_sin,
+					particle.parent_cos,
 				)
 				old_world_position := datatypes.Vector2 {
 					particle.parent_center.X + old_world_offset.X,
@@ -690,15 +704,22 @@ particle_emitter2d_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 					old_world_position.Y - center.Y,
 				}
 				particle.position = particle_emitter2d_rotate_components(
-					new_relative, -parent_sin, parent_cos,
+					new_relative,
+					-parent_sin,
+					parent_cos,
 				)
 				world_velocity := particle_emitter2d_rotate_components(
-					particle.velocity, particle.parent_sin, particle.parent_cos,
+					particle.velocity,
+					particle.parent_sin,
+					particle.parent_cos,
 				)
 				particle.velocity = particle_emitter2d_rotate_components(
-					world_velocity, -parent_sin, parent_cos,
+					world_velocity,
+					-parent_sin,
+					parent_cos,
 				)
-				particle.rotation += (particle.parent_rotation - parent_rotation) / PARTICLE_EMITTER_2D_DEGREES
+				particle.rotation +=
+					(particle.parent_rotation - parent_rotation) / PARTICLE_EMITTER_2D_DEGREES
 				particle.parent_center = center
 				particle.parent_rotation = parent_rotation
 				particle.parent_sin = parent_sin
@@ -785,8 +806,11 @@ particle_emitter2d_queue_draw :: proc(
 	frame: int,
 	grid_x, grid_y: int,
 ) {
-	if emitter.texture_image == nil || opacity <= 0 || half_size <= 0 ||
-	   emitter.texture_width <= 0 || emitter.texture_height <= 0 {
+	if emitter.texture_image == nil ||
+	   opacity <= 0 ||
+	   half_size <= 0 ||
+	   emitter.texture_width <= 0 ||
+	   emitter.texture_height <= 0 {
 		return
 	}
 	frame_width := f32(emitter.texture_width) / f32(grid_x)
@@ -794,28 +818,34 @@ particle_emitter2d_queue_draw :: proc(
 	frame_index := frame % (grid_x * grid_y)
 	blend_mode := i32(3)
 	if emitter.blend >= 0.5 {blend_mode = 12}
-	append(&emitter.draw_commands, kineffi.KineSkiaParticleDraw {
-		src_x = f32(frame_index % grid_x) * frame_width,
-		src_y = f32(frame_index / grid_x) * frame_height,
-		src_width = frame_width,
-		src_height = frame_height,
-		x = x,
-		y = y,
-		half_size = half_size,
-		scale_x = max(f32(0), 1 - squash),
-		scale_y = max(f32(0), 1 + squash),
-		rotation = rotation,
-		red = color.R,
-		green = color.G,
-		blue = color.B,
-		opacity = clamp(opacity, 0, 1),
-		blend_mode = blend_mode,
-		brightness = emitter.brightness,
-	})
+	append(
+		&emitter.draw_commands,
+		kineffi.KineSkiaParticleDraw {
+			src_x = f32(frame_index % grid_x) * frame_width,
+			src_y = f32(frame_index / grid_x) * frame_height,
+			src_width = frame_width,
+			src_height = frame_height,
+			x = x,
+			y = y,
+			half_size = half_size,
+			scale_x = max(f32(0), 1 - squash),
+			scale_y = max(f32(0), 1 + squash),
+			rotation = rotation,
+			red = color.R,
+			green = color.G,
+			blue = color.B,
+			opacity = clamp(opacity, 0, 1),
+			blend_mode = blend_mode,
+			brightness = emitter.brightness,
+		},
+	)
 }
 
 ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_Step_Context) {
-	if parent_object == nil || ctx == nil || ctx.renderer == nil || ctx.renderer.SkiaSurface == nil ||
+	if parent_object == nil ||
+	   ctx == nil ||
+	   ctx.renderer == nil ||
+	   ctx.renderer.SkiaSurface == nil ||
 	   !Is_A_Class(parent_object, &GuiObject_Class) {return}
 	parent := cast(^GuiObject)parent_object
 	if !GuiObject_effectively_visible(parent) {return}
@@ -825,7 +855,9 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 	emitters: [dynamic]^ParticleEmitter2D
 	defer delete(emitters)
 	for child in parent_object.children {
-		if child == nil || child.destroyed || !Is_A_Class(child, &ParticleEmitter2D_Class) {continue}
+		if child == nil ||
+		   child.destroyed ||
+		   !Is_A_Class(child, &ParticleEmitter2D_Class) {continue}
 		append(&emitters, cast(^ParticleEmitter2D)child)
 	}
 	for i := 1; i < len(emitters); i += 1 {
@@ -854,17 +886,33 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 		for particle in emitter.particles {
 			age := clamp(particle.age / max(particle.lifetime, 0.0001), 0, 1)
 			size := particle_emitter2d_sequence_at(emitter.size, age, particle.variation_seed, 101)
-			transparency := particle_emitter2d_sequence_at(emitter.transparency, age, particle.variation_seed, 211)
-			squash := particle_emitter2d_sequence_at(emitter.squash, age, particle.variation_seed, 307)
+			transparency := particle_emitter2d_sequence_at(
+				emitter.transparency,
+				age,
+				particle.variation_seed,
+				211,
+			)
+			squash := particle_emitter2d_sequence_at(
+				emitter.squash,
+				age,
+				particle.variation_seed,
+				307,
+			)
 			if size <= 0 || math.is_nan(size) || math.is_inf(size) {continue}
 			opacity := 1 - clamp(transparency, 0, 1)
 			if opacity <= 0 {continue}
 			tint := datatypes.ColorSequence_At(emitter.color, age)
-			position := datatypes.Vector2{center.X + particle.position.X, center.Y + particle.position.Y}
+			position := datatypes.Vector2 {
+				center.X + particle.position.X,
+				center.Y + particle.position.Y,
+			}
 			particle_extent := size * max(math.abs(1 - squash), math.abs(1 + squash))
-			if ctx.viewport_width > 0 && ctx.viewport_height > 0 &&
-			   (position.X + particle_extent < 0 || position.X - particle_extent > f32(ctx.viewport_width) ||
-			    position.Y + particle_extent < 0 || position.Y - particle_extent > f32(ctx.viewport_height)) {
+			if ctx.viewport_width > 0 &&
+			   ctx.viewport_height > 0 &&
+			   (position.X + particle_extent < 0 ||
+					   position.X - particle_extent > f32(ctx.viewport_width) ||
+					   position.Y + particle_extent < 0 ||
+					   position.Y - particle_extent > f32(ctx.viewport_height)) {
 				continue
 			}
 			// The GUI canvas already carries the parent's rotation transform.
@@ -873,8 +921,17 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 			if particle.flipbook_fps <= 0 || frame_count == 1 {
 				frame := particle.flipbook_start % frame_count
 				particle_emitter2d_queue_draw(
-					emitter, position.X, position.Y, size, squash, rotation,
-					tint, opacity, frame, grid_x, grid_y,
+					emitter,
+					position.X,
+					position.Y,
+					size,
+					squash,
+					rotation,
+					tint,
+					opacity,
+					frame,
+					grid_x,
+					grid_y,
 				)
 				continue
 			}
@@ -885,17 +942,44 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 			if emitter.flipbook_blend_frames && fraction > 0.001 {
 				next_frame := particle_emitter2d_frame(emitter, particle, frame_count, step + 1)
 				particle_emitter2d_queue_draw(
-					emitter, position.X, position.Y, size, squash, rotation,
-					tint, opacity * (1 - fraction), frame, grid_x, grid_y,
+					emitter,
+					position.X,
+					position.Y,
+					size,
+					squash,
+					rotation,
+					tint,
+					opacity * (1 - fraction),
+					frame,
+					grid_x,
+					grid_y,
 				)
 				particle_emitter2d_queue_draw(
-					emitter, position.X, position.Y, size, squash, rotation,
-					tint, opacity * fraction, next_frame, grid_x, grid_y,
+					emitter,
+					position.X,
+					position.Y,
+					size,
+					squash,
+					rotation,
+					tint,
+					opacity * fraction,
+					next_frame,
+					grid_x,
+					grid_y,
 				)
 			} else {
 				particle_emitter2d_queue_draw(
-					emitter, position.X, position.Y, size, squash, rotation,
-					tint, opacity, frame, grid_x, grid_y,
+					emitter,
+					position.X,
+					position.Y,
+					size,
+					squash,
+					rotation,
+					tint,
+					opacity,
+					frame,
+					grid_x,
+					grid_y,
 				)
 			}
 		}

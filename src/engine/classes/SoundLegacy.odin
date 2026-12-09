@@ -1,35 +1,58 @@
 package classes
 
-// Legacy audio routing: Sound -> [SoundEffects] -> SoundGroup ->
-// [SoundGroup effects] -> master (ambient reverb) -> device.
-//
-// Each Sound feeds a meter node (PlaybackLoudness) that heads its effect
-// chain. Chains are rebuilt only when their signature (the ordered node list
-// plus the terminal) changes, which covers effects being added, removed,
-// enabled, re-prioritized and SoundGroup reassignment.
-
 import audio "../audio"
 import datatypes "../datatypes"
 import enums "../enum"
 import "core:math"
 import "core:slice"
 
-SoundGroup_Class := Class_Info{name = "SoundGroup", parent = &Instance_Class}
-SoundEffect_Class := Class_Info{name = "SoundEffect", parent = &Instance_Class}
-ChorusSoundEffect_Class := Class_Info{name = "ChorusSoundEffect", parent = &SoundEffect_Class}
-CompressorSoundEffect_Class := Class_Info{name = "CompressorSoundEffect", parent = &SoundEffect_Class}
-DistortionSoundEffect_Class := Class_Info{name = "DistortionSoundEffect", parent = &SoundEffect_Class}
-EchoSoundEffect_Class := Class_Info{name = "EchoSoundEffect", parent = &SoundEffect_Class}
-EqualizerSoundEffect_Class := Class_Info{name = "EqualizerSoundEffect", parent = &SoundEffect_Class}
-FlangeSoundEffect_Class := Class_Info{name = "FlangeSoundEffect", parent = &SoundEffect_Class}
-PitchShiftSoundEffect_Class := Class_Info{name = "PitchShiftSoundEffect", parent = &SoundEffect_Class}
-ReverbSoundEffect_Class := Class_Info{name = "ReverbSoundEffect", parent = &SoundEffect_Class}
-TremoloSoundEffect_Class := Class_Info{name = "TremoloSoundEffect", parent = &SoundEffect_Class}
+SoundGroup_Class := Class_Info {
+	name   = "SoundGroup",
+	parent = &Instance_Class,
+}
+SoundEffect_Class := Class_Info {
+	name   = "SoundEffect",
+	parent = &Instance_Class,
+}
+ChorusSoundEffect_Class := Class_Info {
+	name   = "ChorusSoundEffect",
+	parent = &SoundEffect_Class,
+}
+CompressorSoundEffect_Class := Class_Info {
+	name   = "CompressorSoundEffect",
+	parent = &SoundEffect_Class,
+}
+DistortionSoundEffect_Class := Class_Info {
+	name   = "DistortionSoundEffect",
+	parent = &SoundEffect_Class,
+}
+EchoSoundEffect_Class := Class_Info {
+	name   = "EchoSoundEffect",
+	parent = &SoundEffect_Class,
+}
+EqualizerSoundEffect_Class := Class_Info {
+	name   = "EqualizerSoundEffect",
+	parent = &SoundEffect_Class,
+}
+FlangeSoundEffect_Class := Class_Info {
+	name   = "FlangeSoundEffect",
+	parent = &SoundEffect_Class,
+}
+PitchShiftSoundEffect_Class := Class_Info {
+	name   = "PitchShiftSoundEffect",
+	parent = &SoundEffect_Class,
+}
+ReverbSoundEffect_Class := Class_Info {
+	name   = "ReverbSoundEffect",
+	parent = &SoundEffect_Class,
+}
+TremoloSoundEffect_Class := Class_Info {
+	name   = "TremoloSoundEffect",
+	parent = &SoundEffect_Class,
+}
 
 audio_legacy_master: ^audio.Node
 audio_ambient_reverb: enums.ReverbType
-
-// ---------------------------------------------------------------- registration
 
 @(private = "file")
 sound_effect_params :: proc(extra: []Audio_Param) -> []Audio_Param {
@@ -60,7 +83,6 @@ register_sound_effect :: proc(
 	audio_register(registry, spec)
 }
 
-// Abstract base so `IsA("SoundEffect")` and FindFirstChildWhichIsA work.
 Register_SoundEffect :: proc(registry: ^Registry) {
 	spec := audio_spec_make(
 		&SoundEffect_Class,
@@ -208,10 +230,6 @@ Register_TremoloSoundEffect :: proc(registry: ^Registry) {
 	)
 }
 
-// ---------------------------------------------------------------- master bus
-
-// Decay time (s), wet level (dB) and high cut (Hz) per ambient reverb
-// preset, after the classic environment presets the enum is named for.
 @(private = "file")
 AMBIENT_REVERB_PRESETS := [enums.ReverbType][3]f32 {
 	.NoReverb         = {0, -80, 20000},
@@ -272,8 +290,6 @@ audio_master :: proc() -> ^audio.Node {
 	return node
 }
 
-// ---------------------------------------------------------------- chains
-
 @(private = "file")
 Sound_Effect_Entry :: struct {
 	node:     ^audio.Node,
@@ -281,8 +297,6 @@ Sound_Effect_Entry :: struct {
 	order:    int,
 }
 
-// Enabled effect children of `owner`, highest Priority first. Disabled
-// effects are disconnected so they stop feeding their old successor.
 @(private = "file")
 audio_collect_effects :: proc(owner: ^Object, rewire: bool) -> [dynamic]Sound_Effect_Entry {
 	entries := make([dynamic]Sound_Effect_Entry, context.temp_allocator)
@@ -313,8 +327,6 @@ audio_chain_signature :: proc(nodes: []^audio.Node) -> Audio_Chain_Signature {
 	return signature
 }
 
-// Route head -> enabled effects of owner -> tail... (tail may hold several
-// nodes, e.g. a group's own node then the master). Returns the first node.
 @(private = "file")
 audio_route_chain :: proc(
 	owner: ^Object,
@@ -346,16 +358,12 @@ Audio_Instance_Node :: proc(a: ^AudioInstance) -> ^audio.Node {
 	return a.node
 }
 
-// SoundGroup: effects -> group volume -> master. Effects need no work of
-// their own; their owner routes them.
 Sound_Legacy_Step :: proc(a: ^AudioInstance) {
 	if a.spec.role != .Sound_Group || a.node == nil {return}
 	master := audio_master()
 	tail := [2]^audio.Node{a.node, master}
 	a.entry = audio_route_chain(&a.object, nil, tail[:], &a.chain)
 }
-
-// ---------------------------------------------------------------- Sound
 
 Sound_Register_Audio :: proc(sound: ^Sound) {
 	audio_sounds[sound] = {}
@@ -368,7 +376,6 @@ Sound_Release_Audio :: proc(sound: ^Sound) {
 	sound.meter = nil
 }
 
-// Called after the sound's data source (re)loads.
 Sound_Audio_Loaded :: proc(sound: ^Sound) {
 	audio.set_spatialization(&sound.sound, false)
 	sound.meter_routed = false
@@ -394,7 +401,6 @@ Sound_Apply_Regions :: proc(sound: ^Sound) {
 	}
 }
 
-// Volume multiplier for a listener `distance` studs away.
 Sound_Rolloff :: proc(mode: enums.RollOffMode, min_distance, max_distance, distance: f64) -> f64 {
 	lo := max(min_distance, 0)
 	hi := max(max_distance, lo)
@@ -432,11 +438,11 @@ audio_listener_frame :: proc(ctx: ^Class_Step_Context) -> (datatypes.CFrame, boo
 	return (cast(^Camera)ctx.renderer.ActiveCamera).CFrame, true
 }
 
-// Positional gain and stereo pan for sounds parented to parts/attachments.
 Sound_Spatial_Mix :: proc(sound: ^Sound, ctx: ^Class_Step_Context) -> (gain, pan: f64) {
 	gain = 1
 	parent := sound.parent
-	if parent == nil || !(Is_A_Class(parent, &Part_Class) || Is_A_Class(parent, &Attachment_Class)) {return}
+	if parent == nil ||
+	   !(Is_A_Class(parent, &Part_Class) || Is_A_Class(parent, &Attachment_Class)) {return}
 	emitter, emitter_ok := audio_world_frame(parent)
 	listener, listener_ok := audio_listener_frame(ctx)
 	if !emitter_ok || !listener_ok {return}

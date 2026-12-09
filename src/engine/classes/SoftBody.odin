@@ -15,7 +15,7 @@ SoftBody_Class := Class_Info {
 
 SoftBody :: struct {
 	using object:                           Object,
-	touched: ^signals.Signal,
+	touched:                                ^signals.Signal,
 	mesh_id, material_variant:              string,
 	mesh_content:                           datatypes.Content,
 	mesh_index:                             u32,

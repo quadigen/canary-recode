@@ -36,8 +36,12 @@ Physics_Step_Cloth :: proc(service: ^Physics, workspace: ^Workspace, delta_time:
 		if object.destroyed {continue}
 		cloth := cast(^classes.Cloth)object
 		anchors, pin_count := classes.Cloth_Anchors(cloth, &workspace.object)
-		if !cloth.enabled || !classes.Is_Descendant_Of(object, &workspace.object) ||
-		   (pin_count == 0 && !cloth.initialized && !cloth.custom_pins && cloth.cloth_type == .Flat) {
+		if !cloth.enabled ||
+		   !classes.Is_Descendant_Of(object, &workspace.object) ||
+		   (pin_count == 0 &&
+				   !cloth.initialized &&
+				   !cloth.custom_pins &&
+				   cloth.cloth_type == .Flat) {
 			cloth.impulse = {}
 			continue
 		}
@@ -60,16 +64,18 @@ Physics_Step_Cloth :: proc(service: ^Physics, workspace: ^Workspace, delta_time:
 			if len(candidates^) > 0 {
 				slice.sort(candidates^[:])
 				if service.cloth_collision_shape == nil {
-					service.cloth_collision_shape = kineffi.JPH_SphereShape_Create(CLOTH_COLLISION_RADIUS)
+					service.cloth_collision_shape = kineffi.JPH_SphereShape_Create(
+						CLOTH_COLLISION_RADIUS,
+					)
 				}
 				sphere = service.cloth_collision_shape
 			}
 		}
 		physics_prepare_cloth(cloth, &workspace.object, anchors, pin_count)
 		job := Cloth_Physics_Job {
-			cloth = cloth,
-			wind = workspace.global_wind,
-			gravity = service.gravity,
+			cloth      = cloth,
+			wind       = workspace.global_wind,
+			gravity    = service.gravity,
 			iterations = physics_cloth_iterations(service, workspace, cloth),
 			delta_time = min(delta_time, 0.1),
 		}
@@ -90,16 +96,25 @@ physics_prepare_cloth :: proc(
 	anchors: [2]datatypes.CFrame,
 	pin_count: int,
 ) {
-	reset := !cloth.initialized || (!cloth.custom_pins && cloth.cloth_type == .Flat && cloth.pin_count != pin_count && pin_count > 0)
+	reset :=
+		!cloth.initialized ||
+		(!cloth.custom_pins &&
+				cloth.cloth_type == .Flat &&
+				cloth.pin_count != pin_count &&
+				pin_count > 0)
 	if reset {classes.Cloth_Initialize(cloth, anchors, pin_count, workspace)}
 	classes.Cloth_Pin_Targets(cloth, workspace, anchors, pin_count)
 	if !cloth.custom_pins && cloth.cloth_type == .Flat && pin_count == 2 {
-		width := classes.Cloth_Width(cloth, cloth.pin_targets[cloth.segments_x] - cloth.pin_targets[0])
+		width := classes.Cloth_Width(
+			cloth,
+			cloth.pin_targets[cloth.segments_x] - cloth.pin_targets[0],
+		)
 		if abs(width - cloth.width) > 0.00001 {
 			// Legacy Flat cloth changes its rest width as the rail span changes.
 			axis := linalg.normalize(cloth.rest[cloth.segments_x] - cloth.rest[0])
 			for &position in cloth.rest {
-				position += axis * (linalg.dot(position - cloth.rest[0], axis) * (width / cloth.width - 1))
+				position +=
+					axis * (linalg.dot(position - cloth.rest[0], axis) * (width / cloth.width - 1))
 			}
 			cloth.width = width
 			classes.Cloth_Build_Links(cloth)
@@ -110,10 +125,10 @@ physics_prepare_cloth :: proc(
 }
 
 Cloth_Physics_Job :: struct {
-	cloth: ^classes.Cloth,
-	wind: datatypes.Vector3,
+	cloth:               ^classes.Cloth,
+	wind:                datatypes.Vector3,
 	gravity, delta_time: f32,
-	iterations: int,
+	iterations:          int,
 }
 
 physics_step_cloth :: proc(
@@ -134,7 +149,10 @@ physics_step_cloth :: proc(
 	wind_velocity := [3]f32{f32(job.wind.x), f32(job.wind.y), f32(job.wind.z)}
 	kick := cloth.impulse / cloth.mass
 	cloth.impulse = {}
-	if moved || kick != {} || acceleration != cloth.sleep_acceleration || wind_velocity != cloth.sleep_wind {
+	if moved ||
+	   kick != {} ||
+	   acceleration != cloth.sleep_acceleration ||
+	   wind_velocity != cloth.sleep_wind {
 		cloth.sleep_frames = 0
 	}
 	cloth.sleep_acceleration, cloth.sleep_wind = acceleration, wind_velocity
@@ -147,9 +165,11 @@ physics_step_cloth :: proc(
 	inverse_mass := 1 / cloth.mass
 	// Convert normalized stiffness to XPBD compliance before the iteration loop.
 	compliances: [classes.Cloth_Link_Kind]f32
-	stiffnesses := [classes.Cloth_Link_Kind]f32{
-		.Stretch = cloth.stretch_stiffness, .Shear = cloth.shear_stiffness, .Bend = cloth.bend_stiffness,
-		.Fold = cloth.fold_stiffness if cloth.fold_count > 0 && cloth.fold_depth > 0 else cloth.bend_stiffness,
+	stiffnesses := [classes.Cloth_Link_Kind]f32 {
+		.Stretch = cloth.stretch_stiffness,
+		.Shear   = cloth.shear_stiffness,
+		.Bend    = cloth.bend_stiffness,
+		.Fold    = cloth.fold_stiffness if cloth.fold_count > 0 && cloth.fold_depth > 0 else cloth.bend_stiffness,
 	}
 	for stiffness, kind in stiffnesses {
 		compliances[kind] = physics_cloth_compliance(stiffness, dt)
@@ -161,7 +181,8 @@ physics_step_cloth :: proc(
 		for particle, i in cloth.particles {previous[i] = particle.position}
 		for &particle, i in cloth.particles {
 			if cloth.pinned[i] {
-				particle.position = cloth.pin_starts[i] + (cloth.pin_targets[i] - cloth.pin_starts[i]) * t
+				particle.position =
+					cloth.pin_starts[i] + (cloth.pin_targets[i] - cloth.pin_starts[i]) * t
 				if substep == substeps {particle.position = cloth.pin_targets[i]}
 				particle.velocity = {}
 				continue
@@ -219,26 +240,40 @@ physics_collide_cloth_wide_links :: proc(
 	dt: f32,
 ) {
 	stride := cloth.segments_x + 1
-	for axis in 0..<2 {
+	for axis in 0 ..< 2 {
 		step := 1 if axis == 0 else stride
-		length := (cloth.width if axis == 0 else cloth.size.Y) / f32(cloth.segments_x if axis == 0 else cloth.segments_y)
-		samples := clamp(int(math.ceil(length / CLOTH_COLLISION_SAMPLE_SPACING)), 1, CLOTH_COLLISION_MAX_LINK_SAMPLES)
+		length :=
+			(cloth.width if axis == 0 else cloth.size.Y) /
+			f32(cloth.segments_x if axis == 0 else cloth.segments_y)
+		samples := clamp(
+			int(math.ceil(length / CLOTH_COLLISION_SAMPLE_SPACING)),
+			1,
+			CLOTH_COLLISION_MAX_LINK_SAMPLES,
+		)
 		if samples == 1 {continue}
-		for a in 0..<len(cloth.particles) {
+		for a in 0 ..< len(cloth.particles) {
 			if (a % stride == cloth.segments_x && axis == 0) ||
 			   (a / stride == cloth.segments_y && axis == 1) {continue}
 			b := a + step
 			free_a := !cloth.pinned[a]
 			free_b := !cloth.pinned[b]
 			if !free_a && !free_b {continue}
-			for i in 1..<samples {
+			for i in 1 ..< samples {
 				t := f32(i) / f32(samples)
 				s := 1 - t
 				old_position := previous[a] * s + previous[b] * t
 				position := cloth.particles[a].position * s + cloth.particles[b].position * t
 				velocity := cloth.particles[a].velocity * s + cloth.particles[b].velocity * t
 				sample := classes.Cloth_Particle{position, velocity}
-				hit := physics_collide_cloth_particle(service, sphere, candidates, cloth.simulation_origin, old_position, &sample, dt)
+				hit := physics_collide_cloth_particle(
+					service,
+					sphere,
+					candidates,
+					cloth.simulation_origin,
+					old_position,
+					&sample,
+					dt,
+				)
 				if hit == kineffi.JPH_BODY_ID_INVALID {continue}
 				physics_report_deformable_contact(service, &cloth.object, hit)
 				weight_a := s if free_a else 0
@@ -255,14 +290,24 @@ physics_collide_cloth_wide_links :: proc(
 	}
 }
 
-physics_cloth_iterations :: proc(service: ^Physics, workspace: ^Workspace, cloth: ^classes.Cloth) -> int {
+physics_cloth_iterations :: proc(
+	service: ^Physics,
+	workspace: ^Workspace,
+	cloth: ^classes.Cloth,
+) -> int {
 	camera := workspace.current_camera
 	if camera == nil || cloth.can_collide || !cloth.initialized {return cloth.solver_iterations}
 	if service.data_model != nil {
-		replicator := cast(^ReplicatorService)DataModel_Get_Service(service.data_model, "ReplicatorService")
+		replicator := cast(^ReplicatorService)DataModel_Get_Service(
+			service.data_model,
+			"ReplicatorService",
+		)
 		if replicator != nil && replicator.mode == .Server {return cloth.solver_iterations}
 	}
-	delta := datatypes.Vec3_Subtract(classes.Cloth_World_Pin(cloth), datatypes.CFrame_Position(camera.CFrame))
+	delta := datatypes.Vec3_Subtract(
+		classes.Cloth_World_Pin(cloth),
+		datatypes.CFrame_Position(camera.CFrame),
+	)
 	sq := delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
 	if sq > 300 * 300 {return min(cloth.solver_iterations, 2)}
 	if sq > 150 * 150 {return max(1, cloth.solver_iterations / 2)}
@@ -290,11 +335,15 @@ physics_cloth_compliance :: proc(stiffness, dt: f32) -> f32 {
 	return (1 - stiffness) / stiffness * 0.00002 / (dt * dt)
 }
 
-physics_solve_cloth_links :: proc(cloth: ^classes.Cloth, iterations: int, inverse_mass, dt, fraction: f32) {
+physics_solve_cloth_links :: proc(
+	cloth: ^classes.Cloth,
+	iterations: int,
+	inverse_mass, dt, fraction: f32,
+) {
 	tracy.ZoneNC("Cloth XPBD", 0x61AFEF)
 	for &link in cloth.links {link.lambda = 0}
 	for &lambda in cloth.pin_links {lambda = 0}
-	for _ in 0..<iterations {
+	for _ in 0 ..< iterations {
 		for &link in cloth.links {
 			if link.compliance < 0 {continue}
 			a, b := link.a, link.b
@@ -304,7 +353,9 @@ physics_solve_cloth_links :: proc(cloth: ^classes.Cloth, iterations: int, invers
 			delta := cloth.particles[b].position - cloth.particles[a].position
 			length := linalg.length(delta)
 			if !(length > 0.000001) {continue}
-			change := (link.length - length - link.compliance * link.lambda) / (weight_a + weight_b + link.compliance)
+			change :=
+				(link.length - length - link.compliance * link.lambda) /
+				(weight_a + weight_b + link.compliance)
 			link.lambda += change
 			correction := delta * (change / length)
 			cloth.particles[a].position -= correction * weight_a
@@ -337,7 +388,7 @@ physics_cloth_self_collision :: proc(cloth: ^classes.Cloth) {
 	for &head in cloth.self_heads {head = -1}
 	for particle, i in cloth.particles {
 		cell: [3]int
-		for axis in 0..<3 {cell[axis] = int(math.floor(particle.position[axis] / diameter))}
+		for axis in 0 ..< 3 {cell[axis] = int(math.floor(particle.position[axis] / diameter))}
 		bucket := physics_cloth_hash(cell, len(cloth.self_heads))
 		cloth.self_positions[i] = particle.position
 		cloth.self_cells[i] = cell
@@ -346,14 +397,17 @@ physics_cloth_self_collision :: proc(cloth: ^classes.Cloth) {
 	}
 	stride := cloth.segments_x + 1
 	for cell, a in cloth.self_cells {
-		for y in -1..=1 {
-			for x in -1..=1 {
-				for z in -1..=1 {
+		for y in -1 ..= 1 {
+			for x in -1 ..= 1 {
+				for z in -1 ..= 1 {
 					near := cell + [3]int{x, y, z}
 					bucket := physics_cloth_hash(near, len(cloth.self_heads))
 					for b := cloth.self_heads[bucket]; b >= 0; b = cloth.self_next[b] {
-						if b <= a || cloth.self_cells[b] != near || (cloth.pinned[a] && cloth.pinned[b]) {continue}
-						if abs(a % stride - b % stride) <= 1 && abs(a / stride - b / stride) <= 1 {continue}
+						if b <= a ||
+						   cloth.self_cells[b] != near ||
+						   (cloth.pinned[a] && cloth.pinned[b]) {continue}
+						if abs(a % stride - b % stride) <= 1 &&
+						   abs(a / stride - b / stride) <= 1 {continue}
 						delta := cloth.self_positions[b] - cloth.self_positions[a]
 						sq := linalg.dot(delta, delta)
 						if sq >= diameter * diameter {continue}
@@ -361,7 +415,10 @@ physics_cloth_self_collision :: proc(cloth: ^classes.Cloth) {
 						axis := delta / length if length > 0.000001 else [3]f32{0, 0, 1}
 						share: f32 = 1.0 if cloth.pinned[a] || cloth.pinned[b] else 0.5
 						// Resolve at the current position while retaining the initial hash.
-						separation := linalg.dot(cloth.particles[b].position - cloth.particles[a].position, axis)
+						separation := linalg.dot(
+							cloth.particles[b].position - cloth.particles[a].position,
+							axis,
+						)
 						if separation >= diameter {continue}
 						correction := axis * clamp(diameter - separation, 0, diameter) * share
 						if !cloth.pinned[a] {cloth.particles[a].position -= correction}
@@ -386,7 +443,7 @@ physics_collide_cloth_particle :: proc(
 	penetration_depth: f32
 	hit, collided := jolt.System_Cast_Shape(
 		&service.system,
-		{origin.x+f64(previous.x), origin.y+f64(previous.y), origin.z+f64(previous.z)},
+		{origin.x + f64(previous.x), origin.y + f64(previous.y), origin.z + f64(previous.z)},
 		{displacement.x, displacement.y, displacement.z},
 		sphere,
 		candidates,
@@ -408,7 +465,9 @@ physics_collide_cloth_particle :: proc(
 	kineffi.JPH_BodyInterface_GetLinearVelocity(bi, hit.bodyID, &linear)
 	kineffi.JPH_BodyInterface_GetAngularVelocity(bi, hit.bodyID, &angular)
 	kineffi.JPH_BodyInterface_GetCenterOfMassPosition(bi, hit.bodyID, &center)
-	offset := particle.position - [3]f32{f32(center.x-origin.x), f32(center.y-origin.y), f32(center.z-origin.z)}
+	offset :=
+		particle.position -
+		[3]f32{f32(center.x - origin.x), f32(center.y - origin.y), f32(center.z - origin.z)}
 	surface_velocity :=
 		[3]f32{linear.x, linear.y, linear.z} +
 		linalg.cross([3]f32{angular.x, angular.y, angular.z}, offset)

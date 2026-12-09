@@ -4,7 +4,7 @@ package services
 
 import classes "../classes"
 
-StarterPack_Class := classes.Class_Info{
+StarterPack_Class := classes.Class_Info {
 	name   = "StarterPack",
 	parent = &Service_Class,
 }
@@ -18,18 +18,11 @@ starter_pack_construct :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	service := new(StarterPack)
-	service.service = Service_Init(
-		&StarterPack_Class,
-		"StarterPack",
-		data_model,
-	)
+	service.service = Service_Init(&StarterPack_Class, "StarterPack", data_model)
 	return &service.object
 }
 
-starter_pack_destroy :: proc(
-	object: ^classes.Object,
-	renderer: ^classes.Renderer_Object,
-) {
+starter_pack_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	classes.Object_Destroy(object)
 	free(cast(^StarterPack)object)
 }

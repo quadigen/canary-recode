@@ -12,7 +12,8 @@ Registry :: struct {
 registry: Registry
 
 valid_backend :: proc(backend: ^kineffi.KineVulkanSwapchainBackend) -> bool {
-	return backend != nil &&
+	return(
+		backend != nil &&
 		backend.create != nil &&
 		backend.destroy != nil &&
 		backend.create_frame != nil &&
@@ -42,7 +43,8 @@ valid_backend :: proc(backend: ^kineffi.KineVulkanSwapchainBackend) -> bool {
 		backend.create_provider != nil &&
 		backend.destroy_provider != nil &&
 		backend.provider_action != nil &&
-		backend.frame_flow != nil
+		backend.frame_flow != nil \
+	)
 }
 
 @(export)

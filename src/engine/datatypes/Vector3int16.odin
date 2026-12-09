@@ -13,7 +13,7 @@ Vector3int16_New :: proc(x, y, z: i16) -> Vector3int16 {
 }
 
 Vector3int16_Add :: proc(a, b: Vector3int16) -> Vector3int16 {
-	return Vector3int16{
+	return Vector3int16 {
 		i16(i32(a.X) + i32(b.X)),
 		i16(i32(a.Y) + i32(b.Y)),
 		i16(i32(a.Z) + i32(b.Z)),
@@ -21,7 +21,7 @@ Vector3int16_Add :: proc(a, b: Vector3int16) -> Vector3int16 {
 }
 
 Vector3int16_Subtract :: proc(a, b: Vector3int16) -> Vector3int16 {
-	return Vector3int16{
+	return Vector3int16 {
 		i16(i32(a.X) - i32(b.X)),
 		i16(i32(a.Y) - i32(b.Y)),
 		i16(i32(a.Z) - i32(b.Z)),

@@ -31,25 +31,31 @@ Requestline :: struct {
 //
 // This allocates a clone of the target, because this is intended to be used with a scanner,
 // which has a buffer that changes every read.
-requestline_parse :: proc(s: string, allocator := context.temp_allocator) -> (line: Requestline, err: Requestline_Error) {
+requestline_parse :: proc(
+	s: string,
+	allocator := context.temp_allocator,
+) -> (
+	line: Requestline,
+	err: Requestline_Error,
+) {
 	s := s
 
 	next_space := strings.index_byte(s, ' ')
-	if next_space == -1 { return line, .Not_Enough_Fields }
+	if next_space == -1 {return line, .Not_Enough_Fields}
 
 	ok: bool
 	line.method, ok = method_parse(s[:next_space])
-	if !ok { return line, .Method_Not_Implemented }
+	if !ok {return line, .Method_Not_Implemented}
 	s = s[next_space + 1:]
 
 	next_space = strings.index_byte(s, ' ')
-	if next_space == -1 { return line, .Not_Enough_Fields }
+	if next_space == -1 {return line, .Not_Enough_Fields}
 
 	line.target = strings.clone(s[:next_space], allocator)
 	s = s[len(line.target.(string)) + 1:]
 
 	line.version, ok = version_parse(s)
-	if !ok { return line, .Invalid_Version_Format }
+	if !ok {return line, .Invalid_Version_Format}
 
 	return
 }
@@ -128,10 +134,20 @@ Method :: enum {
 	Trace,
 }
 
-_method_strings := [?]string{"GET", "POST", "DELETE", "PATCH", "PUT", "HEAD", "CONNECT", "OPTIONS", "TRACE"}
+_method_strings := [?]string {
+	"GET",
+	"POST",
+	"DELETE",
+	"PATCH",
+	"PUT",
+	"HEAD",
+	"CONNECT",
+	"OPTIONS",
+	"TRACE",
+}
 
 method_string :: proc(m: Method) -> string #no_bounds_check {
-	if m < .Get || m > .Trace { return "" }
+	if m < .Get || m > .Trace {return ""}
 	return _method_strings[m]
 }
 
@@ -148,7 +164,14 @@ method_parse :: proc(m: string) -> (method: Method, ok: bool) #no_bounds_check {
 }
 
 // Parses the header and adds it to the headers if valid. The given string is copied.
-header_parse :: proc(headers: ^Headers, line: string, allocator := context.temp_allocator) -> (key: string, ok: bool) {
+header_parse :: proc(
+	headers: ^Headers,
+	line: string,
+	allocator := context.temp_allocator,
+) -> (
+	key: string,
+	ok: bool,
+) {
 	// Preceding spaces should not be allowed.
 	(len(line) > 0 && line[0] != ' ') or_return
 
@@ -159,12 +182,12 @@ header_parse :: proc(headers: ^Headers, line: string, allocator := context.temp_
 	(line[colon - 1] != ' ') or_return
 
 	// TODO/PERF: only actually relevant/needed if the key is one of these.
-	has_host   := headers_has_unsafe(headers^, "host")
+	has_host := headers_has_unsafe(headers^, "host")
 	cl, has_cl := headers_get_unsafe(headers^, "content-length")
 
 	value := strings.trim_space(line[colon + 1:])
 	tmp_key := sanitize_key(headers^, line[:colon])
-	defer if !ok { delete(tmp_key, allocator) }
+	defer if !ok {delete(tmp_key, allocator)}
 
 	// RFC 7230 5.4: Server MUST respond with 400 to any request
 	// with multiple "Host" header fields.
@@ -259,7 +282,7 @@ date_write :: proc(w: io.Writer, t: time.Time) -> io.Error {
 	year, month, day := time.date(t)
 	hour, minute, second := time.clock_from_time(t)
 	wday := time.weekday(t)
-
+	
 	// odinfmt:disable
 	io.write_string(w, DAYS[wday])    or_return // 'Fri, '
 	write_padded_int(w, day)          or_return // 'Fri, 05'
@@ -291,7 +314,7 @@ date_string :: proc(t: time.Time, allocator := context.allocator) -> string {
 }
 
 date_parse :: proc(value: string) -> (t: time.Time, ok: bool) #no_bounds_check {
-	if len(value) != DATE_LENGTH { return }
+	if len(value) != DATE_LENGTH {return}
 
 	// Remove 'Fri, '
 	value := value
@@ -312,7 +335,7 @@ date_parse :: proc(value: string) -> (t: time.Time, ok: bool) #no_bounds_check {
 		}
 	}
 	month_index += 1
-	if month_index <= 0 { return }
+	if month_index <= 0 {return}
 
 	year := strconv.parse_i64_of_base(value[:4], 10) or_return
 	value = value[4:]
@@ -327,9 +350,16 @@ date_parse :: proc(value: string) -> (t: time.Time, ok: bool) #no_bounds_check {
 	value = value[3:]
 
 	// Should have only 'GMT' left now.
-	if value != "GMT" { return }
+	if value != "GMT" {return}
 
-	t = time.datetime_to_time(int(year), int(month_index), int(day), int(hour), int(minute), int(seconds)) or_return
+	t = time.datetime_to_time(
+		int(year),
+		int(month_index),
+		int(day),
+		int(hour),
+		int(minute),
+		int(seconds),
+	) or_return
 	ok = true
 	return
 }
@@ -357,7 +387,7 @@ request_path :: proc(target: URL, allocator := context.allocator) -> (rq_path: s
 	return strings.to_string(res)
 }
 
-_dynamic_unwritten :: proc(d: [dynamic]$E) -> []E  {
+_dynamic_unwritten :: proc(d: [dynamic]$E) -> []E {
 	return (cast([^]E)raw_data(d))[len(d):cap(d)]
 }
 
@@ -431,7 +461,7 @@ import "core:testing"
 @(test)
 test_dynamic_unwritten :: proc(t: ^testing.T) {
 	{
-		d  := make([dynamic]int, 4, 8)
+		d := make([dynamic]int, 4, 8)
 		du := _dynamic_unwritten(d)
 
 		testing.expect(t, len(du) == 4)
@@ -442,7 +472,7 @@ test_dynamic_unwritten :: proc(t: ^testing.T) {
 		_dynamic_add_len(&d, 3)
 		du := _dynamic_unwritten(d)
 
-		testing.expect(t, len(d)  == 3)
+		testing.expect(t, len(d) == 3)
 		testing.expect(t, len(du) == 2)
 		testing.expect(t, du[0] == 4)
 		testing.expect(t, du[1] == 5)

@@ -37,8 +37,15 @@ main :: proc() {
 		entry, _ := assetstore.At(i)
 		head := entry.bytes
 		if len(head) > 16 {head = head[:16]}
-		fmt.printf("  asset[%d] id=%s kind=%v bytes=%d path=%q head=%v\n",
-			i, entry.id, entry.kind, len(entry.bytes), entry.path, head)
+		fmt.printf(
+			"  asset[%d] id=%s kind=%v bytes=%d path=%q head=%v\n",
+			i,
+			entry.id,
+			entry.kind,
+			len(entry.bytes),
+			entry.path,
+			head,
+		)
 	}
 
 	source := `

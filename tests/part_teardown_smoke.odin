@@ -19,9 +19,9 @@ package main
 // at 1. It is a pass/fail test because the failure is a hard fault rather than a
 // timing, so there is no noise to be tolerant of.
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 PART_COUNT :: 2601
 
@@ -43,7 +43,7 @@ main :: proc() {
 
 	// Enough frames that the bodies exist and the collector has been asked to do
 	// a full cycle at least once.
-	for _ in 0..<5 {
+	for _ in 0 ..< 5 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 

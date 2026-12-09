@@ -220,7 +220,9 @@ print("RAYCAST_RESIZE_OK")
 	for _ in 0 ..< 3 {
 		engine_runtime.Environment_Render_3D(&environment, &script_vm, STEP_DT)
 	}
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local camera = workspace.CurrentCamera
 local centerLocal = camera:ViewportPointToRay(320, 240)
 local centerScreen = camera:ScreenPointToRay(500, 350)
@@ -245,7 +247,9 @@ local centerRay = camera:ScreenPointToRay(500, 350)
 local hit = workspace:Raycast(centerRay.Origin, centerRay.Direction * 9999)
 assert(hit and hit.Instance == hitTestPart, "GapFill's center click must raycast to the part")
 print("CAMERA_EDITOR_OFFSET_RAYCAST_OK")
-`, "camera_editor_offset_raycast")
+`,
+		"camera_editor_offset_raycast",
+	)
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)
 	fmt.println("CAMERA_RAYCAST_SMOKE_PASSED")

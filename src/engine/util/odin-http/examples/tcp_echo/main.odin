@@ -13,9 +13,9 @@ Echo_Server :: struct {
 }
 
 Echo_Connection :: struct {
-	server:  ^Echo_Server,
-	sock:    net.TCP_Socket,
-	buf:     [50]byte,
+	server: ^Echo_Server,
+	sock:   net.TCP_Socket,
+	buf:    [50]byte,
 }
 
 main :: proc() {
@@ -40,7 +40,12 @@ main :: proc() {
 	fmt.assertf(errno == os.ERROR_NONE, "Server stopped with error code: %v", errno)
 }
 
-echo_on_accept :: proc(server: ^Echo_Server, client: net.TCP_Socket, source: net.Endpoint, err: net.Network_Error) {
+echo_on_accept :: proc(
+	server: ^Echo_Server,
+	client: net.TCP_Socket,
+	source: net.Endpoint,
+	err: net.Network_Error,
+) {
 	fmt.assertf(err == nil, "Error accepting a connection: %v", err)
 
 	// Register a new accept for the next client.
@@ -48,13 +53,18 @@ echo_on_accept :: proc(server: ^Echo_Server, client: net.TCP_Socket, source: net
 
 	c := new(Echo_Connection)
 	c.server = server
-	c.sock   = client
+	c.sock = client
 	append(&server.connections, c)
 
 	nbio.recv(&server.io, client, c.buf[:], c, echo_on_recv)
 }
 
-echo_on_recv :: proc(c: ^Echo_Connection, received: int, _: Maybe(net.Endpoint), err: net.Network_Error) {
+echo_on_recv :: proc(
+	c: ^Echo_Connection,
+	received: int,
+	_: Maybe(net.Endpoint),
+	err: net.Network_Error,
+) {
 	fmt.assertf(err == nil, "Error receiving from client: %v", err)
 
 	nbio.send_all(&c.server.io, c.sock, c.buf[:received], c, echo_on_sent)

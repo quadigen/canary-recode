@@ -2,12 +2,12 @@ package zip
 
 import "core:c"
 
-TINFL_FLAG_PARSE_ZLIB_HEADER             :: 1
-TINFL_FLAG_HAS_MORE_INPUT                :: 2
+TINFL_FLAG_PARSE_ZLIB_HEADER :: 1
+TINFL_FLAG_HAS_MORE_INPUT :: 2
 TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF :: 4
-TINFL_FLAG_COMPUTE_ADLER32               :: 8
+TINFL_FLAG_COMPUTE_ADLER32 :: 8
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* High level decompression functions: */
 	/* tinfl_decompress_mem_to_heap() decompresses a block in memory to a heap block allocated via malloc(). */
@@ -24,7 +24,7 @@ foreign lib {
 /* Returns TINFL_DECOMPRESS_MEM_TO_MEM_FAILED on failure, or the number of bytes written on success. */
 TINFL_DECOMPRESS_MEM_TO_MEM_FAILED :: ((c.size_t)(0))
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	tinfl_decompress_mem_to_mem :: proc(pOut_buf: rawptr, out_buf_len: c.size_t, pSrc_buf: rawptr, src_buf_len: c.size_t, flags: i32) -> c.size_t ---
 }
@@ -33,20 +33,20 @@ foreign lib {
 /* Returns 1 on success or 0 on failure. */
 tinfl_put_buf_func_ptr :: proc "c" (pBuf: rawptr, len: i32, pUser: rawptr) -> i32
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	tinfl_decompress_mem_to_callback :: proc(pIn_buf: rawptr, pIn_buf_size: ^c.size_t, pPut_buf_func: tinfl_put_buf_func_ptr, pPut_buf_user: rawptr, flags: i32) -> i32 ---
 }
 
 tinfl_decompressor :: tinfl_decompressor_tag
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* Allocate the tinfl_decompressor structure in C so that */
 	/* non-C language bindings to tinfl_ API don't need to worry about */
 	/* structure size and allocation mechanism. */
 	tinfl_decompressor_alloc :: proc() -> ^tinfl_decompressor ---
-	tinfl_decompressor_free  :: proc(pDecomp: ^tinfl_decompressor) ---
+	tinfl_decompressor_free :: proc(pDecomp: ^tinfl_decompressor) ---
 }
 
 /* Max size of LZ dictionary. */
@@ -69,7 +69,7 @@ tinfl_status :: enum i32 {
 	FAILED                      = -1,
 
 	/* Any status code less than TINFL_STATUS_DONE must indicate a failure. */
-	
+
 	/* This flag indicates the inflator has returned every byte of uncompressed data that it can, has consumed every byte that it needed, has successfully reached the end of the deflate stream, and */
 	/* if zlib headers and adler32 checking enabled that it has successfully checked the uncompressed data's adler32. If you call it again you'll just get TINFL_STATUS_DONE over and over again. */
 	DONE                        = 0,
@@ -90,7 +90,7 @@ when ODIN_OS == .Windows do foreign import lib "../../../../vendor/build/lib/Kin
 when #config(KINE_ANDROID, false) do foreign import lib "../../../../build/android-native/lib/libKinemiumLibs.a"
 when ODIN_OS != .Windows && !#config(KINE_ANDROID, false) do foreign import lib "../../../../vendor/build/lib/KinemiumLibs.a"
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* Main low-level decompressor coroutine function. This is the only function actually needed for decompression. All the other functions are just high-level helpers for improved usability. */
 	/* This is a universal API, i.e. it can be used as a building block to build any desired higher level decompression API. In the limit case, it can be called once per every byte input or output. */
@@ -98,19 +98,29 @@ foreign lib {
 }
 
 TINFL_MAX_HUFF_SYMBOLS_1 :: 32
-TINFL_MAX_HUFF_TABLES    :: 3
+TINFL_MAX_HUFF_TABLES :: 3
 TINFL_MAX_HUFF_SYMBOLS_0 :: 288
-TINFL_FAST_LOOKUP_SIZE   :: 1024
-TINFL_FAST_LOOKUP_BITS   :: 10
+TINFL_FAST_LOOKUP_SIZE :: 1024
+TINFL_FAST_LOOKUP_BITS :: 10
 TINFL_MAX_HUFF_SYMBOLS_2 :: 19
-TINFL_USE_64BIT_BITBUF   :: 0
+TINFL_USE_64BIT_BITBUF :: 0
 
 tinfl_bit_buf_t :: mz_uint32
 
 TINFL_BITBUF_SIZE :: (32)
 
 tinfl_decompressor_tag :: struct {
-	m_state, m_num_bits, m_zhdr0, m_zhdr1, m_z_adler32, m_final, m_type, m_check_adler32, m_dist, m_counter, m_num_extra: mz_uint32,
+	m_state,
+	m_num_bits,
+	m_zhdr0,
+	m_zhdr1,
+	m_z_adler32,
+	m_final,
+	m_type,
+	m_check_adler32,
+	m_dist,
+	m_counter,
+	m_num_extra: mz_uint32,
 	m_table_sizes:                                                                                                        [3]mz_uint32,
 	m_bit_buf:                                                                                                            tinfl_bit_buf_t,
 	m_dist_from_out_buf_start:                                                                                            c.size_t,
@@ -124,4 +134,3 @@ tinfl_decompressor_tag :: struct {
 	m_raw_header:                                                                                                         [4]mz_uint8,
 	m_len_codes:                                                                                                          [457]mz_uint8,
 }
-

@@ -41,13 +41,13 @@ SSGIEffect_Class := Class_Info {
 	parent = &LightingEffect_Class,
 }
 SSGIEffect :: struct {
-	using effect: LightingEffect,
-	intensity:    f64,
-	radius:       f64,
-	bias:         f64,
-	sample_count: f64,
-	max_distance: f64,
-	color_bleeding: f64,
+	using effect:     LightingEffect,
+	intensity:        f64,
+	radius:           f64,
+	bias:             f64,
+	sample_count:     f64,
+	max_distance:     f64,
+	color_bleeding:   f64,
 	visibility_steps: f64,
 }
 SSGIEffect_Init :: proc() -> SSGIEffect {return SSGIEffect {

@@ -67,7 +67,6 @@ Op_Write :: struct {
 	offset:   int,
 	buf:      []byte,
 	pending:  bool,
-
 	written:  int,
 	len:      int,
 	all:      bool,
@@ -88,7 +87,6 @@ Op_Send :: struct {
 	socket:   net.Any_Socket,
 	buf:      win.WSABUF,
 	pending:  bool,
-
 	len:      int,
 	sent:     int,
 	all:      bool,
@@ -110,7 +108,7 @@ flush_timeouts :: proc(io: ^IO) -> (expires: Maybe(time.Duration)) {
 	timeout_len := len(io.timeouts)
 
 	// PERF: could use a faster clock, is getting time since program start fast?
-	if timeout_len > 0 { curr = time.now() }
+	if timeout_len > 0 {curr = time.now()}
 
 	for i := 0; i < timeout_len; {
 		completion := io.timeouts[i]
@@ -174,7 +172,7 @@ handle_completion :: proc(io: ^IO, completion: ^Completion) {
 			return
 		}
 
-		if err != nil { win.closesocket(op.client) }
+		if err != nil {win.closesocket(op.client)}
 
 		op.callback(completion.user_data, net.TCP_Socket(op.client), source, err)
 
@@ -185,7 +183,7 @@ handle_completion :: proc(io: ^IO, completion: ^Completion) {
 			return
 		}
 
-		if err != nil { win.closesocket(op.socket) }
+		if err != nil {win.closesocket(op.socket)}
 
 		op.callback(completion.user_data, net.TCP_Socket(op.socket), err)
 
@@ -261,7 +259,7 @@ handle_completion :: proc(io: ^IO, completion: ^Completion) {
 		if err != nil {
 			op.callback(completion.user_data, op.received, {}, err)
 		} else if op.all && op.received < op.len {
-			op.buf = win.WSABUF{
+			op.buf = win.WSABUF {
 				len = op.buf.len - win.ULONG(received),
 				buf = (cast([^]byte)op.buf.buf)[received:],
 			}
@@ -285,7 +283,7 @@ handle_completion :: proc(io: ^IO, completion: ^Completion) {
 		if err != nil {
 			op.callback(completion.user_data, op.sent, err)
 		} else if op.all && op.sent < op.len {
-			op.buf = win.WSABUF{
+			op.buf = win.WSABUF {
 				len = op.buf.len - win.ULONG(sent),
 				buf = (cast([^]byte)op.buf.buf)[sent:],
 			}
@@ -307,7 +305,14 @@ handle_completion :: proc(io: ^IO, completion: ^Completion) {
 	pool_put(&io.completion_pool, completion)
 }
 
-accept_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Accept) -> (source: net.Endpoint, err: net.Network_Error) {
+accept_callback :: proc(
+	io: ^IO,
+	comp: ^Completion,
+	op: ^Op_Accept,
+) -> (
+	source: net.Endpoint,
+	err: net.Network_Error,
+) {
 	ok: win.BOOL
 	if op.pending {
 		// Get status update, we've already initiated the accept.
@@ -320,7 +325,7 @@ accept_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Accept) -> (source: 
 		oclient: net.Any_Socket
 		oclient, err = open_socket(io, .IP4, .TCP)
 
-		if err != nil { return }
+		if err != nil {return}
 
 		op.client = win.SOCKET(net.any_socket_to_socket(oclient))
 
@@ -365,20 +370,28 @@ connect_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Connect) -> (err: n
 		osocket: net.Any_Socket
 		osocket, err = open_socket(io, .IP4, .TCP)
 
-		if err != nil { return }
+		if err != nil {return}
 
 		op.socket = win.SOCKET(net.any_socket_to_socket(osocket))
 
 		sockaddr := endpoint_to_sockaddr({net.IP4_Any, 0})
 		res := win.bind(op.socket, &sockaddr, size_of(sockaddr))
-		if res < 0 { return net._bind_error() }
+		if res < 0 {return net._bind_error()}
 
 		connect_ex: LPFN_CONNECTEX
 		load_socket_fn(op.socket, WSAID_CONNECTEX, &connect_ex)
 		// TODO: size_of(win.sockaddr_in6) when ip6.
-		ok = connect_ex(op.socket, &op.addr, size_of(win.sockaddr_in) + 16, nil, 0, &transferred, &comp.over)
+		ok = connect_ex(
+			op.socket,
+			&op.addr,
+			size_of(win.sockaddr_in) + 16,
+			nil,
+			0,
+			&transferred,
+			&comp.over,
+		)
 	}
-	if !ok { return net._dial_error() }
+	if !ok {return net._dial_error()}
 
 	// enables getsockopt, setsockopt, getsockname, getpeername.
 	win.setsockopt(op.socket, win.SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT, nil, 0)
@@ -405,7 +418,14 @@ close_callback :: proc(io: ^IO, op: Op_Close) -> bool {
 	}
 }
 
-read_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Read) -> (read: win.DWORD, err: win.DWORD) {
+read_callback :: proc(
+	io: ^IO,
+	comp: ^Completion,
+	op: ^Op_Read,
+) -> (
+	read: win.DWORD,
+	err: win.DWORD,
+) {
 	ok: win.BOOL
 	if op.pending {
 		ok = win.GetOverlappedResult(win.HANDLE(op.fd), &comp.over, &read, win.FALSE)
@@ -413,15 +433,21 @@ read_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Read) -> (read: win.DW
 		comp.over.Offset = u32(op.offset) if op.offset >= 0 else io.offsets[op.fd]
 		comp.over.OffsetHigh = comp.over.Offset >> 32
 
-		ok = win.ReadFile(win.HANDLE(op.fd), raw_data(op.buf), win.DWORD(len(op.buf)), &read, &comp.over)
+		ok = win.ReadFile(
+			win.HANDLE(op.fd),
+			raw_data(op.buf),
+			win.DWORD(len(op.buf)),
+			&read,
+			&comp.over,
+		)
 
 		// Not sure if this also happens with correctly set up handles some times.
-		if ok { log.info("non-blocking read returned immediately, is the handle set up correctly?") }
+		if ok {log.info("non-blocking read returned immediately, is the handle set up correctly?")}
 
 		op.pending = true
 	}
 
-	if !ok { err = win.GetLastError() }
+	if !ok {err = win.GetLastError()}
 
 	// Increment offset if this was not a call with an offset set.
 	if op.offset >= 0 {
@@ -431,22 +457,35 @@ read_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Read) -> (read: win.DW
 	return
 }
 
-write_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Write) -> (written: win.DWORD, err: win.DWORD) {
+write_callback :: proc(
+	io: ^IO,
+	comp: ^Completion,
+	op: ^Op_Write,
+) -> (
+	written: win.DWORD,
+	err: win.DWORD,
+) {
 	ok: win.BOOL
 	if op.pending {
 		ok = win.GetOverlappedResult(win.HANDLE(op.fd), &comp.over, &written, win.FALSE)
 	} else {
 		comp.over.Offset = u32(op.offset) if op.offset >= 0 else io.offsets[op.fd]
 		comp.over.OffsetHigh = comp.over.Offset >> 32
-		ok = win.WriteFile(win.HANDLE(op.fd), raw_data(op.buf), win.DWORD(len(op.buf)), &written, &comp.over)
+		ok = win.WriteFile(
+			win.HANDLE(op.fd),
+			raw_data(op.buf),
+			win.DWORD(len(op.buf)),
+			&written,
+			&comp.over,
+		)
 
 		// Not sure if this also happens with correctly set up handles some times.
-		if ok { log.debug("non-blocking write returned immediately, is the handle set up correctly?") }
+		if ok {log.debug("non-blocking write returned immediately, is the handle set up correctly?")}
 
 		op.pending = true
 	}
 
-	if !ok { err = win.GetLastError() }
+	if !ok {err = win.GetLastError()}
 
 	// Increment offset if this was not a call with an offset set.
 	if op.offset >= 0 {
@@ -456,7 +495,14 @@ write_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Write) -> (written: w
 	return
 }
 
-recv_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Recv) -> (received: win.DWORD, err: net.TCP_Recv_Error) {
+recv_callback :: proc(
+	io: ^IO,
+	comp: ^Completion,
+	op: ^Op_Recv,
+) -> (
+	received: win.DWORD,
+	err: net.TCP_Recv_Error,
+) {
 	sock := win.SOCKET(net.any_socket_to_socket(op.socket))
 	ok: win.BOOL
 	if op.pending {
@@ -464,16 +510,31 @@ recv_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Recv) -> (received: wi
 		ok = win.WSAGetOverlappedResult(sock, &comp.over, &received, win.FALSE, &flags)
 	} else {
 		flags: win.DWORD
-		err_code := win.WSARecv(sock, &op.buf, 1, &received, &flags, win.LPWSAOVERLAPPED(&comp.over), nil)
+		err_code := win.WSARecv(
+			sock,
+			&op.buf,
+			1,
+			&received,
+			&flags,
+			win.LPWSAOVERLAPPED(&comp.over),
+			nil,
+		)
 		ok = err_code != win.SOCKET_ERROR
 		op.pending = true
 	}
 
-	if !ok { err = net._tcp_recv_error() }
+	if !ok {err = net._tcp_recv_error()}
 	return
 }
 
-send_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Send) -> (sent: win.DWORD, err: net.TCP_Send_Error) {
+send_callback :: proc(
+	io: ^IO,
+	comp: ^Completion,
+	op: ^Op_Send,
+) -> (
+	sent: win.DWORD,
+	err: net.TCP_Send_Error,
+) {
 	sock := win.SOCKET(net.any_socket_to_socket(op.socket))
 	ok: win.BOOL
 	if op.pending {
@@ -485,7 +546,7 @@ send_callback :: proc(io: ^IO, comp: ^Completion, op: ^Op_Send) -> (sent: win.DW
 		op.pending = true
 	}
 
-	if !ok { err = net._tcp_send_error() }
+	if !ok {err = net._tcp_send_error()}
 	return
 }
 
@@ -494,7 +555,12 @@ FILE_SKIP_SET_EVENT_ON_HANDLE :: 0x2
 
 SO_UPDATE_ACCEPT_CONTEXT :: 28683
 
-WSAID_CONNECTEX :: win.GUID{0x25a207b9, 0xddf3, 0x4660, [8]win.BYTE{0x8e, 0xe9, 0x76, 0xe5, 0x8c, 0x74, 0x06, 0x3e}}
+WSAID_CONNECTEX :: win.GUID {
+	0x25a207b9,
+	0xddf3,
+	0x4660,
+	[8]win.BYTE{0x8e, 0xe9, 0x76, 0xe5, 0x8c, 0x74, 0x06, 0x3e},
+}
 
 LPFN_CONNECTEX :: #type proc "stdcall" (
 	socket: win.SOCKET,
@@ -534,8 +600,10 @@ wsa_err_incomplete :: proc(err: $T) -> bool {
 
 	last := win.System_Error(net.last_platform_error())
 	#partial switch last {
-	case .WSAEWOULDBLOCK, .IO_PENDING, .IO_INCOMPLETE, .WSAEALREADY: return true
-	case: return false
+	case .WSAEWOULDBLOCK, .IO_PENDING, .IO_INCOMPLETE, .WSAEALREADY:
+		return true
+	case:
+		return false
 	}
 }
 

@@ -1,11 +1,11 @@
 package main
 
-import "core:fmt"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import serializer "../src/engine/serializer"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 main :: proc() {
 	source_vm := vm.New()
@@ -26,7 +26,11 @@ main :: proc() {
 	classes.Object_Add_Tag(part, "MapMarker")
 	classes.Object_Add_Tag(part, "SecondTag")
 	classes.Object_Add_Tag(workspace_source, "MapWorkspace")
-	ok, err := vm.Run(&source_vm, `workspace:SetAttribute("MapMode", "Playtest")`, "map metadata setup")
+	ok, err := vm.Run(
+		&source_vm,
+		`workspace:SetAttribute("MapMode", "Playtest")`,
+		"map metadata setup",
+	)
 	assert(ok, err)
 	replicated_storage_source := services.Ensure_Service(&source.services, "ReplicatedStorage")
 	value, value_ok := classes.Push_New(&source.classes, &source_vm, "NumberValue")
@@ -57,11 +61,24 @@ main :: proc() {
 	classes.Set_Name(internal_part, "OriginalUnionPart")
 	classes.Set_Parent(internal_part, internal_folder)
 	vm.Pop(source_vm.L)
-	ok, err = vm.Run(&source_vm, "workspace.KineMapSmoke.MapMarker:SetAttribute(\"KinemiumUnionSourceFolder\", \"__KinemiumUnionSources_smoke\")", "union source metadata")
+	ok, err = vm.Run(
+		&source_vm,
+		"workspace.KineMapSmoke.MapMarker:SetAttribute(\"KinemiumUnionSourceFolder\", \"__KinemiumUnionSources_smoke\")",
+		"union source metadata",
+	)
 	assert(ok, err)
-	ok, err = vm.Run(&source_vm, "game.ServerStorage.__KinemiumUnionSources_smoke:SetAttribute(\"KinemiumInternal\", true)", "union source folder marker")
+	ok, err = vm.Run(
+		&source_vm,
+		"game.ServerStorage.__KinemiumUnionSources_smoke:SetAttribute(\"KinemiumInternal\", true)",
+		"union source folder marker",
+	)
 	assert(ok, err)
-	map_err := serializer.Serialize_To_File(&source.classes, source_vm.L, &source.services.data_model.object, "build/kine-map-smoke.kine")
+	map_err := serializer.Serialize_To_File(
+		&source.classes,
+		source_vm.L,
+		&source.services.data_model.object,
+		"build/kine-map-smoke.kine",
+	)
 	serializer.Error_Print(map_err, "could not save the map: ")
 	serializer.Error_Delete(&map_err)
 	assert(serializer.Error_Is_None(map_err), "the map should save")
@@ -79,7 +96,9 @@ main :: proc() {
 	assert(classes.Object_Has_Tag(loaded_part, "MapMarker"))
 	assert(classes.Object_Has_Tag(loaded_part, "SecondTag"))
 	assert(classes.Object_Has_Tag(workspace, "MapWorkspace"))
-	ok, err = vm.Run(&client_vm, `
+	ok, err = vm.Run(
+		&client_vm,
+		`
 assert(workspace:GetAttribute("MapMode") == "Playtest")
 local marker = workspace.KineMapSmoke.MapMarker
 assert(game:GetService("CollectionService"):GetTagged("MapMarker")[1] == marker)
@@ -102,7 +121,9 @@ local clone = model:Clone()
 clone:ScaleTo(1)
 assert(clone.Part.Size == Vector3.new(2, 4, 6))
 assert(part.Size == Vector3.new(4, 8, 12))
-`, "map metadata verify")
+`,
+		"map metadata verify",
+	)
 	assert(ok, err)
 	replicated_storage := services.Ensure_Service(&client.services, "ReplicatedStorage")
 	shared_score := classes.Find_First_Child(replicated_storage, "SharedScore")
@@ -114,7 +135,11 @@ assert(part.Size == Vector3.new(4, 8, 12))
 	loaded_internal := classes.Find_First_Child(server_storage, "__KinemiumUnionSources_smoke")
 	assert(loaded_internal != nil)
 	assert(classes.Find_First_Child(loaded_internal, "OriginalUnionPart") != nil)
-	ok, err = vm.Run(&client_vm, "assert(workspace.KineMapSmoke.MapMarker:GetAttribute(\"KinemiumUnionSourceFolder\") == \"__KinemiumUnionSources_smoke\")", "union source attribute load")
+	ok, err = vm.Run(
+		&client_vm,
+		"assert(workspace.KineMapSmoke.MapMarker:GetAttribute(\"KinemiumUnionSourceFolder\") == \"__KinemiumUnionSources_smoke\")",
+		"union source attribute load",
+	)
 	assert(ok, err)
 	fmt.println("KINE_MAP_SMOKE_PASSED")
 }

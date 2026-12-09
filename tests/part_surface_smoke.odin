@@ -11,7 +11,9 @@ main :: proc() {
 	source: engine_runtime.Environment
 	engine_runtime.Environment_Init(&source, &source_vm)
 	defer {vm.Close(&source_vm); engine_runtime.Environment_Destroy(&source)}
-	ok, err := vm.Run(&source_vm, `
+	ok, err := vm.Run(
+		&source_vm,
+		`
 local p = Instance.new("Part", workspace)
 p.Name = "SurfaceSmoke"
 local faces = {"TopSurface", "BottomSurface", "FrontSurface", "BackSurface", "LeftSurface", "RightSurface"}
@@ -33,11 +35,18 @@ p:GetPropertyChangedSignal("TopSurface"):Connect(function() changed = true end)
 p.TopSurface = Enum.SurfaceType.Inlet
 assert(changed and p.TopSurface == Enum.SurfaceType.Inlet)
 p.TopSurface = Enum.SurfaceType.Studs
-`, "surface_properties")
+`,
+		"surface_properties",
+	)
 	assert(ok, err)
 	path := "/tmp/kinemium-surface-smoke.kine"
 	defer os.remove(path)
-	failure := serializer.Serialize_To_File(&source.classes, source_vm.L, &source.services.data_model.object, path)
+	failure := serializer.Serialize_To_File(
+		&source.classes,
+		source_vm.L,
+		&source.services.data_model.object,
+		path,
+	)
 	assert(serializer.Error_Is_None(failure), serializer.Error_String(failure))
 	serializer.Error_Delete(&failure)
 	client_vm := vm.New()
@@ -45,7 +54,9 @@ p.TopSurface = Enum.SurfaceType.Studs
 	engine_runtime.Environment_Init(&client, &client_vm)
 	defer {vm.Close(&client_vm); engine_runtime.Environment_Destroy(&client)}
 	assert(engine_runtime.Load_Map(&client, &client_vm, path))
-	ok, err = vm.Run(&client_vm, `
+	ok, err = vm.Run(
+		&client_vm,
+		`
 local p = workspace.SurfaceSmoke
 assert(p.TopSurface == Enum.SurfaceType.Studs)
 assert(p.BottomSurface == Enum.SurfaceType.Inlet)
@@ -53,7 +64,9 @@ assert(p.FrontSurface == Enum.SurfaceType.Glue)
 assert(p.BackSurface == Enum.SurfaceType.Universal)
 assert(p.LeftSurface == Enum.SurfaceType.SmoothNoOutlines)
 assert(p.RightSurface == Enum.SurfaceType.Weld)
-`, "surface_roundtrip")
+`,
+		"surface_roundtrip",
+	)
 	assert(ok, err)
 	fmt.println("PART_SURFACE_SMOKE_PASSED")
 }

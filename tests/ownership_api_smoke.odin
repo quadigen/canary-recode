@@ -148,7 +148,11 @@ assert(crate:GetNetworkOwner() == nil)
 		"own_enable_requests",
 	)
 	own_step(&server, &server_vm, &client, &client_vm, 30)
-	run_own(&server_vm, `workspace:FindFirstChild("Crate"):SetNetworkOwnershipAuto()`, "own_release_server_lock")
+	run_own(
+		&server_vm,
+		`workspace:FindFirstChild("Crate"):SetNetworkOwnershipAuto()`,
+		"own_release_server_lock",
+	)
 	own_step(&server, &server_vm, &client, &client_vm, 1)
 
 	run_own(

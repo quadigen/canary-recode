@@ -2,13 +2,13 @@ package services
 
 import assetstore "../assetstore"
 import audio "../audio"
-import classes "../classes"
 import kineffi "../bindings"
+import classes "../classes"
 import profiling "../profiling"
 import vm "../vm"
 
 Profiler_Instance_Class_Stats :: struct {
-	name: string,
+	name:                                           string,
 	tracked, live, destroyed, parented, unparented: u64,
 }
 
@@ -17,38 +17,38 @@ Profiler_Unparented_Entry :: struct {
 }
 
 Profiler_Audio_Sound_Stats :: struct {
-	name, source: string,
-	loaded, playing: bool,
+	name, source:             string,
+	loaded, playing:          bool,
 	pcm_sample_payload_bytes: u64,
 }
 
 Profiler_Audio_Asset_Stats :: struct {
 	name, path: string,
-	bytes: u64,
+	bytes:      u64,
 }
 
 Profiler_Asset_Stats :: struct {
 	name, path, kind_name: string,
-	bytes: u64,
+	bytes:                 u64,
 }
 
 Profiler_Animation_Object_Stats :: struct {
 	name, source: string,
-	clip_index: i32,
+	clip_index:   i32,
 }
 
 Profiler_Animation_Track_Stats :: struct {
-	name, animation: string,
-	is_playing: bool,
+	name, animation:                      string,
+	is_playing:                           bool,
 	length, time_position, weight, speed: f32,
 }
 
 Profiler_Mesh_Stats :: struct {
-	mesh: ^kineffi.KineFilamentMesh,
-	name, class_name: string,
-	references: u64,
+	mesh:                                      ^kineffi.KineFilamentMesh,
+	name, class_name:                          string,
+	references:                                u64,
 	vertex_count, index_count, triangle_count: u64,
-	cpu_geometry_bytes: u64,
+	cpu_geometry_bytes:                        u64,
 }
 
 profiler_result_limit :: proc(L: ^vm.State, arg, fallback, ceiling: int) -> int {
@@ -72,7 +72,9 @@ profiler_push_instance_stats :: proc(L: ^vm.State, registry: ^classes.Registry) 
 			if descriptor == nil || descriptor.info == nil || len(descriptor.instances) == 0 {
 				continue
 			}
-			stats := Profiler_Instance_Class_Stats{name = descriptor.info.name}
+			stats := Profiler_Instance_Class_Stats {
+				name = descriptor.info.name,
+			}
 			for instance in descriptor.instances {
 				if instance == nil {
 					continue
@@ -86,7 +88,7 @@ profiler_push_instance_stats :: proc(L: ^vm.State, registry: ^classes.Registry) 
 				if instance.parent != nil {
 					stats.parented += 1
 				} else if !classes.Is_A_Class(instance, &DataModel_Class) &&
-					!classes.Is_A_Class(instance, &Service_Class) {
+				   !classes.Is_A_Class(instance, &Service_Class) {
 					stats.unparented += 1
 				}
 			}
@@ -123,11 +125,7 @@ profiler_push_instance_stats :: proc(L: ^vm.State, registry: ^classes.Registry) 
 	vm.SetField(L, -2, "classes")
 }
 
-profiler_push_unparented_instances :: proc(
-	L: ^vm.State,
-	registry: ^classes.Registry,
-	limit: int,
-) {
+profiler_push_unparented_instances :: proc(L: ^vm.State, registry: ^classes.Registry, limit: int) {
 	total: u64
 	rows: [dynamic]Profiler_Unparented_Entry
 	class_stats: [dynamic]Profiler_Instance_Class_Stats
@@ -136,20 +134,27 @@ profiler_push_unparented_instances :: proc(
 			if descriptor == nil || descriptor.info == nil || len(descriptor.instances) == 0 {
 				continue
 			}
-			stats := Profiler_Instance_Class_Stats{name = descriptor.info.name}
+			stats := Profiler_Instance_Class_Stats {
+				name = descriptor.info.name,
+			}
 			for instance in descriptor.instances {
-				if instance == nil || instance.destroyed || instance.parent != nil ||
-					classes.Is_A_Class(instance, &DataModel_Class) ||
-					classes.Is_A_Class(instance, &Service_Class) {
+				if instance == nil ||
+				   instance.destroyed ||
+				   instance.parent != nil ||
+				   classes.Is_A_Class(instance, &DataModel_Class) ||
+				   classes.Is_A_Class(instance, &Service_Class) {
 					continue
 				}
 				total += 1
 				stats.unparented += 1
 				if len(rows) < limit {
-					append(&rows, Profiler_Unparented_Entry{
-						name = instance.name,
-						class_name = descriptor.info.name,
-					})
+					append(
+						&rows,
+						Profiler_Unparented_Entry {
+							name = instance.name,
+							class_name = descriptor.info.name,
+						},
+					)
 				}
 			}
 			if stats.unparented > 0 {
@@ -184,21 +189,34 @@ profiler_push_unparented_instances :: proc(
 
 profiler_asset_kind_index :: proc(kind: assetstore.Asset_Kind) -> int {
 	switch kind {
-	case .Unknown: return 0
-	case .Mesh: return 1
-	case .Texture: return 2
-	case .Audio: return 3
-	case .Data: return 4
-	case .Path_File: return 5
-	case .Animation: return 6
+	case .Unknown:
+		return 0
+	case .Mesh:
+		return 1
+	case .Texture:
+		return 2
+	case .Audio:
+		return 3
+	case .Data:
+		return 4
+	case .Path_File:
+		return 5
+	case .Animation:
+		return 6
 	}
 	return 0
 }
 
 profiler_push_asset_stats :: proc(L: ^vm.State) {
 	ASSET_DETAIL_LIMIT :: 2048
-	kind_names := [7]string{
-		"Unknown", "Mesh", "Texture", "Audio", "Data", "Path_File", "Animation",
+	kind_names := [7]string {
+		"Unknown",
+		"Mesh",
+		"Texture",
+		"Audio",
+		"Data",
+		"Path_File",
+		"Animation",
 	}
 	kind_counts: [7]u64
 	kind_bytes: [7]u64
@@ -221,12 +239,15 @@ profiler_push_asset_stats :: proc(L: ^vm.State) {
 			if name == "" {
 				name = entry.id
 			}
-			append(&rows, Profiler_Asset_Stats{
-				name = name,
-				path = entry.path,
-				kind_name = kind_names[kind],
-				bytes = bytes,
-			})
+			append(
+				&rows,
+				Profiler_Asset_Stats {
+					name = name,
+					path = entry.path,
+					kind_name = kind_names[kind],
+					bytes = bytes,
+				},
+			)
 		}
 	}
 
@@ -302,13 +323,16 @@ profiler_push_audio_stats :: proc(L: ^vm.State, registry: ^classes.Registry) {
 						if source == "" {
 							source = sound.content.uri
 						}
-						append(&sound_rows, Profiler_Audio_Sound_Stats{
-							name = object.name,
-							source = source,
-							loaded = loaded,
-							playing = playing,
-							pcm_sample_payload_bytes = pcm_bytes,
-						})
+						append(
+							&sound_rows,
+							Profiler_Audio_Sound_Stats {
+								name = object.name,
+								source = source,
+								loaded = loaded,
+								playing = playing,
+								pcm_sample_payload_bytes = pcm_bytes,
+							},
+						)
 					}
 				}
 			case "EditableSound":
@@ -335,11 +359,14 @@ profiler_push_audio_stats :: proc(L: ^vm.State, registry: ^classes.Registry) {
 			if name == "" {
 				name = entry.id
 			}
-			append(&asset_rows, Profiler_Audio_Asset_Stats{
-				name = name,
-				path = entry.path,
-				bytes = u64(len(entry.bytes)),
-			})
+			append(
+				&asset_rows,
+				Profiler_Audio_Asset_Stats {
+					name = name,
+					path = entry.path,
+					bytes = u64(len(entry.bytes)),
+				},
+			)
 		}
 	}
 
@@ -359,7 +386,11 @@ profiler_push_audio_stats :: proc(L: ^vm.State, registry: ^classes.Registry) {
 	profiler_push_number(L, "returnedAudioAssets", f64(len(asset_rows)))
 	profiler_push_bool(L, "audioAssetsTruncated", audio_asset_count > u64(len(asset_rows)))
 	profiler_push_bool(L, "fileDecoderMemoryMeasured", false)
-	profiler_push_string(L, "fileDecoderMemoryNote", "miniaudio owns file-decoder allocations; this API does not expose their resident byte count")
+	profiler_push_string(
+		L,
+		"fileDecoderMemoryNote",
+		"miniaudio owns file-decoder allocations; this API does not expose their resident byte count",
+	)
 
 	vm.NewTable(L, 0, len(sound_rows))
 	for row, i in sound_rows {
@@ -425,7 +456,8 @@ profiler_push_animation_stats :: proc(L: ^vm.State, registry: ^classes.Registry)
 								native_animation_meshes += 1
 								native_animation_clips += u64(clip_count)
 							}
-							native_clip_cpu_bytes += kineffi.Kine_Filament_GetMeshCpuAnimationBufferBytes(mesh)
+							native_clip_cpu_bytes +=
+								kineffi.Kine_Filament_GetMeshCpuAnimationBufferBytes(mesh)
 						}
 					}
 				}
@@ -441,11 +473,14 @@ profiler_push_animation_stats :: proc(L: ^vm.State, registry: ^classes.Registry)
 						if source == "" {
 							source = anim.clip_name
 						}
-						append(&animation_rows, Profiler_Animation_Object_Stats{
-							name = object.name,
-							source = source,
-							clip_index = anim.clip_index,
-						})
+						append(
+							&animation_rows,
+							Profiler_Animation_Object_Stats {
+								name = object.name,
+								source = source,
+								clip_index = anim.clip_index,
+							},
+						)
 					}
 				case "Animator":
 					animators += 1
@@ -468,19 +503,25 @@ profiler_push_animation_stats :: proc(L: ^vm.State, registry: ^classes.Registry)
 								animation_name = track.animation.name
 							}
 						}
-						append(&track_rows, Profiler_Animation_Track_Stats{
-							name = object.name,
-							animation = animation_name,
-							is_playing = state.isPlaying != 0,
-							length = state.length,
-							time_position = state.timePosition,
-							weight = state.weightCurrent,
-							speed = state.speed,
-						})
+						append(
+							&track_rows,
+							Profiler_Animation_Track_Stats {
+								name = object.name,
+								animation = animation_name,
+								is_playing = state.isPlaying != 0,
+								length = state.length,
+								time_position = state.timePosition,
+								weight = state.weightCurrent,
+								speed = state.speed,
+							},
+						)
 					}
-				case "KeyframeSequence": keyframe_sequences += 1
-				case "Keyframe": keyframes += 1
-				case "Pose": poses += 1
+				case "KeyframeSequence":
+					keyframe_sequences += 1
+				case "Keyframe":
+					keyframes += 1
+				case "Pose":
+					poses += 1
 				}
 			}
 		}
@@ -498,12 +539,15 @@ profiler_push_animation_stats :: proc(L: ^vm.State, registry: ^classes.Registry)
 			if name == "" {
 				name = entry.id
 			}
-			append(&asset_rows, Profiler_Asset_Stats{
-				name = name,
-				path = entry.path,
-				kind_name = "Animation",
-				bytes = bytes,
-			})
+			append(
+				&asset_rows,
+				Profiler_Asset_Stats {
+					name = name,
+					path = entry.path,
+					kind_name = "Animation",
+					bytes = bytes,
+				},
+			)
 		}
 	}
 
@@ -531,7 +575,11 @@ profiler_push_animation_stats :: proc(L: ^vm.State, registry: ^classes.Registry)
 	profiler_push_bool(L, "tracksTruncated", tracks > u64(len(track_rows)))
 	profiler_push_number(L, "returnedAnimationAssets", f64(len(asset_rows)))
 	profiler_push_bool(L, "assetsTruncated", animation_asset_count > u64(len(asset_rows)))
-	profiler_push_string(L, "nativeClipCpuBufferBytesScope", "KineMesh vector/string capacities; excludes allocator metadata and GPU-side animation state")
+	profiler_push_string(
+		L,
+		"nativeClipCpuBufferBytesScope",
+		"KineMesh vector/string capacities; excludes allocator metadata and GPU-side animation state",
+	)
 
 	vm.NewTable(L, 0, len(animation_rows))
 	for row, i in animation_rows {
@@ -582,12 +630,12 @@ profiler_mesh_add :: proc(
 		rows^[index].references += 1
 		return
 	}
-	stats := Profiler_Mesh_Stats{
-		mesh = mesh,
-		name = name,
-		class_name = class_name,
-		references = 1,
-	}
+	stats := Profiler_Mesh_Stats {
+			mesh       = mesh,
+			name       = name,
+			class_name = class_name,
+			references = 1,
+		}
 	when ODIN_OS != .JS {
 		stats.vertex_count = kineffi.Kine_Filament_GetMeshVertexCount(mesh)
 		stats.index_count = kineffi.Kine_Filament_GetMeshIndexCount(mesh)
@@ -598,11 +646,7 @@ profiler_mesh_add :: proc(
 	append(rows, stats)
 }
 
-profiler_push_mesh_stats :: proc(
-	L: ^vm.State,
-	registry: ^classes.Registry,
-	limit: int,
-) {
+profiler_push_mesh_stats :: proc(L: ^vm.State, registry: ^classes.Registry, limit: int) {
 	rows: [dynamic]Profiler_Mesh_Stats
 	indices := make(map[^kineffi.KineFilamentMesh]int)
 	mesh_instances: u64
@@ -623,11 +667,23 @@ profiler_push_mesh_stats :: proc(
 				if classes.Is_A_Class(object, &classes.MeshPart_Class) {
 					mesh_instances += 1
 					part := cast(^classes.MeshPart)object
-					profiler_mesh_add(&rows, &indices, part.native_mesh, object.name, descriptor.info.name)
+					profiler_mesh_add(
+						&rows,
+						&indices,
+						part.native_mesh,
+						object.name,
+						descriptor.info.name,
+					)
 				} else if classes.Is_A_Class(object, &classes.SpecialMesh_Class) {
 					mesh_instances += 1
 					special := cast(^classes.SpecialMesh)object
-					profiler_mesh_add(&rows, &indices, special.native_mesh, object.name, descriptor.info.name)
+					profiler_mesh_add(
+						&rows,
+						&indices,
+						special.native_mesh,
+						object.name,
+						descriptor.info.name,
+					)
 				}
 			}
 		}

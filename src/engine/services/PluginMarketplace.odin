@@ -49,18 +49,9 @@ PluginMarketplace_Load_Image :: proc(
 
 	fmt.println("[Marketplace] fetching ", kind, ": ", url)
 
-	data, ok := HttpService_GetAsync(
-		http_service,
-		url,
-		context.allocator,
-	)
+	data, ok := HttpService_GetAsync(http_service, url, context.allocator)
 
-	fmt.println(
-		"[Marketplace] fetch returned: ok=",
-		ok,
-		" bytes=",
-		len(data),
-	)
+	fmt.println("[Marketplace] fetch returned: ok=", ok, " bytes=", len(data))
 
 	if !ok || len(data) == 0 {
 		return ""
@@ -77,10 +68,7 @@ PluginMarketplace_Load_Image :: proc(
 
 	fmt.println("[Marketplace] registering ", content_id)
 
-	result := classes.ImageLabel_Register_Runtime_Image(
-		content_id,
-		data,
-	)
+	result := classes.ImageLabel_Register_Runtime_Image(content_id, data)
 
 	fmt.println("[Marketplace] registered ", result)
 
@@ -308,10 +296,14 @@ plugin_marketplace_namecall :: proc(
 					service.registry_body = body
 				} else {
 					if len(body) > 0 {delete(body)}
-					fmt.eprintln("[PluginMarketplace] registry unavailable; continuing with an empty plugin list")
+					fmt.eprintln(
+						"[PluginMarketplace] registry unavailable; continuing with an empty plugin list",
+					)
 				}
 			} else {
-				fmt.eprintln("[PluginMarketplace] HttpService unavailable; continuing with an empty plugin list")
+				fmt.eprintln(
+					"[PluginMarketplace] HttpService unavailable; continuing with an empty plugin list",
+				)
 			}
 		}
 
@@ -321,7 +313,11 @@ plugin_marketplace_namecall :: proc(
 		}
 
 		list: Plugin_List
-		if err := json.unmarshal_string(service.registry_body, &list, allocator = context.temp_allocator); err != nil {
+		if err := json.unmarshal_string(
+			service.registry_body,
+			&list,
+			allocator = context.temp_allocator,
+		); err != nil {
 			fmt.eprintf("[PluginMarketplace] invalid registry JSON: %v\n", err)
 			delete(service.registry_body)
 			service.registry_body = ""

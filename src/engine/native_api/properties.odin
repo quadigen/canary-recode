@@ -15,13 +15,13 @@ SDK_Vector2 :: struct {
 }
 
 SDK_Raycast_Hit_2D :: struct {
-	instance: u64,
+	instance:         u64,
 	position, normal: SDK_Vector2,
-	distance: f64,
+	distance:         f64,
 }
 
 SDK_Physics2DTransform :: struct {
-	position, size: SDK_Vector2,
+	position, size:   SDK_Vector2,
 	rotation_degrees: f64,
 }
 
@@ -39,22 +39,22 @@ SDK_NumberRange :: struct {
 }
 
 SDK_Property_Type :: enum i32 {
-	Invalid  = -1,
-	Nil      = 0,
-	Boolean  = 1,
-	Number   = 2,
-	String   = 3,
-	Vector3  = 4,
-	Instance = 5,
-	Other    = 6,
-	Color3      = 7,
-	Integer     = 8,
-	Vector2     = 9,
-	UDim        = 10,
-	UDim2       = 11,
-	NumberRange     = 12,
-	NumberSequence  = 13,
-	ColorSequence   = 14,
+	Invalid        = -1,
+	Nil            = 0,
+	Boolean        = 1,
+	Number         = 2,
+	String         = 3,
+	Vector3        = 4,
+	Instance       = 5,
+	Other          = 6,
+	Color3         = 7,
+	Integer        = 8,
+	Vector2        = 9,
+	UDim           = 10,
+	UDim2          = 11,
+	NumberRange    = 12,
+	NumberSequence = 13,
+	ColorSequence  = 14,
 }
 
 SDK_Input :: enum {
@@ -203,14 +203,31 @@ sdk_property_set :: proc(
 	case .Vector2:
 		datatypes.Push_Vector2(L, ctx.datatypes, datatypes.Vector2{f32(vector2.x), f32(vector2.y)})
 	case .UDim:
-		datatypes.Push_UDim(L, ctx.datatypes, datatypes.UDim{Scale = f32(udim.scale), Offset = f32(udim.offset)})
+		datatypes.Push_UDim(
+			L,
+			ctx.datatypes,
+			datatypes.UDim{Scale = f32(udim.scale), Offset = f32(udim.offset)},
+		)
 	case .UDim2:
-		datatypes.Push_UDim2(L, ctx.datatypes, datatypes.UDim2{
-			X_Scale = f32(udim2.x_scale), X_Offset = f32(udim2.x_offset),
-			Y_Scale = f32(udim2.y_scale), Y_Offset = f32(udim2.y_offset),
-		})
+		datatypes.Push_UDim2(
+			L,
+			ctx.datatypes,
+			datatypes.UDim2 {
+				X_Scale = f32(udim2.x_scale),
+				X_Offset = f32(udim2.x_offset),
+				Y_Scale = f32(udim2.y_scale),
+				Y_Offset = f32(udim2.y_offset),
+			},
+		)
 	case .NumberRange:
-		datatypes.Push_NumberRange(L, ctx.datatypes, datatypes.NumberRange{Min = f32(number_range.minimum), Max = f32(number_range.maximum)})
+		datatypes.Push_NumberRange(
+			L,
+			ctx.datatypes,
+			datatypes.NumberRange {
+				Min = f32(number_range.minimum),
+				Max = f32(number_range.maximum),
+			},
+		)
 	case .NumberSequence:
 		datatypes.Push_NumberSequence(L, ctx.datatypes, number_sequence)
 	case .ColorSequence:
@@ -244,14 +261,22 @@ sdk_value_type :: proc(L: ^vm.State) -> SDK_Property_Type {
 		binding := vm.UserdataBindingOf(L, -1)
 		if binding == nil {return .Other}
 		switch binding.name {
-		case "Instance": return .Instance
-		case "Color3": return .Color3
-		case "Vector2": return .Vector2
-		case "UDim": return .UDim
-		case "UDim2": return .UDim2
-		case "NumberRange": return .NumberRange
-		case "NumberSequence": return .NumberSequence
-		case "ColorSequence": return .ColorSequence
+		case "Instance":
+			return .Instance
+		case "Color3":
+			return .Color3
+		case "Vector2":
+			return .Vector2
+		case "UDim":
+			return .UDim
+		case "UDim2":
+			return .UDim2
+		case "NumberRange":
+			return .NumberRange
+		case "NumberSequence":
+			return .NumberSequence
+		case "ColorSequence":
+			return .ColorSequence
 		}
 		return .Other
 	case:
@@ -539,9 +564,12 @@ Kinemium_HandleGetValue :: proc "c" (
 	if !sdk_property_get(ctx, object, string(property)) {return false}
 	result: SDK_Value
 	#partial switch sdk_value_type(L) {
-	case .Nil: result.kind = .Nil
-	case .Boolean: result.kind = .Boolean; result.boolean = vm.ArgBoolean(L, -1)
-	case .Number: result.kind = .Number; result.number, _ = vm.ToNumber(L, -1)
+	case .Nil:
+		result.kind = .Nil
+	case .Boolean:
+		result.kind = .Boolean; result.boolean = vm.ArgBoolean(L, -1)
+	case .Number:
+		result.kind = .Number; result.number, _ = vm.ToNumber(L, -1)
 	case .Integer:
 		result.kind = .Integer
 		result.integer = vm.ArgInteger(L, -1)
@@ -563,7 +591,8 @@ Kinemium_HandleGetValue :: proc "c" (
 		result.kind = .Color3
 		color := datatypes.Arg_Color3(L, -1, ctx.datatypes)
 		result.vector = SDK_Vector3{f64(color.R), f64(color.G), f64(color.B)}
-	case: return false
+	case:
+		return false
 	}
 	output^ = result
 	sdk_clear_error(ctx)
@@ -571,19 +600,34 @@ Kinemium_HandleGetValue :: proc "c" (
 }
 
 @(export)
-Kinemium_HandleSetValue :: proc "c" (ctx: ^Context, handle: u64, property: cstring, value: ^SDK_Value) -> bool {
+Kinemium_HandleSetValue :: proc "c" (
+	ctx: ^Context,
+	handle: u64,
+	property: cstring,
+	value: ^SDK_Value,
+) -> bool {
 	context = odin_runtime.default_context()
 	if ctx == nil || property == nil || value == nil {return false}
 	object := resolve_handle(ctx, handle)
 	if object == nil {return false}
 	switch value.kind {
-	case .Nil: return sdk_property_set(ctx, object, string(property), .Nil)
-	case .Boolean: return sdk_property_set(ctx, object, string(property), .Boolean, boolean = value.boolean)
-	case .Number: return sdk_property_set(ctx, object, string(property), .Number, number = value.number)
-	case .Integer: return sdk_property_set(ctx, object, string(property), .Integer, integer = value.integer)
+	case .Nil:
+		return sdk_property_set(ctx, object, string(property), .Nil)
+	case .Boolean:
+		return sdk_property_set(ctx, object, string(property), .Boolean, boolean = value.boolean)
+	case .Number:
+		return sdk_property_set(ctx, object, string(property), .Number, number = value.number)
+	case .Integer:
+		return sdk_property_set(ctx, object, string(property), .Integer, integer = value.integer)
 	case .String:
 		if value.text == nil {return false}
-		return sdk_property_set(ctx, object, string(property), .String, string_value = string(value.text))
+		return sdk_property_set(
+			ctx,
+			object,
+			string(property),
+			.String,
+			string_value = string(value.text),
+		)
 	case .Vector3:
 		return sdk_property_set(ctx, object, string(property), .Vector3, vector = value.vector)
 	case .Instance:
@@ -594,7 +638,13 @@ Kinemium_HandleSetValue :: proc "c" (ctx: ^Context, handle: u64, property: cstri
 		}
 		return sdk_property_set(ctx, object, string(property), .Instance, reference = reference)
 	case .Color3:
-		return sdk_property_set(ctx, object, string(property), .Color3, color = SDK_Color3{value.vector.x, value.vector.y, value.vector.z})
+		return sdk_property_set(
+			ctx,
+			object,
+			string(property),
+			.Color3,
+			color = SDK_Color3{value.vector.x, value.vector.y, value.vector.z},
+		)
 	case .Other:
 		return false
 	}

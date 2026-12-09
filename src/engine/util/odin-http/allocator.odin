@@ -9,7 +9,7 @@ import "core:log"
 import "core:mem"
 
 // Defaults, reassigned when server is set up.
-initial_block_cap      := mem.Kilobyte * 256
+initial_block_cap := mem.Kilobyte * 256
 max_free_blocks_queued := 64
 
 // A lean, growing, block based allocator.
@@ -37,23 +37,31 @@ Block :: struct {
 }
 
 allocator :: proc(a: ^Allocator) -> mem.Allocator {
-	return {
-		procedure = allocator_proc,
-		data      = a,
-	}
+	return {procedure = allocator_proc, data = a}
 }
 
-allocator_init :: proc(a: ^Allocator, parent := context.allocator, loc := #caller_location) -> mem.Allocator_Error {
+allocator_init :: proc(
+	a: ^Allocator,
+	parent := context.allocator,
+	loc := #caller_location,
+) -> mem.Allocator_Error {
 	a.parent = parent
 	a.cap = initial_block_cap
 	a.curr = allocator_new_block(a, 0, 0, loc) or_return
 	return nil
 }
 
-allocator_proc :: proc(allocator_data: rawptr, mode: mem.Allocator_Mode,
-                             size, alignment: int,
-                             old_memory: rawptr, old_size: int,
-                             loc := #caller_location) -> (bytes: []byte, err: mem.Allocator_Error) {
+allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> (
+	bytes: []byte,
+	err: mem.Allocator_Error,
+) {
 
 	a := (^Allocator)(allocator_data)
 	switch mode {
@@ -91,7 +99,7 @@ allocator_proc :: proc(allocator_data: rawptr, mode: mem.Allocator_Mode,
 		// increase the offset.
 		if a.last_alloc == old_memory {
 			needed := size - old_size
-			got    := a.curr.size - a.curr.offset
+			got := a.curr.size - a.curr.offset
 			if needed <= got {
 				a.curr.offset += needed
 				return mem.byte_slice(old_memory, size), nil
@@ -113,14 +121,23 @@ allocator_proc :: proc(allocator_data: rawptr, mode: mem.Allocator_Mode,
 	case .Query_Info:
 		return nil, .Mode_Not_Implemented
 
-	case: unreachable()
+	case:
+		unreachable()
 	}
 }
 
-allocator_new_block :: proc(a: ^Allocator, min_size: int, alignment: int, loc := #caller_location) -> (b: ^Block, err: mem.Allocator_Error) {
+allocator_new_block :: proc(
+	a: ^Allocator,
+	min_size: int,
+	alignment: int,
+	loc := #caller_location,
+) -> (
+	b: ^Block,
+	err: mem.Allocator_Error,
+) {
 	base_offset := max(alignment, size_of(Block))
-	total       := max(a.cap, min_size + base_offset)
-	a.cap       *= 2
+	total := max(a.cap, min_size + base_offset)
+	a.cap *= 2
 
 	assert_has_td(loc)
 	if bucket, has_bucket := &td.free_temp_blocks[total]; has_bucket {
@@ -132,43 +149,59 @@ allocator_new_block :: proc(a: ^Allocator, min_size: int, alignment: int, loc :=
 
 	if b == nil {
 		data := mem.alloc(total, max(16, align_of(Block)), a.parent, loc) or_return
-		b     = (^Block)(data)
+		b = (^Block)(data)
 	}
 
 	b.total_size = total
-	b.size       = total - base_offset
-	b.offset     = base_offset
-	b.prev       = a.curr
-	a.curr       = b
+	b.size = total - base_offset
+	b.offset = base_offset
+	b.prev = a.curr
+	a.curr = b
 	return
 }
 
-allocator_alloc_zerod :: proc(a: ^Allocator, size: int, alignment: int, loc := #caller_location) -> (bytes: []byte, err: mem.Allocator_Error) {
+allocator_alloc_zerod :: proc(
+	a: ^Allocator,
+	size: int,
+	alignment: int,
+	loc := #caller_location,
+) -> (
+	bytes: []byte,
+	err: mem.Allocator_Error,
+) {
 	bytes, err = allocator_alloc_non_zerod(a, size, alignment, loc)
 	mem.zero_slice(bytes)
 	return
 }
 
-allocator_alloc_non_zerod :: proc(a: ^Allocator, size: int, alignment: int, loc := #caller_location) -> (bytes: []byte, err: mem.Allocator_Error) {
-	if size == 0 { return }
+allocator_alloc_non_zerod :: proc(
+	a: ^Allocator,
+	size: int,
+	alignment: int,
+	loc := #caller_location,
+) -> (
+	bytes: []byte,
+	err: mem.Allocator_Error,
+) {
+	if size == 0 {return}
 
 	block := a.curr
 	data := ([^]byte)(&block.data)
 
 	assert(block != nil, "you must initialize the allocator first", loc)
-	assert(alignment & (alignment-1) == 0, "non-power of two alignment", loc)
+	assert(alignment & (alignment - 1) == 0, "non-power of two alignment", loc)
 
 	// TODO: handle int overflows.
 
 	needed := int(mem.align_forward_uint(uint(size), uint(alignment)))
 	if block.offset + needed > block.size {
 		block = allocator_new_block(a, needed, alignment, loc) or_return
-		data  = ([^]byte)(&block.data)
+		data = ([^]byte)(&block.data)
 	}
 
 	alignment_offset := 0; {
-		ptr  := uintptr(data[block.offset:])
-		mask := uintptr(alignment-1)
+		ptr := uintptr(data[block.offset:])
+		mask := uintptr(alignment - 1)
 		if ptr & mask != 0 {
 			alignment_offset = int(uintptr(alignment) - (ptr & mask))
 		}
@@ -181,17 +214,24 @@ allocator_alloc_non_zerod :: proc(a: ^Allocator, size: int, alignment: int, loc 
 	return
 }
 
-allocator_free_all :: proc(a: ^Allocator, loc := #caller_location) -> (blocks: int, total_size: int, total_used: int) {
+allocator_free_all :: proc(
+	a: ^Allocator,
+	loc := #caller_location,
+) -> (
+	blocks: int,
+	total_size: int,
+	total_used: int,
+) {
 	blocks += 1
 	total_size += a.curr.size + size_of(Block)
 	total_used += a.curr.offset
 
 	for a.curr.prev != nil {
-		block      := a.curr
-		blocks     += 1
+		block := a.curr
+		blocks += 1
 		total_size += block.total_size
 		total_used += block.offset
-		a.curr      = block.prev.?
+		a.curr = block.prev.?
 		allocator_free_block(a, block, loc)
 	}
 
@@ -218,7 +258,7 @@ allocator_free_block :: proc(a: ^Allocator, b: ^Block, loc := #caller_location) 
 	if !is_initialized {
 		td.free_temp_blocks[b.total_size] = {}
 		bucket = &td.free_temp_blocks[b.total_size]
-		queue.init(bucket, max_free_blocks_queued, allocator=td.free_temp_blocks.allocator)
+		queue.init(bucket, max_free_blocks_queued, allocator = td.free_temp_blocks.allocator)
 	}
 
 	b.prev = nil
@@ -234,7 +274,7 @@ test_allocator_alignment_boundary :: proc(t: ^testing.T) {
 	allocator_init(&arena)
 	context.allocator = allocator(&arena)
 
-	_, _ = mem.alloc(int(arena.cap)-120)
+	_, _ = mem.alloc(int(arena.cap) - 120)
 	_, err := mem.alloc(112, 32)
 	testing.expect_value(t, err, nil)
 }

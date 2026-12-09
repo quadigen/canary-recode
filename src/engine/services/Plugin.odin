@@ -23,21 +23,21 @@ Plugin_Class := classes.Class_Info {
 }
 
 Plugin :: struct {
-	using service:   Service,
-	call_count:      i64,
-	active:          bool,
-	exclusive_mouse: bool,
-	deactivation:    ^signals.Signal,
-	unloading:       ^signals.Signal,
-	settings:        map[string]Studio_Setting,
+	using service:       Service,
+	call_count:          i64,
+	active:              bool,
+	exclusive_mouse:     bool,
+	deactivation:        ^signals.Signal,
+	unloading:           ^signals.Signal,
+	settings:            map[string]Studio_Setting,
 	setting_definitions: map[string]Plugin_Setting_Definition,
-	setting_changed: map[string]^signals.Signal,
-	buttons:         [dynamic]^PluginButton,
-	toolbars:        [dynamic]^PluginToolbar,
-	menus:           [dynamic]^PluginMenu,
-	dock_widgets:    [dynamic]^DockWidgetPluginGui,
-	next_button_id:  i64,
-	next_dock_id:    i64,
+	setting_changed:     map[string]^signals.Signal,
+	buttons:             [dynamic]^PluginButton,
+	toolbars:            [dynamic]^PluginToolbar,
+	menus:               [dynamic]^PluginMenu,
+	dock_widgets:        [dynamic]^DockWidgetPluginGui,
+	next_button_id:      i64,
+	next_dock_id:        i64,
 }
 
 PluginButton_Kind :: enum {
@@ -61,7 +61,6 @@ PluginButton :: struct {
 	clickable_when_viewport_hidden: bool,
 	triggered:                      ^signals.Signal,
 	clicked:                        ^signals.Signal,
-	// Kinemium extension: a key chord such as "Ctrl+Shift+K" that triggers the action.
 	shortcut:                       string,
 	shortcut_key:                   enums.KeyCode,
 	shortcut_mods:                  bit_set[enums.ModifierKey],
@@ -513,10 +512,13 @@ plugin_find_button :: proc(service: ^Plugin, id: i64) -> ^PluginButton {
 	return nil
 }
 
-// Parses "Ctrl+Shift+K" style chords. Modifier names: Ctrl/Control,
-// Shift, Alt/Option, Meta/Cmd/Command/Super. The key is an Enum.KeyCode name;
-// single digits map to One..Nine and Zero. An empty string clears the chord.
-Plugin_Parse_Shortcut :: proc(text: string) -> (key: enums.KeyCode, mods: bit_set[enums.ModifierKey], ok: bool) {
+Plugin_Parse_Shortcut :: proc(
+	text: string,
+) -> (
+	key: enums.KeyCode,
+	mods: bit_set[enums.ModifierKey],
+	ok: bool,
+) {
 	trimmed := strings.trim_space(text)
 	if trimmed == "" {return .None, {}, true}
 	parts := strings.split(trimmed, "+", context.temp_allocator)
@@ -537,9 +539,22 @@ Plugin_Parse_Shortcut :: proc(text: string) -> (key: enums.KeyCode, mods: bit_se
 			}
 			continue
 		}
-		digits := [10]string{"Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"}
+		digits := [10]string {
+			"Zero",
+			"One",
+			"Two",
+			"Three",
+			"Four",
+			"Five",
+			"Six",
+			"Seven",
+			"Eight",
+			"Nine",
+		}
 		if len(token) == 1 && token[0] >= '0' && token[0] <= '9' {token = digits[token[0] - '0']}
-		if len(token) == 1 && token[0] >= 'a' && token[0] <= 'z' {token = strings.to_upper(token, context.temp_allocator)}
+		if len(token) == 1 &&
+		   token[0] >= 'a' &&
+		   token[0] <= 'z' {token = strings.to_upper(token, context.temp_allocator)}
 		value, found := reflect.enum_from_name(enums.KeyCode, token)
 		if !found || value == .None || plugin_is_modifier_key(value) {return .None, {}, false}
 		key = value
@@ -549,7 +564,14 @@ Plugin_Parse_Shortcut :: proc(text: string) -> (key: enums.KeyCode, mods: bit_se
 
 plugin_is_modifier_key :: proc(key: enums.KeyCode) -> bool {
 	#partial switch key {
-	case .LeftShift, .RightShift, .LeftControl, .RightControl, .LeftAlt, .RightAlt, .LeftSuper, .RightSuper:
+	case .LeftShift,
+	     .RightShift,
+	     .LeftControl,
+	     .RightControl,
+	     .LeftAlt,
+	     .RightAlt,
+	     .LeftSuper,
+	     .RightSuper:
 		return true
 	}
 	return false
@@ -562,15 +584,16 @@ plugin_shortcut_owner :: proc(
 ) -> ^PluginButton {
 	if service == nil {return nil}
 	for button in service.buttons {
-		if button != nil && button.kind == .Action && button.shortcut_key == key && button.shortcut_mods == mods {
+		if button != nil &&
+		   button.kind == .Action &&
+		   button.shortcut_key == key &&
+		   button.shortcut_mods == mods {
 			return button
 		}
 	}
 	return nil
 }
 
-// Called for every key press that no TextBox is capturing. Returns true when
-// an enabled action owned the chord, so the key is not passed to the game.
 plugin_dispatch_shortcut :: proc(
 	registry: ^Registry,
 	L: ^vm.State,
@@ -608,10 +631,10 @@ Plugin_construct :: proc(
 ) -> ^classes.Object {
 	service := new(Plugin)
 	service^ = Plugin {
-		service  = Service_Init(&Plugin_Class, "Plugin", data_model),
-		settings = make(map[string]Studio_Setting),
+		service             = Service_Init(&Plugin_Class, "Plugin", data_model),
+		settings            = make(map[string]Studio_Setting),
 		setting_definitions = make(map[string]Plugin_Setting_Definition),
-		setting_changed = make(map[string]^signals.Signal),
+		setting_changed     = make(map[string]^signals.Signal),
 	}
 
 	if service.data_model != nil &&
@@ -1576,11 +1599,21 @@ plugin_button_set :: proc(
 		text := vm.ArgString(L, value_index)
 		key, mods, ok := Plugin_Parse_Shortcut(text)
 		if !ok {
-			_ = vm.RaiseError(L, fmt.tprintf("invalid shortcut %q: use modifiers and a KeyCode name, like \"Ctrl+Shift+K\"", text))
+			_ = vm.RaiseError(
+				L,
+				fmt.tprintf(
+					"invalid shortcut %q: use modifiers and a KeyCode name, like \"Ctrl+Shift+K\"",
+					text,
+				),
+			)
 			return true
 		}
-		if conflict := plugin_shortcut_owner(button.plugin, key, mods); conflict != nil && conflict != button && key != .None {
-			_ = vm.RaiseError(L, fmt.tprintf("shortcut %q is already used by %q", text, conflict.action_id))
+		if conflict := plugin_shortcut_owner(button.plugin, key, mods);
+		   conflict != nil && conflict != button && key != .None {
+			_ = vm.RaiseError(
+				L,
+				fmt.tprintf("shortcut %q is already used by %q", text, conflict.action_id),
+			)
 			return true
 		}
 		old_value = button.shortcut
@@ -2517,7 +2550,10 @@ Plugin_namecall :: proc(
 		)
 		return 1, true
 	case "GetService":
-		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(
+			L,
+			Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)),
+		)
 		return 1, true
 	case "Activate":
 		service.active = true
@@ -2541,7 +2577,8 @@ Plugin_namecall :: proc(
 	case "GetPluginActions":
 		vm.NewTable(L)
 		count := 0
-		if descriptor := classes.Find_Class(service.signal_registry, "PluginAction"); descriptor != nil {
+		if descriptor := classes.Find_Class(service.signal_registry, "PluginAction");
+		   descriptor != nil {
 			for object in descriptor.instances {
 				if object == nil || object.destroyed {continue}
 				if (cast(^PluginAction)object).button.plugin != service {continue}
@@ -2553,7 +2590,8 @@ Plugin_namecall :: proc(
 		return 1, true
 	case "FindPluginAction":
 		id := vm.ArgString(L, 2)
-		if descriptor := classes.Find_Class(service.signal_registry, "PluginAction"); descriptor != nil {
+		if descriptor := classes.Find_Class(service.signal_registry, "PluginAction");
+		   descriptor != nil {
 			for object in descriptor.instances {
 				if object == nil || object.destroyed {continue}
 				action := cast(^PluginAction)object
@@ -2609,20 +2647,37 @@ Plugin_namecall :: proc(
 		plugin_get_scoped_settings(service, L, plugin_id)
 		return 1, true
 	case "GetPluginSetting":
-		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
-			return vm.RaiseError(L, "Reading registered plugin settings from Studio requires Studio capability"), true
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return vm.RaiseError(
+					L,
+					"Reading registered plugin settings from Studio requires Studio capability",
+				),
+				true
 		}
 		plugin_get_registered_setting(service, L, vm.ArgString(L, 2), vm.ArgString(L, 3))
 		return 1, true
 	case "GetRegisteredSettings":
-		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
 			return vm.RaiseError(L, "Registered plugin settings require Studio capability"), true
 		}
 		plugin_get_registered_settings(service, L)
 		return 1, true
 	case "SetPluginSetting":
-		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
-			return vm.RaiseError(L, "Changing plugin settings from Studio requires Studio capability"), true
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return vm.RaiseError(
+					L,
+					"Changing plugin settings from Studio requires Studio capability",
+				),
+				true
 		}
 		stored, error := plugin_setting_store_value(
 			service,

@@ -1,68 +1,78 @@
 package zip
 
-import "core:c/libc"
 import "core:c"
+import "core:c/libc"
 
-MZ_ZIP_MAX_IO_BUF_SIZE               :: 65536
-MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE     :: 512
+MZ_ZIP_MAX_IO_BUF_SIZE :: 65536
+MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE :: 512
 MZ_ZIP_MAX_ARCHIVE_FILE_COMMENT_SIZE :: 512
 
 mz_zip_archive_file_stat :: struct {
 	/* Central directory file index. */
-	m_file_index: mz_uint32,
+	m_file_index:       mz_uint32,
 
 	/* Byte offset of this entry in the archive's central directory. Note we currently only support up to UINT_MAX or less bytes in the central dir. */
-	m_central_dir_ofs: mz_uint64,
+	m_central_dir_ofs:  mz_uint64,
 
 	/* These fields are copied directly from the zip's central dir. */
-	m_version_made_by: mz_uint16,
-	m_version_needed:  mz_uint16,
-	m_bit_flag:        mz_uint16,
-	m_method:          mz_uint16,
+	m_version_made_by:  mz_uint16,
+	m_version_needed:   mz_uint16,
+	m_bit_flag:         mz_uint16,
+	m_method:           mz_uint16,
 
 	/* CRC-32 of uncompressed data. */
-	m_crc32: mz_uint32,
+	m_crc32:            mz_uint32,
 
 	/* File's compressed size. */
-	m_comp_size: mz_uint64,
+	m_comp_size:        mz_uint64,
 
 	/* File's uncompressed size. Note, I've seen some old archives where directory entries had 512 bytes for their uncompressed sizes, but when you try to unpack them you actually get 0 bytes. */
-	m_uncomp_size: mz_uint64,
+	m_uncomp_size:      mz_uint64,
 
 	/* Zip internal and external file attributes. */
-	m_internal_attr: mz_uint16,
-	m_external_attr: mz_uint32,
+	m_internal_attr:    mz_uint16,
+	m_external_attr:    mz_uint32,
 
 	/* Entry's local header file offset in bytes. */
 	m_local_header_ofs: mz_uint64,
 
 	/* Size of comment in bytes. */
-	m_comment_size: mz_uint32,
+	m_comment_size:     mz_uint32,
 
 	/* MZ_TRUE if the entry appears to be a directory. */
-	m_is_directory: mz_bool,
+	m_is_directory:     mz_bool,
 
 	/* MZ_TRUE if the entry uses encryption/strong encryption (which miniz_zip doesn't support) */
-	m_is_encrypted: mz_bool,
+	m_is_encrypted:     mz_bool,
 
 	/* MZ_TRUE if the file is not encrypted, a patch file, and if it uses a compression method we support. */
-	m_is_supported: mz_bool,
+	m_is_supported:     mz_bool,
 
 	/* Filename. If string ends in '/' it's a subdirectory entry. */
 	/* Guaranteed to be zero terminated, may be truncated to fit. */
-	m_filename: [512]i8,
+	m_filename:         [512]i8,
 
 	/* Comment field. */
 	/* Guaranteed to be zero terminated, may be truncated to fit. */
-	m_comment: [512]i8,
-	m_time:    libc.time_t,
+	m_comment:          [512]i8,
+	m_time:             libc.time_t,
 }
 
-mz_file_read_func         :: proc "c" (pOpaque: rawptr, file_ofs: mz_uint64, pBuf: rawptr, n: c.size_t) -> c.size_t
-mz_file_write_func        :: proc "c" (pOpaque: rawptr, file_ofs: mz_uint64, pBuf: rawptr, n: c.size_t) -> c.size_t
-mz_file_needs_keepalive   :: proc "c" (pOpaque: rawptr) -> mz_bool
+mz_file_read_func :: proc "c" (
+	pOpaque: rawptr,
+	file_ofs: mz_uint64,
+	pBuf: rawptr,
+	n: c.size_t,
+) -> c.size_t
+mz_file_write_func :: proc "c" (
+	pOpaque: rawptr,
+	file_ofs: mz_uint64,
+	pBuf: rawptr,
+	n: c.size_t,
+) -> c.size_t
+mz_file_needs_keepalive :: proc "c" (pOpaque: rawptr) -> mz_bool
 mz_zip_internal_state_tag :: struct {}
-mz_zip_internal_state     :: mz_zip_internal_state_tag
+mz_zip_internal_state :: mz_zip_internal_state_tag
 
 mz_zip_mode :: enum i32 {
 	INVALID                    = 0,
@@ -76,8 +86,8 @@ mz_zip_flags :: enum i32 {
 	IGNORE_PATH                   = 512,
 	COMPRESSED_DATA               = 1024,
 	DO_NOT_SORT_CENTRAL_DIRECTORY = 2048,
-	VALIDATE_LOCATE_FILE_FLAG     = 4096,  /* if enabled, mz_zip_reader_locate_file() will be called on each file as its validated to ensure the func finds the file in the central dir (intended for testing) */
-	VALIDATE_HEADERS_ONLY         = 8192,  /* validate the local headers, but don't decompress the entire file and check the crc32 */
+	VALIDATE_LOCATE_FILE_FLAG     = 4096, /* if enabled, mz_zip_reader_locate_file() will be called on each file as its validated to ensure the func finds the file in the central dir (intended for testing) */
+	VALIDATE_HEADERS_ONLY         = 8192, /* validate the local headers, but don't decompress the entire file and check the crc32 */
 	WRITE_ZIP64                   = 16384, /* always use the zip64 file format, instead of the original zip file format with automatic switch to zip64. Use as flags parameter with mz_zip_writer_init*_v2 */
 	WRITE_ALLOW_READING           = 32768,
 	ASCII_FILENAME                = 65536,
@@ -140,27 +150,32 @@ mz_zip_archive :: struct {
 	m_central_directory_file_ofs: mz_uint64,
 
 	/* We only support up to UINT32_MAX files in zip64 mode. */
-	m_total_files:           mz_uint32,
-	m_zip_mode:              mz_zip_mode,
-	m_zip_type:              mz_zip_type,
-	m_last_error:            mz_zip_error,
-	m_file_offset_alignment: mz_uint64,
-	m_pAlloc:                mz_alloc_func,
-	m_pFree:                 mz_free_func,
-	m_pRealloc:              mz_realloc_func,
-	m_pAlloc_opaque:         rawptr,
-	m_pRead:                 mz_file_read_func,
-	m_pWrite:                mz_file_write_func,
-	m_pNeeds_keepalive:      mz_file_needs_keepalive,
-	m_pIO_opaque:            rawptr,
-	m_pState:                ^mz_zip_internal_state,
+	m_total_files:                mz_uint32,
+	m_zip_mode:                   mz_zip_mode,
+	m_zip_type:                   mz_zip_type,
+	m_last_error:                 mz_zip_error,
+	m_file_offset_alignment:      mz_uint64,
+	m_pAlloc:                     mz_alloc_func,
+	m_pFree:                      mz_free_func,
+	m_pRealloc:                   mz_realloc_func,
+	m_pAlloc_opaque:              rawptr,
+	m_pRead:                      mz_file_read_func,
+	m_pWrite:                     mz_file_write_func,
+	m_pNeeds_keepalive:           mz_file_needs_keepalive,
+	m_pIO_opaque:                 rawptr,
+	m_pState:                     ^mz_zip_internal_state,
 }
 
 mz_zip_reader_extract_iter_state :: struct {
 	pZip:                                                                                   ^mz_zip_archive,
 	flags:                                                                                  mz_uint,
 	status:                                                                                 i32,
-	read_buf_size, read_buf_ofs, read_buf_avail, comp_remaining, out_buf_ofs, cur_file_ofs: mz_uint64,
+	read_buf_size,
+	read_buf_ofs,
+	read_buf_avail,
+	comp_remaining,
+	out_buf_ofs,
+	cur_file_ofs: mz_uint64,
 	file_stat:                                                                              mz_zip_archive_file_stat,
 	pRead_buf:                                                                              rawptr,
 	pWrite_buf:                                                                             rawptr,
@@ -173,17 +188,17 @@ when ODIN_OS == .Windows do foreign import lib "../../../../vendor/build/lib/Kin
 when #config(KINE_ANDROID, false) do foreign import lib "../../../../build/android-native/lib/libKinemiumLibs.a"
 when ODIN_OS != .Windows && !#config(KINE_ANDROID, false) do foreign import lib "../../../../vendor/build/lib/KinemiumLibs.a"
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/* Inits a ZIP archive reader. */
 	/* These functions read and validate the archive's central directory. */
-	mz_zip_reader_init     :: proc(pZip: ^mz_zip_archive, size: mz_uint64, flags: mz_uint) -> mz_bool ---
+	mz_zip_reader_init :: proc(pZip: ^mz_zip_archive, size: mz_uint64, flags: mz_uint) -> mz_bool ---
 	mz_zip_reader_init_mem :: proc(pZip: ^mz_zip_archive, pMem: rawptr, size: c.size_t, flags: mz_uint) -> mz_bool ---
 
 	/* Read a archive from a disk file. */
 	/* file_start_ofs is the file offset where the archive actually begins, or 0. */
 	/* actual_archive_size is the true total size of the archive, which may be smaller than the file's actual size on disk. If zero the entire file is treated as the archive. */
-	mz_zip_reader_init_file    :: proc(pZip: ^mz_zip_archive, pFilename: cstring, flags: mz_uint32) -> mz_bool ---
+	mz_zip_reader_init_file :: proc(pZip: ^mz_zip_archive, pFilename: cstring, flags: mz_uint32) -> mz_bool ---
 	mz_zip_reader_init_file_v2 :: proc(pZip: ^mz_zip_archive, pFilename: cstring, flags: mz_uint, file_start_ofs: mz_uint64, archive_size: mz_uint64) -> mz_bool ---
 
 	/* Read an archive from an already opened FILE, beginning at the current file position. */
@@ -197,24 +212,24 @@ foreign lib {
 	/* Clears a mz_zip_archive struct to all zeros. */
 	/* Important: This must be done before passing the struct to any mz_zip functions. */
 	mz_zip_zero_struct :: proc(pZip: ^mz_zip_archive) ---
-	mz_zip_get_mode    :: proc(pZip: ^mz_zip_archive) -> mz_zip_mode ---
-	mz_zip_get_type    :: proc(pZip: ^mz_zip_archive) -> mz_zip_type ---
+	mz_zip_get_mode :: proc(pZip: ^mz_zip_archive) -> mz_zip_mode ---
+	mz_zip_get_type :: proc(pZip: ^mz_zip_archive) -> mz_zip_type ---
 
 	/* Returns the total number of files in the archive. */
-	mz_zip_reader_get_num_files          :: proc(pZip: ^mz_zip_archive) -> mz_uint ---
-	mz_zip_get_archive_size              :: proc(pZip: ^mz_zip_archive) -> mz_uint64 ---
+	mz_zip_reader_get_num_files :: proc(pZip: ^mz_zip_archive) -> mz_uint ---
+	mz_zip_get_archive_size :: proc(pZip: ^mz_zip_archive) -> mz_uint64 ---
 	mz_zip_get_archive_file_start_offset :: proc(pZip: ^mz_zip_archive) -> mz_uint64 ---
-	mz_zip_get_cfile                     :: proc(pZip: ^mz_zip_archive) -> ^libc.FILE ---
+	mz_zip_get_cfile :: proc(pZip: ^mz_zip_archive) -> ^libc.FILE ---
 
 	/* Reads n bytes of raw archive data, starting at file offset file_ofs, to pBuf. */
 	mz_zip_read_archive_data :: proc(pZip: ^mz_zip_archive, file_ofs: mz_uint64, pBuf: rawptr, n: c.size_t) -> c.size_t ---
 
 	/* All mz_zip funcs set the m_last_error field in the mz_zip_archive struct. These functions retrieve/manipulate this field. */
 	/* Note that the m_last_error functionality is not thread safe. */
-	mz_zip_set_last_error   :: proc(pZip: ^mz_zip_archive, err_num: mz_zip_error) -> mz_zip_error ---
-	mz_zip_peek_last_error  :: proc(pZip: ^mz_zip_archive) -> mz_zip_error ---
+	mz_zip_set_last_error :: proc(pZip: ^mz_zip_archive, err_num: mz_zip_error) -> mz_zip_error ---
+	mz_zip_peek_last_error :: proc(pZip: ^mz_zip_archive) -> mz_zip_error ---
 	mz_zip_clear_last_error :: proc(pZip: ^mz_zip_archive) -> mz_zip_error ---
-	mz_zip_get_last_error   :: proc(pZip: ^mz_zip_archive) -> mz_zip_error ---
+	mz_zip_get_last_error :: proc(pZip: ^mz_zip_archive) -> mz_zip_error ---
 	mz_zip_get_error_string :: proc(mz_err: mz_zip_error) -> cstring ---
 
 	/* MZ_TRUE if the archive file entry is a directory entry. */
@@ -233,7 +248,7 @@ foreign lib {
 	/* Attempts to locates a file in the archive's central directory. */
 	/* Valid flags: MZ_ZIP_FLAG_CASE_SENSITIVE, MZ_ZIP_FLAG_IGNORE_PATH */
 	/* Returns -1 if the file cannot be found. */
-	mz_zip_reader_locate_file    :: proc(pZip: ^mz_zip_archive, pName: cstring, pComment: cstring, flags: mz_uint) -> i32 ---
+	mz_zip_reader_locate_file :: proc(pZip: ^mz_zip_archive, pName: cstring, pComment: cstring, flags: mz_uint) -> i32 ---
 	mz_zip_reader_locate_file_v2 :: proc(pZip: ^mz_zip_archive, pName: cstring, pComment: cstring, flags: mz_uint, file_index: ^mz_uint32) -> mz_bool ---
 
 	/* Returns detailed information about an archive file entry. */
@@ -249,36 +264,36 @@ foreign lib {
 
 	/* Extracts a archive file to a memory buffer using no memory allocation. */
 	/* There must be at least enough room on the stack to store the inflator's state (~34KB or so). */
-	mz_zip_reader_extract_to_mem_no_alloc      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pBuf: rawptr, buf_size: c.size_t, flags: mz_uint, pUser_read_buf: rawptr, user_read_buf_size: c.size_t) -> mz_bool ---
+	mz_zip_reader_extract_to_mem_no_alloc :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pBuf: rawptr, buf_size: c.size_t, flags: mz_uint, pUser_read_buf: rawptr, user_read_buf_size: c.size_t) -> mz_bool ---
 	mz_zip_reader_extract_file_to_mem_no_alloc :: proc(pZip: ^mz_zip_archive, pFilename: cstring, pBuf: rawptr, buf_size: c.size_t, flags: mz_uint, pUser_read_buf: rawptr, user_read_buf_size: c.size_t) -> mz_bool ---
 
 	/* Extracts a archive file to a memory buffer. */
-	mz_zip_reader_extract_to_mem      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pBuf: rawptr, buf_size: c.size_t, flags: mz_uint) -> mz_bool ---
+	mz_zip_reader_extract_to_mem :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pBuf: rawptr, buf_size: c.size_t, flags: mz_uint) -> mz_bool ---
 	mz_zip_reader_extract_file_to_mem :: proc(pZip: ^mz_zip_archive, pFilename: cstring, pBuf: rawptr, buf_size: c.size_t, flags: mz_uint) -> mz_bool ---
 
 	/* Extracts a archive file to a dynamically allocated heap buffer. */
 	/* The memory will be allocated via the mz_zip_archive's alloc/realloc functions. */
 	/* Returns NULL and sets the last error on failure. */
-	mz_zip_reader_extract_to_heap      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pSize: ^c.size_t, flags: mz_uint) -> rawptr ---
+	mz_zip_reader_extract_to_heap :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pSize: ^c.size_t, flags: mz_uint) -> rawptr ---
 	mz_zip_reader_extract_file_to_heap :: proc(pZip: ^mz_zip_archive, pFilename: cstring, pSize: ^c.size_t, flags: mz_uint) -> rawptr ---
 
 	/* Extracts a archive file using a callback function to output the file's data. */
-	mz_zip_reader_extract_to_callback      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pCallback: mz_file_write_func, pOpaque: rawptr, flags: mz_uint) -> mz_bool ---
+	mz_zip_reader_extract_to_callback :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pCallback: mz_file_write_func, pOpaque: rawptr, flags: mz_uint) -> mz_bool ---
 	mz_zip_reader_extract_file_to_callback :: proc(pZip: ^mz_zip_archive, pFilename: cstring, pCallback: mz_file_write_func, pOpaque: rawptr, flags: mz_uint) -> mz_bool ---
 
 	/* Extract a file iteratively */
-	mz_zip_reader_extract_iter_new      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, flags: mz_uint) -> ^mz_zip_reader_extract_iter_state ---
+	mz_zip_reader_extract_iter_new :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, flags: mz_uint) -> ^mz_zip_reader_extract_iter_state ---
 	mz_zip_reader_extract_file_iter_new :: proc(pZip: ^mz_zip_archive, pFilename: cstring, flags: mz_uint) -> ^mz_zip_reader_extract_iter_state ---
-	mz_zip_reader_extract_iter_read     :: proc(pState: ^mz_zip_reader_extract_iter_state, pvBuf: rawptr, buf_size: c.size_t) -> c.size_t ---
-	mz_zip_reader_extract_iter_free     :: proc(pState: ^mz_zip_reader_extract_iter_state) -> mz_bool ---
+	mz_zip_reader_extract_iter_read :: proc(pState: ^mz_zip_reader_extract_iter_state, pvBuf: rawptr, buf_size: c.size_t) -> c.size_t ---
+	mz_zip_reader_extract_iter_free :: proc(pState: ^mz_zip_reader_extract_iter_state) -> mz_bool ---
 
 	/* Extracts a archive file to a disk file and sets its last accessed and modified times. */
 	/* This function only extracts files, not archive directory records. */
-	mz_zip_reader_extract_to_file      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pDst_filename: cstring, flags: mz_uint) -> mz_bool ---
+	mz_zip_reader_extract_to_file :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, pDst_filename: cstring, flags: mz_uint) -> mz_bool ---
 	mz_zip_reader_extract_file_to_file :: proc(pZip: ^mz_zip_archive, pArchive_filename: cstring, pDst_filename: cstring, flags: mz_uint) -> mz_bool ---
 
 	/* Extracts a archive file starting at the current position in the destination FILE stream. */
-	mz_zip_reader_extract_to_cfile      :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, File: ^libc.FILE, flags: mz_uint) -> mz_bool ---
+	mz_zip_reader_extract_to_cfile :: proc(pZip: ^mz_zip_archive, file_index: mz_uint, File: ^libc.FILE, flags: mz_uint) -> mz_bool ---
 	mz_zip_reader_extract_file_to_cfile :: proc(pZip: ^mz_zip_archive, pArchive_filename: cstring, pFile: ^libc.FILE, flags: mz_uint) -> mz_bool ---
 
 	/* This function compares the archive's local headers, the optional local zip64 extended information block, and the optional descriptor following the compressed data vs. the data in the central directory. */
@@ -289,7 +304,7 @@ foreign lib {
 	mz_zip_validate_archive :: proc(pZip: ^mz_zip_archive, flags: mz_uint) -> mz_bool ---
 
 	/* Misc utils/helpers, valid for ZIP reading or writing */
-	mz_zip_validate_mem_archive  :: proc(pMem: rawptr, size: c.size_t, flags: mz_uint, pErr: ^mz_zip_error) -> mz_bool ---
+	mz_zip_validate_mem_archive :: proc(pMem: rawptr, size: c.size_t, flags: mz_uint, pErr: ^mz_zip_error) -> mz_bool ---
 	mz_zip_validate_file_archive :: proc(pFilename: cstring, flags: mz_uint, pErr: ^mz_zip_error) -> mz_bool ---
 
 	/* Universal end function - calls either mz_zip_reader_end() or mz_zip_writer_end(). */
@@ -298,13 +313,13 @@ foreign lib {
 	/* Inits a ZIP archive writer. */
 	/*Set pZip->m_pWrite (and pZip->m_pIO_opaque) before calling mz_zip_writer_init or mz_zip_writer_init_v2*/
 	/*The output is streamable, i.e. file_ofs in mz_file_write_func always increases only by n*/
-	mz_zip_writer_init         :: proc(pZip: ^mz_zip_archive, existing_size: mz_uint64) -> mz_bool ---
-	mz_zip_writer_init_v2      :: proc(pZip: ^mz_zip_archive, existing_size: mz_uint64, flags: mz_uint) -> mz_bool ---
-	mz_zip_writer_init_heap    :: proc(pZip: ^mz_zip_archive, size_to_reserve_at_beginning: c.size_t, initial_allocation_size: c.size_t) -> mz_bool ---
+	mz_zip_writer_init :: proc(pZip: ^mz_zip_archive, existing_size: mz_uint64) -> mz_bool ---
+	mz_zip_writer_init_v2 :: proc(pZip: ^mz_zip_archive, existing_size: mz_uint64, flags: mz_uint) -> mz_bool ---
+	mz_zip_writer_init_heap :: proc(pZip: ^mz_zip_archive, size_to_reserve_at_beginning: c.size_t, initial_allocation_size: c.size_t) -> mz_bool ---
 	mz_zip_writer_init_heap_v2 :: proc(pZip: ^mz_zip_archive, size_to_reserve_at_beginning: c.size_t, initial_allocation_size: c.size_t, flags: mz_uint) -> mz_bool ---
-	mz_zip_writer_init_file    :: proc(pZip: ^mz_zip_archive, pFilename: cstring, size_to_reserve_at_beginning: mz_uint64) -> mz_bool ---
+	mz_zip_writer_init_file :: proc(pZip: ^mz_zip_archive, pFilename: cstring, size_to_reserve_at_beginning: mz_uint64) -> mz_bool ---
 	mz_zip_writer_init_file_v2 :: proc(pZip: ^mz_zip_archive, pFilename: cstring, size_to_reserve_at_beginning: mz_uint64, flags: mz_uint) -> mz_bool ---
-	mz_zip_writer_init_cfile   :: proc(pZip: ^mz_zip_archive, pFile: ^libc.FILE, flags: mz_uint) -> mz_bool ---
+	mz_zip_writer_init_cfile :: proc(pZip: ^mz_zip_archive, pFile: ^libc.FILE, flags: mz_uint) -> mz_bool ---
 
 	/* Converts a ZIP archive reader object into a writer object, to allow efficient in-place file appends to occur on an existing archive. */
 	/* For archives opened using mz_zip_reader_init_file, pFilename must be the archive's filename so it can be reopened for writing. If the file can't be reopened, mz_zip_reader_end() will be called. */
@@ -312,7 +327,7 @@ foreign lib {
 	/* Finally, for archives opened using mz_zip_reader_init, the mz_zip_archive's user provided m_pWrite function cannot be NULL. */
 	/* Note: In-place archive modification is not recommended unless you know what you're doing, because if execution stops or something goes wrong before */
 	/* the archive is finalized the file's central directory will be hosed. */
-	mz_zip_writer_init_from_reader    :: proc(pZip: ^mz_zip_archive, pFilename: cstring) -> mz_bool ---
+	mz_zip_writer_init_from_reader :: proc(pZip: ^mz_zip_archive, pFilename: cstring) -> mz_bool ---
 	mz_zip_writer_init_from_reader_v2 :: proc(pZip: ^mz_zip_archive, pFilename: cstring, flags: mz_uint) -> mz_bool ---
 
 	/* Adds the contents of a memory buffer to an archive. These functions record the current local time into the archive. */
@@ -322,7 +337,7 @@ foreign lib {
 
 	/* Like mz_zip_writer_add_mem(), except you can specify a file comment field, and optionally supply the function with already compressed data. */
 	/* uncomp_size/uncomp_crc32 are only used if the MZ_ZIP_FLAG_COMPRESSED_DATA flag is specified. */
-	mz_zip_writer_add_mem_ex    :: proc(pZip: ^mz_zip_archive, pArchive_name: cstring, pBuf: rawptr, buf_size: c.size_t, pComment: rawptr, comment_size: mz_uint16, level_and_flags: mz_uint, uncomp_size: mz_uint64, uncomp_crc32: mz_uint32) -> mz_bool ---
+	mz_zip_writer_add_mem_ex :: proc(pZip: ^mz_zip_archive, pArchive_name: cstring, pBuf: rawptr, buf_size: c.size_t, pComment: rawptr, comment_size: mz_uint16, level_and_flags: mz_uint, uncomp_size: mz_uint64, uncomp_crc32: mz_uint32) -> mz_bool ---
 	mz_zip_writer_add_mem_ex_v2 :: proc(pZip: ^mz_zip_archive, pArchive_name: cstring, pBuf: rawptr, buf_size: c.size_t, pComment: rawptr, comment_size: mz_uint16, level_and_flags: mz_uint, uncomp_size: mz_uint64, uncomp_crc32: mz_uint32, last_modified: ^libc.time_t, user_extra_data_local: cstring, user_extra_data_local_len: mz_uint, user_extra_data_central: cstring, user_extra_data_central_len: mz_uint) -> mz_bool ---
 
 	/* Adds the contents of a file to an archive. This function also records the disk file's modified time into the archive. */
@@ -357,13 +372,12 @@ foreign lib {
 	/* Note this is NOT a fully safe operation. If it crashes or dies in some way your archive can be left in a screwed up state (without a central directory). */
 	/* level_and_flags - compression level (0-10, see MZ_BEST_SPEED, MZ_BEST_COMPRESSION, etc.) logically OR'd with zero or more mz_zip_flags, or just set to MZ_DEFAULT_COMPRESSION. */
 	/* TODO: Perhaps add an option to leave the existing central dir in place in case the add dies? We could then truncate the file (so the old central dir would be at the end) if something goes wrong. */
-	mz_zip_add_mem_to_archive_file_in_place    :: proc(pZip_filename: cstring, pArchive_name: cstring, pBuf: rawptr, buf_size: c.size_t, pComment: rawptr, comment_size: mz_uint16, level_and_flags: mz_uint) -> mz_bool ---
+	mz_zip_add_mem_to_archive_file_in_place :: proc(pZip_filename: cstring, pArchive_name: cstring, pBuf: rawptr, buf_size: c.size_t, pComment: rawptr, comment_size: mz_uint16, level_and_flags: mz_uint) -> mz_bool ---
 	mz_zip_add_mem_to_archive_file_in_place_v2 :: proc(pZip_filename: cstring, pArchive_name: cstring, pBuf: rawptr, buf_size: c.size_t, pComment: rawptr, comment_size: mz_uint16, level_and_flags: mz_uint, pErr: ^mz_zip_error) -> mz_bool ---
 
 	/* Reads a single file from an archive into a heap block. */
 	/* If pComment is not NULL, only the file with the specified comment will be extracted. */
 	/* Returns NULL on failure. */
-	mz_zip_extract_archive_file_to_heap    :: proc(pZip_filename: cstring, pArchive_name: cstring, pSize: ^c.size_t, flags: mz_uint) -> rawptr ---
+	mz_zip_extract_archive_file_to_heap :: proc(pZip_filename: cstring, pArchive_name: cstring, pSize: ^c.size_t, flags: mz_uint) -> rawptr ---
 	mz_zip_extract_archive_file_to_heap_v2 :: proc(pZip_filename: cstring, pArchive_name: cstring, pComment: cstring, pSize: ^c.size_t, flags: mz_uint, pErr: ^mz_zip_error) -> rawptr ---
 }
-

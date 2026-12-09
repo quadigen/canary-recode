@@ -8,14 +8,23 @@ REPLICATION_REMOTE_ZSTD_MIN_SAVINGS :: 64
 REPLICATION_REMOTE_ZSTD_MAX_EXPANDED :: 1024 * 1024
 
 replication_remote_zstd_kind :: proc(kind: u8) -> bool {
-	return kind == 16 || kind == 17 || kind == 18 || kind == Replication_Kind_Cloth_Config || kind == Replication_Kind_Deformable
+	return(
+		kind == 16 ||
+		kind == 17 ||
+		kind == 18 ||
+		kind == Replication_Kind_Cloth_Config ||
+		kind == Replication_Kind_Deformable \
+	)
 }
 
 replication_remote_zstd_compress :: proc(
 	kind: u8,
 	payload: []u8,
 	enabled: bool,
-) -> (compressed: []u8, used: bool) {
+) -> (
+	compressed: []u8,
+	used: bool,
+) {
 	if !enabled ||
 	   !replication_remote_zstd_kind(kind) ||
 	   len(payload) < REPLICATION_REMOTE_ZSTD_THRESHOLD ||
@@ -37,7 +46,8 @@ replication_remote_zstd_compress :: proc(
 	}
 	compressed_size := int(written) + 5
 	if compressed_size > int(Replication_Max_Native_Send_Payload) ||
-	   compressed_size + max(REPLICATION_REMOTE_ZSTD_MIN_SAVINGS, len(payload) / 8) >= len(payload) {
+	   compressed_size + max(REPLICATION_REMOTE_ZSTD_MIN_SAVINGS, len(payload) / 8) >=
+		   len(payload) {
 		delete(compressed)
 		return nil, false
 	}
@@ -54,10 +64,7 @@ replication_remote_zstd_decompress :: proc(frame: []u8) -> (expanded: []u8, ok: 
 	   frame[4] != Replication_Kind_Remote_Zstd ||
 	   !replication_remote_zstd_kind(frame[5]) {return nil, false}
 
-	expected := u32(frame[6]) |
-	            u32(frame[7]) << 8 |
-	            u32(frame[8]) << 16 |
-	            u32(frame[9]) << 24
+	expected := u32(frame[6]) | u32(frame[7]) << 8 | u32(frame[8]) << 16 | u32(frame[9]) << 24
 	if expected < 4 || expected > REPLICATION_REMOTE_ZSTD_MAX_EXPANDED {return nil, false}
 	encoded := frame[10:]
 	frame_size := kineffi.ZSTD_findFrameCompressedSize(raw_data(encoded), c.size_t(len(encoded)))

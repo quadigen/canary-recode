@@ -9,13 +9,13 @@ import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
 
-MarketplaceService_Class := classes.Class_Info{
+MarketplaceService_Class := classes.Class_Info {
 	name   = "MarketplaceService",
 	parent = &Service_Class,
 }
 
 MarketplaceService :: struct {
-	using service: Service,
+	using service:     Service,
 	product_info_name: string,
 	asset_info_name:   string,
 }
@@ -25,11 +25,7 @@ marketplace_service_construct :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	service := new(MarketplaceService)
-	service.service = Service_Init(
-		&MarketplaceService_Class,
-		"MarketplaceService",
-		data_model,
-	)
+	service.service = Service_Init(&MarketplaceService_Class, "MarketplaceService", data_model)
 	return &service.object
 }
 
@@ -85,7 +81,10 @@ marketplace_service_namecall :: proc(
 	datatype_registry: ^datatypes.Registry,
 	enum_registry: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	switch method {
 	case "GetProductInfo":
 		vm.NewTable(L, 0, 4)
@@ -111,18 +110,13 @@ marketplace_service_namecall :: proc(
 		vm.PushBoolean(L, false)
 		vm.SetField(L, -2, "IsForSale")
 		return 1, true
-	case "PromptProductPurchase",
-	     "PromptGamePassPurchase",
-	     "PromptSubscriptionPurchase":
+	case "PromptProductPurchase", "PromptGamePassPurchase", "PromptSubscriptionPurchase":
 		return 0, true
 	}
 	return 0, false
 }
 
-marketplace_service_destroy :: proc(
-	object: ^classes.Object,
-	renderer: ^classes.Renderer_Object,
-) {
+marketplace_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	service := cast(^MarketplaceService)object
 	delete(service.product_info_name)
 	delete(service.asset_info_name)
@@ -137,8 +131,8 @@ Register_MarketplaceService_Class :: proc(registry: ^classes.Registry) {
 		marketplace_service_construct,
 		marketplace_service_destroy,
 		creatable = false,
-		get       = marketplace_service_get,
-		set       = marketplace_service_set,
-		namecall  = marketplace_service_namecall,
+		get = marketplace_service_get,
+		set = marketplace_service_set,
+		namecall = marketplace_service_namecall,
 	)
 }

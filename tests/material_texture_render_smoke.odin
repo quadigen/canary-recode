@@ -75,7 +75,11 @@ capture :: proc(env: ^engine_runtime.Environment, script_vm: ^vm.VM) -> Capture 
 			}
 		}
 		terrain := cast(^services.Terrain)services.Ensure_Service(&env.services, "Terrain")
-		ready := iteration >= 2 && !pending && terrain.mesh_batch == nil && len(terrain.dirty_queue) == 0
+		ready :=
+			iteration >= 2 &&
+			!pending &&
+			terrain.mesh_batch == nil &&
+			len(terrain.dirty_queue) == 0
 		if ready {
 			result.world = pixel(overlay, 160, 120)
 			result.preview = pixel(overlay, 50, 50)

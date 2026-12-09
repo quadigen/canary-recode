@@ -109,7 +109,7 @@ Context_Destroy :: proc(ctx: ^Context) {
 		free(registration)
 	}
 	delete(ctx.native_callbacks)
-	}
+}
 
 @(export)
 Kinemium_GetABIVersion :: proc "c" () -> u32 {

@@ -6,8 +6,8 @@ Vector3 :: struct {
 	x, y, z: f64,
 }
 
-Vector3_Zero  :: Vector3{0, 0, 0}
-Vector3_One   :: Vector3{1, 1, 1}
+Vector3_Zero :: Vector3{0, 0, 0}
+Vector3_One :: Vector3{1, 1, 1}
 Vector3_XAxis :: Vector3{1, 0, 0}
 Vector3_YAxis :: Vector3{0, 1, 0}
 Vector3_ZAxis :: Vector3{0, 0, 1}
@@ -17,51 +17,27 @@ Vec3_New :: proc(x, y, z: f64) -> Vector3 {
 }
 
 Vec3_Add :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.x + b.x,
-		a.y + b.y,
-		a.z + b.z,
-	}
+	return Vector3{a.x + b.x, a.y + b.y, a.z + b.z}
 }
 
 Vec3_Subtract :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.x - b.x,
-		a.y - b.y,
-		a.z - b.z,
-	}
+	return Vector3{a.x - b.x, a.y - b.y, a.z - b.z}
 }
 
 Vec3_Multiply :: proc(v: Vector3, scalar: f64) -> Vector3 {
-	return Vector3{
-		v.x * scalar,
-		v.y * scalar,
-		v.z * scalar,
-	}
+	return Vector3{v.x * scalar, v.y * scalar, v.z * scalar}
 }
 
 Vec3_Multiply_Vector :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.x * b.x,
-		a.y * b.y,
-		a.z * b.z,
-	}
+	return Vector3{a.x * b.x, a.y * b.y, a.z * b.z}
 }
 
 Vec3_Divide :: proc(v: Vector3, scalar: f64) -> Vector3 {
-	return Vector3{
-		v.x / scalar,
-		v.y / scalar,
-		v.z / scalar,
-	}
+	return Vector3{v.x / scalar, v.y / scalar, v.z / scalar}
 }
 
 Vec3_Divide_Vector :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.x / b.x,
-		a.y / b.y,
-		a.z / b.z,
-	}
+	return Vector3{a.x / b.x, a.y / b.y, a.z / b.z}
 }
 
 Vec3_Negate :: proc(v: Vector3) -> Vector3 {
@@ -69,7 +45,7 @@ Vec3_Negate :: proc(v: Vector3) -> Vector3 {
 }
 
 Vec3_Magnitude_Squared :: proc(v: Vector3) -> f64 {
-	return v.x*v.x + v.y*v.y + v.z*v.z
+	return v.x * v.x + v.y * v.y + v.z * v.z
 }
 
 Vec3_Magnitude :: proc(v: Vector3) -> f64 {
@@ -88,27 +64,15 @@ Vec3_Unit :: proc(v: Vector3) -> Vector3 {
 }
 
 Vec3_Abs :: proc(v: Vector3) -> Vector3 {
-	return Vector3{
-		math.abs(v.x),
-		math.abs(v.y),
-		math.abs(v.z),
-	}
+	return Vector3{math.abs(v.x), math.abs(v.y), math.abs(v.z)}
 }
 
 Vec3_Ceil :: proc(v: Vector3) -> Vector3 {
-	return Vector3{
-		math.ceil(v.x),
-		math.ceil(v.y),
-		math.ceil(v.z),
-	}
+	return Vector3{math.ceil(v.x), math.ceil(v.y), math.ceil(v.z)}
 }
 
 Vec3_Floor :: proc(v: Vector3) -> Vector3 {
-	return Vector3{
-		math.floor(v.x),
-		math.floor(v.y),
-		math.floor(v.z),
-	}
+	return Vector3{math.floor(v.x), math.floor(v.y), math.floor(v.z)}
 }
 
 vec3_sign_component :: proc(value: f64) -> f64 {
@@ -122,23 +86,15 @@ vec3_sign_component :: proc(value: f64) -> f64 {
 }
 
 Vec3_Sign :: proc(v: Vector3) -> Vector3 {
-	return Vector3{
-		vec3_sign_component(v.x),
-		vec3_sign_component(v.y),
-		vec3_sign_component(v.z),
-	}
+	return Vector3{vec3_sign_component(v.x), vec3_sign_component(v.y), vec3_sign_component(v.z)}
 }
 
 Vec3_Dot :: proc(a, b: Vector3) -> f64 {
-	return a.x*b.x + a.y*b.y + a.z*b.z
+	return a.x * b.x + a.y * b.y + a.z * b.z
 }
 
 Vec3_Cross :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.y*b.z - a.z*b.y,
-		a.z*b.x - a.x*b.z,
-		a.x*b.y - a.y*b.x,
-	}
+	return Vector3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
 }
 
 // Returns the unsigned angle when axis == nil.
@@ -155,37 +111,31 @@ Vec3_Angle :: proc(a, b: Vector3, axis: ^Vector3 = nil) -> f64 {
 }
 
 vec3_fuzzy_component :: proc(a, b, epsilon: f64) -> bool {
-	return a == b || math.abs(a-b) <= (math.abs(a)+1.0)*epsilon
+	return a == b || math.abs(a - b) <= (math.abs(a) + 1.0) * epsilon
 }
 
 Vec3_FuzzyEq :: proc(a, b: Vector3, epsilon: f64 = 1.0e-5) -> bool {
-	return vec3_fuzzy_component(a.x, b.x, epsilon) &&
-	       vec3_fuzzy_component(a.y, b.y, epsilon) &&
-	       vec3_fuzzy_component(a.z, b.z, epsilon)
+	return(
+		vec3_fuzzy_component(a.x, b.x, epsilon) &&
+		vec3_fuzzy_component(a.y, b.y, epsilon) &&
+		vec3_fuzzy_component(a.z, b.z, epsilon) \
+	)
 }
 
 Vec3_Lerp :: proc(a, goal: Vector3, alpha: f64) -> Vector3 {
-	return Vector3{
-		a.x + (goal.x-a.x)*alpha,
-		a.y + (goal.y-a.y)*alpha,
-		a.z + (goal.z-a.z)*alpha,
+	return Vector3 {
+		a.x + (goal.x - a.x) * alpha,
+		a.y + (goal.y - a.y) * alpha,
+		a.z + (goal.z - a.z) * alpha,
 	}
 }
 
 Vec3_Max :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.x > b.x ? a.x : b.x,
-		a.y > b.y ? a.y : b.y,
-		a.z > b.z ? a.z : b.z,
-	}
+	return Vector3{a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y, a.z > b.z ? a.z : b.z}
 }
 
 Vec3_Min :: proc(a, b: Vector3) -> Vector3 {
-	return Vector3{
-		a.x < b.x ? a.x : b.x,
-		a.y < b.y ? a.y : b.y,
-		a.z < b.z ? a.z : b.z,
-	}
+	return Vector3{a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y, a.z < b.z ? a.z : b.z}
 }
 
 Vec3_Equal :: proc(a, b: Vector3) -> bool {

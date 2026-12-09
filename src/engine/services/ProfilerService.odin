@@ -603,7 +603,10 @@ profiler_service_namecall :: proc(
 	service := cast(^ProfilerService)object
 	switch method {
 	case "GetService", "FindService":
-		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(
+			L,
+			Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)),
+		)
 		return 1, true
 
 	case "GetGCStats":

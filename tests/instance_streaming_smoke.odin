@@ -1,10 +1,5 @@
 package main
 
-// Roblox-style instance streaming over a real server/client connection:
-// StreamingEnabled, StreamingTargetRadius, ModelStreamingMode (Atomic,
-// Nonatomic, Persistent, PersistentPerPlayer), Player.ReplicationFocus,
-// Player:RequestStreamAroundAsync and turning streaming off.
-
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -15,14 +10,24 @@ run :: proc(v: ^vm.VM, source, name: string) {
 	if !ok {fmt.eprintln(name); fmt.eprintln(err); panic("instance streaming smoke failed")}
 }
 
-settle :: proc(s: ^engine_runtime.Environment, sv: ^vm.VM, c: ^engine_runtime.Environment, cv: ^vm.VM, n: int) {
+settle :: proc(
+	s: ^engine_runtime.Environment,
+	sv: ^vm.VM,
+	c: ^engine_runtime.Environment,
+	cv: ^vm.VM,
+	n: int,
+) {
 	for _ in 0 ..< n {
 		for pair in ([2]struct {
 				e: ^engine_runtime.Environment,
 				v: ^vm.VM,
 			}{{s, sv}, {c, cv}}) {
 			d := services.Find_Service(&pair.e.services, "ReplicatorService")
-			services.Replication_Step(cast(^services.ReplicatorService)d.object, pair.v.L, 1.0 / 60.0)
+			services.Replication_Step(
+				cast(^services.ReplicatorService)d.object,
+				pair.v.L,
+				1.0 / 60.0,
+			)
 		}
 	}
 }
@@ -33,7 +38,9 @@ main :: proc() {
 	engine_runtime.Environment_Init(&server, &sv)
 	engine_runtime.Environment_Init(&client, &cv)
 
-	run(&sv, `
+	run(
+		&sv,
+		`
 assert(workspace.StreamingEnabled and workspace.StreamingTargetRadius == 1024 and workspace.StreamingMinRadius == 64)
 assert(not pcall(function() workspace.StreamingTargetRadius = -1 end))
 workspace.StreamingTargetRadius = 400
@@ -72,11 +79,19 @@ part("SplitFar", 2000, split)
 part("PersistentPart", 5000, model("PersistentModel", Enum.ModelStreamingMode.Persistent))
 perPlayer = model("PerPlayerModel", Enum.ModelStreamingMode.PersistentPerPlayer)
 part("PerPlayerPart", 6000, perPlayer)
-`, "server")
-	run(&cv, `assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39341))`, "client")
+`,
+		"server",
+	)
+	run(
+		&cv,
+		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39341))`,
+		"client",
+	)
 	settle(&server, &sv, &client, &cv, 400)
 
-	run(&cv, `
+	run(
+		&cv,
+		`
 local function has(name) return workspace:FindFirstChild(name, true) ~= nil end
 assert(has("Near"), "parts inside the radius stream in")
 assert(not has("Island") and not has("Beacon") and not has("Faraway"), "parts outside the radius stay out")
@@ -84,9 +99,13 @@ assert(has("AtomicNear") and has("AtomicFar"), "an Atomic model streams whole")
 assert(has("SplitNear") and not has("SplitFar"), "a Nonatomic model streams per part")
 assert(has("PersistentPart"), "a Persistent model always streams")
 assert(not has("PerPlayerPart"), "PersistentPerPlayer streams only to listed players")
-`, "first look")
+`,
+		"first look",
+	)
 
-	run(&sv, `
+	run(
+		&sv,
+		`
 player = game:GetService("Players"):GetPlayers()[1]
 assert(player, "no player joined")
 perPlayer:AddPersistentPlayer(player)
@@ -94,36 +113,54 @@ assert(perPlayer:GetPersistentPlayers()[1] == player)
 player:RequestStreamAroundAsync(Vector3.new(8000, 0, 0))
 player.ReplicationFocus = workspace.Beacon
 assert(player.ReplicationFocus == workspace.Beacon)
-`, "focus")
+`,
+		"focus",
+	)
 	settle(&server, &sv, &client, &cv, 300)
-	run(&cv, `
+	run(
+		&cv,
+		`
 local function has(name) return workspace:FindFirstChild(name, true) ~= nil end
 assert(has("PerPlayerPart"), "AddPersistentPlayer streams the model to that player")
 assert(has("Island"), "RequestStreamAroundAsync streams the requested area")
 assert(has("Beacon") and has("BeaconNeighbor"), "ReplicationFocus moves the streaming center")
 assert(not has("Near"), "content near the old center streams out")
-`, "second look")
+`,
+		"second look",
+	)
 
-	run(&sv, `
+	run(
+		&sv,
+		`
 perPlayer:RemovePersistentPlayer(player)
 player.ReplicationFocus = nil
 player:RequestStreamAroundAsync(Vector3.new(8000, 0, 0), 0)
-`, "reset")
+`,
+		"reset",
+	)
 	settle(&server, &sv, &client, &cv, 300)
-	run(&cv, `
+	run(
+		&cv,
+		`
 local function has(name) return workspace:FindFirstChild(name, true) ~= nil end
 assert(not has("PerPlayerPart") and not has("Island") and not has("Beacon"), "removed focus streams out")
 assert(has("Near"), "the character center applies again")
-`, "third look")
+`,
+		"third look",
+	)
 
 	run(&sv, `workspace.StreamingEnabled = false`, "disable")
 	settle(&server, &sv, &client, &cv, 300)
-	run(&cv, `
+	run(
+		&cv,
+		`
 local function has(name) return workspace:FindFirstChild(name, true) ~= nil end
 for _, name in {"Near", "Island", "Beacon", "Faraway", "SplitFar", "PerPlayerPart"} do
 	assert(has(name), name .. " must replicate when streaming is off")
 end
-`, "streaming off")
+`,
+		"streaming off",
+	)
 
 	run(&cv, `game:GetService("ReplicatorService"):Stop()`, "client stop")
 	run(&sv, `game:GetService("ReplicatorService"):Stop()`, "server stop")

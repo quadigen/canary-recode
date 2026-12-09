@@ -126,11 +126,7 @@ assert(probeResolve("@startup/security_startup_probe") == 848)`,
 	callback_ref := vm.RetainValue(state.L)
 	vm.Pop(state.L)
 	vm.SetThreadSecurityCapabilities(state.L, vm.THREAD_SECURITY_ALL)
-	packages.invoke_callback(
-		&registry,
-		callback_ref,
-		vm.THREAD_SECURITY_NONE,
-	)
+	packages.invoke_callback(&registry, callback_ref, vm.THREAD_SECURITY_NONE)
 	expect(
 		vm.ThreadHasSecurityCapability(state.L, 122),
 		"renderer callback did not restore the caller capabilities",

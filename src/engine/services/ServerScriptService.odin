@@ -8,28 +8,38 @@ import "core:fmt"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
-import vm "../vm"
 import guilib "../gui"
+import vm "../vm"
 
-ServerScriptService_Class := classes.Class_Info{name = "ServerScriptService", parent = &Service_Class}
+ServerScriptService_Class := classes.Class_Info {
+	name   = "ServerScriptService",
+	parent = &Service_Class,
+}
 
 ServerScriptService :: struct {
 	using service: Service,
-	call_count: i64,
+	call_count:    i64,
 }
 
-ServerScriptService_construct :: proc(renderer: ^classes.Renderer_Object, data_model: rawptr) -> ^classes.Object {
+ServerScriptService_construct :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: rawptr,
+) -> ^classes.Object {
 	service := new(ServerScriptService)
 	service.service = Service_Init(&ServerScriptService_Class, "ServerScriptService", data_model)
 	return &service.object
 }
 
-ServerScriptService_RunScripts :: proc(renderer: ^classes.Renderer_Object, data_model: ^DataModel, object: ^classes.Object) {
+ServerScriptService_RunScripts :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: ^DataModel,
+	object: ^classes.Object,
+) {
 	service := cast(^ServerScriptService)object
 	script_context := cast(^ScriptContext)Service_Get_Service(&service.service, "ScriptContext")
 
 	descendants: [dynamic]^classes.Object
-	classes.append_descendants(&descendants, object)  
+	classes.append_descendants(&descendants, object)
 
 	for child in descendants {
 		if classes.Is_A(child, "Script") {
@@ -46,6 +56,11 @@ ServerScriptService_destroy :: proc(object: ^classes.Object, renderer: ^classes.
 }
 
 Register_ServerScriptService_Class :: proc(registry: ^classes.Registry) {
-	classes.Register_Class(registry, &ServerScriptService_Class, ServerScriptService_construct, ServerScriptService_destroy, creatable = false)
+	classes.Register_Class(
+		registry,
+		&ServerScriptService_Class,
+		ServerScriptService_construct,
+		ServerScriptService_destroy,
+		creatable = false,
+	)
 }
-

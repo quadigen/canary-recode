@@ -17,7 +17,9 @@ main :: proc() {
 	env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &script_vm)
 
-	ok, script_err := vm.Run(&script_vm, `
+	ok, script_err := vm.Run(
+		&script_vm,
+		`
 local root = Instance.new("Model")
 root.Name = "LargeRepeatedWorld"
 for i = 1, 10_000 do
@@ -27,7 +29,9 @@ for i = 1, 10_000 do
     node:SetAttribute("SameAttribute", "same value")
 end
 KineStressRoot = root
-`, "kine_scale")
+`,
+		"kine_scale",
+	)
 	if !ok {
 		fmt.eprintln(script_err)
 		panic("could not create large repeated scene")
@@ -42,15 +46,21 @@ KineStressRoot = root
 	check_error(err, "serialize v11")
 	defer delete(current)
 	previous, previous_err := serializer.Serialize(
-		&env.classes, script_vm.L, root, format_version = serializer.KINE_TERRAIN_RAYMARCH_VERSION,
+		&env.classes,
+		script_vm.L,
+		root,
+		format_version = serializer.KINE_TERRAIN_RAYMARCH_VERSION,
 	)
 	check_error(previous_err, "serialize v10")
 	defer delete(previous)
 	assert(current[4] == u8(serializer.KINE_VERSION))
 	assert(previous[4] == u8(serializer.KINE_TERRAIN_RAYMARCH_VERSION))
-	fmt.printf("v10: %d bytes; v11: %d bytes; reduction: %.1f%%\n",
-		len(previous), len(current),
-		100.0 * (1.0 - f64(len(current)) / f64(len(previous))))
+	fmt.printf(
+		"v10: %d bytes; v11: %d bytes; reduction: %.1f%%\n",
+		len(previous),
+		len(current),
+		100.0 * (1.0 - f64(len(current)) / f64(len(previous))),
+	)
 	assert(len(current) < len(previous) * 9 / 10)
 	current_packed, current_pack_err := serializer.Repack_File_Data(current, 3)
 	check_error(current_pack_err, "compress v11")
@@ -67,7 +77,9 @@ KineStressRoot = root
 		assert(loaded != nil)
 		vm.PushRegistryReference(script_vm.L, loaded.lua_ref)
 		vm.SetGlobalFromStack(&script_vm, "LoadedRoot")
-		valid, verify_err := vm.Run(&script_vm, `
+		valid, verify_err := vm.Run(
+			&script_vm,
+			`
 assert(LoadedRoot.Name == "LargeRepeatedWorld")
 local children = LoadedRoot:GetChildren()
 assert(#children == 10_000)
@@ -77,7 +89,9 @@ for _, child in ipairs(children) do
     assert(type(child:GetAttribute("Index")) == "number")
     assert(child:GetAttribute("SameAttribute") == "same value")
 end
-`, "kine_verify")
+`,
+			"kine_verify",
+		)
 		if !valid {
 			fmt.eprintln("variant:", variant, verify_err)
 			panic("KINE failed round trip")
@@ -87,14 +101,11 @@ end
 
 	// The first v11 tree symbol is the root class, directly after the
 	// 5-byte header and the 4-byte empty asset count.
-	assert(current[5] == 0 && current[6] == 0 &&
-		current[7] == 0 && current[8] == 0)
+	assert(current[5] == 0 && current[6] == 0 && current[7] == 0 && current[8] == 0)
 	malformed := make([]u8, len(current))
 	copy(malformed, current)
 	malformed[9] = 1 // forward reference to symbol 0, not yet defined
-	corrupt_root, corrupt_err := serializer.Deserialize(
-		&env.classes, script_vm.L, nil, malformed,
-	)
+	corrupt_root, corrupt_err := serializer.Deserialize(&env.classes, script_vm.L, nil, malformed)
 	assert(corrupt_root == nil)
 	assert(corrupt_err.kind == .Malformed_Record)
 	serializer.Error_Delete(&corrupt_err)
@@ -112,7 +123,7 @@ end
 	unpacked, unpack_err := serializer.Repack_File_Data(packed, 0)
 	check_error(unpack_err, "decompress 72MiB")
 	assert(len(unpacked) == len(large))
-	assert(unpacked[0] == 0 && unpacked[len(unpacked)-1] == 0)
+	assert(unpacked[0] == 0 && unpacked[len(unpacked) - 1] == 0)
 	delete(unpacked)
 	delete(packed)
 	delete(large)

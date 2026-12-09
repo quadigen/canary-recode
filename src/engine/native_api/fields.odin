@@ -44,16 +44,30 @@ native_field_get :: proc(
 		datatypes.Push_Vector2(L, datatype_registry, datatypes.Vector2{f32(value.x), f32(value.y)})
 	case .UDim:
 		value := (cast(^SDK_UDim)address)^
-		datatypes.Push_UDim(L, datatype_registry, datatypes.UDim{Scale = f32(value.scale), Offset = f32(value.offset)})
+		datatypes.Push_UDim(
+			L,
+			datatype_registry,
+			datatypes.UDim{Scale = f32(value.scale), Offset = f32(value.offset)},
+		)
 	case .UDim2:
 		value := (cast(^SDK_UDim2)address)^
-		datatypes.Push_UDim2(L, datatype_registry, datatypes.UDim2{
-			X_Scale = f32(value.x_scale), X_Offset = f32(value.x_offset),
-			Y_Scale = f32(value.y_scale), Y_Offset = f32(value.y_offset),
-		})
+		datatypes.Push_UDim2(
+			L,
+			datatype_registry,
+			datatypes.UDim2 {
+				X_Scale = f32(value.x_scale),
+				X_Offset = f32(value.x_offset),
+				Y_Scale = f32(value.y_scale),
+				Y_Offset = f32(value.y_offset),
+			},
+		)
 	case .NumberRange:
 		value := (cast(^SDK_NumberRange)address)^
-		datatypes.Push_NumberRange(L, datatype_registry, datatypes.NumberRange{Min = f32(value.minimum), Max = f32(value.maximum)})
+		datatypes.Push_NumberRange(
+			L,
+			datatype_registry,
+			datatypes.NumberRange{Min = f32(value.minimum), Max = f32(value.maximum)},
+		)
 	case .NumberSequence:
 		stored := (cast(^SDK_NumberSequence)address)^
 		if stored.count == 0 && stored.keypoints == nil {
@@ -62,13 +76,24 @@ native_field_get :: proc(
 			datatypes.Push_NumberSequence(L, datatype_registry, default_value)
 			return true
 		}
-		if stored.count < 2 || stored.count > 65536 || stored.count > stored.capacity || stored.keypoints == nil {return false}
+		if stored.count < 2 ||
+		   stored.count > 65536 ||
+		   stored.count > stored.capacity ||
+		   stored.keypoints == nil {return false}
 		keypoints := make([]datatypes.NumberSequenceKeypoint, int(stored.count))
 		for i in 0 ..< int(stored.count) {
 			point := stored.keypoints[i]
-			keypoints[i] = datatypes.NumberSequenceKeypoint{f32(point.time), f32(point.value), f32(point.envelope)}
+			keypoints[i] = datatypes.NumberSequenceKeypoint {
+				f32(point.time),
+				f32(point.value),
+				f32(point.envelope),
+			}
 		}
-		datatypes.Push_NumberSequence(L, datatype_registry, datatypes.NumberSequence{Keypoints = keypoints})
+		datatypes.Push_NumberSequence(
+			L,
+			datatype_registry,
+			datatypes.NumberSequence{Keypoints = keypoints},
+		)
 		delete(keypoints)
 	case .ColorSequence:
 		stored := (cast(^SDK_ColorSequence)address)^
@@ -78,16 +103,27 @@ native_field_get :: proc(
 			datatypes.Push_ColorSequence(L, datatype_registry, default_value)
 			return true
 		}
-		if stored.count < 2 || stored.count > 65536 || stored.count > stored.capacity || stored.keypoints == nil {return false}
+		if stored.count < 2 ||
+		   stored.count > 65536 ||
+		   stored.count > stored.capacity ||
+		   stored.keypoints == nil {return false}
 		keypoints := make([]datatypes.ColorSequenceKeypoint, int(stored.count))
 		for i in 0 ..< int(stored.count) {
 			point := stored.keypoints[i]
-			keypoints[i] = datatypes.ColorSequenceKeypoint{
+			keypoints[i] = datatypes.ColorSequenceKeypoint {
 				Time = f32(point.time),
-				Value = datatypes.Color3{R = f32(point.value.r), G = f32(point.value.g), B = f32(point.value.b)},
+				Value = datatypes.Color3 {
+					R = f32(point.value.r),
+					G = f32(point.value.g),
+					B = f32(point.value.b),
+				},
 			}
 		}
-		datatypes.Push_ColorSequence(L, datatype_registry, datatypes.ColorSequence{Keypoints = keypoints})
+		datatypes.Push_ColorSequence(
+			L,
+			datatype_registry,
+			datatypes.ColorSequence{Keypoints = keypoints},
+		)
 		delete(keypoints)
 	case:
 		return false
@@ -145,9 +181,11 @@ native_field_set :: proc(
 	case .UDim2:
 		if !vm.IsUserdataType(L, index, &datatype_registry.u_dim2) {return false}
 		value := datatypes.Arg_UDim2(L, index, datatype_registry)
-		(cast(^SDK_UDim2)address)^ = SDK_UDim2{
-			f64(value.X_Scale), f64(value.X_Offset),
-			f64(value.Y_Scale), f64(value.Y_Offset),
+		(cast(^SDK_UDim2)address)^ = SDK_UDim2 {
+			f64(value.X_Scale),
+			f64(value.X_Offset),
+			f64(value.Y_Scale),
+			f64(value.Y_Offset),
 		}
 	case .NumberRange:
 		if !vm.IsUserdataType(L, index, &datatype_registry.number_range) {return false}
@@ -158,33 +196,44 @@ native_field_set :: proc(
 		value := datatypes.Arg_NumberSequence(L, index, datatype_registry)
 		allocated := make([]SDK_NumberSequenceKeypoint, len(value.Keypoints))
 		for keypoint, i in value.Keypoints {
-			allocated[i] = SDK_NumberSequenceKeypoint{f64(keypoint.Time), f64(keypoint.Value), f64(keypoint.Envelope)}
+			allocated[i] = SDK_NumberSequenceKeypoint {
+				f64(keypoint.Time),
+				f64(keypoint.Value),
+				f64(keypoint.Envelope),
+			}
 		}
-		if previous, exists := native_allocated_number_sequences[address]; exists {delete(previous)}
-		if native_allocated_number_sequences == nil {native_allocated_number_sequences = make(map[uintptr][]SDK_NumberSequenceKeypoint)}
+		if previous, exists := native_allocated_number_sequences[address];
+		   exists {delete(previous)}
+		if native_allocated_number_sequences ==
+		   nil {native_allocated_number_sequences = make(map[uintptr][]SDK_NumberSequenceKeypoint)}
 		native_allocated_number_sequences[address] = allocated
-		(cast(^SDK_NumberSequence)address)^ = SDK_NumberSequence{
+		(cast(^SDK_NumberSequence)address)^ = SDK_NumberSequence {
 			keypoints = &allocated[0],
-			count = u64(len(allocated)),
-			capacity = u64(len(allocated)),
+			count     = u64(len(allocated)),
+			capacity  = u64(len(allocated)),
 		}
 	case .ColorSequence:
 		if !vm.IsUserdataType(L, index, &datatype_registry.color_sequence) {return false}
 		value := datatypes.Arg_ColorSequence(L, index, datatype_registry)
 		allocated := make([]SDK_ColorSequenceKeypoint, len(value.Keypoints))
 		for keypoint, i in value.Keypoints {
-			allocated[i] = SDK_ColorSequenceKeypoint{
-				time = f64(keypoint.Time),
-				value = SDK_Color3{f64(keypoint.Value.R), f64(keypoint.Value.G), f64(keypoint.Value.B)},
+			allocated[i] = SDK_ColorSequenceKeypoint {
+				time  = f64(keypoint.Time),
+				value = SDK_Color3 {
+					f64(keypoint.Value.R),
+					f64(keypoint.Value.G),
+					f64(keypoint.Value.B),
+				},
 			}
 		}
 		if previous, exists := native_allocated_color_sequences[address]; exists {delete(previous)}
-		if native_allocated_color_sequences == nil {native_allocated_color_sequences = make(map[uintptr][]SDK_ColorSequenceKeypoint)}
+		if native_allocated_color_sequences ==
+		   nil {native_allocated_color_sequences = make(map[uintptr][]SDK_ColorSequenceKeypoint)}
 		native_allocated_color_sequences[address] = allocated
-		(cast(^SDK_ColorSequence)address)^ = SDK_ColorSequence{
+		(cast(^SDK_ColorSequence)address)^ = SDK_ColorSequence {
 			keypoints = &allocated[0],
-			count = u64(len(allocated)),
-			capacity = u64(len(allocated)),
+			count     = u64(len(allocated)),
+			capacity  = u64(len(allocated)),
 		}
 	case:
 		return false

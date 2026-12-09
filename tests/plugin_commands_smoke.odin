@@ -1,8 +1,5 @@
 package main
 
-// Plugin command API: PluginAction shortcuts dispatched from real key
-// events, Trigger, and GetPluginActions/FindPluginAction.
-
 import engine_runtime "../src/engine/runtime"
 import target "../src/engine/target"
 import vm "../src/engine/vm"
@@ -21,7 +18,12 @@ key :: proc(e: ^engine_runtime.Environment, v: ^vm.VM, code: sdl3.Scancode, down
 	engine_runtime.Environment_SetEvent(e, v, event)
 }
 
-chord :: proc(e: ^engine_runtime.Environment, v: ^vm.VM, mods: []sdl3.Scancode, code: sdl3.Scancode) {
+chord :: proc(
+	e: ^engine_runtime.Environment,
+	v: ^vm.VM,
+	mods: []sdl3.Scancode,
+	code: sdl3.Scancode,
+) {
 	for m in mods {key(e, v, m, true)}
 	key(e, v, code, true)
 	key(e, v, code, false)
@@ -34,7 +36,10 @@ main :: proc() {
 	e: engine_runtime.Environment
 	engine_runtime.Environment_Init(&e, &v, nil, .Editor)
 
-	run(&v, "setup", `
+	run(
+		&v,
+		"setup",
+		`
 local plugin = game:GetService("Plugin")
 fired = {}
 began = {}
@@ -60,25 +65,34 @@ assert(plugin:FindPluginAction("kinemium.quick") == quick and plugin:FindPluginA
 quick:Trigger()
 assert(fired[1] == "quick", "Trigger runs the action")
 quickAction, formatAction = quick, format
-`)
+`,
+	)
 	chord(&e, &v, {.LCTRL, .LSHIFT}, .F)
 	chord(&e, &v, {.LALT}, ._1)
 	chord(&e, &v, {.LCTRL}, .F)
-	run(&v, "check", `
+	run(
+		&v,
+		"check",
+		`
 assert(fired[2] == "format" and fired[3] == "quick" and #fired == 3, "shortcuts fire their actions: " .. table.concat(fired, ","))
 local fCount = 0
 for _, name in began do if name == "F" then fCount += 1 end end
 assert(fCount == 1, "only the unclaimed Ctrl+F reaches InputBegan, got " .. fCount)
 formatAction.Enabled = false
-`)
+`,
+	)
 	chord(&e, &v, {.LCTRL, .LSHIFT}, .F)
-	run(&v, "disabled", `
+	run(
+		&v,
+		"disabled",
+		`
 assert(#fired == 3, "disabled actions ignore their shortcut")
 local fCount = 0
 for _, name in began do if name == "F" then fCount += 1 end end
 assert(fCount == 2, "a disabled action's chord reaches the game")
 quickAction.Shortcut = ""
-`)
+`,
+	)
 	chord(&e, &v, {.LALT}, ._1)
 	run(&v, "cleared", `assert(#fired == 3, "a cleared shortcut no longer fires")`)
 

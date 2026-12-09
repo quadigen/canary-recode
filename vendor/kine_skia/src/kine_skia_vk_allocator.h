@@ -1,18 +1,3 @@
-// Vulkan memory allocator for Skia's Ganesh backend.
-//
-// Skia's default allocator (skgpu::VulkanMemoryAllocators::Make) is built on
-// Vulkan Memory Allocator (VMA). Filament's prebuilt backend contains its own
-// VMA, compiled with different options, and both export the same symbols
-// (vmaCreateAllocator, VmaAllocator_T::...). The linker keeps one copy, so
-// Skia ends up calling Filament's VMA with a VmaVulkanFunctions struct laid
-// out for its own build. On Windows that copy then calls the null
-// vkGetInstanceProcAddr Skia passes, crashing at address 0 in
-// VmaAllocator_T::ImportVulkanFunctions_Dynamic.
-//
-// This allocator does not use VMA at all. It suballocates buffers and images
-// from per-memory-type blocks with a first-fit free list, gives large or
-// dedicated-preferring resources their own VkDeviceMemory, and keeps
-// host-visible blocks persistently mapped. Skia binds the memory itself.
 
 #pragma once
 
@@ -52,7 +37,6 @@ struct Procs {
 
 class Allocator final : public skgpu::VulkanMemoryAllocator {
 public:
-	// `getProc` resolves instance-level names when device is VK_NULL_HANDLE.
 	using GetProc = std::function<PFN_vkVoidFunction(const char *, VkInstance, VkDevice)>;
 
 	static sk_sp<Allocator> Make(
@@ -83,7 +67,6 @@ public:
 			reinterpret_cast<PFN_vkGetBufferMemoryRequirements>(dev("vkGetBufferMemoryRequirements"));
 		p.getImageMemoryRequirements =
 			reinterpret_cast<PFN_vkGetImageMemoryRequirements>(dev("vkGetImageMemoryRequirements"));
-		// Core in Vulkan 1.1; optional, only used to honour dedicated-allocation hints.
 		p.getBufferMemoryRequirements2 =
 			reinterpret_cast<PFN_vkGetBufferMemoryRequirements2>(dev("vkGetBufferMemoryRequirements2"));
 		if (!p.getBufferMemoryRequirements2) {
@@ -180,7 +163,6 @@ public:
 		request.buffer = buffer;
 		request.dedicated = requiresDedicated || prefersDedicated ||
 			(flags & kDedicatedAllocation_AllocationPropertyFlag) != 0;
-		// Same memory choices as Skia's VMA-based allocator.
 		switch (usage) {
 		case BufferUsage::kGpuOnly:
 			request.required = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -230,7 +212,6 @@ public:
 		return *data ? VK_SUCCESS : VK_ERROR_MEMORY_MAP_FAILED;
 	}
 
-	// Host-visible memory stays mapped for the life of its block.
 	void unmapMemory(const skgpu::VulkanBackendMemory &) override {}
 
 	VkResult flushMemory(const skgpu::VulkanBackendMemory &memory, VkDeviceSize offset, VkDeviceSize size) override {
@@ -299,7 +280,6 @@ private:
 		VkDeviceSize size = 0;
 		VkDeviceSize used = 0;
 		void *mapped = nullptr;
-		// Sorted, non-adjacent free ranges.
 		std::vector<Range> free;
 
 		bool take(VkDeviceSize size, VkDeviceSize alignment, VkDeviceSize *offset, VkDeviceSize *padded) {
@@ -310,8 +290,6 @@ private:
 				if (end > r.offset + r.size) {
 					continue;
 				}
-				// The alignment gap before `start` stays with the allocation so
-				// freeing it restores the original range exactly.
 				*offset = start;
 				*padded = end - r.offset;
 				VkDeviceSize remaining = r.offset + r.size - end;
@@ -326,20 +304,17 @@ private:
 			return false;
 		}
 
-		// `start` is where take() found the range, before any alignment gap.
 		void release(VkDeviceSize start, VkDeviceSize padded) {
 			Range r = {start, padded};
 			used -= padded;
 			auto it = std::lower_bound(free.begin(), free.end(), r.offset,
 				[](const Range &a, VkDeviceSize o) { return a.offset < o; });
 			it = free.insert(it, r);
-			// Merge with the next range.
 			auto next = it + 1;
 			if (next != free.end() && it->offset + it->size == next->offset) {
 				it->size += next->size;
 				free.erase(next);
 			}
-			// Merge with the previous range.
 			if (it != free.begin()) {
 				auto prev = it - 1;
 				if (prev->offset + prev->size == it->offset) {
@@ -357,14 +332,14 @@ private:
 	};
 
 	struct Allocation {
-		Block *block = nullptr; // null for a dedicated allocation
+		Block *block = nullptr;
 		VkDeviceMemory memory = VK_NULL_HANDLE;
-		VkDeviceSize offset = 0;     // aligned offset in `memory`
-		VkDeviceSize size = 0;       // requested size
-		VkDeviceSize paddedSize = 0; // bytes taken from the block, including alignment
-		VkDeviceSize memorySize = 0; // dedicated allocations only
+		VkDeviceSize offset = 0;
+		VkDeviceSize size = 0;
+		VkDeviceSize paddedSize = 0;
+		VkDeviceSize memorySize = 0;
 		uint32_t memoryType = 0;
-		void *mapped = nullptr; // base pointer of `memory` when host visible
+		void *mapped = nullptr;
 	};
 
 	Allocator(VkPhysicalDevice physicalDevice, VkDevice device, const Procs &procs)
@@ -378,7 +353,6 @@ private:
 	VkDeviceSize blockSizeFor(uint32_t memoryType) const {
 		uint32_t heap = fMemoryProperties.memoryTypes[memoryType].heapIndex;
 		VkDeviceSize heapSize = fMemoryProperties.memoryHeaps[heap].size;
-		// Same rule as VMA: 1/8 of small heaps, otherwise 32 MiB.
 		constexpr VkDeviceSize kLargeBlock = 32ull * 1024 * 1024;
 		if (heapSize <= 1024ull * 1024 * 1024) {
 			return std::max<VkDeviceSize>(heapSize / 8, 1024 * 1024);
@@ -386,7 +360,6 @@ private:
 		return kLargeBlock;
 	}
 
-	// Candidate memory types, best first.
 	std::vector<uint32_t> candidates(const Request &r) const {
 		struct Scored {
 			uint32_t index;
@@ -489,7 +462,6 @@ private:
 		for (uint32_t type : types) {
 			VkDeviceSize alignment = std::max<VkDeviceSize>(r.req.alignment, 1);
 			if (hostVisible(type)) {
-				// Keep non-coherent flush ranges from touching neighbours.
 				alignment = (std::max)(alignment, fAtomSize);
 			}
 			VkDeviceSize blockSize = blockSizeFor(type);
@@ -539,8 +511,6 @@ private:
 				a->block = chosen;
 				a->memory = chosen->memory;
 				a->mapped = chosen->mapped;
-				// paddedSize covers the alignment gap before `offset`, so
-				// freeing returns the whole range taken from the block.
 				a->offset = offset;
 				a->paddedSize = padded;
 			}
@@ -557,7 +527,6 @@ private:
 				if (pool.blocks[i].get() != block) {
 					continue;
 				}
-				// Keep one empty block per pool to avoid churn.
 				size_t empty = 0;
 				for (auto &b : pool.blocks) {
 					empty += b->used == 0 ? 1 : 0;
@@ -605,4 +574,4 @@ private:
 	uint64_t fUsed = 0;
 };
 
-} // namespace kine_skia_vk
+}

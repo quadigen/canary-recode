@@ -76,7 +76,10 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 		if compositor != nil {
 			surface := kineffi.Kine_GL_Compositor_BeginFrame(compositor)
 			if surface == nil {
-				native_api.SetError(ctx, string(kineffi.Kine_GL_Compositor_GetLastError(compositor)))
+				native_api.SetError(
+					ctx,
+					string(kineffi.Kine_GL_Compositor_GetLastError(compositor)),
+				)
 				return false
 			}
 			skia_surface := cast(^kineffi.KineSkiaSurface)surface
@@ -97,10 +100,20 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 			kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
 			draw_custom_framebuffer(owned, surface, width, height)
 			engine_runtime.Environment_Render_2D(
-				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+				&owned.environment,
+				ctx.script_vm,
+				surface,
+				width,
+				height,
+				delta_seconds,
 			)
 			engine_runtime.Environment_Render_Overlay(
-				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+				&owned.environment,
+				ctx.script_vm,
+				surface,
+				width,
+				height,
+				delta_seconds,
 			)
 			kineffi.Kine_Skia_Surface_Flush(surface)
 		}
@@ -110,11 +123,21 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 			height := owned.sdk_renderer.ViewportRect[3]
 			rendered_3d := owned.sdk_renderer.RenderFilament && owned.sdk_renderer.HasViewportRect
 			if rendered_3d || kineffi.Kine_Filament_Viewport_HasWork(owned.sdk_renderer.Filament) {
-				kineffi.Kine_Filament_Viewport_RenderFrame(owned.sdk_renderer.Filament, delta_seconds, rendered_3d)
+				kineffi.Kine_Filament_Viewport_RenderFrame(
+					owned.sdk_renderer.Filament,
+					delta_seconds,
+					rendered_3d,
+				)
 			}
 			if rendered_3d {
 				rect := owned.sdk_renderer.ViewportRect
-				kineffi.Kine_GL_Compositor_SetViewportRect(compositor, rect[0], rect[1], rect[2], rect[3])
+				kineffi.Kine_GL_Compositor_SetViewportRect(
+					compositor,
+					rect[0],
+					rect[1],
+					rect[2],
+					rect[3],
+				)
 				kineffi.Kine_GL_Compositor_SetSceneTexture(
 					compositor,
 					u32(kineffi.Kine_Filament_GetColorTextureId(owned.sdk_renderer.Filament)),
@@ -129,12 +152,20 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 				overlay := cast(^kineffi.KineSkiaSurface)overlay_surface
 				draw_custom_framebuffer(owned, overlay, width, height)
 				engine_runtime.Environment_Render_Overlay(
-					&owned.environment, ctx.script_vm, overlay, width, height, delta_seconds,
+					&owned.environment,
+					ctx.script_vm,
+					overlay,
+					width,
+					height,
+					delta_seconds,
 				)
 				kineffi.Kine_Skia_Surface_Flush(overlay)
 			}
 			if kineffi.Kine_GL_Compositor_EndFrame(compositor) == 0 {
-				native_api.SetError(ctx, string(kineffi.Kine_GL_Compositor_GetLastError(compositor)))
+				native_api.SetError(
+					ctx,
+					string(kineffi.Kine_GL_Compositor_GetLastError(compositor)),
+				)
 				return false
 			}
 		} else {
@@ -154,14 +185,21 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 			surface := kineffi.Kine_VulkanCompositor_BeginFrame(compositor)
 			if surface == nil {
 				if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {return true}
-				native_api.SetError(ctx, string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)))
+				native_api.SetError(
+					ctx,
+					string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)),
+				)
 				return false
 			}
 			skia_surface := cast(^kineffi.KineSkiaSurface)surface
 			kineffi.Kine_Skia_Surface_Clear(skia_surface, 20, 28, 41, 255)
 			engine_runtime.Environment_Render_2D(
-				&owned.environment, ctx.script_vm, skia_surface,
-				owned.sdk_renderer.ViewportRect[2], owned.sdk_renderer.ViewportRect[3], delta_seconds,
+				&owned.environment,
+				ctx.script_vm,
+				skia_surface,
+				owned.sdk_renderer.ViewportRect[2],
+				owned.sdk_renderer.ViewportRect[3],
+				delta_seconds,
 			)
 		} else if owned.headless_surface != nil {
 			surface := owned.headless_surface
@@ -170,17 +208,31 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 			kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
 			draw_custom_framebuffer(owned, surface, width, height)
 			engine_runtime.Environment_Render_2D(
-				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+				&owned.environment,
+				ctx.script_vm,
+				surface,
+				width,
+				height,
+				delta_seconds,
 			)
 			engine_runtime.Environment_Render_Overlay(
-				&owned.environment, ctx.script_vm, surface, width, height, delta_seconds,
+				&owned.environment,
+				ctx.script_vm,
+				surface,
+				width,
+				height,
+				delta_seconds,
 			)
 			kineffi.Kine_Skia_Surface_Flush(surface)
 		}
 		engine_runtime.Environment_Render_3D(&owned.environment, ctx.script_vm, delta_seconds)
 		if compositor != nil {
 			kineffi.Kine_Filament_Viewport_RenderFrameWithCpuWork(
-				owned.sdk_renderer.Filament, delta_seconds, true, native_sdk_cpu_work, nil,
+				owned.sdk_renderer.Filament,
+				delta_seconds,
+				true,
+				native_sdk_cpu_work,
+				nil,
 			)
 			overlay_surface := kineffi.Kine_VulkanCompositor_BeginOverlay(compositor)
 			if overlay_surface != nil {
@@ -191,7 +243,8 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 					owned.sdk_renderer.ViewportRect[3],
 				)
 				engine_runtime.Environment_Render_Overlay(
-					&owned.environment, ctx.script_vm,
+					&owned.environment,
+					ctx.script_vm,
 					cast(^kineffi.KineSkiaSurface)overlay_surface,
 					owned.sdk_renderer.ViewportRect[2],
 					owned.sdk_renderer.ViewportRect[3],
@@ -203,7 +256,10 @@ Kinemium_RenderFrame :: proc "c" (ctx: ^Context, delta_seconds: f32) -> bool {
 		}
 		if compositor != nil && kineffi.Kine_VulkanCompositor_EndFrame(compositor) == 0 {
 			if kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {return true}
-			native_api.SetError(ctx, string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)))
+			native_api.SetError(
+				ctx,
+				string(kineffi.Kine_VulkanCompositor_GetLastError(compositor)),
+			)
 			return false
 		}
 	}
@@ -228,7 +284,8 @@ framebuffer_bytes_per_pixel :: proc(format: i32) -> i32 {
 }
 
 framebuffer_read_u16_channel :: proc(source: [^]u8, offset, channel_index: int) -> u8 {
-	value := u32(source[offset + channel_index * 2]) |
+	value :=
+		u32(source[offset + channel_index * 2]) |
 		(u32(source[offset + channel_index * 2 + 1]) << 8)
 	return u8((value * 255 + 32767) / 65535)
 }
@@ -237,30 +294,43 @@ framebuffer_read_pixel :: proc(
 	source: [^]u8,
 	offset: int,
 	format, alpha_mode: i32,
-) -> (r, g, b, a: u8) {
+) -> (
+	r, g, b, a: u8,
+) {
 	a = 255
 	switch format {
-	case 0: // RGBA8
+	case 0:
+		// RGBA8
 		r, g, b, a = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
-	case 1: // BGRA8
+	case 1:
+		// BGRA8
 		b, g, r, a = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
-	case 2: // ARGB8
+	case 2:
+		// ARGB8
 		a, r, g, b = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
-	case 3: // ABGR8
+	case 3:
+		// ABGR8
 		a, b, g, r = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
-	case 4: // RGB8
+	case 4:
+		// RGB8
 		r, g, b = source[offset], source[offset + 1], source[offset + 2]
-	case 5: // BGR8
+	case 5:
+		// BGR8
 		b, g, r = source[offset], source[offset + 1], source[offset + 2]
-	case 6: // RGBX8
+	case 6:
+		// RGBX8
 		r, g, b = source[offset], source[offset + 1], source[offset + 2]
-	case 7: // BGRX8
+	case 7:
+		// BGRX8
 		b, g, r = source[offset], source[offset + 1], source[offset + 2]
-	case 8: // XRGB8
+	case 8:
+		// XRGB8
 		r, g, b = source[offset + 1], source[offset + 2], source[offset + 3]
-	case 9: // XBGR8
+	case 9:
+		// XBGR8
 		b, g, r = source[offset + 1], source[offset + 2], source[offset + 3]
-	case 10, 11, 12, 13: // RGB/BGR 5:6:5, with explicit byte order
+	case 10, 11, 12, 13:
+		// RGB/BGR 5:6:5, with explicit byte order
 		word: u16
 		if format == 10 || format == 11 {
 			word = u16(source[offset]) | (u16(source[offset + 1]) << 8)
@@ -275,8 +345,10 @@ framebuffer_read_pixel :: proc(
 		} else {
 			b, g, r = first, middle, last
 		}
-	case 14, 15, 16, 17: // 10:10:10:2, packed little-endian
-		word := u32(source[offset]) |
+	case 14, 15, 16, 17:
+		// 10:10:10:2, packed little-endian
+		word :=
+			u32(source[offset]) |
 			(u32(source[offset + 1]) << 8) |
 			(u32(source[offset + 2]) << 16) |
 			(u32(source[offset + 3]) << 24)
@@ -291,17 +363,22 @@ framebuffer_read_pixel :: proc(
 		if format == 14 || format == 15 {
 			a = u8(((word >> 30) & 3) * 85)
 		}
-	case 18, 19, 20, 21, 22, 23: // 16-bit normalized channels, little-endian
+	case 18, 19, 20, 21, 22, 23:
+		// 16-bit normalized channels, little-endian
 		c0 := framebuffer_read_u16_channel(source, offset, 0)
 		c1 := framebuffer_read_u16_channel(source, offset, 1)
 		c2 := framebuffer_read_u16_channel(source, offset, 2)
 		if format == 18 || format == 19 || format == 20 || format == 21 {
 			c3 := framebuffer_read_u16_channel(source, offset, 3)
 			switch format {
-			case 18: r, g, b, a = c0, c1, c2, c3
-			case 19: b, g, r, a = c0, c1, c2, c3
-			case 20: a, r, g, b = c0, c1, c2, c3
-			case 21: a, b, g, r = c0, c1, c2, c3
+			case 18:
+				r, g, b, a = c0, c1, c2, c3
+			case 19:
+				b, g, r, a = c0, c1, c2, c3
+			case 20:
+				a, r, g, b = c0, c1, c2, c3
+			case 21:
+				a, b, g, r = c0, c1, c2, c3
 			}
 		} else if format == 22 {
 			r, g, b = c0, c1, c2
@@ -311,8 +388,10 @@ framebuffer_read_pixel :: proc(
 	}
 
 	if format >= 4 && format <= 13 ||
-	   format == 16 || format == 17 ||
-	   format == 22 || format == 23 ||
+	   format == 16 ||
+	   format == 17 ||
+	   format == 22 ||
+	   format == 23 ||
 	   alpha_mode == 0 {
 		a = 255
 	}
@@ -353,7 +432,10 @@ Kinemium_SetFramebufferEx :: proc "c" (
 
 	if pixels == nil {
 		if width != 0 || height != 0 || row_bytes != 0 {
-			native_api.SetError(ctx, "clearing a framebuffer requires NULL pixels and zero dimensions/stride")
+			native_api.SetError(
+				ctx,
+				"clearing a framebuffer requires NULL pixels and zero dimensions/stride",
+			)
 			return false
 		}
 		delete(owned.framebuffer_pixels)
@@ -373,7 +455,10 @@ Kinemium_SetFramebufferEx :: proc "c" (
 	   height > 8192 ||
 	   row_bytes < u32(width) * u32(bytes_per_pixel) ||
 	   u64(row_bytes) * u64(height) > 64 * 1024 * 1024 {
-		native_api.SetError(ctx, "framebuffer dimensions, row stride, format, or 64 MiB size limit is invalid")
+		native_api.SetError(
+			ctx,
+			"framebuffer dimensions, row stride, format, or 64 MiB size limit is invalid",
+		)
 		return false
 	}
 
@@ -422,7 +507,15 @@ Kinemium_SetFramebuffer :: proc "c" (
 ) -> bool {
 	// Preserve the original API's premultiplied RGBA8/BGRA8 behavior.
 	return Kinemium_SetFramebufferEx(
-		ctx, pixels, width, height, row_bytes, format, 1, flip_y, alpha,
+		ctx,
+		pixels,
+		width,
+		height,
+		row_bytes,
+		format,
+		1,
+		flip_y,
+		alpha,
 	)
 }
 
@@ -518,7 +611,13 @@ Kinemium_CreateForSDLWindow :: proc "c" (window: rawptr, width, height, mode: i3
 			kineffi.Kine_GL_Compositor_Destroy(compositor)
 			return nil
 		}
-		result := create_owned(target.Mode(mode), filament, cast(^sdl3.Window)window, width, height)
+		result := create_owned(
+			target.Mode(mode),
+			filament,
+			cast(^sdl3.Window)window,
+			width,
+			height,
+		)
 		if owned := owned_context(result); owned != nil {
 			owned.gl_compositor = compositor
 			return result
@@ -534,7 +633,7 @@ Kinemium_CreateForSDLWindow :: proc "c" (window: rawptr, width, height, mode: i3
 			native_compositor.register_swapchain(
 				window_id,
 				os.get_env("KINE_VULKAN_OFFSCREEN", context.temp_allocator) == "1",
-				)
+			)
 		filament := kineffi.Kine_Filament_CreateForVulkanCompositorWindow(
 			cast(^sdl3.Window)window,
 			width,
@@ -542,12 +641,20 @@ Kinemium_CreateForSDLWindow :: proc "c" (window: rawptr, width, height, mode: i3
 		)
 		if registered {native_compositor.unregister_swapchain(window_id)}
 		if filament == nil {return nil}
-		compositor := cast(^kineffi.KineVulkanCompositor)kineffi.Kine_Filament_GetVulkanCompositor(filament)
+		compositor := cast(^kineffi.KineVulkanCompositor)kineffi.Kine_Filament_GetVulkanCompositor(
+			filament,
+		)
 		if compositor == nil || kineffi.Kine_VulkanCompositor_IsReady(compositor) == 0 {
 			kineffi.Kine_Filament_Destroy(filament)
 			return nil
 		}
-		result := create_owned(target.Mode(mode), filament, cast(^sdl3.Window)window, width, height)
+		result := create_owned(
+			target.Mode(mode),
+			filament,
+			cast(^sdl3.Window)window,
+			width,
+			height,
+		)
 		owned := owned_context(result)
 		if owned != nil {
 			owned.sdk_renderer.Compositor = compositor

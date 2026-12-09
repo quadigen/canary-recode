@@ -1,9 +1,5 @@
 package main
 
-// Humanoid members beyond health and seating: stored settings, JumpPower,
-// MoveDirection, MoveTo with a part, FloorMaterial, state events,
-// PlatformStand, BreakJointsOnDeath, the Animator passthrough and Clone.
-
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -24,7 +20,9 @@ main :: proc() {
 	engine_runtime.Environment_Init(&server, &sv)
 	engine_runtime.Environment_Set_Mode(&server, .Singleplayer)
 
-	run(&sv, `
+	run(
+		&sv,
+		`
 -- A standalone Humanoid keeps its settings without a character.
 local loose = Instance.new("Humanoid")
 assert(loose.WalkSpeed == 16 and loose.JumpPower == 50 and loose.HipHeight == 2)
@@ -51,14 +49,21 @@ target = Instance.new("Part", workspace)
 target.Size = vector.create(2, 1, 2)
 target.CFrame = CFrame.new(30, 1, 0)
 target.Anchored = true
-`, "setup")
+`,
+		"setup",
+	)
 	players := cast(^services.Players)services.Ensure_Service(&server.services, "Players")
 	players.local_player = services.Players_Add(players, sv.L, 7, "Tester")
-	characters := cast(^services.CharacterService)services.Ensure_Service(&server.services, "CharacterService")
+	characters := cast(^services.CharacterService)services.Ensure_Service(
+		&server.services,
+		"CharacterService",
+	)
 	assert(services.CharacterService_Load(characters, players.local_player) != nil)
 	step(&server, &sv, 120)
 
-	run(&sv, `
+	run(
+		&sv,
+		`
 player = game:GetService("Players").LocalPlayer
 assert(player and player.Character, "no character")
 humanoid = player.Character:FindFirstChildOfClass("Humanoid")
@@ -72,23 +77,35 @@ humanoid.MoveToFinished:Connect(function(reached) events.finished = reached end)
 humanoid.UseJumpPower = true
 humanoid.JumpPower = 80
 humanoid:Jump()
-`, "spawned")
+`,
+		"spawned",
+	)
 	step(&server, &sv, 90)
-	run(&sv, `
+	run(
+		&sv,
+		`
 assert(events.jump[1] == true and events.jump[2] == false, "Jumping fires true then false")
 assert(events.fall[1] == true and events.fall[2] == false, "FreeFalling fires around the fall")
 assert(humanoid.FloorMaterial == Enum.Material.Grass, "landed again")
 startY = humanoid.RootPart.Position.Y
 humanoid:MoveTo(Vector3.new(30, 0, 0), target)
 assert(humanoid.WalkToPart == target)
-`, "jumped")
+`,
+		"jumped",
+	)
 	step(&server, &sv, 4)
-	run(&sv, `
+	run(
+		&sv,
+		`
 assert(humanoid.MoveDirection.Magnitude > 0.9 and humanoid.MoveDirection.X > 0.9, "walking east " .. tostring(humanoid.MoveDirection))
 target.CFrame = CFrame.new(30, 1, 20)
-`, "walking")
+`,
+		"walking",
+	)
 	step(&server, &sv, 300)
-	run(&sv, `
+	run(
+		&sv,
+		`
 assert(events.finished == true, "MoveTo must follow the moved part and arrive")
 local p = humanoid.RootPart.Position
 assert((Vector3.new(p.X, 0, p.Z) - Vector3.new(30, 0, 20)).Magnitude < 2, "arrived at " .. tostring(p))
@@ -97,9 +114,13 @@ assert(humanoid.MoveDirection == Vector3.zero)
 
 humanoid.PlatformStand = true
 humanoid:Move(Vector3.new(1, 0, 0))
-`, "arrived")
+`,
+		"arrived",
+	)
 	step(&server, &sv, 30)
-	run(&sv, `
+	run(
+		&sv,
+		`
 assert(humanoid:GetState() == "PlatformStanding", "state " .. tostring(humanoid:GetState()))
 local before = humanoid.RootPart.Position
 humanoid.PlatformStand = false
@@ -108,7 +129,9 @@ pcall(function() humanoid:LoadAnimation(Instance.new("Animation")) end)
 assert(humanoid:FindFirstChildOfClass("Animator"), "LoadAnimation provides an Animator")
 humanoid.BreakJointsOnDeath = false
 humanoid.Health = 0
-`, "platform")
+`,
+		"platform",
+	)
 	step(&server, &sv, 10)
 	run(&sv, `assert(humanoid:GetState() == "Dead")`, "dead")
 

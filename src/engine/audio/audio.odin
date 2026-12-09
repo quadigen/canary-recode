@@ -5,11 +5,9 @@ import "core:strings"
 import miniaudio "vendor:miniaudio"
 
 Sound :: struct {
-	source: miniaudio.sound,
-	loaded: bool,
-	pcm:    ^miniaudio.audio_buffer,
-	// Exact sample payload bytes for PCM buffers owned by this Sound.
-	// File-backed decoder memory is managed internally by miniaudio and is not measured here.
+	source:           miniaudio.sound,
+	loaded:           bool,
+	pcm:              ^miniaudio.audio_buffer,
 	pcm_sample_bytes: u64,
 }
 
@@ -23,8 +21,7 @@ init :: proc() -> bool {
 		return true
 	}
 
-	// The graph nodes are stereo; miniaudio refuses to attach buses whose
-	// channel counts differ, so the engine mixes in stereo as well.
+
 	config := miniaudio.engine_config_init()
 	config.channels = GRAPH_CHANNELS
 	result := miniaudio.engine_init(&config, &audio_engine)
@@ -401,7 +398,7 @@ sound_source_rate :: proc(sound: ^Sound) -> f64 {
 	return f64(rate)
 }
 
-// Restrict playback to [begin, end) seconds; end <= begin clears the range.
+
 set_playback_range :: proc(sound: ^Sound, begin, end: f64) {
 	if sound == nil || !sound.loaded {return}
 	source := miniaudio.sound_get_data_source(&sound.source)
@@ -418,7 +415,7 @@ set_playback_range :: proc(sound: ^Sound, begin, end: f64) {
 	)
 }
 
-// Loop within [begin, end) seconds; end <= begin loops the whole range.
+
 set_loop_region :: proc(sound: ^Sound, begin, end: f64) {
 	if sound == nil || !sound.loaded {return}
 	source := miniaudio.sound_get_data_source(&sound.source)

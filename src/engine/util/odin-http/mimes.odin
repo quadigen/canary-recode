@@ -4,7 +4,6 @@ import "core:path/filepath"
 
 Mime_Type :: enum {
 	Plain,
-
 	Css,
 	Csv,
 	Gif,
@@ -42,10 +41,9 @@ mime_from_extension :: proc(s: string) -> Mime_Type {
 	//odinfmt:enable
 }
 
-@(private="file")
-_mime_to_content_type := [Mime_Type]string{
+@(private = "file")
+_mime_to_content_type := [Mime_Type]string {
 	.Plain       = "text/plain",
-
 	.Css         = "text/css",
 	.Csv         = "text/csv",
 	.Gif         = "image/gif",

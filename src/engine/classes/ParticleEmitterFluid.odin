@@ -15,7 +15,10 @@ Particle_Fluid_Node :: struct {
 	next:           int,
 }
 
-particle_fluid_cell :: proc(position: datatypes.Vector3, inverse_radius: f64) -> Particle_Fluid_Cell {
+particle_fluid_cell :: proc(
+	position: datatypes.Vector3,
+	inverse_radius: f64,
+) -> Particle_Fluid_Cell {
 	return {
 		i32(math.floor(position.x * inverse_radius)),
 		i32(math.floor(position.y * inverse_radius)),
@@ -24,9 +27,7 @@ particle_fluid_cell :: proc(position: datatypes.Vector3, inverse_radius: f64) ->
 }
 
 particle_fluid_hash :: proc(cell: Particle_Fluid_Cell) -> int {
-	value := u32(cell.x) * 73856093 +
-	         u32(cell.y) * 19349663 +
-	         u32(cell.z) * 83492791
+	value := u32(cell.x) * 73856093 + u32(cell.y) * 19349663 + u32(cell.z) * 83492791
 	return int(value % PARTICLE_FLUID_GRID_BUCKETS)
 }
 
@@ -38,8 +39,8 @@ particle_emitter_fluid_step :: proc(emitter: ^ParticleEmitter, delta_time: f32) 
 	   len(emitter.particles) < 2 ||
 	   !(delta_time > 0) ||
 	   (emitter.fluid_pressure <= 0 &&
-	    emitter.fluid_viscosity <= 0 &&
-	    emitter.fluid_cohesion <= 0) {
+			   emitter.fluid_viscosity <= 0 &&
+			   emitter.fluid_cohesion <= 0) {
 		return
 	}
 
@@ -65,11 +66,7 @@ particle_emitter_fluid_step :: proc(emitter: ^ParticleEmitter, delta_time: f32) 
 		bucket := particle_fluid_hash(cell)
 		append(
 			&nodes,
-			Particle_Fluid_Node {
-				cell           = cell,
-				particle_index = index,
-				next           = heads[bucket],
-			},
+			Particle_Fluid_Node{cell = cell, particle_index = index, next = heads[bucket]},
 		)
 		heads[bucket] = len(nodes) - 1
 	}
@@ -82,7 +79,11 @@ particle_emitter_fluid_step :: proc(emitter: ^ParticleEmitter, delta_time: f32) 
 		for dz in -1 ..< 2 {
 			for dy in -1 ..< 2 {
 				for dx in -1 ..< 2 {
-					neighbor_cell := Particle_Fluid_Cell{cell.x + i32(dx), cell.y + i32(dy), cell.z + i32(dz)}
+					neighbor_cell := Particle_Fluid_Cell {
+						cell.x + i32(dx),
+						cell.y + i32(dy),
+						cell.z + i32(dz),
+					}
 					bucket := particle_fluid_hash(neighbor_cell)
 					node_index := heads[bucket]
 					for node_index >= 0 {
@@ -94,24 +95,28 @@ particle_emitter_fluid_step :: proc(emitter: ^ParticleEmitter, delta_time: f32) 
 							neighbor := emitter.particles[node.particle_index]
 							delta := datatypes.Vec3_Subtract(particle.position, neighbor.position)
 							distance_squared := datatypes.Vec3_Dot(delta, delta)
-							if distance_squared > 0.000000000001 && distance_squared < radius_squared {
+							if distance_squared > 0.000000000001 &&
+							   distance_squared < radius_squared {
 								distance := math.sqrt(distance_squared)
 								direction := datatypes.Vec3_Multiply(delta, 1 / distance)
-									weight := 1 - distance / radius
-									pressure := f64(emitter.fluid_pressure) * weight * weight
-									cohesion := f64(emitter.fluid_cohesion) * weight
-									viscosity := f64(emitter.fluid_viscosity) * weight
-									force = datatypes.Vec3_Add(
-										force,
-										datatypes.Vec3_Multiply(direction, pressure - cohesion),
-									)
-									force = datatypes.Vec3_Add(
-										force,
-										datatypes.Vec3_Multiply(
-											datatypes.Vec3_Subtract(neighbor.velocity, particle.velocity),
-											viscosity,
+								weight := 1 - distance / radius
+								pressure := f64(emitter.fluid_pressure) * weight * weight
+								cohesion := f64(emitter.fluid_cohesion) * weight
+								viscosity := f64(emitter.fluid_viscosity) * weight
+								force = datatypes.Vec3_Add(
+									force,
+									datatypes.Vec3_Multiply(direction, pressure - cohesion),
+								)
+								force = datatypes.Vec3_Add(
+									force,
+									datatypes.Vec3_Multiply(
+										datatypes.Vec3_Subtract(
+											neighbor.velocity,
+											particle.velocity,
 										),
-									)
+										viscosity,
+									),
+								)
 							}
 						}
 						node_index = node.next

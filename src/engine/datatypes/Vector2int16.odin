@@ -12,15 +12,9 @@ Vector2int16_New :: proc(x, y: i16) -> Vector2int16 {
 }
 
 Vector2int16_Add :: proc(a, b: Vector2int16) -> Vector2int16 {
-	return Vector2int16{
-		i16(i32(a.X) + i32(b.X)),
-		i16(i32(a.Y) + i32(b.Y)),
-	}
+	return Vector2int16{i16(i32(a.X) + i32(b.X)), i16(i32(a.Y) + i32(b.Y))}
 }
 
 Vector2int16_Subtract :: proc(a, b: Vector2int16) -> Vector2int16 {
-	return Vector2int16{
-		i16(i32(a.X) - i32(b.X)),
-		i16(i32(a.Y) - i32(b.Y)),
-	}
+	return Vector2int16{i16(i32(a.X) - i32(b.X)), i16(i32(a.Y) - i32(b.Y))}
 }

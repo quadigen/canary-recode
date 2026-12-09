@@ -53,17 +53,17 @@ Workspace2D :: struct {
 	assembly_of:    map[^classes.Part2D]int,
 	current_camera: ^classes.Object,
 	touch_scratch:  [dynamic]^classes.Part2D,
-	body_map:      map[^classes.Part2D]World2D_Body,
-	parts:         [dynamic]^classes.Part2D,
-	part_groups:   [dynamic]i32,
-	group_roots:   [dynamic]^classes.Part2D,
-	groups:        [dynamic]^classes.RigidBody2D,
-	stale:         [dynamic]^classes.Part2D,
-	world:         box2d.WorldId,
-	gravity:       [2]f32,
-	accumulator:   f32,
-	epoch:         u64,
-	width, height: i32,
+	body_map:       map[^classes.Part2D]World2D_Body,
+	parts:          [dynamic]^classes.Part2D,
+	part_groups:    [dynamic]i32,
+	group_roots:    [dynamic]^classes.Part2D,
+	groups:         [dynamic]^classes.RigidBody2D,
+	stale:          [dynamic]^classes.Part2D,
+	world:          box2d.WorldId,
+	gravity:        [2]f32,
+	accumulator:    f32,
+	epoch:          u64,
+	width, height:  i32,
 	bounds_enabled: bool,
 	bounds_body:    box2d.BodyId,
 	bounds_size:    [2]i32,
@@ -274,7 +274,8 @@ workspace2d_sync :: proc(
 			box2d.DestroyShape(body.shape, true)
 			body.size = size
 			workspace2d_shape(ws, part, &body)
-		} else if filter := workspace2d_part_filter(ws, part, body.group_index); filter != body.filter {
+		} else if filter := workspace2d_part_filter(ws, part, body.group_index);
+		   filter != body.filter {
 			box2d.Shape_SetFilter(body.shape, filter)
 			body.filter = filter
 		}
@@ -339,7 +340,12 @@ workspace2d_sync_welds :: proc(ws: ^Workspace2D) {
 	}
 }
 
-Workspace2D_Step :: proc(ws: ^Workspace2D, workspace: ^Workspace, delta_time: f32, L: ^vm.State = nil) {
+Workspace2D_Step :: proc(
+	ws: ^Workspace2D,
+	workspace: ^Workspace,
+	delta_time: f32,
+	L: ^vm.State = nil,
+) {
 	if ws == nil || workspace == nil {return}
 	workspace2d_ensure_world(ws)
 	workspace2d_refresh_groups(ws)
@@ -680,7 +686,19 @@ Register_Workspace2D_Class :: proc(registry: ^classes.Registry) {
 		get = Workspace2D_get,
 		set = Workspace2D_set,
 		namecall = Workspace2D_namecall,
-		methods = []string{"Raycast", "Spherecast", "GetPartsInPart", "GetPartBoundsInBox", "GetPartBoundsInRadius"},
-		properties = []string{"Gravity", "CurrentCamera", "BodyCount", "ViewportSize", "ViewportBounds"},
+		methods = []string {
+			"Raycast",
+			"Spherecast",
+			"GetPartsInPart",
+			"GetPartBoundsInBox",
+			"GetPartBoundsInRadius",
+		},
+		properties = []string {
+			"Gravity",
+			"CurrentCamera",
+			"BodyCount",
+			"ViewportSize",
+			"ViewportBounds",
+		},
 	)
 }

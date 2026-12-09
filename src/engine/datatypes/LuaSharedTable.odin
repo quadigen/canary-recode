@@ -1,11 +1,5 @@
 package datatypes
 
-// SharedTable: a table shared between Actors. Values live in native memory
-// behind a mutex, so serial and parallel phases (and every Actor) see the
-// same data. Keys are strings or numbers; values are nil, booleans, numbers,
-// vectors, strings or other SharedTables. Plain tables are converted to
-// SharedTables on assignment.
-
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
@@ -38,7 +32,6 @@ Shared_Table :: struct {
 	refcount: i32,
 }
 
-// Visits every entry; the caller holds the lock.
 shared_table_each :: proc(t: ^Shared_Table, out: ^[dynamic]Shared_Key) {
 	for k in t.by_index {append(out, Shared_Key{is_number = true, number = k})}
 	for k in t.by_name {append(out, Shared_Key{text = k})}
@@ -51,7 +44,6 @@ shared_table_clear_locked :: proc(t: ^Shared_Table) {
 	clear(&t.by_index)
 }
 
-// Looks a key up; the caller holds the lock. The value stays owned by t.
 shared_table_lookup :: proc(t: ^Shared_Table, key: Shared_Key) -> (Shared_Value, bool) {
 	if key.is_number {
 		v, found := t.by_index[key.number]
@@ -61,7 +53,6 @@ shared_table_lookup :: proc(t: ^Shared_Table, key: Shared_Key) -> (Shared_Value,
 	return v, found
 }
 
-// Removes a key and frees its stored key and value; the caller holds the lock.
 shared_table_remove_locked :: proc(t: ^Shared_Table, key: Shared_Key) {
 	if key.is_number {
 		if key.number in t.by_index {
@@ -75,7 +66,6 @@ shared_table_remove_locked :: proc(t: ^Shared_Table, key: Shared_Key) {
 	}
 }
 
-// Inserts an owned value under key, cloning string keys; the caller holds the lock.
 shared_table_insert_locked :: proc(t: ^Shared_Table, key: Shared_Key, value: Shared_Value) {
 	if key.is_number {
 		t.by_index[key.number] = value
@@ -126,7 +116,6 @@ shared_value_clone :: proc(value: Shared_Value) -> Shared_Value {
 	return value
 }
 
-// Stores an owned value under key (the key is copied); nil removes the key.
 Shared_Table_Set :: proc(t: ^Shared_Table, key: Shared_Key, value: Maybe(Shared_Value)) {
 	sync.mutex_lock(&t.mutex)
 	defer sync.mutex_unlock(&t.mutex)
@@ -134,7 +123,6 @@ Shared_Table_Set :: proc(t: ^Shared_Table, key: Shared_Key, value: Maybe(Shared_
 	if v, ok := value.?; ok {shared_table_insert_locked(t, key, v)}
 }
 
-// Returns a copy of the stored value, owned by the caller.
 Shared_Table_Get :: proc(t: ^Shared_Table, key: Shared_Key) -> (Shared_Value, bool) {
 	sync.mutex_lock(&t.mutex)
 	defer sync.mutex_unlock(&t.mutex)
@@ -158,7 +146,8 @@ Shared_Table_Clone :: proc(t: ^Shared_Table, deep, freeze: bool, depth := 0) -> 
 	for key in keys {
 		value, _ := shared_table_lookup(t, key)
 		v := shared_value_clone(value)
-		if nested, is_table := v.(^Shared_Table); is_table && deep && depth < SHARED_TABLE_MAX_DEPTH {
+		if nested, is_table := v.(^Shared_Table);
+		   is_table && deep && depth < SHARED_TABLE_MAX_DEPTH {
 			v = Shared_Table_Clone(nested, true, freeze, depth + 1)
 			Shared_Table_Release(nested)
 		}
@@ -167,8 +156,6 @@ Shared_Table_Clone :: proc(t: ^Shared_Table, deep, freeze: bool, depth := 0) -> 
 	copy.frozen = freeze
 	return copy
 }
-
-// ---- Lua binding
 
 push_shared_table :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding, t: ^Shared_Table) {
 	push_value(L, binding, t)
@@ -187,7 +174,11 @@ Is_Shared_Table :: proc(L: ^vm.State, index: int, registry: ^Registry) -> bool {
 	return registry != nil && vm.IsUserdataType(L, index, &registry.shared_table)
 }
 
-arg_shared_table :: proc(L: ^vm.State, index: int, binding: ^vm.Userdata_Binding) -> ^Shared_Table {
+arg_shared_table :: proc(
+	L: ^vm.State,
+	index: int,
+	binding: ^vm.Userdata_Binding,
+) -> ^Shared_Table {
 	if !vm.IsUserdataType(L, index, binding) {
 		_ = vm.RaiseError(L, "expected SharedTable")
 		return nil
@@ -229,8 +220,6 @@ shared_value_push :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding, value: Sh
 	}
 }
 
-// Converts the Lua value at index into an owned Shared_Value. Returns
-// an error message on unsupported values.
 shared_value_from_lua :: proc(
 	L: ^vm.State,
 	binding: ^vm.Userdata_Binding,
@@ -310,14 +299,20 @@ shared_table_index :: proc(L: ^vm.State, value, ctx: rawptr) -> i32 {
 	return 1
 }
 
-shared_table_assign :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding, t: ^Shared_Table, key_index, value_index: int) -> i32 {
+shared_table_assign :: proc(
+	L: ^vm.State,
+	binding: ^vm.Userdata_Binding,
+	t: ^Shared_Table,
+	key_index, value_index: int,
+) -> i32 {
 	if t.frozen {return vm.RaiseError(L, "attempt to modify a frozen SharedTable")}
 	key, ok := shared_key_from_lua(L, key_index)
 	if !ok {return vm.RaiseError(L, "SharedTable keys must be strings or numbers")}
 	value, err := shared_value_from_lua(L, binding, value_index)
 	if err != "" {return vm.RaiseError(L, err)}
 	if nested, is_table := value.?; is_table {
-		if child, is_shared := nested.(^Shared_Table); is_shared && shared_table_contains(child, t) {
+		if child, is_shared := nested.(^Shared_Table);
+		   is_shared && shared_table_contains(child, t) {
 			Shared_Table_Release(child)
 			return vm.RaiseError(L, "SharedTable cannot contain itself")
 		}
@@ -346,21 +341,27 @@ shared_table_contains :: proc(haystack, needle: ^Shared_Table, depth := 0) -> bo
 }
 
 shared_table_newindex :: proc(L: ^vm.State, value, ctx: rawptr) -> i32 {
-	return shared_table_assign(L, cast(^vm.Userdata_Binding)ctx, (cast(^^Shared_Table)value)^, 2, 3)
+	return shared_table_assign(
+		L,
+		cast(^vm.Userdata_Binding)ctx,
+		(cast(^^Shared_Table)value)^,
+		2,
+		3,
+	)
 }
 
 shared_table_length :: proc(L: ^vm.State, value, ctx: rawptr) -> i32 {
 	t := (cast(^^Shared_Table)value)^
 	n := 0
 	for {
-		if _, found := Shared_Table_Get(t, Shared_Key{is_number = true, number = f64(n + 1)}); !found {break}
+		if _, found := Shared_Table_Get(t, Shared_Key{is_number = true, number = f64(n + 1)});
+		   !found {break}
 		n += 1
 	}
 	vm.PushNumber(L, f64(n))
 	return 1
 }
 
-// Iteration walks a snapshot, so writes during the loop are safe.
 shared_table_iterate :: proc(L: ^vm.State, value, ctx: rawptr) -> i32 {
 	t := (cast(^^Shared_Table)value)^
 	binding := cast(^vm.Userdata_Binding)ctx
@@ -402,8 +403,6 @@ shared_table_destroy :: proc(value, ctx: rawptr) {
 	Shared_Table_Release(box^)
 	free(box)
 }
-
-// ---- library functions
 
 shared_table_new :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
@@ -459,7 +458,6 @@ shared_table_size :: proc "c" (L: ^vm.State) -> i32 {
 	return 1
 }
 
-// increment is atomic: the read and the write happen under one lock.
 shared_table_increment :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	t := arg_shared_table(L, 1, binding_from_upvalue(L))
@@ -486,8 +484,6 @@ shared_table_increment :: proc "c" (L: ^vm.State) -> i32 {
 	return 1
 }
 
-// update calls fn(oldValue) and stores its result. The callback must not
-// yield; it runs without the lock so it may read the table itself.
 shared_table_update :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	binding := binding_from_upvalue(L)

@@ -14,7 +14,9 @@ main :: proc() {
 		vm.Close(&state)
 	}
 
-	ok, err := vm.Run(&state, `
+	ok, err := vm.Run(
+		&state,
+		`
 local http = game:GetService("HttpService")
 local function rejects(value)
 	assert(not pcall(http.JSONEncode, http, value))
@@ -79,7 +81,9 @@ assert(not pcall(function() mesh.MeshId = nil end))
 assert(mesh.MeshId == "example")
 mesh.MeshId = "replacement"
 assert(mesh.MeshId == "replacement")
-`, "reported_regressions")
+`,
+		"reported_regressions",
+	)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)
@@ -87,11 +91,15 @@ assert(mesh.MeshId == "replacement")
 	}
 
 	// Log-history inspection is reserved for trusted internal diagnostics.
-	ok, err = vm.RunInternal(&state, `
+	ok, err = vm.RunInternal(
+		&state,
+		`
 local history = game:GetService("LogService"):GetLogHistory()
 assert(history[#history - 1].message == "A	B	1")
 assert(history[#history].message == "A	B	1")
-`, "reported_regressions_log_history")
+`,
+		"reported_regressions_log_history",
+	)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)
@@ -104,7 +112,16 @@ assert(history[#history].message == "A	B	1")
 	assert(native_api.Kinemium_HandleSetDynamicString(ctx, handle, "MeshId", "original"))
 	assert(!native_api.Kinemium_HandleSetDynamicNil(ctx, handle, "MeshId"))
 	buffer: [32]u8
-	assert(native_api.Kinemium_HandleGetDynamicString(ctx, handle, "MeshId", raw_data(buffer[:]), len(buffer)) == 8)
+	assert(
+		native_api.Kinemium_HandleGetDynamicString(
+			ctx,
+			handle,
+			"MeshId",
+			raw_data(buffer[:]),
+			len(buffer),
+		) ==
+		8,
+	)
 	assert(string(buffer[:8]) == "original")
 	assert(native_api.Kinemium_HandleSetDynamicString(ctx, handle, "MeshId", "updated"))
 	fmt.println("REPORTED_REGRESSIONS_PASSED")

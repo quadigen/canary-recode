@@ -7,17 +7,16 @@ import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
 
-StarterPlayer_Class := classes.Class_Info{
+StarterPlayer_Class := classes.Class_Info {
 	name   = "StarterPlayer",
 	parent = &Service_Class,
 }
 
 StarterPlayer :: struct {
-	using service: Service,
-
-	auto_jump_enabled:       bool,
-	character_walk_speed:    f64,
-	character_jump_power:    f64,
+	using service:             Service,
+	auto_jump_enabled:         bool,
+	character_walk_speed:      f64,
+	character_jump_power:      f64,
 	character_max_slope_angle: f64,
 	load_character_appearance: bool,
 }
@@ -27,11 +26,7 @@ starter_player_construct :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	service := new(StarterPlayer)
-	service.service = Service_Init(
-		&StarterPlayer_Class,
-		"StarterPlayer",
-		data_model,
-	)
+	service.service = Service_Init(&StarterPlayer_Class, "StarterPlayer", data_model)
 
 	service.auto_jump_enabled = true
 	service.character_walk_speed = 16
@@ -45,9 +40,11 @@ starter_player_construct :: proc(
 	// nil on runtimes that have not prepared a local player yet. The class/name
 	// pairs match what ClientScripts uses when preparing player containers:
 	// "StarterPlayerScripts" is an instance name; its class is PlayerScripts.
-	if model := cast(^DataModel)data_model; model != nil &&
-	   model.registry != nil && model.registry.vm_state != nil {
-		containers := [?]struct{class_name, name: string}{
+	if model := cast(^DataModel)data_model;
+	   model != nil && model.registry != nil && model.registry.vm_state != nil {
+		containers := [?]struct {
+			class_name, name: string,
+		} {
 			{"PlayerScripts", "StarterPlayerScripts"},
 			{"StarterCharacterScripts", "StarterCharacterScripts"},
 		}
@@ -133,17 +130,13 @@ starter_player_set :: proc(
 	case "CharacterMaxSlopeAngle":
 		value := vm.ArgNumber(L, value_index)
 		if value < 0 || value > 90 {
-			_ = vm.RaiseError(
-				L,
-				"CharacterMaxSlopeAngle must be between 0 and 90",
-			)
+			_ = vm.RaiseError(L, "CharacterMaxSlopeAngle must be between 0 and 90")
 			return true
 		}
 		service.character_max_slope_angle = value
 
 	case "LoadCharacterAppearance":
-		service.load_character_appearance =
-			vm.ArgBoolean(L, value_index)
+		service.load_character_appearance = vm.ArgBoolean(L, value_index)
 
 	case:
 		return false
@@ -152,10 +145,7 @@ starter_player_set :: proc(
 	return true
 }
 
-starter_player_destroy :: proc(
-	object: ^classes.Object,
-	renderer: ^classes.Renderer_Object,
-) {
+starter_player_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	classes.Object_Destroy(object)
 	free(cast(^StarterPlayer)object)
 }
@@ -169,7 +159,7 @@ Register_StarterPlayer_Class :: proc(registry: ^classes.Registry) {
 		creatable = false,
 		get = starter_player_get,
 		set = starter_player_set,
-		properties = []string{
+		properties = []string {
 			"AutoJumpEnabled",
 			"CharacterWalkSpeed",
 			"CharacterJumpPower",

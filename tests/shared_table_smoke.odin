@@ -1,8 +1,5 @@
 package main
 
-// SharedTable semantics and SharedTableRegistry sharing data between Actors,
-// written from the parallel phase.
-
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
@@ -24,7 +21,10 @@ main :: proc() {
 	env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &v, nil, .Server)
 
-	run(&v, "api", `
+	run(
+		&v,
+		"api",
+		`
 local st = SharedTable.new({1, 2, 3, name = "a", nested = {x = 1}, at = vector.create(1, 2, 3)})
 assert(typeof(st) == "SharedTable")
 assert(st[2] == 2 and st.name == "a" and st.nested.x == 1 and st.at == vector.create(1, 2, 3))
@@ -76,17 +76,25 @@ for i = 1, 4 do
 		actor:SetAttribute("Ready", true)
 	]]
 end
-`)
+`,
+	)
 	steps(&env, &v, 6)
-	run(&v, "send", `
+	run(
+		&v,
+		"send",
+		`
 for i = 1, 4 do
 	local actor = workspace["Worker" .. i]
 	assert(actor:GetAttribute("Ready"), "worker " .. i .. " did not start")
 	actor:SendMessage("work", 250)
 end
-`)
+`,
+	)
 	steps(&env, &v, 6)
-	run(&v, "check", `
+	run(
+		&v,
+		"check",
+		`
 local registry = game:GetService("SharedTableRegistry")
 local counters = registry:GetSharedTable("Counters")
 assert(counters.total == 1000, "parallel increments lost updates: " .. tostring(counters.total))
@@ -94,7 +102,8 @@ for i = 1, 4 do assert(counters["Worker" .. i] == 250) end
 registry:SetSharedTable("Counters", nil)
 assert(registry:GetSharedTable("Counters").total == nil, "SetSharedTable(nil) removes the table")
 assert(counters.total == 1000, "existing references stay valid")
-`)
+`,
+	)
 	fmt.println("SHARED_TABLE_SMOKE_PASSED")
 	engine_runtime.Environment_Destroy(&env)
 }

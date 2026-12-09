@@ -27,16 +27,48 @@ ZoneCtx :: struct {}
 // signatures identical; on this target the depth argument is never read.
 CALLSTACK_DEPTH :: 0
 
-@(deferred_out = ZoneEnd) Zone   :: proc(active := true, depth: i32 = CALLSTACK_DEPTH, loc := #caller_location) -> (ctx: ZoneCtx) { return }
-@(deferred_out = ZoneEnd) ZoneN  :: proc(name: string, active := true, depth: i32 = CALLSTACK_DEPTH, loc := #caller_location) -> (ctx: ZoneCtx) { return }
-@(deferred_out = ZoneEnd) ZoneC  :: proc(color: u32, active := true, depth: i32 = CALLSTACK_DEPTH, loc := #caller_location) -> (ctx: ZoneCtx) { return }
-@(deferred_out = ZoneEnd) ZoneNC :: proc(name: string, color: u32, active := true, depth: i32 = CALLSTACK_DEPTH, loc := #caller_location) -> (ctx: ZoneCtx) { return }
+@(deferred_out = ZoneEnd)
+Zone :: proc(
+	active := true,
+	depth: i32 = CALLSTACK_DEPTH,
+	loc := #caller_location,
+) -> (
+	ctx: ZoneCtx,
+) {return}
+@(deferred_out = ZoneEnd)
+ZoneN :: proc(
+	name: string,
+	active := true,
+	depth: i32 = CALLSTACK_DEPTH,
+	loc := #caller_location,
+) -> (
+	ctx: ZoneCtx,
+) {return}
+@(deferred_out = ZoneEnd)
+ZoneC :: proc(
+	color: u32,
+	active := true,
+	depth: i32 = CALLSTACK_DEPTH,
+	loc := #caller_location,
+) -> (
+	ctx: ZoneCtx,
+) {return}
+@(deferred_out = ZoneEnd)
+ZoneNC :: proc(
+	name: string,
+	color: u32,
+	active := true,
+	depth: i32 = CALLSTACK_DEPTH,
+	loc := #caller_location,
+) -> (
+	ctx: ZoneCtx,
+) {return}
 
-ZoneEnd   :: proc(ctx: ZoneCtx) {}
+ZoneEnd :: proc(ctx: ZoneCtx) {}
 ZoneValue :: proc(ctx: ZoneCtx, value: u64) {}
-ZoneText  :: proc(ctx: ZoneCtx, text: string) {}
-ZoneName  :: proc(ctx: ZoneCtx, name: string) {}
+ZoneText :: proc(ctx: ZoneCtx, text: string) {}
+ZoneName :: proc(ctx: ZoneCtx, name: string) {}
 ZoneColor :: proc(ctx: ZoneCtx, color: u32) {}
 
-FrameMark    :: proc(name: cstring = nil) {}
+FrameMark :: proc(name: cstring = nil) {}
 SetThreadName :: proc(name: cstring) {}

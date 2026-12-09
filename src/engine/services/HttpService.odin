@@ -5,10 +5,10 @@ package services
 import "core:bytes"
 import "core:fmt"
 import "core:io"
-import "core:slice"
 import "core:math"
 import "core:mem"
 import "core:net"
+import "core:slice"
 import "core:strings"
 import "core:thread"
 import "core:time"
@@ -44,25 +44,25 @@ services_async_allocator :: proc() -> mem.Allocator {
 }
 
 Http_Async_Job :: struct {
-	allocator:           mem.Allocator,
-	worker:              ^thread.Thread,
-	request:             http_client.Request,
-	url:                 string,
-	callback_ref:        i32,
-	caller_thread_ref:    i32,
-	main_thread:         ^vm.State,
-	response_body:             string,
-	start_error:                string,
-	start_failed:               bool,
-	response_status:            int,
-	response_status_message:    string,
-	response_header_keys:       [dynamic]string,
-	response_header_values:     [dynamic]string,
-	success:                    bool,
-	image:                      bool,
-	response_table:             bool,
-	owned_header_keys:          [dynamic]string,
-	owned_header_values:        [dynamic]string,
+	allocator:               mem.Allocator,
+	worker:                  ^thread.Thread,
+	request:                 http_client.Request,
+	url:                     string,
+	callback_ref:            i32,
+	caller_thread_ref:       i32,
+	main_thread:             ^vm.State,
+	response_body:           string,
+	start_error:             string,
+	start_failed:            bool,
+	response_status:         int,
+	response_status_message: string,
+	response_header_keys:    [dynamic]string,
+	response_header_values:  [dynamic]string,
+	success:                 bool,
+	image:                   bool,
+	response_table:          bool,
+	owned_header_keys:       [dynamic]string,
+	owned_header_values:     [dynamic]string,
 }
 
 HttpService :: struct {
@@ -238,7 +238,10 @@ http_service_start_pending :: proc(service: ^HttpService) {
 		)
 		if job.worker == nil {
 			job.start_failed = true
-			job.start_error = strings.clone("Could not start the HTTP worker thread", job.allocator)
+			job.start_error = strings.clone(
+				"Could not start the HTTP worker thread",
+				job.allocator,
+			)
 		} else {
 			active += 1
 		}
@@ -278,8 +281,13 @@ http_service_queue_get :: proc(
 		for vm.Next(L, headers_index) {
 			key, key_ok := vm.ToString(L, -2)
 			value, value_ok := vm.ToString(L, -1)
-			if key_ok && value_ok && key != "" && !strings.contains(key, "\r") && !strings.contains(key, "\n") &&
-			   !strings.contains(value, "\r") && !strings.contains(value, "\n") {
+			if key_ok &&
+			   value_ok &&
+			   key != "" &&
+			   !strings.contains(key, "\r") &&
+			   !strings.contains(key, "\n") &&
+			   !strings.contains(value, "\r") &&
+			   !strings.contains(value, "\n") {
 				owned_value := strings.clone(value, allocator)
 				owned_key := http.headers_set(&job.request.headers, key, owned_value)
 				append(&job.owned_header_keys, owned_key)
@@ -349,9 +357,13 @@ http_service_queue_request :: proc(
 	local_plugin_loopback := http_service_trusted(L) && http_service_loopback_url(url)
 	job.request.public_only = !(service.allow_private_network || local_plugin_loopback)
 	if request_body != "" {
-		if _, write_err := bytes.buffer_write_string(&job.request.body, request_body); write_err != nil {
+		if _, write_err := bytes.buffer_write_string(&job.request.body, request_body);
+		   write_err != nil {
 			http_async_job_destroy(job)
-			return vm.RaiseError(L, fmt.tprintf("HttpService failed to write request body: %v", write_err))
+			return vm.RaiseError(
+				L,
+				fmt.tprintf("HttpService failed to write request body: %v", write_err),
+			)
 		}
 	}
 
@@ -364,8 +376,12 @@ http_service_queue_request :: proc(
 		for vm.Next(L, headers_index) {
 			key, key_ok := vm.ToString(L, -2)
 			value, value_ok := vm.ToString(L, -1)
-			if key_ok && value_ok && key != "" && !strings.contains(key, "\r") &&
-			   !strings.contains(key, "\n") && !strings.contains(value, "\r") &&
+			if key_ok &&
+			   value_ok &&
+			   key != "" &&
+			   !strings.contains(key, "\r") &&
+			   !strings.contains(key, "\n") &&
+			   !strings.contains(value, "\r") &&
 			   !strings.contains(value, "\n") {
 				owned_value := strings.clone(value, allocator)
 				owned_key := http.headers_set(&job.request.headers, key, owned_value)
@@ -425,7 +441,10 @@ HttpService_Update :: proc(
 			if job.success && job.response_body != "" {
 				hash := assetstore.Content_Id(transmute([]u8)job.response_body)
 				content_id := fmt.aprintf("memory://http/%s", hash, allocator = job.allocator)
-				registered := classes.ImageLabel_Register_Runtime_Image(content_id, job.response_body)
+				registered := classes.ImageLabel_Register_Runtime_Image(
+					content_id,
+					job.response_body,
+				)
 				if registered != "" {
 					content = datatypes.Content_From_URI(registered)
 					content_ok = true
@@ -460,7 +479,10 @@ HttpService_Update :: proc(
 			vm.SetField(callback_state, -2, "Headers")
 		} else {
 			vm.PushBoolean(callback_state, job.success)
-			vm.PushString(callback_state, job.start_error if job.start_failed else job.response_body)
+			vm.PushString(
+				callback_state,
+				job.start_error if job.start_failed else job.response_body,
+			)
 		}
 		callback_stack_top := vm.StackTop(callback_state)
 		if scheduler_descriptor := Find_Service(registry, "TaskScheduler");
@@ -571,9 +593,15 @@ HttpService_Worker_Request :: proc(
 	method_name, url: string,
 	request_body: []u8,
 	allocator := context.allocator,
-) -> (response_body: string, status_code: int, ok: bool) {
-	if service == nil || !service.http_enabled ||
-	   len(url) == 0 || len(url) > 8192 ||
+) -> (
+	response_body: string,
+	status_code: int,
+	ok: bool,
+) {
+	if service == nil ||
+	   !service.http_enabled ||
+	   len(url) == 0 ||
+	   len(url) > 8192 ||
 	   len(request_body) > 256 * 1024 {
 		return "", 0, false
 	}
@@ -585,7 +613,8 @@ HttpService_Worker_Request :: proc(
 	req.public_only = !service.allow_private_network
 	defer http_client.request_destroy(&req)
 	if len(request_body) > 0 {
-		if _, write_err := bytes.buffer_write_string(&req.body, string(request_body)); write_err != nil {
+		if _, write_err := bytes.buffer_write_string(&req.body, string(request_body));
+		   write_err != nil {
 			return "", 0, false
 		}
 	}
@@ -728,9 +757,10 @@ http_service_loopback_url :: proc(url: string) -> bool {
 		if strings.equal_fold(authority, host) {
 			return true
 		}
-		if len(authority) > len(host) && authority[len(host)] == ':' &&
+		if len(authority) > len(host) &&
+		   authority[len(host)] == ':' &&
 		   strings.equal_fold(authority[:len(host)], host) {
-			port := authority[len(host)+1:]
+			port := authority[len(host) + 1:]
 			if port == "" {return false}
 			for digit in port {
 				if digit < '0' || digit > '9' {return false}
@@ -1228,7 +1258,15 @@ http_service_namecall :: proc(
 				headers_index = 3
 			}
 		}
-		return http_service_queue_get(service, L, vm.ArgString(L, 2), callback_index, headers_index, image = true), true
+		return http_service_queue_get(
+				service,
+				L,
+				vm.ArgString(L, 2),
+				callback_index,
+				headers_index,
+				image = true,
+			),
+			true
 
 	case "GetImageBytes":
 		if !http_service_script_allowed(service, L) {
@@ -1270,7 +1308,10 @@ http_service_namecall :: proc(
 			true
 
 	case "CreateWebStreamClient":
-		if !http_service_script_allowed(service, L) {return vm.RaiseError(L, "HTTP requests are disabled"), true}
+		if !http_service_script_allowed(
+			service,
+			L,
+		) {return vm.RaiseError(L, "HTTP requests are disabled"), true}
 		return http_service_create_web_stream(service, L, enum_registry), true
 
 	case "RequestAsync":
@@ -1336,7 +1377,11 @@ http_service_namecall :: proc(
 	case "JSONDecode":
 		value := vm.ArgString(L, 2)
 		if !http_json_depth_valid(value) {
-			return vm.RaiseError(L, "HttpService:JSONDecode: invalid JSON or nesting limit exceeded"), true
+			return vm.RaiseError(
+					L,
+					"HttpService:JSONDecode: invalid JSON or nesting limit exceeded",
+				),
+				true
 		}
 		if !vm.CheckStack(L, JSON_MAX_DEPTH * 2 + 8) {
 			return vm.RaiseError(L, "HttpService:JSONDecode: insufficient stack space"), true

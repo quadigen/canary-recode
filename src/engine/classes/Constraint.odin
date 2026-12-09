@@ -65,9 +65,12 @@ constraint_attachment_axes :: proc(
 	normal /= normal_length
 
 	o := attachment.orientation
-	if math.is_nan(o.x) || math.is_inf(o.x) ||
-	   math.is_nan(o.y) || math.is_inf(o.y) ||
-	   math.is_nan(o.z) || math.is_inf(o.z) {return {}, {}, false}
+	if math.is_nan(o.x) ||
+	   math.is_inf(o.x) ||
+	   math.is_nan(o.y) ||
+	   math.is_inf(o.y) ||
+	   math.is_nan(o.z) ||
+	   math.is_inf(o.z) {return {}, {}, false}
 	q := linalg.quaternion_from_euler_angles(
 		f32(linalg.to_radians(o.y)),
 		f32(linalg.to_radians(o.x)),

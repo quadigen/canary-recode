@@ -117,13 +117,20 @@ tintOnly.TintTransparency = 0.5
 
 	r, g, b, a: u8
 	kineffi.Kine_Skia_Surface_GetPixel(surface, 50, 160, &r, &g, &b, &a)
-	assert(r == 0 && g == 0 && b == 255 && a == 255, "invisible backdrop should preserve the GUI behind it")
+	assert(
+		r == 0 && g == 0 && b == 255 && a == 255,
+		"invisible backdrop should preserve the GUI behind it",
+	)
 	kineffi.Kine_Skia_Surface_GetPixel(surface, 170, 160, &r, &g, &b, &a)
-	assert(r >= 126 && r <= 129 && g == 0 && b >= 126 && b <= 129 && a == 255,
-		"half-transparent blur should blend the captured image with the GUI behind it")
+	assert(
+		r >= 126 && r <= 129 && g == 0 && b >= 126 && b <= 129 && a == 255,
+		"half-transparent blur should blend the captured image with the GUI behind it",
+	)
 	kineffi.Kine_Skia_Surface_GetPixel(surface, 290, 160, &r, &g, &b, &a)
-	assert(r == 0 && g == 0 && b >= 126 && b <= 129 && a == 255,
-		"tint-only backdrop should tint the GUI without drawing the captured image")
+	assert(
+		r == 0 && g == 0 && b >= 126 && b <= 129 && a == 255,
+		"tint-only backdrop should tint the GUI without drawing the captured image",
+	)
 
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)

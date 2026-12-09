@@ -11,7 +11,9 @@ main :: proc() {
 	defer engine_runtime.Environment_Destroy(&environment)
 	defer vm.Close(&script_vm)
 
-	ok, err := vm.Run(&script_vm, `
+	ok, err := vm.Run(
+		&script_vm,
+		`
 local function part(x, y)
 	local result = Instance.new("Part", workspace)
 	result.Size = vector.create(2, 2, 2)
@@ -50,7 +52,9 @@ for i, class in ipairs({"BallSocketConstraint", "PrismaticConstraint", "RodConst
 	end
 	assert(count == 2, class .. " should allow auto-welding when disabled")
 end
-`, "attachment_joint_weld_smoke")
+`,
+		"attachment_joint_weld_smoke",
+	)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)

@@ -69,7 +69,14 @@ physics_hook_get_linear_velocity :: proc(
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		velocity: datatypes.Vector3
-		ok := handle != 0 && backend.get_linear_velocity(backend.backend_context, backend.user_data, handle, &velocity)
+		ok :=
+			handle != 0 &&
+			backend.get_linear_velocity(
+				backend.backend_context,
+				backend.user_data,
+				handle,
+				&velocity,
+			)
 		return velocity, ok
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -94,7 +101,12 @@ physics_hook_set_linear_velocity :: proc(
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		velocity := value
-		_ = backend.set_linear_velocity(backend.backend_context, backend.user_data, handle, &velocity)
+		_ = backend.set_linear_velocity(
+			backend.backend_context,
+			backend.user_data,
+			handle,
+			&velocity,
+		)
 		return
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -121,7 +133,14 @@ physics_hook_get_angular_velocity :: proc(
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		velocity: datatypes.Vector3
-		ok := handle != 0 && backend.get_angular_velocity(backend.backend_context, backend.user_data, handle, &velocity)
+		ok :=
+			handle != 0 &&
+			backend.get_angular_velocity(
+				backend.backend_context,
+				backend.user_data,
+				handle,
+				&velocity,
+			)
 		return velocity, ok
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -146,7 +165,12 @@ physics_hook_set_angular_velocity :: proc(
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		velocity := value
-		_ = backend.set_angular_velocity(backend.backend_context, backend.user_data, handle, &velocity)
+		_ = backend.set_angular_velocity(
+			backend.backend_context,
+			backend.user_data,
+			handle,
+			&velocity,
+		)
 		return
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -168,7 +192,10 @@ physics_hook_apply_impulse :: proc(
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		value := impulse
-		return handle != 0 && backend.apply_impulse(backend.backend_context, backend.user_data, handle, &value)
+		return(
+			handle != 0 &&
+			backend.apply_impulse(backend.backend_context, backend.user_data, handle, &value) \
+		)
 	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {return false}
@@ -189,8 +216,14 @@ physics_hook_apply_angular_impulse :: proc(
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		value := impulse
-		return handle != 0 && backend.apply_angular_impulse(
-			backend.backend_context, backend.user_data, handle, &value,
+		return(
+			handle != 0 &&
+			backend.apply_angular_impulse(
+				backend.backend_context,
+				backend.user_data,
+				handle,
+				&value,
+			) \
 		)
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -216,8 +249,15 @@ physics_hook_apply_impulse_at_position :: proc(
 		handle := physics_native_handle(backend, object)
 		impulse_value := impulse
 		position_value := position
-		return handle != 0 && backend.apply_impulse_at_position(
-			backend.backend_context, backend.user_data, handle, &impulse_value, &position_value,
+		return(
+			handle != 0 &&
+			backend.apply_impulse_at_position(
+				backend.backend_context,
+				backend.user_data,
+				handle,
+				&impulse_value,
+				&position_value,
+			) \
 		)
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -241,7 +281,8 @@ physics_hook_get_mass :: proc(ctx: rawptr, object: ^classes.Object) -> f64 {
 	if backend := physics_native_backend(ctx); backend != nil {
 		handle := physics_native_handle(backend, object)
 		mass: f64
-		if handle != 0 && backend.get_mass(backend.backend_context, backend.user_data, handle, &mass) {
+		if handle != 0 &&
+		   backend.get_mass(backend.backend_context, backend.user_data, handle, &mass) {
 			return max(mass, 0)
 		}
 		return 0
@@ -270,8 +311,16 @@ physics_hook_can_collide_with :: proc(ctx: rawptr, object, other: ^classes.Objec
 	if backend := physics_native_backend(ctx); backend != nil {
 		part_handle := physics_native_handle(backend, object)
 		other_handle := physics_native_handle(backend, other)
-		return part_handle != 0 && other_handle != 0 &&
-		       backend.can_collide_with(backend.backend_context, backend.user_data, part_handle, other_handle)
+		return(
+			part_handle != 0 &&
+			other_handle != 0 &&
+			backend.can_collide_with(
+				backend.backend_context,
+				backend.user_data,
+				part_handle,
+				other_handle,
+			) \
+		)
 	}
 	registry := cast(^Registry)ctx
 	if registry == nil {return false}
@@ -306,7 +355,13 @@ physics_hook_billboard_occluded :: proc(
 		if datatypes.Vec3_Magnitude(direction) < 0.001 {return false}
 		hit: Native_Physics_Raycast_Hit
 		ray_origin := origin
-		if !backend.raycast(backend.backend_context, backend.user_data, &ray_origin, &direction, &hit) {
+		if !backend.raycast(
+			backend.backend_context,
+			backend.user_data,
+			&ray_origin,
+			&direction,
+			&hit,
+		) {
 			return false
 		}
 		return hit.instance != physics_native_handle(backend, part)

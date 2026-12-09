@@ -29,7 +29,8 @@ decal_step_cloth :: proc(decal: ^Decal, renderer: ^Renderer_Object) {
 	}
 
 	Cloth_Build_Surface(cloth)
-	if decal.cloth_parent != &cloth.object || decal.cloth_face != decal.face ||
+	if decal.cloth_parent != &cloth.object ||
+	   decal.cloth_face != decal.face ||
 	   decal.cloth_topology_revision != cloth.topology_revision {
 		decal_destroy_renderable(decal, renderer)
 	}

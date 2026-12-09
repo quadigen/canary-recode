@@ -82,7 +82,9 @@ physics_step_native_constraint_children :: proc(
 		return
 	}
 	for child in object.children {
-		if child == nil || child.destroyed || classes.Is_A_Class(child, &classes.ViewportFrame_Class) {
+		if child == nil ||
+		   child.destroyed ||
+		   classes.Is_A_Class(child, &classes.ViewportFrame_Class) {
 			continue
 		}
 		if classes.Is_A_Class(child, &classes.Constraint_Class) {
@@ -221,12 +223,26 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 		if workspace == nil || !workspace.simulate_physics {return}
 		step_time := clamp(delta_time, 0, 0.1)
 		backend := &registry.native_physics_backend
-		workspace_handle := backend.register_handle(backend.backend_context, rawptr(&workspace.object))
+		workspace_handle := backend.register_handle(
+			backend.backend_context,
+			rawptr(&workspace.object),
+		)
 		if workspace_handle != 0 && step_time > 0 {
 			// Give the plugin live Constraint handles/configuration before it solves the
 			// body state, so its custom solver can build or refresh joint state.
-			physics_step_native_constraint_children(&workspace.object, backend, workspace_handle, step_time)
-			backend.step(backend.backend_context, backend.user_data, workspace_handle, f64(step_time), f64(service.gravity))
+			physics_step_native_constraint_children(
+				&workspace.object,
+				backend,
+				workspace_handle,
+				step_time,
+			)
+			backend.step(
+				backend.backend_context,
+				backend.user_data,
+				workspace_handle,
+				f64(step_time),
+				f64(service.gravity),
+			)
 		}
 		workspace.distributed_game_time += f64(max(delta_time, 0))
 		Physics_Part_Transform_Applied()

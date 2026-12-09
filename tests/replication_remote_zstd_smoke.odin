@@ -47,13 +47,12 @@ main :: proc() {
 	engine_runtime.Environment_Init(&compressed, &compressed_vm, nil, .Client)
 	engine_runtime.Environment_Init(&legacy, &legacy_vm, nil, .Client)
 
-	legacy_replicator := cast(^services.ReplicatorService)services.Find_Service(
-		&legacy.services,
-		"ReplicatorService",
-	).object
+	legacy_replicator := cast(^services.ReplicatorService)services.Find_Service(&legacy.services, "ReplicatorService").object
 	legacy_replicator.client_capabilities &~= services.Replication_Capability_Remote_Zstd
 
-	run_luau(&server_vm, `
+	run_luau(
+		&server_vm,
+		`
 local replicator = game:GetService("ReplicatorService")
 replicator.BandwidthBudget = 2097152
 local remote = Instance.new("RemoteEvent", game:GetService("ReplicatedStorage"))
@@ -83,7 +82,9 @@ fn.OnServerInvoke = function(player, value)
     return string.rep("F", 650000), "done"
 end
 assert(replicator:StartServer("127.0.0.1", 39208))
-`, "zstd_server")
+`,
+		"zstd_server",
+	)
 
 	run_luau(
 		&compressed_vm,
@@ -98,7 +99,9 @@ assert(replicator:StartServer("127.0.0.1", 39208))
 	)
 	for _ in 0 ..< 190 {step_all(&server, &compressed, &legacy, &server_vm, &compressed_vm, &legacy_vm)}
 
-	run_luau(&compressed_vm, `
+	run_luau(
+		&compressed_vm,
+		`
 local event = assert(game.ReplicatedStorage:FindFirstChild("ZstdTestEvent"))
 assert(game.Players.LocalPlayer.UserId == 1)
 event.OnClientEvent:Connect(function(label, content)
@@ -121,9 +124,13 @@ coroutine.wrap(function()
     local content, suffix = game.ReplicatedStorage.ZstdTestFunction:InvokeServer(string.rep("Q", 300000))
     clientFunction = content == string.rep("F", 650000) and suffix == "done"
 end)()
-`, "zstd_compressed_send")
+`,
+		"zstd_compressed_send",
+	)
 
-	run_luau(&legacy_vm, `
+	run_luau(
+		&legacy_vm,
+		`
 local event = assert(game.ReplicatedStorage:FindFirstChild("ZstdTestEvent"))
 assert(game.Players.LocalPlayer.UserId == 2)
 event.OnClientEvent:Connect(function(label, content)
@@ -132,10 +139,14 @@ event.OnClientEvent:Connect(function(label, content)
 end)
 event:FireServer("legacy", "legacy payload")
 assert(game:GetService("ReplicatorService"):GetStats().remoteZstdSent == 0)
-`, "zstd_legacy_send")
+`,
+		"zstd_legacy_send",
+	)
 
 	for _ in 0 ..< 50 {step_all(&server, &compressed, &legacy, &server_vm, &compressed_vm, &legacy_vm)}
-	run_luau(&server_vm, `
+	run_luau(
+		&server_vm,
+		`
 assert(serverCompressed and serverRandom and serverLegacy and serverSmall and serverFunctionLargeRequest and not serverOverflow)
 local players = game.Players:GetPlayers()
 assert(#players == 2)
@@ -147,7 +158,9 @@ assert(stats.remoteZstdReceived >= 2)
 assert(stats.remoteZstdSent >= 1)
 assert(stats.remoteZstdBytesSaved > 600000)
 print("REMOTE_ZSTD_SERVER", stats.remoteZstdSent, stats.remoteZstdReceived, stats.remoteZstdBytesSaved)
-`, "zstd_server_send")
+`,
+		"zstd_server_send",
+	)
 	// The uncompressed legacy payload is paced by the transport's wall-clock send
 	// rate, so wait for delivery instead of a fixed frame count that fast hosts
 	// finish before the bytes are out.
@@ -159,19 +172,27 @@ print("REMOTE_ZSTD_SERVER", stats.remoteZstdSent, stats.remoteZstdReceived, stat
 			break
 		}
 	}
-	run_luau(&compressed_vm, `
+	run_luau(
+		&compressed_vm,
+		`
 assert(clientCompressed and clientFunction)
 local stats = game:GetService("ReplicatorService"):GetStats()
 assert(stats.remoteZstdReceived >= 2)
 assert(stats.remoteZstdBytesSaved > 600000)
 print("REMOTE_ZSTD_CLIENT", stats.remoteZstdSent, stats.remoteZstdReceived, stats.remoteZstdBytesSaved)
-`, "zstd_client_verify")
-	run_luau(&legacy_vm, `
+`,
+		"zstd_client_verify",
+	)
+	run_luau(
+		&legacy_vm,
+		`
 local stats = game:GetService("ReplicatorService"):GetStats()
 assert(legacyReceived, "legacy client never received its RemoteEvent")
 assert(stats.remoteZstdReceived == 0,
     "legacy client received " .. tostring(stats.remoteZstdReceived) .. " compressed packets")
-`, "zstd_legacy_verify")
+`,
+		"zstd_legacy_verify",
+	)
 
 	run_luau(&compressed_vm, `game:GetService("ReplicatorService"):Stop()`, "zstd_stop_compressed")
 	run_luau(&legacy_vm, `game:GetService("ReplicatorService"):Stop()`, "zstd_stop_legacy")

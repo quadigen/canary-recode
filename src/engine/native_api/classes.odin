@@ -17,19 +17,19 @@ Class_Flags :: enum u32 {
 }
 
 Property_Kind :: enum u32 {
-	Boolean = 1,
-	Number  = 2,
-	String  = 3,
-	Vector3 = 4,
-	Color3  = 5,
-	CFrame       = 6,
-	Integer      = 7,
-	Vector2      = 8,
-	UDim         = 9,
-	UDim2        = 10,
-	NumberRange  = 11,
+	Boolean        = 1,
+	Number         = 2,
+	String         = 3,
+	Vector3        = 4,
+	Color3         = 5,
+	CFrame         = 6,
+	Integer        = 7,
+	Vector2        = 8,
+	UDim           = 9,
+	UDim2          = 10,
+	NumberRange    = 11,
 	NumberSequence = 12,
-	ColorSequence = 13,
+	ColorSequence  = 13,
 }
 
 Class_Property :: struct {
@@ -56,17 +56,22 @@ Class_Construct_Fn :: proc "c" (ctx: ^Context, data: rawptr)
 Class_Step_Fn :: proc "c" (ctx: ^Context, data: rawptr, delta_seconds: f64)
 Class_Render_Fn :: proc "c" (ctx: ^Context, instance: u64, data: rawptr, canvas: rawptr) -> u32
 SDK_Gui_Input_Event :: struct {
-	size: u32,
-	type: u32,
-	x, y: f32,
+	size:             u32,
+	type:             u32,
+	x, y:             f32,
 	delta_x, delta_y: f32,
 	wheel_x, wheel_y: f32,
-	button: u32,
-	scancode: u32,
-	modifiers: u32,
-	text: cstring,
+	button:           u32,
+	scancode:         u32,
+	modifiers:        u32,
+	text:             cstring,
 }
-Class_Input_Fn :: proc "c" (ctx: ^Context, instance: u64, data: rawptr, event: ^SDK_Gui_Input_Event)
+Class_Input_Fn :: proc "c" (
+	ctx: ^Context,
+	instance: u64,
+	data: rawptr,
+	event: ^SDK_Gui_Input_Event,
+)
 Class_Get_Fn :: proc "c" (ctx: ^Context, data: rawptr, name: cstring, out: ^SDK_Value) -> bool
 Class_Set_Fn :: proc "c" (ctx: ^Context, data: rawptr, name: cstring, input: ^SDK_Value) -> bool
 Class_Batch_Instance :: struct {
@@ -101,15 +106,15 @@ Class_Description :: struct {
 }
 
 Native_Class_Registration :: struct {
-	owner:          ^Context,
-	class_info:     ^classes.Class_Info,
+	owner:           ^Context,
+	class_info:      ^classes.Class_Info,
 	base_descriptor: ^classes.Class_Descriptor,
-	descriptor:     ^classes.Class_Descriptor,
-	name:           string,
-	description:    Class_Description,
-	property_names: [dynamic]string,
-	method_names:   [dynamic]string,
-	instance_data:  map[^classes.Object][]u8,
+	descriptor:      ^classes.Class_Descriptor,
+	name:            string,
+	description:     Class_Description,
+	property_names:  [dynamic]string,
+	method_names:    [dynamic]string,
+	instance_data:   map[^classes.Object][]u8,
 }
 
 native_class_registrations: map[^classes.Class_Info]^Native_Class_Registration
@@ -356,7 +361,14 @@ native_class_set :: proc(
 		if reg.base_descriptor != nil && reg.base_descriptor.set != nil {
 			previous_class := object.class
 			object.class = reg.base_descriptor.info
-			handled := reg.base_descriptor.set(L, object, datatypes_registry, enum_registry, key, index)
+			handled := reg.base_descriptor.set(
+				L,
+				object,
+				datatypes_registry,
+				enum_registry,
+				key,
+				index,
+			)
 			object.class = previous_class
 			return handled
 		}
@@ -374,8 +386,11 @@ native_class_set :: proc(
 native_class_clone :: proc(source, destination: ^classes.Object) {
 	if source == nil || destination == nil || source.class == nil {return}
 	reg := find_native_class(source.class)
-	if reg == nil || reg.owner == nil || !reg.owner.active ||
-	   reg.owner.script_vm == nil || reg.owner.script_vm.L == nil {return}
+	if reg == nil ||
+	   reg.owner == nil ||
+	   !reg.owner.active ||
+	   reg.owner.script_vm == nil ||
+	   reg.owner.script_vm.L == nil {return}
 
 	L := reg.owner.script_vm.L
 	top := vm.StackTop(L)
@@ -479,7 +494,15 @@ native_class_namecall :: proc(
 	case .Integer:
 		vm.PushInteger(L, result.integer)
 	case .Color3:
-		datatypes.Push_Color3(L, reg.owner.datatypes, datatypes.Color3{R = f32(result.vector.x), G = f32(result.vector.y), B = f32(result.vector.z)})
+		datatypes.Push_Color3(
+			L,
+			reg.owner.datatypes,
+			datatypes.Color3 {
+				R = f32(result.vector.x),
+				G = f32(result.vector.y),
+				B = f32(result.vector.z),
+			},
+		)
 	case .String:
 		if result.text == nil {vm.PushString(L, "")} else {vm.PushString(L, string(result.text))}
 	case .Vector3:
@@ -572,7 +595,8 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 	if description.size >= u32(offset_of(Class_Description, on_set) + size_of(Class_Set_Fn)) {
 		reg.description.on_set = description.on_set
 	}
-	if description.size >= u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
+	if description.size >=
+	   u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
 		reg.description.on_render = description.on_render
 	}
 	if description.size >= u32(offset_of(Class_Description, on_input) + size_of(Class_Input_Fn)) {
@@ -598,7 +622,7 @@ Kinemium_RegisterClass :: proc "c" (ctx: ^Context, description: ^Class_Descripti
 		name       = reg.name,
 		parent     = parent.info,
 		gui_render = native_class_gui_render if reg.description.on_render != nil || parent.info.gui_render != nil else nil,
-		gui_input = native_class_gui_input if reg.description.on_input != nil || parent.info.gui_input != nil else nil,
+		gui_input  = native_class_gui_input if reg.description.on_input != nil || parent.info.gui_input != nil else nil,
 	}
 	exported_methods: [dynamic]classes.Class_Export
 	defer delete(exported_methods)
@@ -664,7 +688,8 @@ Kinemium_RegisterService :: proc "c" (ctx: ^Context, description: ^Class_Descrip
 	if description.size >= u32(offset_of(Class_Description, on_set) + size_of(Class_Set_Fn)) {
 		copy.on_set = description.on_set
 	}
-	if description.size >= u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
+	if description.size >=
+	   u32(offset_of(Class_Description, on_render) + size_of(Class_Render_Fn)) {
 		copy.on_render = description.on_render
 	}
 	if description.size >= u32(offset_of(Class_Description, on_input) + size_of(Class_Input_Fn)) {

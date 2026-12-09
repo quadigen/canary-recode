@@ -4,8 +4,8 @@ package client
 import "core:bufio"
 import "core:bytes"
 import "core:c"
-import "core:fmt"
 import "core:encoding/json"
+import "core:fmt"
 import "core:io"
 import "core:log"
 import "core:net"
@@ -87,7 +87,14 @@ Error :: union #shared_nil {
 	SSL_Error,
 }
 
-request :: proc(request: ^Request, target: string, allocator := context.allocator) -> (res: Response, err: Error) {
+request :: proc(
+	request: ^Request,
+	target: string,
+	allocator := context.allocator,
+) -> (
+	res: Response,
+	err: Error,
+) {
 	for ch in transmute([]u8)target {
 		if ch <= 32 || ch == 127 {return {}, Request_Error.Invalid_Response_Method}
 	}
@@ -100,9 +107,11 @@ request :: proc(request: ^Request, target: string, allocator := context.allocato
 		}
 	}
 	url, endpoint := parse_endpoint(target) or_return
-	if url.scheme != "https" && url.scheme != "http" {return {}, Request_Error.Invalid_Response_Method}
+	if url.scheme != "https" &&
+	   url.scheme != "http" {return {}, Request_Error.Invalid_Response_Method}
 
-	if request.public_only && !public_endpoint(endpoint) {return {}, Request_Error.Disallowed_Destination}
+	if request.public_only &&
+	   !public_endpoint(endpoint) {return {}, Request_Error.Disallowed_Destination}
 
 	http.headers_set_close(&request.headers)
 
@@ -143,13 +152,16 @@ request :: proc(request: ^Request, target: string, allocator := context.allocato
 		} else if colon := strings.index_byte(hostname, ':'); colon >= 0 {
 			hostname = hostname[:colon]
 		}
-		if hostname == "" || strings.contains(hostname, "\x00") || strings.contains(hostname, "@") {
+		if hostname == "" ||
+		   strings.contains(hostname, "\x00") ||
+		   strings.contains(hostname, "@") {
 			return {}, SSL_Error.Certificate_Verification_Failed
 		}
 		chostname := strings.clone_to_cstring(hostname, allocator)
 		defer delete(chostname, allocator)
 		if openssl.X509_VERIFY_PARAM_set1_ip_asc(openssl.SSL_get0_param(ssl), chostname) != 1 {
-			if openssl.SSL_set1_host(ssl, chostname) != 1 || openssl.SSL_set_tlsext_host_name(ssl, chostname) != 1 {
+			if openssl.SSL_set1_host(ssl, chostname) != 1 ||
+			   openssl.SSL_set_tlsext_host_name(ssl, chostname) != 1 {
 				return {}, SSL_Error.Certificate_Verification_Failed
 			}
 		}
@@ -159,7 +171,8 @@ request :: proc(request: ^Request, target: string, allocator := context.allocato
 			result := openssl.SSL_connect(ssl)
 			if result == 1 {break}
 			ssl_error := openssl.SSL_get_error(ssl, result)
-			if ssl_error == openssl.SSL_ERROR_WANT_READ || ssl_error == openssl.SSL_ERROR_WANT_WRITE {
+			if ssl_error == openssl.SSL_ERROR_WANT_READ ||
+			   ssl_error == openssl.SSL_ERROR_WANT_WRITE {
 				if time.since(handshake_started) >= 15 * time.Second {
 					return {}, SSL_Error.Handshake_Timeout
 				}
@@ -169,14 +182,20 @@ request :: proc(request: ^Request, target: string, allocator := context.allocato
 			if openssl.SSL_get_verify_result(ssl) != 0 {
 				return {}, SSL_Error.Certificate_Verification_Failed
 			}
-			fmt.eprintf("[odin-http] TLS handshake failed: SSL_get_error=%d SSL_connect=%d\n", ssl_error, result)
+			fmt.eprintf(
+				"[odin-http] TLS handshake failed: SSL_get_error=%d SSL_connect=%d\n",
+				ssl_error,
+				result,
+			)
 			openssl.ERR_print_errors_stderr()
-			if ssl_error == openssl.SSL_ERROR_ZERO_RETURN {return {}, SSL_Error.Controlled_Shutdown}
+			if ssl_error ==
+			   openssl.SSL_ERROR_ZERO_RETURN {return {}, SSL_Error.Controlled_Shutdown}
 			if ssl_error == openssl.SSL_ERROR_SYSCALL {return {}, SSL_Error.Transport_Failed}
 			return {}, SSL_Error.Fatal_Shutdown
 		}
 
-		if openssl.SSL_get_verify_result(ssl) != 0 {return {}, SSL_Error.Certificate_Verification_Failed}
+		if openssl.SSL_get_verify_result(ssl) !=
+		   0 {return {}, SSL_Error.Certificate_Verification_Failed}
 		buf := bytes.buffer_to_bytes(&req_buf)
 		to_write := len(buf)
 		for to_write > 0 {
@@ -328,7 +347,8 @@ _parse_body :: proc(
 	}
 
 
-	if typ, ok := http.headers_get_unsafe(headers^, "content-type"); ok && typ == "application/x-www-form-urlencoded" {
+	if typ, ok := http.headers_get_unsafe(headers^, "content-type");
+	   ok && typ == "application/x-www-form-urlencoded" {
 		plain := body.(Body_Plain)
 		defer if was_allocation {delete(plain, allocator)}
 
@@ -351,7 +371,11 @@ _parse_body :: proc(
 
 			val, val_decoded_ok := net.percent_decode(keyvalue[seperator + 1:], allocator)
 			if !val_decoded_ok {
-				log.warnf("url encoded body value %q for key %q could not be decoded", keyvalue[seperator + 1:], key)
+				log.warnf(
+					"url encoded body value %q for key %q could not be decoded",
+					keyvalue[seperator + 1:],
+					key,
+				)
 				continue
 			}
 
@@ -397,7 +421,14 @@ _response_till_close :: proc(_body: ^bufio.Scanner, max_length: int) -> (string,
 }
 
 
-_response_body_length :: proc(_body: ^bufio.Scanner, max_length: int, len: string) -> (string, Body_Error) {
+_response_body_length :: proc(
+	_body: ^bufio.Scanner,
+	max_length: int,
+	len: string,
+) -> (
+	string,
+	Body_Error,
+) {
 	ilen, lenok := strconv.parse_int(len, 10)
 	if !lenok || ilen < 0 {
 		return "", .Invalid_Length

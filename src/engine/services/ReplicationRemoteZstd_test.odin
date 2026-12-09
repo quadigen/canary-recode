@@ -13,11 +13,15 @@ replication_remote_zstd_roundtrip :: proc(t: ^testing.T) {
 	compressed, used := replication_remote_zstd_compress(16, payload, true)
 	if !testing.expect(t, used, "repeated remote payload should use compression") {return}
 	defer delete(compressed)
-	testing.expect(t, len(compressed) < len(payload) / 8, "compression should substantially reduce repeated payloads")
+	testing.expect(
+		t,
+		len(compressed) < len(payload) / 8,
+		"compression should substantially reduce repeated payloads",
+	)
 
 	frame := make([]u8, 5 + len(compressed))
 	defer delete(frame)
-	frame[0], frame[1], frame[2], frame[3], frame[4] = \
+	frame[0], frame[1], frame[2], frame[3], frame[4] =
 		'K', 'R', 'P', u8(Replication_Protocol_Version), Replication_Kind_Remote_Zstd
 	copy(frame[5:], compressed)
 	expanded, ok := replication_remote_zstd_decompress(frame)
@@ -42,7 +46,7 @@ replication_remote_zstd_rejects_malformed :: proc(t: ^testing.T) {
 
 	frame := make([]u8, 5 + len(compressed) + 1)
 	defer delete(frame)
-	frame[0], frame[1], frame[2], frame[3], frame[4] = \
+	frame[0], frame[1], frame[2], frame[3], frame[4] =
 		'K', 'R', 'P', u8(Replication_Protocol_Version), Replication_Kind_Remote_Zstd
 	copy(frame[5:], compressed)
 	original := frame[:len(frame) - 1]

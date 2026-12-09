@@ -18,11 +18,11 @@ LocalizationService_Class := classes.Class_Info {
 }
 
 LocalizationService :: struct {
-	using service:    Service,
-	roblox_locale_id: string,
-	system_locale_id: string,
-	dictionaries:     map[string]json.Object,
-	studio_locale_id: string,
+	using service:       Service,
+	roblox_locale_id:    string,
+	system_locale_id:    string,
+	dictionaries:        map[string]json.Object,
+	studio_locale_id:    string,
 	studio_dictionaries: map[string]json.Object,
 }
 
@@ -66,7 +66,13 @@ localization_service_get :: proc(
 
 	case "StudioLocaleId":
 		vm.PushString(L, service.studio_locale_id)
-	case "SetLocale", "LoadTranslations", "LoadTranslationFile", "Translate", "SetStudioLocale", "GetAvailableLocales", "TranslateStudio":
+	case "SetLocale",
+	     "LoadTranslations",
+	     "LoadTranslationFile",
+	     "Translate",
+	     "SetStudioLocale",
+	     "GetAvailableLocales",
+	     "TranslateStudio":
 		vm.PushUserdataMethod(L, key)
 
 	case:
@@ -168,7 +174,10 @@ localization_load :: proc(service: ^LocalizationService, locale, source: string)
 	return true
 }
 
-localization_load_dictionary :: proc(dictionaries: ^map[string]json.Object, locale, source: string) -> bool {
+localization_load_dictionary :: proc(
+	dictionaries: ^map[string]json.Object,
+	locale, source: string,
+) -> bool {
 	if locale == "" {return false}
 	value, err := json.parse_string(source, allocator = context.allocator)
 	if err != nil {return false}

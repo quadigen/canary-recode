@@ -11,42 +11,41 @@ probe_internal_studio_capability :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	vm.PushBoolean(
 		L,
-		vm.ThreadHasSecurityCapability(
-			L,
-			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
-		),
+		vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS),
 	)
 	return 1
 }
 
 run :: proc(script_vm: ^vm.VM, source: string) {
-    ok, err := vm.Run(script_vm, source, "singleplayer_remote_smoke")
-    if !ok {
-        fmt.eprintln(err)
-        delete(err)
-        panic("Singleplayer remote roundtrip failed")
-    }
+	ok, err := vm.Run(script_vm, source, "singleplayer_remote_smoke")
+	if !ok {
+		fmt.eprintln(err)
+		delete(err)
+		panic("Singleplayer remote roundtrip failed")
+	}
 }
 
 main :: proc() {
-    script_vm := vm.New()
-    environment: engine_runtime.Environment
-    engine_runtime.Environment_Init(&environment, &script_vm)
-    engine_runtime.Environment_Set_Mode(&environment, .Singleplayer)
-    vm.PushFunction(script_vm.L, "hasInternalStudioCapability", probe_internal_studio_capability)
-    vm.SetGlobal(script_vm.L, "hasInternalStudioCapability")
-    defer {
-        vm.Close(&script_vm)
-        engine_runtime.Environment_Destroy(&environment)
-    }
+	script_vm := vm.New()
+	environment: engine_runtime.Environment
+	engine_runtime.Environment_Init(&environment, &script_vm)
+	engine_runtime.Environment_Set_Mode(&environment, .Singleplayer)
+	vm.PushFunction(script_vm.L, "hasInternalStudioCapability", probe_internal_studio_capability)
+	vm.SetGlobal(script_vm.L, "hasInternalStudioCapability")
+	defer {
+		vm.Close(&script_vm)
+		engine_runtime.Environment_Destroy(&environment)
+	}
 
-    players := cast(^services.Players)services.Ensure_Service(&environment.services, "Players")
-    assert(players != nil)
-    assert(players.local_player == nil)
-    players.local_player = services.Players_Add(players, script_vm.L, 7, "LocalTester")
-    assert(players.local_player != nil)
+	players := cast(^services.Players)services.Ensure_Service(&environment.services, "Players")
+	assert(players != nil)
+	assert(players.local_player == nil)
+	players.local_player = services.Players_Add(players, script_vm.L, 7, "LocalTester")
+	assert(players.local_player != nil)
 
-    run(&script_vm, `
+	run(
+		&script_vm,
+		`
 local players = game:GetService("Players")
 local player = assert(players.LocalPlayer)
 assert(player.Name == "LocalTester")
@@ -108,11 +107,12 @@ re:Destroy()
 rf:Destroy()
 u:Destroy()
 print("SINGLEPLAYER_REMOTE_ROUNDTRIP_PASSED")
-`)
+`,
+	)
 
-    ok, err := vm.RunWithSecurityCapabilities(
-        &script_vm,
-        `local remote = Instance.new("RemoteFunction", game:GetService("ReplicatedStorage"))
+	ok, err := vm.RunWithSecurityCapabilities(
+		&script_vm,
+		`local remote = Instance.new("RemoteFunction", game:GetService("ReplicatedStorage"))
 remote.OnServerInvoke = function()
     _G.remote_handler_internal = hasInternalStudioCapability()
     _G.remote_handler_child = coroutine.create(function()
@@ -121,30 +121,32 @@ remote.OnServerInvoke = function()
     return "ok"
 end
 _G.__security_remote_function = remote`,
-        vm.THREAD_SECURITY_NONE,
-        "remote-function-unprivileged-handler",
-    )
-    if !ok {
-        fmt.eprintln(err)
-        delete(err)
-        panic("could not register unprivileged RemoteFunction handler")
-    }
-    ok, err = vm.RunInternal(
-        &script_vm,
-        `assert(_G.__security_remote_function:InvokeServer() == "ok")
+		vm.THREAD_SECURITY_NONE,
+		"remote-function-unprivileged-handler",
+	)
+	if !ok {
+		fmt.eprintln(err)
+		delete(err)
+		panic("could not register unprivileged RemoteFunction handler")
+	}
+	ok, err = vm.RunInternal(
+		&script_vm,
+		`assert(_G.__security_remote_function:InvokeServer() == "ok")
 assert(_G.remote_handler_internal == false, "RemoteFunction handler inherited caller capabilities")
 assert(coroutine.resume(_G.remote_handler_child))
 assert(_G.remote_child_internal == false, "RemoteFunction child coroutine inherited caller capabilities")`,
-        "remote-function-handler-capability-regression",
-    )
-    if !ok {
-        fmt.eprintln(err)
-        delete(err)
-        panic("RemoteFunction handler capability regression")
-    }
+		"remote-function-handler-capability-regression",
+	)
+	if !ok {
+		fmt.eprintln(err)
+		delete(err)
+		panic("RemoteFunction handler capability regression")
+	}
 
-    engine_runtime.Environment_Set_Mode(&environment, .Standalone)
-    run(&script_vm, `
+	engine_runtime.Environment_Set_Mode(&environment, .Standalone)
+	run(
+		&script_vm,
+		`
 local player = game:GetService("Players").LocalPlayer
 local e = Instance.new("RemoteEvent")
 local who
@@ -153,6 +155,7 @@ e:FireServer()
 assert(who == player)
 e:Destroy()
 print("STANDALONE_REMOTE_ROUNDTRIP_PASSED")
-`)
-    fmt.println("SINGLEPLAYER_REMOTE_SMOKE_PASSED")
+`,
+	)
+	fmt.println("SINGLEPLAYER_REMOTE_SMOKE_PASSED")
 }

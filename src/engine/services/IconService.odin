@@ -48,7 +48,8 @@ icon_service_get :: proc(
 	enum_registry: ^enums.Registry,
 	key: string,
 ) -> bool {
-	if key == "ActiveIconPack" && !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+	if key == "ActiveIconPack" &&
+	   !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
 		vm.PushNil(L)
 		return true
 	}

@@ -1,8 +1,8 @@
 package main
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -37,7 +37,9 @@ main :: proc() {
 
 	// A map intentionally much larger than one snapshot. The player needs to
 	// receive its character and the Spawn platform before this bulk data.
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39223))
 local spawn = Instance.new("Part", workspace)
 spawn.Name = "Spawn"
@@ -50,27 +52,41 @@ for index = 1, 1200 do
     part.CFrame = CFrame.new(index * 3, 0, 0)
     part.Anchored = true
 end
-`, "priority_server_start")
-	run_script(&client_vm, `
+`,
+		"priority_server_start",
+	)
+	run_script(
+		&client_vm,
+		`
 assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39223))
-`, "priority_client_start")
+`,
+		"priority_client_start",
+	)
 
 	// This is deliberately far earlier than a full 1,200-part map transfer.
 	step_pair(&server, &server_vm, &client, &client_vm, 8)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local player = game:GetService("Players").LocalPlayer
 assert(player and player.Character and player.Character.RootPart,
     "local character was queued behind the map")
 assert(workspace:FindFirstChild("Spawn"), "spawn platform was queued behind the map")
 assert(game:GetService("ReplicatorService"):GetStats().sceneReady,
     "character simulation was enabled before the spawn lane completed")
-`, "priority_client_arrival")
+`,
+		"priority_client_arrival",
+	)
 
 	step_pair(&server, &server_vm, &client, &client_vm, 180)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local y = game:GetService("Players").LocalPlayer.Character.RootPart.Position.Y
 assert(y > 5, "character fell through the streamed map, y=" .. tostring(y))
-`, "priority_client_grounded")
+`,
+		"priority_client_grounded",
+	)
 
 	run_script(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "priority_client_stop")
 	step_pair(&server, &server_vm, &client, &client_vm, 30)

@@ -72,7 +72,9 @@ foreign lib {
 
 
 SSL_set_tlsext_host_name :: proc(ssl: ^SSL, name: cstring) -> c.int {
-	return c.int(SSL_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, rawptr(name)))
+	return c.int(
+		SSL_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, rawptr(name)),
+	)
 }
 
 ERR_print_errors :: proc {

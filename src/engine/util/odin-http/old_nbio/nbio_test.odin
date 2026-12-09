@@ -73,8 +73,29 @@ test_write_read_close :: proc(t: ^testing.T) {
 		defer destroy(&io)
 
 		tctx := Test_Ctx {
-			write_buf = [20]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20},
-			read_buf = [20]byte{},
+			write_buf = [20]byte {
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+			},
+			read_buf  = [20]byte{},
 		}
 		tctx.t = t
 		tctx.io = &io
@@ -194,18 +215,30 @@ test_client_and_server_send_recv :: proc(t: ^testing.T) {
 		expect(
 			t,
 			len(tctx.send_buf) == int(tctx.sent),
-			fmt.tprintf("expected sent to be length of buffer: %i != %i", len(tctx.send_buf), tctx.sent),
+			fmt.tprintf(
+				"expected sent to be length of buffer: %i != %i",
+				len(tctx.send_buf),
+				tctx.sent,
+			),
 		)
 		expect(
 			t,
 			len(tctx.recv_buf) == int(tctx.received),
-			fmt.tprintf("expected recv to be length of buffer: %i != %i", len(tctx.recv_buf), tctx.received),
+			fmt.tprintf(
+				"expected recv to be length of buffer: %i != %i",
+				len(tctx.recv_buf),
+				tctx.received,
+			),
 		)
 
 		expect(
 			t,
 			slice.equal(tctx.send_buf[:tctx.received], tctx.recv_buf),
-			fmt.tprintf("send and received not the same: %v != %v", tctx.send_buf[:tctx.received], tctx.recv_buf),
+			fmt.tprintf(
+				"send and received not the same: %v != %v",
+				tctx.send_buf[:tctx.received],
+				tctx.recv_buf,
+			),
 		)
 
 		connect_callback :: proc(ctx: rawptr, sock: net.TCP_Socket, err: net.Network_Error) {
@@ -229,7 +262,12 @@ test_client_and_server_send_recv :: proc(t: ^testing.T) {
 			ctx.sent = res
 		}
 
-		accept_callback :: proc(ctx: rawptr, client: net.TCP_Socket, source: net.Endpoint, err: net.Network_Error) {
+		accept_callback :: proc(
+			ctx: rawptr,
+			client: net.TCP_Socket,
+			source: net.Endpoint,
+			err: net.Network_Error,
+		) {
 			ctx := cast(^Test_Ctx)ctx
 			expect(ctx.t, err == nil, fmt.tprintf("accept error: %i", err))
 
@@ -238,7 +276,12 @@ test_client_and_server_send_recv :: proc(t: ^testing.T) {
 			recv(ctx.io, client, ctx.recv_buf, ctx, recv_callback)
 		}
 
-		recv_callback :: proc(ctx: rawptr, received: int, _: Maybe(net.Endpoint), err: net.Network_Error) {
+		recv_callback :: proc(
+			ctx: rawptr,
+			received: int,
+			_: Maybe(net.Endpoint),
+			err: net.Network_Error,
+		) {
 			ctx := cast(^Test_Ctx)ctx
 			expect(ctx.t, err == nil, fmt.tprintf("recv error: %i", err))
 
@@ -248,7 +291,7 @@ test_client_and_server_send_recv :: proc(t: ^testing.T) {
 	}
 }
 
-@test
+@(test)
 test_send_all :: proc(t: ^testing.T) {
 	Test_Ctx :: struct {
 		t:             ^testing.T,
@@ -301,11 +344,19 @@ test_send_all :: proc(t: ^testing.T) {
 		expect(t, terr == os.ERROR_NONE, fmt.tprintf("tick error: %v", terr))
 	}
 
-	expect(t, slice.simple_equal(tctx.send_buf, tctx.recv_buf[:mem.Megabyte * 50]), "expected the sent bytes to be the same as the received")
+	expect(
+		t,
+		slice.simple_equal(tctx.send_buf, tctx.recv_buf[:mem.Megabyte * 50]),
+		"expected the sent bytes to be the same as the received",
+	)
 
 	expected := make([]byte, mem.Megabyte * 10)
 	defer delete(expected)
-	expect(t, slice.simple_equal(tctx.recv_buf[mem.Megabyte * 50:], expected), "expected the rest of the bytes to be 0")
+	expect(
+		t,
+		slice.simple_equal(tctx.recv_buf[mem.Megabyte * 50:], expected),
+		"expected the rest of the bytes to be 0",
+	)
 
 	connect_callback :: proc(ctx: rawptr, sock: net.TCP_Socket, err: net.Network_Error) {
 		ctx := cast(^Test_Ctx)ctx
@@ -321,7 +372,12 @@ test_send_all :: proc(t: ^testing.T) {
 		ctx.sent = res
 	}
 
-	accept_callback :: proc(ctx: rawptr, client: net.TCP_Socket, source: net.Endpoint, err: net.Network_Error) {
+	accept_callback :: proc(
+		ctx: rawptr,
+		client: net.TCP_Socket,
+		source: net.Endpoint,
+		err: net.Network_Error,
+	) {
 		ctx := cast(^Test_Ctx)ctx
 		if !expect(ctx.t, err == nil, fmt.tprintf("accept error: %i", err)) {
 			ctx.done = true
@@ -332,7 +388,12 @@ test_send_all :: proc(t: ^testing.T) {
 		recv(ctx.io, client, ctx.recv_buf, ctx, recv_callback)
 	}
 
-	recv_callback :: proc(ctx: rawptr, received: int, _: Maybe(net.Endpoint), err: net.Network_Error) {
+	recv_callback :: proc(
+		ctx: rawptr,
+		received: int,
+		_: Maybe(net.Endpoint),
+		err: net.Network_Error,
+	) {
 		ctx := cast(^Test_Ctx)ctx
 		if !expect(ctx.t, err == nil, fmt.tprintf("recv error: %i", err)) {
 			ctx.done = true

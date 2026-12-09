@@ -13,19 +13,19 @@ Tool_Class := Class_Info {
 }
 
 Tool :: struct {
-	using object:    Object,
-	enabled:         bool,
-	requires_handle: bool,
-	can_be_dropped:  bool,
-	grip:            datatypes.CFrame,
-	tool_tip:        string,
-	texture_id:      string,
+	using object:           Object,
+	enabled:                bool,
+	requires_handle:        bool,
+	can_be_dropped:         bool,
+	grip:                   datatypes.CFrame,
+	tool_tip:               string,
+	texture_id:             string,
 	manual_activation_only: bool,
-	active:          bool,
-	equipped:        ^signals.Signal,
-	unequipped:      ^signals.Signal,
-	activated:       ^signals.Signal,
-	deactivated:     ^signals.Signal,
+	active:                 bool,
+	equipped:               ^signals.Signal,
+	unequipped:             ^signals.Signal,
+	activated:              ^signals.Signal,
+	deactivated:            ^signals.Signal,
 }
 
 Tool_Init :: proc() -> Tool {
@@ -58,8 +58,7 @@ tool_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 }
 
 tool_signal :: proc(tool: ^Tool, slot: ^^signals.Signal) -> ^signals.Signal {
-	if slot^ == nil && tool.signal_registry != nil &&
-	   tool.signal_registry.signal_registry != nil {
+	if slot^ == nil && tool.signal_registry != nil && tool.signal_registry.signal_registry != nil {
 		slot^ = signals.Create(tool.signal_registry.signal_registry)
 	}
 	return slot^
@@ -102,14 +101,23 @@ Tool_Notify_Parent_Changed :: proc(object, old_parent, new_parent: ^Object) {
 }
 
 tool_namecall :: proc(
-	L: ^vm.State, object: ^Object,
-	d: ^datatypes.Registry, e: ^enums.Registry, method: string,
-) -> (i32, bool) {
+	L: ^vm.State,
+	object: ^Object,
+	d: ^datatypes.Registry,
+	e: ^enums.Registry,
+	method: string,
+) -> (
+	i32,
+	bool,
+) {
 	tool := cast(^Tool)object
 	switch method {
 	case "Activate":
-		if tool.enabled && !tool.active && Tool_Has_Required_Handle(tool) &&
-		   tool.parent != nil && Is_A_Class(tool.parent, &CharacterModel_Class) {
+		if tool.enabled &&
+		   !tool.active &&
+		   Tool_Has_Required_Handle(tool) &&
+		   tool.parent != nil &&
+		   Is_A_Class(tool.parent, &CharacterModel_Class) {
 			tool.active = true
 			if tool.activated != nil {signals.Fire(L, tool.activated)}
 		}

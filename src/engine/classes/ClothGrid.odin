@@ -4,12 +4,17 @@ import enums "../enum"
 import "core:math"
 import "core:math/linalg"
 
-Cloth_Link_Kind :: enum {Stretch, Shear, Bend, Fold}
+Cloth_Link_Kind :: enum {
+	Stretch,
+	Shear,
+	Bend,
+	Fold,
+}
 
 Cloth_Link :: struct {
-	a, b: int,
+	a, b:                       int,
 	length, lambda, compliance: f32,
-	kind: Cloth_Link_Kind,
+	kind:                       Cloth_Link_Kind,
 }
 
 Cloth_Vertex_Count :: proc(cloth: ^Cloth) -> int {
@@ -40,7 +45,8 @@ cloth_free_grid :: proc(cloth: ^Cloth) {
 Cloth_Ensure_Grid :: proc(cloth: ^Cloth) {
 	if cloth.grid == ([2]int{cloth.segments_x, cloth.segments_y}) {return}
 	old_grid := cloth.grid
-	old_pins, old_offsets, old_weights := cloth.pin_attachments, cloth.pin_offsets, cloth.pin_weights
+	old_pins, old_offsets, old_weights :=
+		cloth.pin_attachments, cloth.pin_offsets, cloth.pin_weights
 	cloth.pin_attachments, cloth.pin_offsets, cloth.pin_weights = nil, nil, nil
 	cloth_free_grid(cloth)
 	defer delete(old_pins)
@@ -75,7 +81,8 @@ Cloth_Ensure_Grid :: proc(cloth: ^Cloth) {
 		x := int(math.floor(u * f32(cloth.segments_x) + 0.5))
 		y := int(math.floor(v * f32(cloth.segments_y) + 0.5))
 		j := y * (cloth.segments_x + 1) + x
-		cloth.pin_attachments[j], cloth.pin_offsets[j], cloth.pin_weights[j] = pin, old_offsets[i], old_weights[i]
+		cloth.pin_attachments[j], cloth.pin_offsets[j], cloth.pin_weights[j] =
+			pin, old_offsets[i], old_weights[i]
 	}
 	cloth.initialized = false
 	cloth.snapshot_received = false
@@ -112,8 +119,8 @@ Cloth_Build_Links :: proc(cloth: ^Cloth) {
 	if len(cloth.links) == 0 {
 		nx, ny := cloth.segments_x, cloth.segments_y
 		stride := nx + 1
-		for y in 0..=ny {
-			for x in 0..=nx {
+		for y in 0 ..= ny {
+			for x in 0 ..= nx {
 				i := y * stride + x
 				if x < nx {cloth_add_link(cloth, i, i + 1, .Stretch)}
 				if y < ny {cloth_add_link(cloth, i, i + stride, .Stretch)}

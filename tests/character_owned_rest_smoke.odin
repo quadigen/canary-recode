@@ -113,15 +113,26 @@ game:GetService("CharacterService"):SetMoveDirection(Vector3.new(1, 0, 0))
 	)
 
 	owned_rest_step(&server, &server_vm, &client, &client_vm, 180)
-	server_rep := cast(^services.ReplicatorService)services.Ensure_Service(&server.services, "ReplicatorService")
+	server_rep := cast(^services.ReplicatorService)services.Ensure_Service(
+		&server.services,
+		"ReplicatorService",
+	)
 	for entity in server_rep.entity_list {
 		if entity.object != nil && entity.object.name == "Meteor" {
 			part := cast(^classes.Part)entity.object
-			fmt.printf("OWNREST_DBG accepted=%d rejected=%d owner=%d y=%f last_y=%f updates=%d tick=%d vel=(%f,%f) pending=(%f,%f)\\n",
-				server_rep.owned_states_accepted, server_rep.owned_states_rejected, entity.owner_id,
-				part.cframe.y, entity.last_accepted_position.y, entity.owned_updates_window,
-				entity.last_upload_tick, entity.owned_linear_velocity.x, entity.owned_linear_velocity.y,
-				entity.pending_linear_velocity.x, entity.pending_linear_velocity.y,
+			fmt.printf(
+				"OWNREST_DBG accepted=%d rejected=%d owner=%d y=%f last_y=%f updates=%d tick=%d vel=(%f,%f) pending=(%f,%f)\\n",
+				server_rep.owned_states_accepted,
+				server_rep.owned_states_rejected,
+				entity.owner_id,
+				part.cframe.y,
+				entity.last_accepted_position.y,
+				entity.owned_updates_window,
+				entity.last_upload_tick,
+				entity.owned_linear_velocity.x,
+				entity.owned_linear_velocity.y,
+				entity.pending_linear_velocity.x,
+				entity.pending_linear_velocity.y,
 			)
 		}
 	}

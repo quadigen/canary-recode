@@ -7,11 +7,6 @@ import "core:fmt"
 import "core:math"
 import box2d "vendor:box2d"
 
-// 2D constraints mirror the 3D ones: Attachment2D endpoints (or Part0/Part1
-// for welds) and the same property names. Workspace2D turns each enabled
-// constraint into a Box2D joint every step and writes the Current* values
-// back. Lengths are in pixels, angles in degrees, angular speeds in rad/s.
-
 Constraint2D_Class := Class_Info {
 	name   = "Constraint2D",
 	parent = &Instance_Class,
@@ -36,7 +31,6 @@ PrismaticConstraint2D_Class := Class_Info {
 	name   = "PrismaticConstraint2D",
 	parent = &Constraint2D_Class,
 }
-// Movers: force and velocity actuators acting on Attachment0's part.
 VectorForce2D_Class := Class_Info {
 	name   = "VectorForce2D",
 	parent = &Constraint2D_Class,
@@ -86,49 +80,41 @@ Constraint2D_Is_Mover :: proc(c: ^Constraint2D) -> bool {
 }
 
 Constraint2D :: struct {
-	using object:      Object,
-	kind:              Constraint2D_Kind,
-	enabled:           bool,
-	attachment0:       ^Object,
-	attachment1:       ^Object,
-	part0, part1:      ^Object,
-	// Changing any structural setting rebuilds the Box2D joint.
-	revision:          u64,
-	active:            bool,
-	// Hinge / Prismatic
-	actuator_type:     enums.ActuatorType,
-	limits_enabled:    bool,
-	lower, upper:      f32,
-	motor_velocity:    f32,
-	motor_max:         f32,
-	servo_max:         f32,
-	servo_speed:       f32,
-	target:            f32,
-	// Rope / Spring
-	length:            f32,
-	stiffness:         f32,
-	damping:           f32,
-	min_length:        f32,
-	max_length:        f32,
-	// Movers. `vector` is Force, VectorVelocity or Position; `amount` is
-	// LineForce Magnitude or Torque; `max_force` doubles as MaxTorque and
-	// `max_speed` as MaxAngularVelocity. AngularVelocity uses motor_velocity,
-	// AlignOrientation's Rotation uses target.
-	vector:            [2]f32,
-	amount:            f32,
-	max_force:         f32,
-	max_speed:         f32,
-	responsiveness:    f32,
-	relative_to:       enums.ActuatorRelativeTo,
-	apply_at_com:      bool,
-	inverse_square:    bool,
-	reaction:          bool,
-	rigidity:          bool,
-	two_attachment:    bool,
-	// Written back by Workspace2D.
-	current:           f32,
-	joint_owner:       rawptr,
-	joint_release:     proc(owner: rawptr, c: ^Constraint2D),
+	using object:   Object,
+	kind:           Constraint2D_Kind,
+	enabled:        bool,
+	attachment0:    ^Object,
+	attachment1:    ^Object,
+	part0, part1:   ^Object,
+	revision:       u64,
+	active:         bool,
+	actuator_type:  enums.ActuatorType,
+	limits_enabled: bool,
+	lower, upper:   f32,
+	motor_velocity: f32,
+	motor_max:      f32,
+	servo_max:      f32,
+	servo_speed:    f32,
+	target:         f32,
+	length:         f32,
+	stiffness:      f32,
+	damping:        f32,
+	min_length:     f32,
+	max_length:     f32,
+	vector:         [2]f32,
+	amount:         f32,
+	max_force:      f32,
+	max_speed:      f32,
+	responsiveness: f32,
+	relative_to:    enums.ActuatorRelativeTo,
+	apply_at_com:   bool,
+	inverse_square: bool,
+	reaction:       bool,
+	rigidity:       bool,
+	two_attachment: bool,
+	current:        f32,
+	joint_owner:    rawptr,
+	joint_release:  proc(owner: rawptr, c: ^Constraint2D),
 }
 
 constraint2d_info :: proc(kind: Constraint2D_Kind) -> ^Class_Info {
@@ -204,22 +190,59 @@ constraint2d_new :: proc(kind: Constraint2D_Kind) -> ^Object {
 	return &c.object
 }
 
-WeldConstraint2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Weld)}
-HingeConstraint2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Hinge)}
-RopeConstraint2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Rope)}
-SpringConstraint2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Spring)}
-PrismaticConstraint2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Prismatic)}
-VectorForce2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.VectorForce)}
-LineForce2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.LineForce)}
-Torque2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Torque)}
-LinearVelocity2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.LinearVelocity)}
-AngularVelocity2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.AngularVelocity)}
-AlignPosition2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.AlignPosition)}
-AlignOrientation2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.AlignOrientation)}
+WeldConstraint2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.Weld)}
+HingeConstraint2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.Hinge)}
+RopeConstraint2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.Rope)}
+SpringConstraint2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.Spring)}
+PrismaticConstraint2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.Prismatic)}
+VectorForce2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.VectorForce)}
+LineForce2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.LineForce)}
+Torque2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(
+		.Torque,
+	)}
+LinearVelocity2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.LinearVelocity)}
+AngularVelocity2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.AngularVelocity)}
+AlignPosition2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.AlignPosition)}
+AlignOrientation2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.AlignOrientation)}
 
-// math.huge clamps to this; movers treat it as "no limit".
 CONSTRAINT2D_UNLIMITED :: f32(1.0e12)
-Constraint2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {return constraint2d_new(.Weld)}
+Constraint2D_construct :: proc(
+	r: ^Renderer_Object,
+	dm: rawptr,
+) -> ^Object {return constraint2d_new(.Weld)}
 
 Constraint2D_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	c := cast(^Constraint2D)object
@@ -357,22 +380,35 @@ constraint2d_current_name :: proc(kind: Constraint2D_Kind) -> string {
 		return "CurrentDistance"
 	case .Spring:
 		return "CurrentLength"
-	case .Weld, .VectorForce, .LineForce, .Torque, .LinearVelocity, .AngularVelocity, .AlignPosition, .AlignOrientation:
+	case .Weld,
+	     .VectorForce,
+	     .LineForce,
+	     .Torque,
+	     .LinearVelocity,
+	     .AngularVelocity,
+	     .AlignPosition,
+	     .AlignOrientation:
 	}
 	return ""
 }
 
-// Motor and servo targets are read every step; only these may change
-// without rebuilding the joint.
 constraint2d_live_property :: proc(key: string) -> bool {
 	switch key {
-	case "AngularVelocity", "Velocity", "TargetAngle", "TargetPosition", "AngularSpeed", "Speed", "MotorMaxTorque", "MotorMaxForce", "ServoMaxTorque", "ServoMaxForce":
+	case "AngularVelocity",
+	     "Velocity",
+	     "TargetAngle",
+	     "TargetPosition",
+	     "AngularSpeed",
+	     "Speed",
+	     "MotorMaxTorque",
+	     "MotorMaxForce",
+	     "ServoMaxTorque",
+	     "ServoMaxForce":
 		return true
 	}
 	return false
 }
 
-// Key of the mover's Vector2 property, or "".
 constraint2d_vector_name :: proc(kind: Constraint2D_Kind) -> string {
 	#partial switch kind {
 	case .VectorForce:
@@ -418,7 +454,13 @@ constraint2d_has_relative_to :: proc(kind: Constraint2D_Kind) -> bool {
 	return kind == .VectorForce || kind == .LinearVelocity
 }
 
-constraint2d_mover_get :: proc(L: ^vm.State, c: ^Constraint2D, dr: ^datatypes.Registry, er: ^enums.Registry, key: string) -> bool {
+constraint2d_mover_get :: proc(
+	L: ^vm.State,
+	c: ^Constraint2D,
+	dr: ^datatypes.Registry,
+	er: ^enums.Registry,
+	key: string,
+) -> bool {
 	if name := constraint2d_vector_name(c.kind); name != "" && key == name {
 		if dr == nil {return false}
 		datatypes.Push_Vector2(L, dr, {c.vector[0], c.vector[1]})
@@ -429,15 +471,28 @@ constraint2d_mover_get :: proc(L: ^vm.State, c: ^Constraint2D, dr: ^datatypes.Re
 		return true
 	}
 	if key == "RelativeTo" && constraint2d_has_relative_to(c.kind) {
-		return er != nil && enums.Push_Item_By_Value(L, er, "ActuatorRelativeTo", i64(c.relative_to))
+		return(
+			er != nil &&
+			enums.Push_Item_By_Value(L, er, "ActuatorRelativeTo", i64(c.relative_to)) \
+		)
 	}
 	if mode := constraint2d_mode_enum(c.kind); mode != "" && key == "Mode" {
-		return er != nil && enums.Push_Item_By_Value(L, er, mode, i64(1 if c.two_attachment else 0))
+		return(
+			er != nil &&
+			enums.Push_Item_By_Value(L, er, mode, i64(1 if c.two_attachment else 0)) \
+		)
 	}
 	return false
 }
 
-constraint2d_mover_set :: proc(L: ^vm.State, c: ^Constraint2D, dr: ^datatypes.Registry, er: ^enums.Registry, key: string, index: int) -> bool {
+constraint2d_mover_set :: proc(
+	L: ^vm.State,
+	c: ^Constraint2D,
+	dr: ^datatypes.Registry,
+	er: ^enums.Registry,
+	key: string,
+	index: int,
+) -> bool {
 	if name := constraint2d_vector_name(c.kind); name != "" && key == name {
 		if dr == nil {return false}
 		v := datatypes.Arg_Vector2(L, index, dr)
@@ -454,7 +509,9 @@ constraint2d_mover_set :: proc(L: ^vm.State, c: ^Constraint2D, dr: ^datatypes.Re
 	}
 	if key == "RelativeTo" && constraint2d_has_relative_to(c.kind) {
 		if er == nil {return false}
-		c.relative_to = enums.ActuatorRelativeTo(enums.Arg_Item(L, index, er, "ActuatorRelativeTo").value)
+		c.relative_to = enums.ActuatorRelativeTo(
+			enums.Arg_Item(L, index, er, "ActuatorRelativeTo").value,
+		)
 		return true
 	}
 	if mode := constraint2d_mode_enum(c.kind); mode != "" && key == "Mode" {
@@ -504,7 +561,10 @@ Constraint2D_get :: proc(
 	if c.kind == .Hinge || c.kind == .Prismatic {
 		switch key {
 		case "ActuatorType":
-			return er != nil && enums.Push_Item_By_Value(L, er, "ActuatorType", i64(c.actuator_type))
+			return(
+				er != nil &&
+				enums.Push_Item_By_Value(L, er, "ActuatorType", i64(c.actuator_type)) \
+			)
 		case "LimitsEnabled":
 			vm.PushBoolean(L, c.limits_enabled)
 			return true
@@ -613,10 +673,20 @@ Constraint2D_set :: proc(
 			_ = vm.RaiseError(L, fmt.tprintf("%s must be a number", key))
 			return true
 		}
-		// math.huge is a common "unlimited" value for motor limits.
 		field^ = f32(clamp(value, -1.0e12, 1.0e12))
 		switch key {
-		case "Length", "FreeLength", "MinLength", "MaxLength", "Stiffness", "Damping", "MotorMaxTorque", "MotorMaxForce", "ServoMaxTorque", "ServoMaxForce", "AngularSpeed", "Speed":
+		case "Length",
+		     "FreeLength",
+		     "MinLength",
+		     "MaxLength",
+		     "Stiffness",
+		     "Damping",
+		     "MotorMaxTorque",
+		     "MotorMaxForce",
+		     "ServoMaxTorque",
+		     "ServoMaxForce",
+		     "AngularSpeed",
+		     "Speed":
 			field^ = max(field^, 0)
 		case "MaxForce", "MaxTorque", "MaxVelocity", "MaxAngularVelocity", "Responsiveness":
 			if Constraint2D_Is_Mover(c) {field^ = max(field^, 0)}
@@ -644,7 +714,14 @@ CONSTRAINT2D_HINGE_PROPERTIES := [?]string {
 	"UpperAngle",
 	"CurrentAngle",
 }
-CONSTRAINT2D_ROPE_PROPERTIES := [?]string{"Enabled", "Active", "Attachment0", "Attachment1", "Length", "CurrentDistance"}
+CONSTRAINT2D_ROPE_PROPERTIES := [?]string {
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"Attachment1",
+	"Length",
+	"CurrentDistance",
+}
 CONSTRAINT2D_SPRING_PROPERTIES := [?]string {
 	"Enabled",
 	"Active",
@@ -676,24 +753,65 @@ CONSTRAINT2D_PRISMATIC_PROPERTIES := [?]string {
 }
 
 CONSTRAINT2D_VECTOR_FORCE_PROPERTIES := [?]string {
-	"Enabled", "Active", "Attachment0", "Attachment1", "Force", "RelativeTo", "ApplyAtCenterOfMass",
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"Attachment1",
+	"Force",
+	"RelativeTo",
+	"ApplyAtCenterOfMass",
 }
 CONSTRAINT2D_LINE_FORCE_PROPERTIES := [?]string {
-	"Enabled", "Active", "Attachment0", "Attachment1", "Magnitude", "MaxForce",
-	"InverseSquareLaw", "ApplyAtCenterOfMass", "ReactionForceEnabled",
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"Attachment1",
+	"Magnitude",
+	"MaxForce",
+	"InverseSquareLaw",
+	"ApplyAtCenterOfMass",
+	"ReactionForceEnabled",
 }
 CONSTRAINT2D_TORQUE_PROPERTIES := [?]string{"Enabled", "Active", "Attachment0", "Torque"}
 CONSTRAINT2D_LINEAR_VELOCITY_PROPERTIES := [?]string {
-	"Enabled", "Active", "Attachment0", "Attachment1", "VectorVelocity", "MaxForce", "RelativeTo",
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"Attachment1",
+	"VectorVelocity",
+	"MaxForce",
+	"RelativeTo",
 }
-CONSTRAINT2D_ANGULAR_VELOCITY_PROPERTIES := [?]string{"Enabled", "Active", "Attachment0", "AngularVelocity", "MaxTorque"}
+CONSTRAINT2D_ANGULAR_VELOCITY_PROPERTIES := [?]string {
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"AngularVelocity",
+	"MaxTorque",
+}
 CONSTRAINT2D_ALIGN_POSITION_PROPERTIES := [?]string {
-	"Enabled", "Active", "Attachment0", "Attachment1", "Mode", "Position",
-	"MaxForce", "MaxVelocity", "Responsiveness", "RigidityEnabled",
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"Attachment1",
+	"Mode",
+	"Position",
+	"MaxForce",
+	"MaxVelocity",
+	"Responsiveness",
+	"RigidityEnabled",
 }
 CONSTRAINT2D_ALIGN_ORIENTATION_PROPERTIES := [?]string {
-	"Enabled", "Active", "Attachment0", "Attachment1", "Mode", "Rotation",
-	"MaxTorque", "MaxAngularVelocity", "Responsiveness", "RigidityEnabled",
+	"Enabled",
+	"Active",
+	"Attachment0",
+	"Attachment1",
+	"Mode",
+	"Rotation",
+	"MaxTorque",
+	"MaxAngularVelocity",
+	"Responsiveness",
+	"RigidityEnabled",
 }
 
 Constraint2D_Properties :: proc(kind: Constraint2D_Kind) -> []string {
@@ -747,7 +865,13 @@ constraint2d_register :: proc(
 }
 
 Register_Constraint2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &Constraint2D_Class, Constraint2D_construct, .Weld, creatable = false)
+	constraint2d_register(
+		registry,
+		&Constraint2D_Class,
+		Constraint2D_construct,
+		.Weld,
+		creatable = false,
+	)
 }
 Register_WeldConstraint2D :: proc(registry: ^Registry) {
 	constraint2d_register(registry, &WeldConstraint2D_Class, WeldConstraint2D_construct, .Weld)
@@ -759,10 +883,20 @@ Register_RopeConstraint2D :: proc(registry: ^Registry) {
 	constraint2d_register(registry, &RopeConstraint2D_Class, RopeConstraint2D_construct, .Rope)
 }
 Register_SpringConstraint2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &SpringConstraint2D_Class, SpringConstraint2D_construct, .Spring)
+	constraint2d_register(
+		registry,
+		&SpringConstraint2D_Class,
+		SpringConstraint2D_construct,
+		.Spring,
+	)
 }
 Register_PrismaticConstraint2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &PrismaticConstraint2D_Class, PrismaticConstraint2D_construct, .Prismatic)
+	constraint2d_register(
+		registry,
+		&PrismaticConstraint2D_Class,
+		PrismaticConstraint2D_construct,
+		.Prismatic,
+	)
 }
 Register_VectorForce2D :: proc(registry: ^Registry) {
 	constraint2d_register(registry, &VectorForce2D_Class, VectorForce2D_construct, .VectorForce)
@@ -774,23 +908,37 @@ Register_Torque2D :: proc(registry: ^Registry) {
 	constraint2d_register(registry, &Torque2D_Class, Torque2D_construct, .Torque)
 }
 Register_LinearVelocity2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &LinearVelocity2D_Class, LinearVelocity2D_construct, .LinearVelocity)
+	constraint2d_register(
+		registry,
+		&LinearVelocity2D_Class,
+		LinearVelocity2D_construct,
+		.LinearVelocity,
+	)
 }
 Register_AngularVelocity2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &AngularVelocity2D_Class, AngularVelocity2D_construct, .AngularVelocity)
+	constraint2d_register(
+		registry,
+		&AngularVelocity2D_Class,
+		AngularVelocity2D_construct,
+		.AngularVelocity,
+	)
 }
 Register_AlignPosition2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &AlignPosition2D_Class, AlignPosition2D_construct, .AlignPosition)
+	constraint2d_register(
+		registry,
+		&AlignPosition2D_Class,
+		AlignPosition2D_construct,
+		.AlignPosition,
+	)
 }
 Register_AlignOrientation2D :: proc(registry: ^Registry) {
-	constraint2d_register(registry, &AlignOrientation2D_Class, AlignOrientation2D_construct, .AlignOrientation)
+	constraint2d_register(
+		registry,
+		&AlignOrientation2D_Class,
+		AlignOrientation2D_construct,
+		.AlignOrientation,
+	)
 }
-
-// ---- references held by 2D objects ----------------------------------------
-//
-// Constraints, models, cameras and Workspace2D point at other instances
-// through raw pointers. Physics2D_Object_Released runs when any object is
-// destroyed and clears every pointer to it, so none of them dangle.
 
 Physics2D_Clear_Proc :: proc(holder, target: ^Object)
 
@@ -814,7 +962,10 @@ physics2d_clear_default :: proc(holder, target: ^Object) {
 	}
 }
 
-Physics2D_Track_References :: proc(object: ^Object, clear: Physics2D_Clear_Proc = physics2d_clear_default) {
+Physics2D_Track_References :: proc(
+	object: ^Object,
+	clear: Physics2D_Clear_Proc = physics2d_clear_default,
+) {
 	physics2d_ref_holders[object] = clear
 }
 
@@ -829,7 +980,6 @@ Physics2D_Object_Released :: proc(object: ^Object) {
 	}
 }
 
-// Clones copy pointers verbatim; retarget the ones inside the cloned subtree.
 Physics2D_Remap_Cloned :: proc(original, copy: ^Object, clones: map[^Object]^Object) {
 	switch {
 	case Is_A_Class(original, &Constraint2D_Class):
@@ -860,7 +1010,6 @@ Physics2D_Property_Is_Instance_Reference :: proc(object: ^Object, property: stri
 	return false
 }
 
-// Runtime-only values that must not be saved.
 Physics2D_Property_Is_Derived :: proc(object: ^Object, property: string) -> bool {
 	if Is_A_Class(object, &Part2D_Class) {return Part2D_Property_Is_Derived(property)}
 	if Is_A_Class(object, &Constraint2D_Class) {
@@ -870,21 +1019,10 @@ Physics2D_Property_Is_Derived :: proc(object: ^Object, property: string) -> bool
 	return false
 }
 
-// ---- collision filtering ----------------------------------------------------
-//
-// A shape's category bit is its collision group (PhysicsService, 32 groups).
-// Its mask holds the groups it collides with, plus QUERY when CanQuery and
-// TOUCH when CanTouch. No shape has those two categories, so they never
-// affect collisions; spatial queries and touch queries use them as their
-// own category, which makes CanCollide, CanQuery and CanTouch independent.
-
 PHYSICS2D_GROUP_COUNT :: 32
 PHYSICS2D_ALL_GROUPS :: u64(1 << PHYSICS2D_GROUP_COUNT) - 1
 PHYSICS2D_QUERY_BIT :: u64(1) << 62
 PHYSICS2D_TOUCH_BIT :: u64(1) << 61
-// Category of the Workspace2D viewport border. Colliding parts include it in
-// their mask; queries and touch checks never do, so the border is invisible
-// to Raycast, overlap queries and Touched.
 PHYSICS2D_BOUNDS_BIT :: u64(1) << 60
 
 Physics2D_Query_Filter :: proc(groups: u64 = PHYSICS2D_ALL_GROUPS) -> box2d.QueryFilter {

@@ -92,18 +92,18 @@ BindableFunction_Class := Class_Info {
 }
 
 BindableFunction :: struct {
-	using object:  Object,
-	function:      ^signals.Signal,
-	event_name:    string,
-	returns_event:       bool,
-	on_invoke:           i32,
+	using object:           Object,
+	function:               ^signals.Signal,
+	event_name:             string,
+	returns_event:          bool,
+	on_invoke:              i32,
 	on_invoke_capabilities: vm.Thread_Security_Capabilities,
 }
 
 BINDABLE_FUNCTION_NO_HANDLER :: -1
 
 BindableFunction_Init :: proc() -> BindableFunction {
-	return BindableFunction{
+	return BindableFunction {
 		object = Object_Init(&BindableFunction_Class),
 		returns_event = true,
 		on_invoke = BINDABLE_FUNCTION_NO_HANDLER,

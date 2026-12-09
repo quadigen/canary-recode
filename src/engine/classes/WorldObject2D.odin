@@ -31,7 +31,6 @@ Camera2D :: struct {
 	enabled:            bool,
 	zoom:               f32,
 	camera_subject:     ^Object,
-	// The view used by the last render, for screen/world conversion.
 	view_center:        [2]f32,
 	view_rotation:      f32,
 	view_size:          [2]f32,
@@ -165,7 +164,6 @@ Camera2D_clone :: proc(src, dst: ^Object) {
 	b.enabled, b.zoom, b.camera_subject = a.enabled, a.zoom, a.camera_subject
 }
 
-// The world point the camera centers on: its subject's center when set.
 Camera2D_Focus :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) -> (point: [2]f32, rotation: f32) {
 	point, rotation = WorldObject2D_World_Point(&n.object, ctx, {})
 	subject := n.camera_subject
@@ -209,7 +207,8 @@ Camera2D_namecall :: proc(
 	i32,
 	bool,
 ) {
-	if dr == nil || (method != "WorldToScreenPoint" && method != "ScreenToWorldPoint") {return 0, false}
+	if dr == nil ||
+	   (method != "WorldToScreenPoint" && method != "ScreenToWorldPoint") {return 0, false}
 	n := cast(^Camera2D)o
 	p := datatypes.Arg_Vector2(L, 2, dr)
 	result: [2]f32

@@ -22,8 +22,7 @@ Global_Descriptor :: struct {
 }
 
 Registry :: struct {
-	globals: [dynamic]Global_Descriptor,
-
+	globals:         [dynamic]Global_Descriptor,
 	ishared_binding: vm.Userdata_Binding,
 	ishared_entries: [dynamic]IShared_Entry,
 }
@@ -45,7 +44,10 @@ Register_Boolean :: proc(registry: ^Registry, name: string, value: bool) {
 }
 
 Register_Function :: proc(registry: ^Registry, name: string, function: vm.CFunction) {
-	append(&registry.globals, Global_Descriptor{name = name, kind = .Function, function = function})
+	append(
+		&registry.globals,
+		Global_Descriptor{name = name, kind = .Function, function = function},
+	)
 }
 
 Register_Default_Globals :: proc(registry: ^Registry) {
@@ -83,4 +85,3 @@ Registry_Destroy :: proc(registry: ^Registry) {
 	delete(registry.globals)
 	registry.globals = nil
 }
-

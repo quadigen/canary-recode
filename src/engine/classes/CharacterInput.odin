@@ -21,5 +21,10 @@ character_input_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 }
 
 Register_CharacterInput :: proc(registry: ^Registry) {
-	Register_Class(registry, &CharacterInput_Class, character_input_construct, character_input_destroy)
+	Register_Class(
+		registry,
+		&CharacterInput_Class,
+		character_input_construct,
+		character_input_destroy,
+	)
 }

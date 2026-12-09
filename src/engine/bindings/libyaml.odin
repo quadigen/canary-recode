@@ -10,14 +10,14 @@
 #+build !js
 package kineffi
 
-import "core:c/libc"
 import "core:c"
+import "core:c/libc"
 
 when ODIN_OS == .Windows do foreign import lib "../../../vendor/build/lib/KinemiumLibs.lib"
 when #config(KINE_ANDROID, false) do foreign import lib "../../../build/android-native/lib/libKinemiumLibs.a"
 when ODIN_OS != .Windows && !#config(KINE_ANDROID, false) do foreign import lib "../../../vendor/build/lib/KinemiumLibs.a"
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/**
 	* Get the library version as a string.
@@ -134,10 +134,10 @@ yaml_error_type_t :: yaml_error_type_e
 /** The pointer position. */
 yaml_mark_s :: struct {
 	/** The position index. */
-	index: c.size_t,
+	index:  c.size_t,
 
 	/** The position line. */
-	line: c.size_t,
+	line:   c.size_t,
 
 	/** The position column. */
 	column: c.size_t,
@@ -275,43 +275,37 @@ yaml_token_type_t :: yaml_token_type_e
 /** The token structure. */
 yaml_token_s :: struct {
 	/** The token type. */
-	type: yaml_token_type_t,
-
-	data: struct #raw_union {
-		stream_start: struct {
+	type:       yaml_token_type_t,
+	data:       struct #raw_union {
+		stream_start:      struct {
 			/** The stream encoding. */
 			encoding: yaml_encoding_t,
 		},
-
-		alias: struct {
+		alias:             struct {
 			/** The alias value. */
 			value: ^yaml_char_t,
 		},
-
-		anchor: struct {
+		anchor:            struct {
 			/** The anchor value. */
 			value: ^yaml_char_t,
 		},
-
-		tag: struct {
+		tag:               struct {
 			/** The tag handle. */
 			handle: ^yaml_char_t,
 
 			/** The tag suffix. */
 			suffix: ^yaml_char_t,
 		},
-
-		scalar: struct {
+		scalar:            struct {
 			/** The scalar value. */
-			value: ^yaml_char_t,
+			value:  ^yaml_char_t,
 
 			/** The length of the scalar value. */
 			length: c.size_t,
 
 			/** The scalar style. */
-			style: yaml_scalar_style_t,
+			style:  yaml_scalar_style_t,
 		},
-
 		version_directive: struct {
 			/** The major version number. */
 			major: i32,
@@ -319,8 +313,7 @@ yaml_token_s :: struct {
 			/** The minor version number. */
 			minor: i32,
 		},
-
-		tag_directive: struct {
+		tag_directive:     struct {
 			/** The tag handle. */
 			handle: ^yaml_char_t,
 
@@ -333,13 +326,13 @@ yaml_token_s :: struct {
 	start_mark: yaml_mark_t,
 
 	/** The end of the token. */
-	end_mark: yaml_mark_t,
+	end_mark:   yaml_mark_t,
 }
 
 /** The token structure. */
 yaml_token_t :: yaml_token_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/**
 	* Free any memory allocated for a token object.
@@ -391,89 +384,81 @@ yaml_event_type_t :: yaml_event_type_e
 /** The event structure. */
 yaml_event_s :: struct {
 	/** The event type. */
-	type: yaml_event_type_t,
-
-	data: struct #raw_union {
-		stream_start: struct {
+	type:       yaml_event_type_t,
+	data:       struct #raw_union {
+		stream_start:   struct {
 			/** The document encoding. */
 			encoding: yaml_encoding_t,
 		},
-
 		document_start: struct {
 			/** The version directive. */
 			version_directive: ^yaml_version_directive_t,
-
-			tag_directives: struct {
+			tag_directives:    struct {
 				/** The beginning of the tag directives list. */
 				start: ^yaml_tag_directive_t,
 
 				/** The end of the tag directives list. */
-				end: ^yaml_tag_directive_t,
+				end:   ^yaml_tag_directive_t,
 			},
 
 			/** Is the document indicator implicit? */
-			implicit: i32,
+			implicit:          i32,
 		},
-
-		document_end: struct {
+		document_end:   struct {
 			/** Is the document end indicator implicit? */
 			implicit: i32,
 		},
-
-		alias: struct {
+		alias:          struct {
 			/** The anchor. */
 			anchor: ^yaml_char_t,
 		},
-
-		scalar: struct {
+		scalar:         struct {
 			/** The anchor. */
-			anchor: ^yaml_char_t,
+			anchor:          ^yaml_char_t,
 
 			/** The tag. */
-			tag: ^yaml_char_t,
+			tag:             ^yaml_char_t,
 
 			/** The scalar value. */
-			value: ^yaml_char_t,
+			value:           ^yaml_char_t,
 
 			/** The length of the scalar value. */
-			length: c.size_t,
+			length:          c.size_t,
 
 			/** Is the tag optional for the plain style? */
-			plain_implicit: i32,
+			plain_implicit:  i32,
 
 			/** Is the tag optional for any non-plain style? */
 			quoted_implicit: i32,
 
 			/** The scalar style. */
-			style: yaml_scalar_style_t,
+			style:           yaml_scalar_style_t,
 		},
-
 		sequence_start: struct {
 			/** The anchor. */
-			anchor: ^yaml_char_t,
+			anchor:   ^yaml_char_t,
 
 			/** The tag. */
-			tag: ^yaml_char_t,
+			tag:      ^yaml_char_t,
 
 			/** Is the tag optional? */
 			implicit: i32,
 
 			/** The sequence style. */
-			style: yaml_sequence_style_t,
+			style:    yaml_sequence_style_t,
 		},
-
-		mapping_start: struct {
+		mapping_start:  struct {
 			/** The anchor. */
-			anchor: ^yaml_char_t,
+			anchor:   ^yaml_char_t,
 
 			/** The tag. */
-			tag: ^yaml_char_t,
+			tag:      ^yaml_char_t,
 
 			/** Is the tag optional? */
 			implicit: i32,
 
 			/** The mapping style. */
-			style: yaml_mapping_style_t,
+			style:    yaml_mapping_style_t,
 		},
 	},
 
@@ -481,13 +466,13 @@ yaml_event_s :: struct {
 	start_mark: yaml_mark_t,
 
 	/** The end of the event. */
-	end_mark: yaml_mark_t,
+	end_mark:   yaml_mark_t,
 }
 
 /** The event structure. */
 yaml_event_t :: yaml_event_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/**
 	* Create the STREAM-START event.
@@ -642,37 +627,37 @@ foreign lib {
 */
 
 /** The tag @c !!null with the only possible value: @c null. */
-YAML_NULL_TAG       :: "tag:yaml.org,2002:null"
+YAML_NULL_TAG :: "tag:yaml.org,2002:null"
 
 /** The tag @c !!bool with the values: @c true and @c false. */
-YAML_BOOL_TAG       :: "tag:yaml.org,2002:bool"
+YAML_BOOL_TAG :: "tag:yaml.org,2002:bool"
 
 /** The tag @c !!str for string values. */
-YAML_STR_TAG        :: "tag:yaml.org,2002:str"
+YAML_STR_TAG :: "tag:yaml.org,2002:str"
 
 /** The tag @c !!int for integer values. */
-YAML_INT_TAG        :: "tag:yaml.org,2002:int"
+YAML_INT_TAG :: "tag:yaml.org,2002:int"
 
 /** The tag @c !!float for float values. */
-YAML_FLOAT_TAG      :: "tag:yaml.org,2002:float"
+YAML_FLOAT_TAG :: "tag:yaml.org,2002:float"
 
 /** The tag @c !!timestamp for date and time values. */
-YAML_TIMESTAMP_TAG  :: "tag:yaml.org,2002:timestamp"
+YAML_TIMESTAMP_TAG :: "tag:yaml.org,2002:timestamp"
 
 /** The tag @c !!seq is used to denote sequences. */
-YAML_SEQ_TAG        :: "tag:yaml.org,2002:seq"
+YAML_SEQ_TAG :: "tag:yaml.org,2002:seq"
 
 /** The tag @c !!map is used to denote mapping. */
-YAML_MAP_TAG        :: "tag:yaml.org,2002:map"
+YAML_MAP_TAG :: "tag:yaml.org,2002:map"
 
 /** The default scalar tag is @c !!str. */
-YAML_DEFAULT_SCALAR_TAG     :: YAML_STR_TAG
+YAML_DEFAULT_SCALAR_TAG :: YAML_STR_TAG
 
 /** The default sequence tag is @c !!seq. */
-YAML_DEFAULT_SEQUENCE_TAG   :: YAML_SEQ_TAG
+YAML_DEFAULT_SEQUENCE_TAG :: YAML_SEQ_TAG
 
 /** The default mapping tag is @c !!map. */
-YAML_DEFAULT_MAPPING_TAG    :: YAML_MAP_TAG
+YAML_DEFAULT_MAPPING_TAG :: YAML_MAP_TAG
 
 /** Node types. */
 yaml_node_type_e :: enum i32 {
@@ -701,7 +686,7 @@ yaml_node_item_t :: i32
 /** An element of a mapping node. */
 yaml_node_pair_s :: struct {
 	/** The key of the element. */
-	key: i32,
+	key:   i32,
 
 	/** The value of the element. */
 	value: i32,
@@ -713,49 +698,46 @@ yaml_node_pair_t :: yaml_node_pair_s
 /** The node structure. */
 yaml_node_s :: struct {
 	/** The node type. */
-	type: yaml_node_type_t,
+	type:       yaml_node_type_t,
 
 	/** The node tag. */
-	tag: ^yaml_char_t,
-
-	data: struct #raw_union {
-		scalar: struct {
+	tag:        ^yaml_char_t,
+	data:       struct #raw_union {
+		scalar:   struct {
 			/** The scalar value. */
-			value: ^yaml_char_t,
+			value:  ^yaml_char_t,
 
 			/** The length of the scalar value. */
 			length: c.size_t,
 
 			/** The scalar style. */
-			style: yaml_scalar_style_t,
+			style:  yaml_scalar_style_t,
 		},
-
 		sequence: struct {
 			items: struct {
 				/** The beginning of the stack. */
 				start: ^yaml_node_item_t,
 
 				/** The end of the stack. */
-				end: ^yaml_node_item_t,
+				end:   ^yaml_node_item_t,
 
 				/** The top of the stack. */
-				top: ^yaml_node_item_t,
+				top:   ^yaml_node_item_t,
 			},
 
 			/** The sequence style. */
 			style: yaml_sequence_style_t,
 		},
-
-		mapping: struct {
+		mapping:  struct {
 			pairs: struct {
 				/** The beginning of the stack. */
 				start: ^yaml_node_pair_t,
 
 				/** The end of the stack. */
-				end: ^yaml_node_pair_t,
+				end:   ^yaml_node_pair_t,
 
 				/** The top of the stack. */
-				top: ^yaml_node_pair_t,
+				top:   ^yaml_node_pair_t,
 			},
 
 			/** The mapping style. */
@@ -767,50 +749,49 @@ yaml_node_s :: struct {
 	start_mark: yaml_mark_t,
 
 	/** The end of the node. */
-	end_mark: yaml_mark_t,
+	end_mark:   yaml_mark_t,
 }
 
 /** The document structure. */
 yaml_document_s :: struct {
-	nodes: struct {
+	nodes:             struct {
 		/** The beginning of the stack. */
 		start: ^yaml_node_t,
 
 		/** The end of the stack. */
-		end: ^yaml_node_t,
+		end:   ^yaml_node_t,
 
 		/** The top of the stack. */
-		top: ^yaml_node_t,
+		top:   ^yaml_node_t,
 	},
 
 	/** The version directive. */
 	version_directive: ^yaml_version_directive_t,
-
-	tag_directives: struct {
+	tag_directives:    struct {
 		/** The beginning of the tag directives list. */
 		start: ^yaml_tag_directive_t,
 
 		/** The end of the tag directives list. */
-		end: ^yaml_tag_directive_t,
+		end:   ^yaml_tag_directive_t,
 	},
 
 	/** Is the document start indicator implicit? */
-	start_implicit: i32,
+	start_implicit:    i32,
 
 	/** Is the document end indicator implicit? */
-	end_implicit: i32,
+	end_implicit:      i32,
 
 	/** The beginning of the document. */
-	start_mark: yaml_mark_t,
+	start_mark:        yaml_mark_t,
 
 	/** The end of the document. */
-	end_mark: yaml_mark_t,
+	end_mark:          yaml_mark_t,
 }
 
 /** The document structure. */
 yaml_document_t :: yaml_document_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/**
 	* Create a YAML document.
@@ -950,23 +931,28 @@ foreign lib {
 * the returned value should be @c 0.  On EOF, the handler should set the
 * @a size_read to @c 0 and return @c 1.
 */
-yaml_read_handler_t :: proc "c" (data: rawptr, buffer: ^u8, size: c.size_t, size_read: ^c.size_t) -> i32
+yaml_read_handler_t :: proc "c" (
+	data: rawptr,
+	buffer: ^u8,
+	size: c.size_t,
+	size_read: ^c.size_t,
+) -> i32
 
 /**
 * This structure holds information about a potential simple key.
 */
 yaml_simple_key_s :: struct {
 	/** Is a simple key possible? */
-	possible: i32,
+	possible:     i32,
 
 	/** Is a simple key required? */
-	required: i32,
+	required:     i32,
 
 	/** The number of the token. */
 	token_number: c.size_t,
 
 	/** The position mark. */
-	mark: yaml_mark_t,
+	mark:         yaml_mark_t,
 }
 
 /**
@@ -1064,10 +1050,10 @@ yaml_alias_data_s :: struct {
 	anchor: ^yaml_char_t,
 
 	/** The node id. */
-	index: i32,
+	index:  i32,
 
 	/** The anchor mark. */
-	mark: yaml_mark_t,
+	mark:   yaml_mark_t,
 }
 
 /**
@@ -1086,217 +1072,207 @@ yaml_parser_s :: struct {
 	* @name Error handling
 	* @{
 	*/
-	
+
 	/** Error type. */
-	error: yaml_error_type_t,
+	error:                 yaml_error_type_t,
 
 	/** Error description. */
-	problem: cstring,
+	problem:               cstring,
 
 	/** The byte about which the problem occurred. */
-	problem_offset: c.size_t,
+	problem_offset:        c.size_t,
 
 	/** The problematic value (@c -1 is none). */
-	problem_value: i32,
+	problem_value:         i32,
 
 	/** The problem position. */
-	problem_mark: yaml_mark_t,
+	problem_mark:          yaml_mark_t,
 
 	/** The error context. */
-	_context: cstring,
+	_context:              cstring,
 
 	/** The context position. */
-	context_mark: yaml_mark_t,
+	context_mark:          yaml_mark_t,
 
 	/**
 	* @}
 	*/
-	
+
 	/**
 	* @name Reader stuff
 	* @{
 	*/
-	
+
 	/** Read handler. */
-	read_handler: yaml_read_handler_t,
+	read_handler:          yaml_read_handler_t,
 
 	/** A pointer for passing to the read handler. */
-	read_handler_data: rawptr,
-
-	input: struct #raw_union {
+	read_handler_data:     rawptr,
+	input:                 struct #raw_union {
 		_string: struct {
 			/** The string start pointer. */
-			start: ^u8,
+			start:   ^u8,
 
 			/** The string end pointer. */
-			end: ^u8,
+			end:     ^u8,
 
 			/** The string current position. */
 			current: ^u8,
 		},
 
 		/** File input data. */
-		file: ^libc.FILE,
+		file:    ^libc.FILE,
 	},
 
 	/** EOF flag */
-	eof: i32,
-
-	buffer: struct {
+	eof:                   i32,
+	buffer:                struct {
 		/** The beginning of the buffer. */
-		start: ^yaml_char_t,
+		start:   ^yaml_char_t,
 
 		/** The end of the buffer. */
-		end: ^yaml_char_t,
+		end:     ^yaml_char_t,
 
 		/** The current position of the buffer. */
 		pointer: ^yaml_char_t,
 
 		/** The last filled position of the buffer. */
-		last: ^yaml_char_t,
+		last:    ^yaml_char_t,
 	},
 
 	/* The number of unread characters in the buffer. */
-	unread: c.size_t,
-
-	raw_buffer: struct {
+	unread:                c.size_t,
+	raw_buffer:            struct {
 		/** The beginning of the buffer. */
-		start: ^u8,
+		start:   ^u8,
 
 		/** The end of the buffer. */
-		end: ^u8,
+		end:     ^u8,
 
 		/** The current position of the buffer. */
 		pointer: ^u8,
 
 		/** The last filled position of the buffer. */
-		last: ^u8,
+		last:    ^u8,
 	},
 
 	/** The input encoding. */
-	encoding: yaml_encoding_t,
+	encoding:              yaml_encoding_t,
 
 	/** The offset of the current position (in bytes). */
-	offset: c.size_t,
+	offset:                c.size_t,
 
 	/** The mark of the current position. */
-	mark: yaml_mark_t,
+	mark:                  yaml_mark_t,
 
 	/**
 	* @}
 	*/
-	
+
 	/**
 	* @name Scanner stuff
 	* @{
 	*/
-	
+
 	/** Have we started to scan the input stream? */
 	stream_start_produced: i32,
 
 	/** Have we reached the end of the input stream? */
-	stream_end_produced: i32,
+	stream_end_produced:   i32,
 
 	/** The number of unclosed '[' and '{' indicators. */
-	flow_level: i32,
-
-	tokens: struct {
+	flow_level:            i32,
+	tokens:                struct {
 		/** The beginning of the tokens queue. */
 		start: ^yaml_token_t,
 
 		/** The end of the tokens queue. */
-		end: ^yaml_token_t,
+		end:   ^yaml_token_t,
 
 		/** The head of the tokens queue. */
-		head: ^yaml_token_t,
+		head:  ^yaml_token_t,
 
 		/** The tail of the tokens queue. */
-		tail: ^yaml_token_t,
+		tail:  ^yaml_token_t,
 	},
 
 	/** The number of tokens fetched from the queue. */
-	tokens_parsed: c.size_t,
+	tokens_parsed:         c.size_t,
 
 	/** Does the tokens queue contain a token ready for dequeueing. */
-	token_available: i32,
-
-	indents: struct {
+	token_available:       i32,
+	indents:               struct {
 		/** The beginning of the stack. */
 		start: ^i32,
 
 		/** The end of the stack. */
-		end: ^i32,
+		end:   ^i32,
 
 		/** The top of the stack. */
-		top: ^i32,
+		top:   ^i32,
 	},
 
 	/** The current indentation level. */
-	indent: i32,
+	indent:                i32,
 
 	/** May a simple key occur at the current position? */
-	simple_key_allowed: i32,
-
-	simple_keys: struct {
+	simple_key_allowed:    i32,
+	simple_keys:           struct {
 		/** The beginning of the stack. */
 		start: ^yaml_simple_key_t,
 
 		/** The end of the stack. */
-		end: ^yaml_simple_key_t,
+		end:   ^yaml_simple_key_t,
 
 		/** The top of the stack. */
-		top: ^yaml_simple_key_t,
+		top:   ^yaml_simple_key_t,
 	},
-
-	states: struct {
+	states:                struct {
 		/** The beginning of the stack. */
 		start: ^yaml_parser_state_t,
 
 		/** The end of the stack. */
-		end: ^yaml_parser_state_t,
+		end:   ^yaml_parser_state_t,
 
 		/** The top of the stack. */
-		top: ^yaml_parser_state_t,
+		top:   ^yaml_parser_state_t,
 	},
 
 	/** The current parser state. */
-	state: yaml_parser_state_t,
-
-	marks: struct {
+	state:                 yaml_parser_state_t,
+	marks:                 struct {
 		/** The beginning of the stack. */
 		start: ^yaml_mark_t,
 
 		/** The end of the stack. */
-		end: ^yaml_mark_t,
+		end:   ^yaml_mark_t,
 
 		/** The top of the stack. */
-		top: ^yaml_mark_t,
+		top:   ^yaml_mark_t,
 	},
-
-	tag_directives: struct {
+	tag_directives:        struct {
 		/** The beginning of the list. */
 		start: ^yaml_tag_directive_t,
 
 		/** The end of the list. */
-		end: ^yaml_tag_directive_t,
+		end:   ^yaml_tag_directive_t,
 
 		/** The top of the list. */
-		top: ^yaml_tag_directive_t,
+		top:   ^yaml_tag_directive_t,
 	},
-
-	aliases: struct {
+	aliases:               struct {
 		/** The beginning of the list. */
 		start: ^yaml_alias_data_t,
 
 		/** The end of the list. */
-		end: ^yaml_alias_data_t,
+		end:   ^yaml_alias_data_t,
 
 		/** The top of the list. */
-		top: ^yaml_alias_data_t,
+		top:   ^yaml_alias_data_t,
 	},
 
 	/** The currently parsed document. */
-	document: ^yaml_document_t,
+	document:              ^yaml_document_t,
 }
 
 /**
@@ -1307,7 +1283,7 @@ yaml_parser_s :: struct {
 */
 yaml_parser_t :: yaml_parser_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/**
 	* Initialize a parser.
@@ -1543,7 +1519,7 @@ yaml_anchors_s :: struct {
 	references: i32,
 
 	/** The anchor id. */
-	anchor: i32,
+	anchor:     i32,
 
 	/** If the node has been emitted? */
 	serialized: i32,
@@ -1563,256 +1539,246 @@ yaml_emitter_s :: struct {
 	* @name Error handling
 	* @{
 	*/
-	
+
 	/** Error type. */
-	error: yaml_error_type_t,
+	error:              yaml_error_type_t,
 
 	/** Error description. */
-	problem: cstring,
+	problem:            cstring,
 
 	/**
 	* @}
 	*/
-	
+
 	/**
 	* @name Writer stuff
 	* @{
 	*/
-	
+
 	/** Write handler. */
-	write_handler: yaml_write_handler_t,
+	write_handler:      yaml_write_handler_t,
 
 	/** A pointer for passing to the write handler. */
 	write_handler_data: rawptr,
-
-	output: struct #raw_union {
+	output:             struct #raw_union {
 		_string: struct {
 			/** The buffer pointer. */
-			buffer: ^u8,
+			buffer:       ^u8,
 
 			/** The buffer size. */
-			size: c.size_t,
+			size:         c.size_t,
 
 			/** The number of written bytes. */
 			size_written: ^c.size_t,
 		},
 
 		/** File output data. */
-		file: ^libc.FILE,
+		file:    ^libc.FILE,
 	},
-
-	buffer: struct {
+	buffer:             struct {
 		/** The beginning of the buffer. */
-		start: ^yaml_char_t,
+		start:   ^yaml_char_t,
 
 		/** The end of the buffer. */
-		end: ^yaml_char_t,
+		end:     ^yaml_char_t,
 
 		/** The current position of the buffer. */
 		pointer: ^yaml_char_t,
 
 		/** The last filled position of the buffer. */
-		last: ^yaml_char_t,
+		last:    ^yaml_char_t,
 	},
-
-	raw_buffer: struct {
+	raw_buffer:         struct {
 		/** The beginning of the buffer. */
-		start: ^u8,
+		start:   ^u8,
 
 		/** The end of the buffer. */
-		end: ^u8,
+		end:     ^u8,
 
 		/** The current position of the buffer. */
 		pointer: ^u8,
 
 		/** The last filled position of the buffer. */
-		last: ^u8,
+		last:    ^u8,
 	},
 
 	/** The stream encoding. */
-	encoding: yaml_encoding_t,
+	encoding:           yaml_encoding_t,
 
 	/**
 	* @}
 	*/
-	
+
 	/**
 	* @name Emitter stuff
 	* @{
 	*/
-	
+
 	/** If the output is in the canonical style? */
-	canonical: i32,
+	canonical:          i32,
 
 	/** The number of indentation spaces. */
-	best_indent: i32,
+	best_indent:        i32,
 
 	/** The preferred width of the output lines. */
-	best_width: i32,
+	best_width:         i32,
 
 	/** Allow unescaped non-ASCII characters? */
-	unicode: i32,
+	unicode:            i32,
 
 	/** The preferred line break. */
-	line_break: yaml_break_t,
-
-	states: struct {
+	line_break:         yaml_break_t,
+	states:             struct {
 		/** The beginning of the stack. */
 		start: ^yaml_emitter_state_t,
 
 		/** The end of the stack. */
-		end: ^yaml_emitter_state_t,
+		end:   ^yaml_emitter_state_t,
 
 		/** The top of the stack. */
-		top: ^yaml_emitter_state_t,
+		top:   ^yaml_emitter_state_t,
 	},
 
 	/** The current emitter state. */
-	state: yaml_emitter_state_t,
-
-	events: struct {
+	state:              yaml_emitter_state_t,
+	events:             struct {
 		/** The beginning of the event queue. */
 		start: ^yaml_event_t,
 
 		/** The end of the event queue. */
-		end: ^yaml_event_t,
+		end:   ^yaml_event_t,
 
 		/** The head of the event queue. */
-		head: ^yaml_event_t,
+		head:  ^yaml_event_t,
 
 		/** The tail of the event queue. */
-		tail: ^yaml_event_t,
+		tail:  ^yaml_event_t,
 	},
-
-	indents: struct {
+	indents:            struct {
 		/** The beginning of the stack. */
 		start: ^i32,
 
 		/** The end of the stack. */
-		end: ^i32,
+		end:   ^i32,
 
 		/** The top of the stack. */
-		top: ^i32,
+		top:   ^i32,
 	},
-
-	tag_directives: struct {
+	tag_directives:     struct {
 		/** The beginning of the list. */
 		start: ^yaml_tag_directive_t,
 
 		/** The end of the list. */
-		end: ^yaml_tag_directive_t,
+		end:   ^yaml_tag_directive_t,
 
 		/** The top of the list. */
-		top: ^yaml_tag_directive_t,
+		top:   ^yaml_tag_directive_t,
 	},
 
 	/** The current indentation level. */
-	indent: i32,
+	indent:             i32,
 
 	/** The current flow level. */
-	flow_level: i32,
+	flow_level:         i32,
 
 	/** Is it the document root context? */
-	root_context: i32,
+	root_context:       i32,
 
 	/** Is it a sequence context? */
-	sequence_context: i32,
+	sequence_context:   i32,
 
 	/** Is it a mapping context? */
-	mapping_context: i32,
+	mapping_context:    i32,
 
 	/** Is it a simple mapping key context? */
 	simple_key_context: i32,
 
 	/** The current line. */
-	line: i32,
+	line:               i32,
 
 	/** The current column. */
-	column: i32,
+	column:             i32,
 
 	/** If the last character was a whitespace? */
-	whitespace: i32,
+	whitespace:         i32,
 
 	/** If the last character was an indentation character (' ', '-', '?', ':')? */
-	indention: i32,
+	indention:          i32,
 
 	/** If an explicit document end is required? */
-	open_ended: i32,
-
-	anchor_data: struct {
+	open_ended:         i32,
+	anchor_data:        struct {
 		/** The anchor value. */
-		anchor: ^yaml_char_t,
+		anchor:        ^yaml_char_t,
 
 		/** The anchor length. */
 		anchor_length: c.size_t,
 
 		/** Is it an alias? */
-		alias: i32,
+		alias:         i32,
 	},
-
-	tag_data: struct {
+	tag_data:           struct {
 		/** The tag handle. */
-		handle: ^yaml_char_t,
+		handle:        ^yaml_char_t,
 
 		/** The tag handle length. */
 		handle_length: c.size_t,
 
 		/** The tag suffix. */
-		suffix: ^yaml_char_t,
+		suffix:        ^yaml_char_t,
 
 		/** The tag suffix length. */
 		suffix_length: c.size_t,
 	},
-
-	scalar_data: struct {
+	scalar_data:        struct {
 		/** The scalar value. */
-		value: ^yaml_char_t,
+		value:                 ^yaml_char_t,
 
 		/** The scalar length. */
-		length: c.size_t,
+		length:                c.size_t,
 
 		/** Does the scalar contain line breaks? */
-		multiline: i32,
+		multiline:             i32,
 
 		/** Can the scalar be expressed in the flow plain style? */
-		flow_plain_allowed: i32,
+		flow_plain_allowed:    i32,
 
 		/** Can the scalar be expressed in the block plain style? */
-		block_plain_allowed: i32,
+		block_plain_allowed:   i32,
 
 		/** Can the scalar be expressed in the single quoted style? */
 		single_quoted_allowed: i32,
 
 		/** Can the scalar be expressed in the literal or folded styles? */
-		block_allowed: i32,
+		block_allowed:         i32,
 
 		/** The output style. */
-		style: yaml_scalar_style_t,
+		style:                 yaml_scalar_style_t,
 	},
 
 	/**
 	* @}
 	*/
-	
+
 	/**
 	* @name Dumper stuff
 	* @{
 	*/
-	
+
 	/** If the stream was already opened? */
-	opened: i32,
+	opened:             i32,
 
 	/** If the stream was already closed? */
-	closed: i32,
+	closed:             i32,
 
 	/** The information associated with the document nodes. */
-	anchors: ^yaml_anchors_t,
+	anchors:            ^yaml_anchors_t,
 
 	/** The last assigned anchor id. */
-	last_anchor_id: i32,
+	last_anchor_id:     i32,
 
 	/** The currently emitted document. */
-	document: ^yaml_document_t,
+	document:           ^yaml_document_t,
 }
 
 /**
@@ -1823,7 +1789,7 @@ yaml_emitter_s :: struct {
 */
 yaml_emitter_t :: yaml_emitter_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/**
 	* Initialize an emitter.
@@ -1991,4 +1957,3 @@ foreign lib {
 	*/
 	yaml_emitter_flush :: proc(emitter: ^yaml_emitter_t) -> i32 ---
 }
-

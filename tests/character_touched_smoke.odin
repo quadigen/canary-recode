@@ -1,8 +1,8 @@
 package main
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_touched :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -17,7 +17,9 @@ main :: proc() {
 	script_vm := vm.New()
 	env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &script_vm)
-	run_touched(&script_vm, `
+	run_touched(
+		&script_vm,
+		`
 assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39188))
 local floor = Instance.new("Part", workspace)
 floor.Name = "Floor"
@@ -48,14 +50,20 @@ ball.Touched:Connect(function(other)
     hits.ball += 1
 end)
 box.Touched:Connect(function(other) hits.box += 1 end)
-`, "touched_setup")
-	for _ in 0..<240 {
+`,
+		"touched_setup",
+	)
+	for _ in 0 ..< 240 {
 		engine_runtime.Environment_Render_Step(&env, &script_vm, 1.0 / 60.0)
 	}
-	run_touched(&script_vm, `
+	run_touched(
+		&script_vm,
+		`
 assert(_G.hits.floor >= 1, "floor received Touched")
 assert(_G.hits.ball >= 1, "ball received Touched")
 assert(_G.hits.box >= 1, "box received Touched")
-`, "touched_assert")
+`,
+		"touched_assert",
+	)
 	fmt.println("CHARACTER_TOUCHED_SMOKE_PASSED")
 }

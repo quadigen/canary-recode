@@ -6,7 +6,7 @@ import "core:c"
 import "core:mem"
 import "core:sync"
 
-@(private="file")
+@(private = "file")
 default_allocator_data: ProfiledAllocatorData
 
 // Call once at startup, before any engine callbacks or workers can run.
@@ -36,7 +36,8 @@ MakeProfiledAllocator :: proc(
 	self: ^ProfiledAllocatorData,
 	callstack_size: i32 = TRACY_CALLSTACK,
 	secure: b32 = true, // @obsolete
-	backing_allocator := context.allocator) -> mem.Allocator {
+	backing_allocator := context.allocator,
+) -> mem.Allocator {
 
 	when !TRACY_ENABLE {
 		return backing_allocator
@@ -44,10 +45,20 @@ MakeProfiledAllocator :: proc(
 
 	self.callstack_size = callstack_size
 	self.backing_allocator = backing_allocator
-	self.profiled_allocator = mem.Allocator{
+	self.profiled_allocator = mem.Allocator {
 		data = self,
-		procedure = proc(allocator_data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, location := #caller_location) -> ([]byte, mem.Allocator_Error) {
-			self := cast(^ProfiledAllocatorData) allocator_data
+		procedure = proc(
+			allocator_data: rawptr,
+			mode: mem.Allocator_Mode,
+			size, alignment: int,
+			old_memory: rawptr,
+			old_size: int,
+			location := #caller_location,
+		) -> (
+			[]byte,
+			mem.Allocator_Error,
+		) {
+			self := cast(^ProfiledAllocatorData)allocator_data
 			if mode == .Free_All {
 				return nil, .Mode_Not_Implemented
 			}
@@ -55,7 +66,15 @@ MakeProfiledAllocator :: proc(
 			// Keep another thread from reporting a reused address before its free.
 			sync.mutex_lock(&self.mutex)
 			defer sync.mutex_unlock(&self.mutex)
-			new_memory, error := self.backing_allocator.procedure(self.backing_allocator.data, mode, size, alignment, old_memory, old_size, location)
+			new_memory, error := self.backing_allocator.procedure(
+				self.backing_allocator.data,
+				mode,
+				size,
+				alignment,
+				old_memory,
+				old_size,
+				location,
+			)
 			if error == .None {
 				switch mode {
 				case .Alloc, .Alloc_Non_Zeroed:
@@ -78,16 +97,14 @@ MakeProfiledAllocator :: proc(
 	return self.profiled_allocator
 }
 
-@(private="file")
+@(private = "file")
 EmitAlloc :: #force_inline proc(new_memory: []byte, callstack_size: i32) {
-	if len(new_memory) == 0 || raw_data(new_memory) == nil { return }
+	if len(new_memory) == 0 || raw_data(new_memory) == nil {return}
 	Alloc(raw_data(new_memory), c.size_t(len(new_memory)), callstack_size)
 }
 
-@(private="file")
+@(private = "file")
 EmitFree :: #force_inline proc(old_memory: rawptr, callstack_size: i32) {
-	if old_memory == nil { return }
+	if old_memory == nil {return}
 	Free(old_memory, callstack_size)
 }
-
-

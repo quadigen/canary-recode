@@ -1,7 +1,7 @@
 package main
 
-import classes "../src/engine/classes"
 import kineffi "../src/engine/bindings"
+import classes "../src/engine/classes"
 import datatypes "../src/engine/datatypes"
 import engine_runtime "../src/engine/runtime"
 import serializer "../src/engine/serializer"
@@ -21,7 +21,9 @@ main :: proc() {
 	env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &script_vm)
 	defer {vm.Close(&script_vm); engine_runtime.Environment_Destroy(&env)}
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 floor = Instance.new("Part", workspace)
 floor.Anchored = true
 floor.Size = Vector3.new(100, 1, 100)
@@ -34,7 +36,8 @@ body.BendCompliance = 0.005
 body.SolverIterations = 8
 assert(not pcall(function() body.Mass = 0 end))
 assert(not pcall(function() body.SolverIterations = 1.5 end))
-`)
+`,
+	)
 	vm.GetGlobal(script_vm.L, "body")
 	body := cast(^classes.SoftBody)classes.Object_From_Argument(script_vm.L, -1)
 	vm.Pop(script_vm.L)
@@ -60,17 +63,23 @@ assert(not pcall(function() body.SolverIterations = 1.5 end))
 	assert(max_deformation > 0.01, "soft body did not deform on impact")
 	assert(body.simulation_cframe.y < 3, "soft body did not fall")
 	for p in body.positions {
-		world := datatypes.CFrame_PointToWorldSpace(body.simulation_cframe, {f64(p.x), f64(p.y), f64(p.z)})
+		world := datatypes.CFrame_PointToWorldSpace(
+			body.simulation_cframe,
+			{f64(p.x), f64(p.y), f64(p.z)},
+		)
 		assert(world.y > -0.2, "soft body penetrated the floor")
 	}
 
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 body.SpringCompliance = 0.0001
 body.Pressure = 2
 body.Damping = 0.25
 body.Mass = 2
 body:ApplyImpulse(Vector3.new(10, 14, 0))
-`)
+`,
+	)
 	for _ in 0 ..< 8 {services.Physics_Step(physics, dt)}
 	assert(body.body_id == id && body.last_error == "", "tuning rebuilt or invalidated the body")
 	assert(body.simulation_cframe.x > 0.2, "soft body did not receive the impulse")
@@ -83,27 +92,40 @@ body:ApplyImpulse(Vector3.new(10, 14, 0))
 	saved := cast(^classes.SoftBody)loaded
 	assert(saved.mesh_id != "" && saved.settings == body.settings && saved.cframe.y == 5)
 
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 handles = Instance.new("Handles")
 arcs = Instance.new("ArcHandles")
 handles.Adornee = body
 arcs.Adornee = body
 assert(handles.Adornee == body and arcs.Adornee == body)
-`)
+`,
+	)
 	live_frame := body.simulation_cframe
 	axis :: kineffi.KINE_GIZMO_AXIS_X
 	classes.Handles_Apply_SoftBody_Axis(body, axis, 3, .Movement)
 	services.Physics_Step(physics, 0)
 	assert(body.body_id == id && abs(body.simulation_cframe.x - live_frame.x - 3) < 1e-4)
-	classes.Handles_Apply_SoftBody_Axis(body, kineffi.KINE_GIZMO_AXIS_Y, f32(math.PI / 2), .Rotation)
+	classes.Handles_Apply_SoftBody_Axis(
+		body,
+		kineffi.KINE_GIZMO_AXIS_Y,
+		f32(math.PI / 2),
+		.Rotation,
+	)
 	services.Physics_Step(physics, 0)
 	assert(body.body_id == id && abs(body.simulation_cframe.r02 - 1) < 1e-4)
 	classes.Handles_Apply_SoftBody_Axis(body, axis, 1, .Resize, centered = true)
 	services.Physics_Step(physics, 0)
 	assert(body.body_id != id && body.system != nil && body.scale.x > 1)
-	assert(abs(body.simulation_cframe.x - live_frame.x - 3) < 0.1, "resize moved the body back to its spawn")
+	assert(
+		abs(body.simulation_cframe.x - live_frame.x - 3) < 0.1,
+		"resize moved the body back to its spawn",
+	)
 
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 body.Enabled = false
 mesh = Instance.new("EditableMesh")
 local a = mesh:AddVertex(Vector3.new(0, 0, 0))
@@ -114,7 +136,8 @@ sheet = Instance.new("SoftBody", workspace)
 sheet.MeshContent = Content.fromObject(mesh)
 sheet.CFrame = CFrame.new(0, 10, 0)
 sheet.Pressure = 2
-`)
+`,
+	)
 	services.Physics_Step(physics, dt)
 	assert(body.system == nil, "disabled soft body retained its Jolt body")
 	vm.GetGlobal(script_vm.L, "sheet")
@@ -133,7 +156,9 @@ sheet.Pressure = 2
 }
 
 check_shape_retention :: proc(script_vm: ^vm.VM, physics: ^services.Physics) {
-	run(script_vm, `
+	run(
+		script_vm,
+		`
 local function spawn(x)
     local b = Instance.new("SoftBody", workspace)
     b.MeshId = "src/engine/assets/shapes/Block.glb"
@@ -146,7 +171,8 @@ unassisted = spawn(-5)
 retained = spawn(5)
 assert(retained.ShapeRetention == 0)
 assert(not pcall(function() retained.ShapeRetention = 1.5 end))
-`)
+`,
+	)
 	vm.GetGlobal(script_vm.L, "unassisted")
 	unassisted := cast(^classes.SoftBody)classes.Object_From_Argument(script_vm.L, -1)
 	vm.Pop(script_vm.L)
@@ -156,16 +182,22 @@ assert(not pcall(function() retained.ShapeRetention = 1.5 end))
 	dt :: f32(1.0 / 60.0)
 	services.Physics_Step(physics, dt)
 	id := retained.body_id
-	run(script_vm, `
+	run(
+		script_vm,
+		`
 retained.ShapeRetention = 0.8
 local clone = retained:Clone()
 assert(math.abs(clone.ShapeRetention - 0.8) < 1e-6)
 clone:Destroy()
-`)
+`,
+	)
 	for _ in 0 ..< 90 {services.Physics_Step(physics, dt)}
 	assert(retained.body_id == id, "changing shape retention rebuilt the body")
 	assert(retained.simulation_cframe.y < 3, "shape retention prevented the body from falling")
-	assert(shape_error(retained) < shape_error(unassisted) * 0.65, "shape retention did not help restore the mesh")
+	assert(
+		shape_error(retained) < shape_error(unassisted) * 0.65,
+		"shape retention did not help restore the mesh",
+	)
 }
 
 shape_error :: proc(body: ^classes.SoftBody) -> f32 {
@@ -175,7 +207,9 @@ shape_error :: proc(body: ^classes.SoftBody) -> f32 {
 		for j in i + 1 ..< len(body.positions) {
 			b, rest_b := body.positions[j], body.rest_positions[j]
 			distance := linalg.length([3]f32{a.x - b.x, a.y - b.y, a.z - b.z})
-			rest := linalg.length([3]f32{rest_a.x - rest_b.x, rest_a.y - rest_b.y, rest_a.z - rest_b.z})
+			rest := linalg.length(
+				[3]f32{rest_a.x - rest_b.x, rest_a.y - rest_b.y, rest_a.z - rest_b.z},
+			)
 			error += abs(distance - rest)
 		}
 	}

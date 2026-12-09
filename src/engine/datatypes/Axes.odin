@@ -7,4 +7,4 @@ Axes :: struct {
 }
 
 Axes_None :: Axes{}
-Axes_All  :: Axes{true, true, true}
+Axes_All :: Axes{true, true, true}

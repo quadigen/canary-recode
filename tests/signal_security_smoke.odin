@@ -1,9 +1,9 @@
 package main
 
-import "core:fmt"
-import engine_runtime "../src/engine/runtime"
 import renderer "../src/engine/renderer"
+import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_user_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -30,7 +30,9 @@ main :: proc() {
 	engine_runtime.Environment_Init(&environment, &script_vm, &renderer_object)
 
 	// Normal scripts have no internal capability and cannot mutate Signals.
-	run_user_script(&script_vm, `
+	run_user_script(
+		&script_vm,
+		`
 local current = SecurityCapabilities.fromCurrent()
 assert(not current:Contains(Enum.SecurityCapability.RunClientScript))
 
@@ -55,10 +57,14 @@ signal:Connect(function()
         signal:Fire("escalated")
     end)
 end)
-`, "signal_security_user")
+`,
+		"signal_security_user",
+	)
 
 	// Internal execution gets the reserved engine capabilities.
-	run_internal_script(&script_vm, `
+	run_internal_script(
+		&script_vm,
+		`
 local current = SecurityCapabilities.fromCurrent()
 assert(current:Contains(Enum.SecurityCapability.RunClientScript))
 
@@ -81,15 +87,21 @@ local co = coroutine.create(function()
 end)
 local resumed, resumeError = coroutine.resume(co)
 assert(resumed, resumeError)
-`, "signal_security_internal")
+`,
+		"signal_security_internal",
+	)
 
 	// RunInternal restores the root thread's previous user-level context.
-	run_user_script(&script_vm, `
+	run_user_script(
+		&script_vm,
+		`
 assert(not SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.RunClientScript))
 assert(not pcall(function()
     signal:Fire()
 end))
-`, "signal_security_restored")
+`,
+		"signal_security_restored",
+	)
 
 	engine_runtime.Environment_Destroy(&environment)
 	vm.Close(&script_vm)

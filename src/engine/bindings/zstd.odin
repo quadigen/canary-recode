@@ -50,19 +50,20 @@ when #config(KINE_ANDROID, false) do foreign import lib "../../../build/android-
 when ODIN_OS != .Windows && ODIN_OS != .JS && !#config(KINE_ANDROID, false) do foreign import lib "../../../vendor/build/lib/KinemiumLibs.a"
 
 /*------   Version   ------*/
-ZSTD_VERSION_MAJOR    :: 1
-ZSTD_VERSION_MINOR    :: 6
-ZSTD_VERSION_RELEASE  :: 0
-ZSTD_VERSION_NUMBER  :: (ZSTD_VERSION_MAJOR*100*100+ZSTD_VERSION_MINOR*100+ZSTD_VERSION_RELEASE)
+ZSTD_VERSION_MAJOR :: 1
+ZSTD_VERSION_MINOR :: 6
+ZSTD_VERSION_RELEASE :: 0
+ZSTD_VERSION_NUMBER ::
+	(ZSTD_VERSION_MAJOR * 100 * 100 + ZSTD_VERSION_MINOR * 100 + ZSTD_VERSION_RELEASE)
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_versionNumber() :
 	*  Return runtime library version, the value is (MAJOR*100*100 + MINOR*100 + RELEASE). */
 	ZSTD_versionNumber :: proc() -> u32 ---
 }
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_versionString() :
 	*  Return runtime library version, like "1.4.5". Requires v1.3.0+. */
@@ -76,14 +77,14 @@ ZSTD_CLEVEL_DEFAULT :: 3
 ***************************************/
 
 /* All magic numbers are supposed read/written to/from files/memory using little-endian convention */
-ZSTD_MAGICNUMBER            :: 0xFD2FB528    /* valid since v0.8.0 */
-ZSTD_MAGIC_DICTIONARY       :: 0xEC30A437    /* valid since v0.7.0 */
-ZSTD_MAGIC_SKIPPABLE_START  :: 0x184D2A50    /* all 16 values, from 0x184D2A50 to 0x184D2A5F, signal the beginning of a skippable frame */
-ZSTD_MAGIC_SKIPPABLE_MASK   :: 0xFFFFFFF0
-ZSTD_BLOCKSIZELOG_MAX      :: 17
-ZSTD_BLOCKSIZE_MAX         :: (1<<ZSTD_BLOCKSIZELOG_MAX)
+ZSTD_MAGICNUMBER :: 0xFD2FB528 /* valid since v0.8.0 */
+ZSTD_MAGIC_DICTIONARY :: 0xEC30A437 /* valid since v0.7.0 */
+ZSTD_MAGIC_SKIPPABLE_START :: 0x184D2A50 /* all 16 values, from 0x184D2A50 to 0x184D2A5F, signal the beginning of a skippable frame */
+ZSTD_MAGIC_SKIPPABLE_MASK :: 0xFFFFFFF0
+ZSTD_BLOCKSIZELOG_MAX :: 17
+ZSTD_BLOCKSIZE_MAX :: (1 << ZSTD_BLOCKSIZELOG_MAX)
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/***************************************
 	*  Simple Core API
@@ -134,10 +135,10 @@ foreign lib {
 *           forge an arbitrarily large value.
 *  @note This function replaces `ZSTD_getDecompressedSize()`.
 */
-ZSTD_CONTENTSIZE_UNKNOWN :: (0-1)
-ZSTD_CONTENTSIZE_ERROR   :: (0-2)
+ZSTD_CONTENTSIZE_UNKNOWN :: (0 - 1)
+ZSTD_CONTENTSIZE_ERROR :: (0 - 2)
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	ZSTD_getFrameContentSize :: proc(src: rawptr, srcSize: c.size_t) -> u64 ---
 
@@ -161,7 +162,7 @@ foreign lib {
 	*          it returns the size of the complete skippable frame,
 	*          which is always equal to its content size + 8 bytes for headers. */
 	ZSTD_findFrameCompressedSize :: proc(src: rawptr, srcSize: c.size_t) -> c.size_t ---
-	ZSTD_compressBound           :: proc(srcSize: c.size_t /*!< maximum compressed size in worst case single-pass scenario */) -> c.size_t --- /*!< maximum compressed size in worst case single-pass scenario */
+	ZSTD_compressBound :: proc(srcSize: c.size_t, /*!< maximum compressed size in worst case single-pass scenario */) -> c.size_t --- /*!< maximum compressed size in worst case single-pass scenario */
 
 	/*======  Error helper functions  ======*/
 	/* ZSTD_isError() :
@@ -169,11 +170,11 @@ foreign lib {
 	* using ZSTD_isError().
 	* @return 1 if error, 0 otherwise
 	*/
-	ZSTD_isError       :: proc(result: c.size_t /*!< tells if a `size_t` function result is an error code */) -> u32 --- /*!< tells if a `size_t` function result is an error code */
-	ZSTD_getErrorCode  :: proc(functionResult: c.size_t /* convert a result into an error code, which can be compared to error enum list */) -> i32 --- /* convert a result into an error code, which can be compared to error enum list */
-	ZSTD_getErrorName  :: proc(result: c.size_t /*!< provides readable string from a function result */) -> cstring --- /*!< provides readable string from a function result */
-	ZSTD_minCLevel     :: proc() -> i32 --- /*!< minimum negative compression level allowed, requires v1.4.0+ */
-	ZSTD_maxCLevel     :: proc() -> i32 --- /*!< maximum compression level available */
+	ZSTD_isError :: proc(result: c.size_t, /*!< tells if a `size_t` function result is an error code */) -> u32 --- /*!< tells if a `size_t` function result is an error code */
+	ZSTD_getErrorCode :: proc(functionResult: c.size_t, /* convert a result into an error code, which can be compared to error enum list */) -> i32 --- /* convert a result into an error code, which can be compared to error enum list */
+	ZSTD_getErrorName :: proc(result: c.size_t, /*!< provides readable string from a function result */) -> cstring --- /*!< provides readable string from a function result */
+	ZSTD_minCLevel :: proc() -> i32 --- /*!< minimum negative compression level allowed, requires v1.4.0+ */
+	ZSTD_maxCLevel :: proc() -> i32 --- /*!< maximum compression level available */
 	ZSTD_defaultCLevel :: proc() -> i32 --- /*!< default compression level, specified by ZSTD_CLEVEL_DEFAULT, requires v1.5.0+ */
 }
 
@@ -190,13 +191,13 @@ foreign lib {
 *  Note 2: For parallel execution in multi-threaded environments,
 *         use one different context per thread .
 */
-ZSTD_CCtx   :: ZSTD_CCtx_s
+ZSTD_CCtx :: ZSTD_CCtx_s
 ZSTD_CCtx_s :: struct {}
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	ZSTD_createCCtx :: proc() -> ^ZSTD_CCtx ---
-	ZSTD_freeCCtx   :: proc(cctx: ^ZSTD_CCtx /* compatible with NULL pointer */) -> c.size_t --- /* compatible with NULL pointer */
+	ZSTD_freeCCtx :: proc(cctx: ^ZSTD_CCtx, /* compatible with NULL pointer */) -> c.size_t --- /* compatible with NULL pointer */
 
 	/*! ZSTD_compressCCtx() :
 	*  Same as ZSTD_compress(), using an explicit ZSTD_CCtx.
@@ -215,13 +216,13 @@ foreign lib {
 *  and reuse it for each successive compression operation.
 *  This will make workload friendlier for system's memory.
 *  Use one context per thread for parallel execution. */
-ZSTD_DCtx   :: ZSTD_DCtx_s
+ZSTD_DCtx :: ZSTD_DCtx_s
 ZSTD_DCtx_s :: struct {}
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	ZSTD_createDCtx :: proc() -> ^ZSTD_DCtx ---
-	ZSTD_freeDCtx   :: proc(dctx: ^ZSTD_DCtx /* accept NULL pointer */) -> c.size_t --- /* accept NULL pointer */
+	ZSTD_freeDCtx :: proc(dctx: ^ZSTD_DCtx, /* accept NULL pointer */) -> c.size_t --- /* accept NULL pointer */
 
 	/*! ZSTD_decompressDCtx() :
 	*  Same as ZSTD_decompress(),
@@ -236,7 +237,7 @@ ZSTD_strategy :: enum i32 {
 	/*********************************************
 	*  Advanced compression API (Requires v1.4.0+)
 	**********************************************/
-	
+
 	/* API design :
 	*   Parameters are pushed one by one into an existing context,
 	*   using ZSTD_CCtx_set*() functions.
@@ -249,8 +250,8 @@ ZSTD_strategy :: enum i32 {
 	*   This API supersedes all other "advanced" API entry points in the experimental section.
 	*   In the future, we expect to remove API entry points from experimental which are redundant with this API.
 	*/
-	
-	
+
+
 	/* Compression strategies, listed from fastest to strongest */
 	fast     = 1,
 	dfast    = 2,
@@ -465,7 +466,7 @@ ZSTD_bounds :: struct {
 	upperBound: i32,
 }
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_cParam_getBounds() :
 	*  All parameters must belong to an interval with lower and upper bounds,
@@ -513,7 +514,7 @@ ZSTD_ResetDirective :: enum i32 {
 	session_and_parameters = 3,
 }
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_CCtx_reset() :
 	*  There are 2 different things that can be reset, independently or jointly :
@@ -581,7 +582,7 @@ ZSTD_dParameter :: enum i32 {
 	experimentalParam6 = 1005,
 }
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_dParam_getBounds() :
 	*  All parameters must belong to an interval with lower and upper bounds,
@@ -614,7 +615,7 @@ foreign lib {
 *  Streaming
 ****************************/
 ZSTD_inBuffer_s :: struct {
-	src:  rawptr,   /**< start of input buffer */
+	src:  rawptr, /**< start of input buffer */
 	size: c.size_t, /**< size of input buffer */
 	pos:  c.size_t, /**< position where reading stopped. Will be updated. Necessarily 0 <= pos <= size */
 }
@@ -625,7 +626,7 @@ ZSTD_inBuffer_s :: struct {
 ZSTD_inBuffer :: ZSTD_inBuffer_s
 
 ZSTD_outBuffer_s :: struct {
-	dst:  rawptr,   /**< start of output buffer */
+	dst:  rawptr, /**< start of output buffer */
 	size: c.size_t, /**< size of output buffer */
 	pos:  c.size_t, /**< position where writing stopped. Will be updated. Necessarily 0 <= pos <= size */
 }
@@ -694,11 +695,11 @@ ZSTD_outBuffer :: ZSTD_outBuffer_s
 * *******************************************************************/
 ZSTD_CStream :: ZSTD_CCtx /**< CCtx and CStream are now effectively same object (>= v1.3.0) */
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*===== ZSTD_CStream management functions =====*/
 	ZSTD_createCStream :: proc() -> ^ZSTD_CStream ---
-	ZSTD_freeCStream   :: proc(zcs: ^ZSTD_CStream /* accept NULL pointer */) -> c.size_t --- /* accept NULL pointer */
+	ZSTD_freeCStream :: proc(zcs: ^ZSTD_CStream, /* accept NULL pointer */) -> c.size_t --- /* accept NULL pointer */
 }
 
 /*===== Streaming compression functions =====*/
@@ -708,7 +709,7 @@ ZSTD_EndDirective :: enum i32 {
 	e_end      = 2,
 }
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_compressStream2() : Requires v1.4.0+
 	*  Behaves about the same as ZSTD_compressStream, with additional control on end directive.
@@ -752,7 +753,7 @@ foreign lib {
 	* In which cases, prefer using large buffers, as large as practical,
 	* for both input and output, to reduce the nb of roundtrips.
 	*/
-	ZSTD_CStreamInSize  :: proc() -> c.size_t --- /**< recommended size for input buffer */
+	ZSTD_CStreamInSize :: proc() -> c.size_t --- /**< recommended size for input buffer */
 	ZSTD_CStreamOutSize :: proc() -> c.size_t --- /**< recommended size for output buffer. Guarantee to successfully flush at least one complete compressed block. */
 
 	/*!
@@ -815,11 +816,11 @@ foreign lib {
 * *******************************************************************************/
 ZSTD_DStream :: ZSTD_DCtx /**< DCtx and DStream are now effectively same object (>= v1.3.0) */
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*===== ZSTD_DStream management functions =====*/
 	ZSTD_createDStream :: proc() -> ^ZSTD_DStream ---
-	ZSTD_freeDStream   :: proc(zds: ^ZSTD_DStream /* accept NULL pointer */) -> c.size_t --- /* accept NULL pointer */
+	ZSTD_freeDStream :: proc(zds: ^ZSTD_DStream, /* accept NULL pointer */) -> c.size_t --- /* accept NULL pointer */
 
 	/*! ZSTD_initDStream() :
 	* Initialize/reset DStream state for new decompression operation.
@@ -854,8 +855,8 @@ foreign lib {
 	*       or is implied for operations starting some new decompression job (`ZSTD_initDStream`, `ZSTD_decompressDCtx()`, `ZSTD_decompress_usingDict()`)
 	*/
 	ZSTD_decompressStream :: proc(zds: ^ZSTD_DStream, output: ^ZSTD_outBuffer, input: ^ZSTD_inBuffer) -> c.size_t ---
-	ZSTD_DStreamInSize    :: proc() -> c.size_t --- /*!< recommended size for input buffer */
-	ZSTD_DStreamOutSize   :: proc() -> c.size_t --- /*!< recommended size for output buffer. Guarantee to successfully flush at least one complete block in all circumstances. */
+	ZSTD_DStreamInSize :: proc() -> c.size_t --- /*!< recommended size for input buffer */
+	ZSTD_DStreamOutSize :: proc() -> c.size_t --- /*!< recommended size for output buffer. Guarantee to successfully flush at least one complete block in all circumstances. */
 
 	/**************************
 	*  Simple dictionary API
@@ -885,7 +886,7 @@ ZSTD_CDict_s :: struct {}
 **********************************/
 ZSTD_CDict :: ZSTD_CDict_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_createCDict() :
 	*  When compressing multiple messages or blocks using the same dictionary,
@@ -915,9 +916,9 @@ foreign lib {
 }
 
 ZSTD_DDict_s :: struct {}
-ZSTD_DDict   :: ZSTD_DDict_s
+ZSTD_DDict :: ZSTD_DDict_s
 
-@(default_calling_convention="c")
+@(default_calling_convention = "c")
 foreign lib {
 	/*! ZSTD_createDDict() :
 	*  Create a digested dictionary, ready to start decompression operation without startup delay.
@@ -1080,11 +1081,10 @@ foreign lib {
 	/*! ZSTD_sizeof_*() : Requires v1.4.0+
 	*  These functions give the _current_ memory usage of selected object.
 	*  Note that object memory usage can evolve (increase or decrease) over time. */
-	ZSTD_sizeof_CCtx    :: proc(cctx: ^ZSTD_CCtx) -> c.size_t ---
-	ZSTD_sizeof_DCtx    :: proc(dctx: ^ZSTD_DCtx) -> c.size_t ---
+	ZSTD_sizeof_CCtx :: proc(cctx: ^ZSTD_CCtx) -> c.size_t ---
+	ZSTD_sizeof_DCtx :: proc(dctx: ^ZSTD_DCtx) -> c.size_t ---
 	ZSTD_sizeof_CStream :: proc(zcs: ^ZSTD_CStream) -> c.size_t ---
 	ZSTD_sizeof_DStream :: proc(zds: ^ZSTD_DStream) -> c.size_t ---
-	ZSTD_sizeof_CDict   :: proc(cdict: ^ZSTD_CDict) -> c.size_t ---
-	ZSTD_sizeof_DDict   :: proc(ddict: ^ZSTD_DDict) -> c.size_t ---
+	ZSTD_sizeof_CDict :: proc(cdict: ^ZSTD_CDict) -> c.size_t ---
+	ZSTD_sizeof_DDict :: proc(ddict: ^ZSTD_DDict) -> c.size_t ---
 }
-

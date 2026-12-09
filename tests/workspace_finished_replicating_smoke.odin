@@ -116,8 +116,14 @@ end)
 	)
 
 	step_pair(&server, &server_vm, &client, &client_vm, 300)
-	server_replication := cast(^services.ReplicatorService)services.Ensure_Service(&server.services, "ReplicatorService")
-	client_replication := cast(^services.ReplicatorService)services.Ensure_Service(&client.services, "ReplicatorService")
+	server_replication := cast(^services.ReplicatorService)services.Ensure_Service(
+		&server.services,
+		"ReplicatorService",
+	)
+	client_replication := cast(^services.ReplicatorService)services.Ensure_Service(
+		&client.services,
+		"ReplicatorService",
+	)
 	join_batches := server_replication.diag_kind_counts[services.Replication_Kind_Join_Batch]
 	assert(join_batches > 0 && client_replication.malformed_packets == 0)
 
@@ -149,31 +155,55 @@ assert(game:GetService("ReplicatorService"):GetAttribute("SmokeFinishedCount") =
 		"finished_client_once",
 	)
 
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 game:GetService("StarterGui").Hud.Panel1.BackgroundTransparency = 0.25
-`, "finished_server_update")
+`,
+		"finished_server_update",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 60)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 assert(game:GetService("StarterGui").Hud.Panel1.BackgroundTransparency == 0.25)
-`, "finished_client_update")
-	run_script(&server_vm, `
+`,
+		"finished_client_update",
+	)
+	run_script(
+		&server_vm,
+		`
 game:GetService("StarterGui").Hud.Panel1.BackgroundTransparency = 0.5
-`, "finished_server_restore")
+`,
+		"finished_server_restore",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 60)
 
 	run_script(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "finished_client_stop")
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local stats = game:GetService("ReplicatorService"):GetStats()
 assert(not stats.sceneReady and not stats.replicationFinished, "Stop must reset initial scene barriers")
-`, "finished_client_reset")
+`,
+		"finished_client_reset",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 30)
 	client_replication.client_capabilities &= ~services.Replication_Capability_Join_Batch
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39229))
-`, "finished_client_reconnect")
+`,
+		"finished_client_reconnect",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 300)
-	assert(server_replication.diag_kind_counts[services.Replication_Kind_Join_Batch] == join_batches)
-	run_script(&client_vm, `
+	assert(
+		server_replication.diag_kind_counts[services.Replication_Kind_Join_Batch] == join_batches,
+	)
+	run_script(
+		&client_vm,
+		`
 local replicator = game:GetService("ReplicatorService")
 local hud = game:GetService("Players").LocalPlayer.PlayerGui.Hud
 assert(replicator:GetAttribute("SmokeFinishedCount") == 2 and replicator:GetAttribute("SmokeFinishedGuiOK") == true,
@@ -181,7 +211,9 @@ assert(replicator:GetAttribute("SmokeFinishedCount") == 2 and replicator:GetAttr
 assert(replicator:GetAttribute("SmokePreviewRuns") == 2 and replicator:GetAttribute("SmokePlayerRuns") == 2,
     "reconnecting must initialize new client scripts once")
 game:GetService("ReplicatorService"):Stop()
-`, "finished_client_reconnected")
+`,
+		"finished_client_reconnected",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 30)
 	run_script(&server_vm, `game:GetService("ReplicatorService"):Stop()`, "finished_server_stop")
 	vm.Close(&client_vm)

@@ -55,7 +55,6 @@ ASSET_PROPERTY_KINDS = {
     "EmissiveMap": ASSET_TEXTURE,
 }
 
-# Asset properties whose name alone is too generic to classify.
 CLASS_ASSET_PROPERTY_KINDS = {
     "AudioPlayer": {"Asset": ASSET_AUDIO},
 }

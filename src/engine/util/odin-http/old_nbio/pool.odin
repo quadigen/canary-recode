@@ -16,7 +16,11 @@ Pool :: struct($T: typeid) {
 
 DEFAULT_STARTING_CAP :: 8
 
-pool_init :: proc(p: ^Pool($T), cap := DEFAULT_STARTING_CAP, allocator := context.allocator) -> mem.Allocator_Error {
+pool_init :: proc(
+	p: ^Pool($T),
+	cap := DEFAULT_STARTING_CAP,
+	allocator := context.allocator,
+) -> mem.Allocator_Error {
 	virtual.arena_init_growing(&p.arena) or_return
 	p.objects_allocator = virtual.arena_allocator(&p.arena)
 

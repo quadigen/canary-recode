@@ -1,11 +1,11 @@
 package main
 
-import "core:fmt"
 import classes "../src/engine/classes"
 import datatypes "../src/engine/datatypes"
-import services "../src/engine/services"
 import engine_runtime "../src/engine/runtime"
+import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 STEP_DT :: f32(1.0 / 60.0)
 
@@ -41,7 +41,7 @@ step_world :: proc(
 	physics: ^services.Physics,
 	frames: int,
 ) {
-	for _ in 0..<frames {
+	for _ in 0 ..< frames {
 		services.CharacterMotor_Advance(motor, controller, physics, script_vm.L, STEP_DT)
 		engine_runtime.Environment_Render_Step(environment, script_vm, STEP_DT)
 	}
@@ -132,17 +132,34 @@ main :: proc() {
 	crate_start := crate.cframe.x
 
 	// Walk into the crate long enough to cover the gap and push it along.
-	for _ in 0..<180 {
+	for _ in 0 ..< 180 {
 		step_world(&environment, &script_vm, motor, controller, physics, 1)
-		relative := datatypes.CFrame_Mul_CFrame(datatypes.CFrame_Inverse(crate.cframe), extension.cframe)
-		drift := datatypes.Vec3_Magnitude(datatypes.Vector3{relative.x, relative.y, relative.z - 2})
+		relative := datatypes.CFrame_Mul_CFrame(
+			datatypes.CFrame_Inverse(crate.cframe),
+			extension.cframe,
+		)
+		drift := datatypes.Vec3_Magnitude(
+			datatypes.Vector3{relative.x, relative.y, relative.z - 2},
+		)
 		assert(drift < 0.003, "character contact distorted the weld")
-		assert(min(relative.r00, relative.r11, relative.r22) > 0.999, "character contact rotated the weld")
+		assert(
+			min(relative.r00, relative.r11, relative.r22) > 0.999,
+			"character contact rotated the weld",
+		)
 	}
 
 	pushed := crate.cframe.x - crate_start
 	travelled := root.cframe.x + 8
-	fmt.println("crate push:", pushed, "character travel:", travelled, "crate x:", crate.cframe.x, "crate y:", crate.cframe.y)
+	fmt.println(
+		"crate push:",
+		pushed,
+		"character travel:",
+		travelled,
+		"crate x:",
+		crate.cframe.x,
+		"crate y:",
+		crate.cframe.y,
+	)
 
 	// The character has to have got there in the first place.
 	assert(travelled > 12, "character never reached the crate")

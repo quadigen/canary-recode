@@ -4,7 +4,7 @@ package services
 
 import classes "../classes"
 
-ServerStorage_Class := classes.Class_Info{
+ServerStorage_Class := classes.Class_Info {
 	name   = "ServerStorage",
 	parent = &Service_Class,
 }
@@ -18,18 +18,11 @@ server_storage_construct :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	service := new(ServerStorage)
-	service.service = Service_Init(
-		&ServerStorage_Class,
-		"ServerStorage",
-		data_model,
-	)
+	service.service = Service_Init(&ServerStorage_Class, "ServerStorage", data_model)
 	return &service.object
 }
 
-server_storage_destroy :: proc(
-	object: ^classes.Object,
-	renderer: ^classes.Renderer_Object,
-) {
+server_storage_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	classes.Object_Destroy(object)
 	free(cast(^ServerStorage)object)
 }

@@ -1,25 +1,21 @@
 package datatypes
-import "core:math"
 import "core:fmt"
+import "core:math"
 
 Color3 :: struct {
-    R, G, B: f32,
+	R, G, B: f32,
 }
 
 ToRGB :: proc(c: Color3) -> (f32, f32, f32) {
-    return c.R * 255.0, c.G * 255.0, c.B * 255.0
+	return c.R * 255.0, c.G * 255.0, c.B * 255.0
 }
 
-New :: proc(r, g, b: f32 ) -> Color3 {
+New :: proc(r, g, b: f32) -> Color3 {
 	return Color3{r, g, b}
 }
 
 FromRGB :: proc(r, g, b: f32) -> Color3 {
-	return Color3{
-		R = r / 255.0,
-		G = g / 255.0,
-		B = b / 255.0,
-	}
+	return Color3{R = r / 255.0, G = g / 255.0, B = b / 255.0}
 }
 
 FromHSV :: proc(hue, saturation, value: f32) -> Color3 {
@@ -58,7 +54,7 @@ FromHSV :: proc(hue, saturation, value: f32) -> Color3 {
 }
 
 Lerp :: proc(c, goal: Color3, alpha: f32) -> Color3 {
-	return Color3{
+	return Color3 {
 		R = c.R + (goal.R - c.R) * alpha,
 		G = c.G + (goal.G - c.G) * alpha,
 		B = c.B + (goal.B - c.B) * alpha,
@@ -131,11 +127,7 @@ FromHex :: proc(hex: string) -> (Color3, bool) {
 			return Color3{}, false
 		}
 
-		return FromRGB(
-			f32(r * 17),
-			f32(g * 17),
-			f32(b * 17),
-		), true
+		return FromRGB(f32(r * 17), f32(g * 17), f32(b * 17)), true
 	}
 
 	if len(hex) == 6 {
@@ -146,9 +138,7 @@ FromHex :: proc(hex: string) -> (Color3, bool) {
 		b1, ok_b1 := hex_digit(hex[4])
 		b2, ok_b2 := hex_digit(hex[5])
 
-		if !ok_r1 || !ok_r2 ||
-		   !ok_g1 || !ok_g2 ||
-		   !ok_b1 || !ok_b2 {
+		if !ok_r1 || !ok_r2 || !ok_g1 || !ok_g2 || !ok_b1 || !ok_b2 {
 			return Color3{}, false
 		}
 

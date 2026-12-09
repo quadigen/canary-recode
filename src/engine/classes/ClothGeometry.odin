@@ -25,8 +25,8 @@ cloth_prepare_render_grid :: proc(cloth: ^Cloth) {
 	cloth.surface_back_indices = make([]u32, nx * ny * 6)
 
 	stride := u32(nx + 1)
-	for row in 0..<ny {
-		for column in 0..<nx {
+	for row in 0 ..< ny {
+		for column in 0 ..< nx {
 			top := u32(row) * stride + u32(column)
 			i := (row * nx + column) * 6
 			cloth.surface_indices[i + 0] = top
@@ -69,8 +69,8 @@ Cloth_Build_Surface :: proc(cloth: ^Cloth) {
 	for &vertex, i in cloth.surface_vertices {
 		u, v := f32(i % stride) / f32(nx), f32(i / stride) / f32(ny)
 		position: [3]f32
-		if cloth.render_grid == cloth.grid {position = cloth.particles[i].position - pin}
-		else {position = cloth_sample_surface(cloth, u, v) - pin}
+		if cloth.render_grid ==
+		   cloth.grid {position = cloth.particles[i].position - pin} else {position = cloth_sample_surface(cloth, u, v) - pin}
 		vertex = {position.x, position.y, position.z, 0, 0, 0, u, v}
 		cloth.surface_normals[i] = {}
 	}

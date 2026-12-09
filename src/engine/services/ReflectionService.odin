@@ -7,7 +7,7 @@ import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
 
-ReflectionService_Class := classes.Class_Info{
+ReflectionService_Class := classes.Class_Info {
 	name   = "ReflectionService",
 	parent = &Service_Class,
 }
@@ -34,10 +34,8 @@ reflection_read_filter :: proc(
 	index: int,
 	datatype_registry: ^datatypes.Registry,
 ) -> Reflection_Filter {
-	filter := Reflection_Filter{
-		security = datatypes.SecurityCapabilities_From_VM(
-			vm.GetThreadSecurityCapabilities(L),
-		),
+	filter := Reflection_Filter {
+		security = datatypes.SecurityCapabilities_From_VM(vm.GetThreadSecurityCapabilities(L)),
 	}
 
 	if !vm.IsTable(L, index) {
@@ -120,11 +118,7 @@ reflection_push_permit :: proc(
 // reflection_push_display writes the Studio display block unless the filter
 // asked for it to be excluded. Category defaults to "General" because the engine
 // does not track per-class categories.
-reflection_push_display :: proc(
-	L: ^vm.State,
-	table_index: int,
-	filter: Reflection_Filter,
-) {
+reflection_push_display :: proc(L: ^vm.State, table_index: int, filter: Reflection_Filter) {
 	if filter.exclude_display {
 		return
 	}
@@ -222,7 +216,7 @@ reflection_push_class :: proc(
 	vm.NewTable(L, len(subclasses))
 	for subclass, index in subclasses {
 		vm.PushString(L, subclass)
-		vm.SetArrayValue(L, -2, index+1)
+		vm.SetArrayValue(L, -2, index + 1)
 	}
 	delete(subclasses)
 	vm.SetField(L, -2, "Subclasses")
@@ -232,8 +226,7 @@ reflection_push_class :: proc(
 
 	// GetService only applies to classes registered as services, and reports the
 	// capabilities a script needs before `game:GetService` will hand it over.
-	if service := Find_Service(services_registry, descriptor.info.name);
-	   service != nil {
+	if service := Find_Service(services_registry, descriptor.info.name); service != nil {
 		reflection_push_permit(
 			L,
 			datatype_registry,
@@ -361,9 +354,23 @@ reflection_push_member :: proc(
 		vm.NewTable(L, 0, 4)
 		permits := vm.StackTop(L)
 		reflection_push_permit(L, datatype_registry, permits, "Read", read_requirement, filter)
-		reflection_push_permit(L, datatype_registry, permits, "ReadParallel", read_requirement, filter)
+		reflection_push_permit(
+			L,
+			datatype_registry,
+			permits,
+			"ReadParallel",
+			read_requirement,
+			filter,
+		)
 		reflection_push_permit(L, datatype_registry, permits, "Write", write_requirement, filter)
-		reflection_push_permit(L, datatype_registry, permits, "WriteParallel", write_requirement, filter)
+		reflection_push_permit(
+			L,
+			datatype_registry,
+			permits,
+			"WriteParallel",
+			write_requirement,
+			filter,
+		)
 		vm.SetField(L, -2, "Permits")
 	}
 
@@ -407,12 +414,8 @@ reflection_push_members :: proc(
 // reflection_registries resolves the service and class registries a live
 // ReflectionService reads from. Both hang off the DataModel the service was
 // constructed against, so a detached service reports nil instead of crashing.
-reflection_registries :: proc(
-	service: ^ReflectionService,
-) -> (^Registry, ^classes.Registry) {
-	if service == nil ||
-	   service.data_model == nil ||
-	   service.data_model.registry == nil {
+reflection_registries :: proc(service: ^ReflectionService) -> (^Registry, ^classes.Registry) {
+	if service == nil || service.data_model == nil || service.data_model.registry == nil {
 		return nil, nil
 	}
 
@@ -425,11 +428,7 @@ reflection_service_construct :: proc(
 	data_model: rawptr,
 ) -> ^classes.Object {
 	service := new(ReflectionService)
-	service.service = Service_Init(
-		&ReflectionService_Class,
-		"ReflectionService",
-		data_model,
-	)
+	service.service = Service_Init(&ReflectionService_Class, "ReflectionService", data_model)
 	return &service.object
 }
 
@@ -461,7 +460,10 @@ reflection_service_namecall :: proc(
 	datatype_registry: ^datatypes.Registry,
 	enum_registry: ^enums.Registry,
 	method: string,
-) -> (i32, bool) {
+) -> (
+	i32,
+	bool,
+) {
 	service := cast(^ReflectionService)object
 	services_registry, class_registry := reflection_registries(service)
 	if class_registry == nil {
@@ -479,12 +481,7 @@ reflection_service_namecall :: proc(
 		// which is what the nil return documents.
 		if descriptor == nil ||
 		   !reflection_class_is_a(class_registry, class_name, filter.is_a) ||
-		   !reflection_class_visible(
-			services_registry,
-			class_registry,
-			descriptor,
-			filter,
-		   ) {
+		   !reflection_class_visible(services_registry, class_registry, descriptor, filter) {
 			vm.PushNil(L)
 			return 1, true
 		}
@@ -505,12 +502,7 @@ reflection_service_namecall :: proc(
 		matching: [dynamic]^classes.Class_Descriptor
 		for descriptor in class_registry.classes {
 			if reflection_class_is_a(class_registry, descriptor.info.name, filter.is_a) &&
-			   reflection_class_visible(
-				services_registry,
-				class_registry,
-				descriptor,
-				filter,
-			   ) {
+			   reflection_class_visible(services_registry, class_registry, descriptor, filter) {
 				append(&matching, descriptor)
 			}
 		}
@@ -526,7 +518,7 @@ reflection_service_namecall :: proc(
 				descriptor,
 				filter,
 			)
-			vm.SetArrayValue(L, -2, index+1)
+			vm.SetArrayValue(L, -2, index + 1)
 		}
 		return 1, true
 
@@ -534,9 +526,7 @@ reflection_service_namecall :: proc(
 		reflection_push_enums(L, services_registry, class_registry)
 		return 1, true
 
-	case "GetPropertiesOfClass",
-	     "GetMethodsOfClass",
-	     "GetEventsOfClass":
+	case "GetPropertiesOfClass", "GetMethodsOfClass", "GetEventsOfClass":
 		list := classes.Class_Member_List.Properties
 		kind := Reflection_Member_Kind.Property
 		switch method {
@@ -553,12 +543,7 @@ reflection_service_namecall :: proc(
 
 		descriptor := classes.Find_Class(class_registry, class_name)
 		if descriptor == nil ||
-		   !reflection_class_visible(
-			services_registry,
-			class_registry,
-			descriptor,
-			filter,
-		   ) {
+		   !reflection_class_visible(services_registry, class_registry, descriptor, filter) {
 			vm.PushNil(L)
 			return 1, true
 		}
@@ -578,10 +563,7 @@ reflection_service_namecall :: proc(
 	return 0, false
 }
 
-reflection_service_destroy :: proc(
-	object: ^classes.Object,
-	renderer: ^classes.Renderer_Object,
-) {
+reflection_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	classes.Object_Destroy(object)
 	free(cast(^ReflectionService)object)
 }
@@ -597,7 +579,7 @@ Register_ReflectionService_Class :: proc(registry: ^classes.Registry) {
 		namecall = reflection_service_namecall,
 		properties = []string{},
 		events = []string{},
-		methods = []string{
+		methods = []string {
 			"GetClass",
 			"GetClasses",
 			"GetEnums",

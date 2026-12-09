@@ -26,11 +26,11 @@ Pool_Phase :: enum {
 	Gizmo,
 }
 Draw_Callback :: struct {
-	id:          f64,
-	reference:   i32,
-	priority:    i32,
-	phase:       Pool_Phase,
-	source:      cstring,
+	id:           f64,
+	reference:    i32,
+	priority:     i32,
+	phase:        Pool_Phase,
+	source:       cstring,
 	capabilities: vm.Thread_Security_Capabilities,
 }
 Hook_Kind :: enum {
@@ -122,10 +122,7 @@ function_offset :: proc(L: ^vm.State) -> int {
 	return vm.IsTable(L, 1) ? 1 : 0
 }
 registry_from_upvalue :: proc(L: ^vm.State) -> ^Registry {
-	if !vm.ThreadHasSecurityCapability(
-		L,
-		datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
-	) {
+	if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
 		_ = vm.RaiseError(L, "renderer APIs require internal Studio access")
 		return nil
 	}
@@ -589,11 +586,14 @@ hook_new :: proc "c" (L: ^vm.State) -> i32 {
 		return vm.RaiseError(L, "renderer.Hook.new expects a callback")
 	}
 	reference := vm.RetainValue(L, callback_index)
-	append(&registry.hooks, Hook_Callback{
-		reference = reference,
-		kind = kind,
-		capabilities = vm.GetThreadSecurityCapabilities(L),
-	})
+	append(
+		&registry.hooks,
+		Hook_Callback {
+			reference = reference,
+			kind = kind,
+			capabilities = vm.GetThreadSecurityCapabilities(L),
+		},
+	)
 	vm.PushNumber(L, f64(reference))
 	return 1
 }

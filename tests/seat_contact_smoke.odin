@@ -21,7 +21,9 @@ main :: proc() {
 	}
 	players := cast(^services.Players)services.Ensure_Service(&environment.services, "Players")
 	players.local_player = services.Players_Add(players, script_vm.L, 1, "ContactTester")
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 seat = Instance.new("Seat", workspace)
 seat.Anchored = true
 seat.Size = Vector3.new(9, 1, 9)
@@ -37,26 +39,33 @@ humanoid.Seated:Connect(function(active, part)
 		sitCount += 1
 	end
 end)
-`)
+`,
+	)
 	for i in 0 ..< 280 {
-		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0/60.0)
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 print("AUTO_SEAT_STATE", humanoid:GetState(), humanoid.Sit, seat.Occupant, sitCount, humanoid.Parent.HumanoidRootPart.Position)
 assert(seat.Occupant == humanoid, "seat contact should automatically set occupant")
 assert(humanoid.Sit and humanoid.SeatPart == seat)
 assert(humanoid:GetState() == "Seated")
 assert(sitCount == 1)
 humanoid:Jump()
-`)
+`,
+	)
 	for i in 0 ..< 12 {
-		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0/60.0)
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
-	run(&script_vm, `
+	run(
+		&script_vm,
+		`
 assert(humanoid.Sit == false and humanoid.SeatPart == nil, "jump must exit seat")
 assert(seat.Occupant == nil)
 seat:Destroy()
 print("SEAT_CONTACT_LUAU_PASSED")
-`)
+`,
+	)
 	fmt.println("SEAT_CONTACT_SMOKE_PASSED")
 }

@@ -228,7 +228,7 @@ Kinemium_Raycast :: proc "c" (
 		output^ = SDK_Raycast_Hit {
 			instance = hit.instance,
 			position = SDK_Vector3{hit.position.x, hit.position.y, hit.position.z},
-			normal = SDK_Vector3{hit.normal.x, hit.normal.y, hit.normal.z},
+			normal   = SDK_Vector3{hit.normal.x, hit.normal.y, hit.normal.z},
 			distance = hit.distance,
 			material = hit.material,
 		}

@@ -1,8 +1,8 @@
 package services
 
 import kineffi "../bindings"
-import enums "../enum"
 import datatypes "../datatypes"
+import enums "../enum"
 
 Terrain_Surface_Kind :: enum {
 	Water,
@@ -31,7 +31,16 @@ Terrain_Build_Chunk_Surfaces :: proc(
 	base_y := key.y * TERRAIN_CHUNK_SIZE
 	base_z := key.z * TERRAIN_CHUNK_SIZE
 	if data.surface > 0 {
-		terrain_append_exposed_surfaces(service, data, above_chunk, base_x, base_y, base_z, output, local_coordinates)
+		terrain_append_exposed_surfaces(
+			service,
+			data,
+			above_chunk,
+			base_x,
+			base_y,
+			base_z,
+			output,
+			local_coordinates,
+		)
 	}
 	if data.solid > 0 {
 		terrain_extend_water_under_shore(service, key, &output[.Water], local_coordinates)
@@ -235,7 +244,9 @@ terrain_append_chunk_surfaces :: proc(
 				param3 = param3,
 				transmission = transmission,
 				materialKind = i32(material_kind),
-				flags = u32(kineffi.KINE_FILAMENT_DRAW_CULLING | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION),
+				flags = u32(
+					kineffi.KINE_FILAMENT_DRAW_CULLING | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+				),
 				worldPosition = {origin.x, origin.y, origin.z},
 			},
 		)

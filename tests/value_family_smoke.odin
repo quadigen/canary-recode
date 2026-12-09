@@ -1,8 +1,8 @@
 package main
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -18,7 +18,9 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm)
 
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local function v3close(a, b, tol)
 	tol = tol or 0.001
 	return math.abs(a.X - b.X) < tol and math.abs(a.Y - b.Y) < tol and math.abs(a.Z - b.Z) < tol
@@ -186,7 +188,9 @@ end
 local holder = Instance.new("Folder", workspace)
 nv.Parent = holder
 assert(nv:GetFullName() == "game.Workspace.Folder.NumberValue")
-`, "value_family_properties")
+`,
+		"value_family_properties",
+	)
 
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)

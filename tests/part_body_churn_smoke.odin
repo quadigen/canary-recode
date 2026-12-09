@@ -22,11 +22,11 @@ package main
 // removal shifts the Parts that follow it. Any Part placed after the removed one
 // is the one that would have been duplicated.
 
-import "core:fmt"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -54,14 +54,21 @@ main :: proc() {
 
 	// Anchored, so the solver is not the thing under test, and laid out so there
 	// is a Part after every removable slot.
-	run_script(&script_vm, fmt.tprintf(`
+	run_script(
+		&script_vm,
+		fmt.tprintf(
+			`
 for i = 1, %d do
 	local p = Instance.new("Part", workspace)
 	p.Anchored = true
 	p.Size = vector.create(4, 1, 4)
 	p.CFrame = CFrame.new(i * 4, 0, 0)
 end
-`, PART_COUNT), "build")
+`,
+			PART_COUNT,
+		),
+		"build",
+	)
 
 	physics := physics_of(&environment)
 	workspace := workspace_of(&environment)
@@ -69,7 +76,7 @@ end
 		panic("no physics or workspace service")
 	}
 
-	for _ in 0..<3 {
+	for _ in 0 ..< 3 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 
@@ -83,13 +90,17 @@ end
 	// shifts down a slot: that is the condition that used to make the create pass
 	// duplicate them. Chosen by position rather than by name so the test does not
 	// depend on the Parts having distinct names.
-	run_script(&script_vm, `
+	run_script(
+		&script_vm,
+		`
 local children = workspace:GetChildren()
 local index = math.floor(#children / 2)
 children[index + 1]:Destroy()
-`, "remove_one")
+`,
+		"remove_one",
+	)
 
-	for _ in 0..<3 {
+	for _ in 0 ..< 3 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 
@@ -110,7 +121,7 @@ children[index + 1]:Destroy()
 
 	// Two more walks: if the walk is duplicating, the damage compounds here and
 	// the count climbs again.
-	for _ in 0..<4 {
+	for _ in 0 ..< 4 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 	settled := len(physics.bodies)

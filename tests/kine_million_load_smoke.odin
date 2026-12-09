@@ -53,7 +53,12 @@ main :: proc() {
 	}
 	serializer.Error_Delete(&write_err)
 
-	loaded, decode_err := serializer.Deserialize_From_File(&env.classes, script_vm.L, nil, file_path)
+	loaded, decode_err := serializer.Deserialize_From_File(
+		&env.classes,
+		script_vm.L,
+		nil,
+		file_path,
+	)
 	if !serializer.Error_Is_None(decode_err) {
 		serializer.Error_Print(decode_err, "million-instance deserialize: ")
 		panic("million-instance deserialization failed")

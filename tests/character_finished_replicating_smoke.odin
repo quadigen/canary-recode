@@ -29,9 +29,9 @@
 // arriving late.
 package main
 
-import "core:fmt"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -66,7 +66,9 @@ main :: proc() {
 	engine_runtime.Environment_Init(&server, &server_vm, nil, .Server)
 	engine_runtime.Environment_Init(&client, &client_vm, nil, .Client)
 
-	run_script(&server_vm, `
+	run_script(
+		&server_vm,
+		`
 local replicator = game:GetService("ReplicatorService")
 -- A budget this small cannot carry a first state for every Part in one
 -- snapshot, so the Parts whose initial state is deferred are exactly the ones
@@ -97,13 +99,19 @@ for index = 1, 1200 do
     part.CFrame = CFrame.new(0, 300 + index * 4, 0)
     part.Anchored = true
 end
-`, "finished_char_server_start")
-	run_script(&client_vm, `
+`,
+		"finished_char_server_start",
+	)
+	run_script(
+		&client_vm,
+		`
 assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39230))
 workspace.FinishedReplicating:Connect(function()
     finished_count = (finished_count or 0) + 1
 end)
-`, "finished_char_client_start")
+`,
+		"finished_char_client_start",
+	)
 
 	// Stream the map, sampling the whole way. The dip this guards against happens
 	// *during* streaming: a client that builds its character before the ground
@@ -132,7 +140,9 @@ end
 		step_pair(&server, &server_vm, &client, &client_vm, 20)
 		run_script(&client_vm, streaming_client_init, "finished_char_client_stream_sample")
 	}
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 assert(
     not streaming_built_early,
     "the client built its character before the scene was ready, so it simulated " ..
@@ -148,11 +158,15 @@ assert(
 )
 local character = game:GetService("Players").LocalPlayer.Character
 assert(character and character.RootPart, "the client never got a character")
-`, "finished_char_client_finished")
+`,
+		"finished_char_client_finished",
+	)
 
 	// The whole map is here, so every collidable Part must have a body. A Part
 	// that replicated but never got one is invisible to the client's physics.
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local physics = game:GetService("Physics")
 local parts, collidable = 0, 0
 for _, instance in ipairs(workspace:GetDescendants()) do
@@ -168,16 +182,24 @@ assert(
     "the client never built bodies for the replicated map: " .. tostring(physics.BodyCount) ..
         " bodies for " .. tostring(collidable) .. " collidable Parts"
 )
-`, "finished_char_client_bodies")
+`,
+		"finished_char_client_bodies",
+	)
 
 	// Nothing should be frozen: the character must settle onto the floor and
 	// stay there rather than hanging in the air with gravity suspended.
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 finished_ground_y = character.RootPart.Position.Y
-`, "finished_char_client_sample_ground")
+`,
+		"finished_char_client_sample_ground",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 60)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 finished_settled_y = character.RootPart.Position.Y
 assert(
@@ -190,14 +212,22 @@ assert(
     "the character did not settle, it is still moving: y=" .. tostring(finished_ground_y) ..
         " -> " .. tostring(finished_settled_y)
 )
-`, "finished_char_client_settled")
+`,
+		"finished_char_client_settled",
+	)
 
 	// Jump, after the barrier.
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 game:GetService("CharacterService"):Jump()
-`, "finished_char_client_do_jump")
+`,
+		"finished_char_client_do_jump",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 14)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 finished_peak_y = character.RootPart.Position.Y
 assert(
@@ -205,25 +235,37 @@ assert(
     "the character could not jump after the map finished replicating: y=" ..
         tostring(finished_settled_y) .. " peak y=" .. tostring(finished_peak_y)
 )
-`, "finished_char_client_jumped")
+`,
+		"finished_char_client_jumped",
+	)
 
 	// Land again.
 	step_pair(&server, &server_vm, &client, &client_vm, 120)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 local character = game:GetService("Players").LocalPlayer.Character
 local y = character.RootPart.Position.Y
 assert(
     y > 0.5 and math.abs(y - finished_settled_y) < 2,
     "the character did not land back on the replicated floor, y=" .. tostring(y)
 )
-`, "finished_char_client_landed")
+`,
+		"finished_char_client_landed",
+	)
 
 	// And collide: walking into the replicated wall must stop the character.
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 game:GetService("CharacterService"):SetMoveDirection(Vector3.new(1, 0, 0))
-`, "finished_char_client_walk")
+`,
+		"finished_char_client_walk",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 480)
-	run_script(&client_vm, `
+	run_script(
+		&client_vm,
+		`
 game:GetService("CharacterService"):SetMoveDirection(Vector3.new(0, 0, 0))
 local character = game:GetService("Players").LocalPlayer.Character
 local x = character.RootPart.Position.X
@@ -237,11 +279,21 @@ assert(
     "the character never reached the replicated wall after the map finished replicating, x=" ..
         tostring(x)
 )
-`, "finished_char_client_blocked")
+`,
+		"finished_char_client_blocked",
+	)
 
-	run_script(&client_vm, `game:GetService("ReplicatorService"):Stop()`, "finished_char_client_stop")
+	run_script(
+		&client_vm,
+		`game:GetService("ReplicatorService"):Stop()`,
+		"finished_char_client_stop",
+	)
 	step_pair(&server, &server_vm, &client, &client_vm, 30)
-	run_script(&server_vm, `game:GetService("ReplicatorService"):Stop()`, "finished_char_server_stop")
+	run_script(
+		&server_vm,
+		`game:GetService("ReplicatorService"):Stop()`,
+		"finished_char_server_stop",
+	)
 	vm.Close(&client_vm)
 	vm.Close(&server_vm)
 	engine_runtime.Environment_Destroy(&client)

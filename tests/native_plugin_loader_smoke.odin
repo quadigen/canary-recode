@@ -1,16 +1,16 @@
 #+build !js
 package main
 
-import "core:fmt"
-import "core:os"
-import "core:path/filepath"
-import "core:strings"
 import kineffi "../src/engine/bindings"
 import enums "../src/engine/enum"
 import fsutil "../src/engine/fsutil"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
 
 expect :: proc(ok: bool, message: string) {
 	if !ok {panic(message)}
@@ -94,7 +94,10 @@ main :: proc() {
 		[]string{marketplace_version_dir, ".kinemium-package"},
 		context.allocator,
 	)
-	expect(marketplace_metadata_dir_ok == nil, "could not construct Marketplace metadata directory")
+	expect(
+		marketplace_metadata_dir_ok == nil,
+		"could not construct Marketplace metadata directory",
+	)
 	defer delete(marketplace_metadata_dir)
 	expect(
 		fsutil.Make_Directory_All(marketplace_metadata_dir) == nil,
@@ -134,7 +137,10 @@ main :: proc() {
 	}
 
 	packages_object := services.Ensure_Service(&environment.services, "Packages")
-	expect(packages_object != nil, "Packages service is unavailable for Marketplace native install")
+	expect(
+		packages_object != nil,
+		"Packages service is unavailable for Marketplace native install",
+	)
 	packages := cast(^services.Packages)packages_object
 	expect(
 		services.Packages_Run_Plugin_Directory(packages, marketplace_version_dir),
@@ -145,7 +151,10 @@ main :: proc() {
 		[]string{extensions_dir, "quadigen.marketplace-native-smoke.zip"},
 		context.allocator,
 	)
-	expect(marketplace_installed_path_ok == nil, "could not construct staged Marketplace extension archive path")
+	expect(
+		marketplace_installed_path_ok == nil,
+		"could not construct staged Marketplace extension archive path",
+	)
 	defer delete(marketplace_installed_path)
 	expect(
 		os.is_file(marketplace_installed_path),
@@ -156,7 +165,10 @@ main :: proc() {
 		[]string{extensions_dir, "quadigen.marketplace-native-smoke"},
 		context.allocator,
 	)
-	expect(marketplace_installed_dir_err == nil, "could not construct staged Marketplace extension directory")
+	expect(
+		marketplace_installed_dir_err == nil,
+		"could not construct staged Marketplace extension directory",
+	)
 	defer {
 		_ = os.remove_all(marketplace_installed_dir)
 		delete(marketplace_installed_dir)
@@ -165,13 +177,19 @@ main :: proc() {
 		[]string{marketplace_installed_dir, "extension.json"},
 		context.allocator,
 	)
-	expect(marketplace_installed_manifest_err == nil, "could not construct extracted extension manifest path")
+	expect(
+		marketplace_installed_manifest_err == nil,
+		"could not construct extracted extension manifest path",
+	)
 	defer delete(marketplace_installed_manifest)
 	marketplace_installed_library, marketplace_installed_library_err := filepath.join(
 		[]string{marketplace_installed_dir, "native", "plugin.so"},
 		context.allocator,
 	)
-	expect(marketplace_installed_library_err == nil, "could not construct extracted native library path")
+	expect(
+		marketplace_installed_library_err == nil,
+		"could not construct extracted native library path",
+	)
 	defer delete(marketplace_installed_library)
 	expect(
 		os.is_file(marketplace_installed_manifest) && os.is_file(marketplace_installed_library),
@@ -328,9 +346,18 @@ assert(native_plugin_setting_stop_success == 1, "native plugin settings API fail
 	)
 	expect(bundle_archive_err == nil, "could not create the bundled extension archive path")
 	defer delete(bundle_archive)
-	bundle_bytes, bundle_read_err := os.read_entire_file_from_path(extension_zip, context.allocator)
-	expect(bundle_read_err == nil, "could not read the extension ZIP fixture for directory loading")
-	expect(os.write_entire_file(bundle_archive, bundle_bytes) == nil, "could not copy the bundled extension fixture")
+	bundle_bytes, bundle_read_err := os.read_entire_file_from_path(
+		extension_zip,
+		context.allocator,
+	)
+	expect(
+		bundle_read_err == nil,
+		"could not read the extension ZIP fixture for directory loading",
+	)
+	expect(
+		os.write_entire_file(bundle_archive, bundle_bytes) == nil,
+		"could not copy the bundled extension fixture",
+	)
 	delete(bundle_bytes)
 
 	bundle_package_dir, bundle_package_dir_err := filepath.join(
@@ -348,7 +375,10 @@ assert(native_plugin_setting_stop_success == 1, "native plugin settings API fail
 		[]string{bundle_package_dir, "native", "plugin.so"},
 		context.allocator,
 	)
-	expect(bundle_library_err == nil && os.is_file(bundle_library_path), "unpacked native library fixture is missing")
+	expect(
+		bundle_library_err == nil && os.is_file(bundle_library_path),
+		"unpacked native library fixture is missing",
+	)
 	defer delete(bundle_library_path)
 
 	bundle_load_ok, bundle_load_error := services.NativePluginLoader_Load_Startup(
@@ -384,7 +414,10 @@ assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "bundled class metadata
 	)
 	expect(bundle_unload_ok, bundle_unload_error)
 	delete(bundle_unload_error)
-	expect(os.is_file(bundle_library_path), "unloading an unpacked extension deleted its bundled shared library")
+	expect(
+		os.is_file(bundle_library_path),
+		"unloading an unpacked extension deleted its bundled shared library",
+	)
 
 	// Embedded exports keep extension.json in the executable payload and only
 	// place the selected platform library beside the executable.
@@ -443,7 +476,10 @@ assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "embedded manifest clas
 	)
 	expect(embedded_unload_ok, embedded_unload_error)
 	delete(embedded_unload_error)
-	expect(os.is_file(embedded_library_path), "unloading an embedded extension deleted its sibling library")
+	expect(
+		os.is_file(embedded_library_path),
+		"unloading an embedded extension deleted its sibling library",
+	)
 
 	fmt.println("NATIVE_PLUGIN_LOADER_PACKAGE_AND_EMBEDDED_SMOKE_PASSED")
 }

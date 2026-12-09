@@ -26,9 +26,16 @@ main :: proc() {
 
 	// Matches /users followed by any word (alphanumeric) followed by /comments and then / with any number.
 	// The word is available as req.url_params[0], and the number as req.url_params[1].
-	http.route_get(&router, "/users/(%w+)/comments/(%d+)", http.handler(proc(req: ^http.Request, res: ^http.Response) {
-		http.respond_plain(res, fmt.tprintf("user %s, comment: %s", req.url_params[0], req.url_params[1]))
-	}))
+	http.route_get(
+		&router,
+		"/users/(%w+)/comments/(%d+)",
+		http.handler(proc(req: ^http.Request, res: ^http.Response) {
+				http.respond_plain(
+					res,
+					fmt.tprintf("user %s, comment: %s", req.url_params[0], req.url_params[1]),
+				)
+			}),
+	)
 	http.route_get(&router, "/cookies", http.handler(cookies))
 	http.route_get(&router, "/api", http.handler(api))
 	http.route_get(&router, "/ping", http.handler(ping))
@@ -50,13 +57,13 @@ main :: proc() {
 cookies :: proc(req: ^http.Request, res: ^http.Response) {
 	append(
 		&res.cookies,
-		http.Cookie{
-			name         = "Session",
-			value        = "123",
-			expires_gmt  = time.now(),
+		http.Cookie {
+			name = "Session",
+			value = "123",
+			expires_gmt = time.now(),
 			max_age_secs = 10,
-			http_only    = true,
-			same_site    = .Lax,
+			http_only = true,
+			same_site = .Lax,
 		},
 	)
 	http.respond_plain(res, "Yo!")

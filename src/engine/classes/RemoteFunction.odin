@@ -10,11 +10,11 @@ RemoteFunction_Class := Class_Info {
 }
 
 RemoteFunction :: struct {
-	using object:                  Object,
-	on_server_invoke:              i32,
-	on_client_invoke:              i32,
-	on_server_capabilities:        vm.Thread_Security_Capabilities,
-	on_client_capabilities:        vm.Thread_Security_Capabilities,
+	using object:           Object,
+	on_server_invoke:       i32,
+	on_client_invoke:       i32,
+	on_server_capabilities: vm.Thread_Security_Capabilities,
+	on_client_capabilities: vm.Thread_Security_Capabilities,
 }
 
 REMOTE_FUNCTION_NO_HANDLER :: -1

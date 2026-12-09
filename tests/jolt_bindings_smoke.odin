@@ -1,8 +1,8 @@
 package main
 
-import "core:fmt"
 import kineffi "../src/engine/bindings"
 import physics "../src/engine/physics"
+import "core:fmt"
 
 main :: proc() {
 	assert(kineffi.JPH_BODY_ID_INVALID == 0xffffffff)
@@ -21,31 +21,46 @@ main :: proc() {
 
 	assert(system.handle != nil)
 	assert(system.body_interface != nil)
-	assert(kineffi.JPH_ObjectLayerPairFilterTable_ShouldCollide(
-		system.object_pair_filter,
-		physics.OBJECT_LAYER_NON_MOVING,
-		physics.OBJECT_LAYER_NON_MOVING,
-	) == 0)
-	assert(kineffi.JPH_ObjectLayerPairFilterTable_ShouldCollide(
-		system.object_pair_filter,
-		physics.OBJECT_LAYER_NON_MOVING,
-		physics.OBJECT_LAYER_MOVING,
-	) == 1)
-	assert(kineffi.JPH_ObjectLayerPairFilterTable_ShouldCollide(
-		system.object_pair_filter,
-		physics.OBJECT_LAYER_MOVING,
-		physics.OBJECT_LAYER_MOVING,
-	) == 1)
-	assert(kineffi.JPH_ObjectVsBroadPhaseLayerFilterTable_ShouldCollide(
-		system.object_vs_broad_filter,
-		physics.OBJECT_LAYER_NON_MOVING,
-		physics.BROAD_PHASE_LAYER_MOVING,
-	) == 1)
-	assert(kineffi.JPH_ObjectVsBroadPhaseLayerFilterTable_ShouldCollide(
-		system.object_vs_broad_filter,
-		physics.OBJECT_LAYER_MOVING,
-		physics.BROAD_PHASE_LAYER_NON_MOVING,
-	) == 1)
+	assert(
+		kineffi.JPH_ObjectLayerPairFilterTable_ShouldCollide(
+			system.object_pair_filter,
+			physics.OBJECT_LAYER_NON_MOVING,
+			physics.OBJECT_LAYER_NON_MOVING,
+		) ==
+		0,
+	)
+	assert(
+		kineffi.JPH_ObjectLayerPairFilterTable_ShouldCollide(
+			system.object_pair_filter,
+			physics.OBJECT_LAYER_NON_MOVING,
+			physics.OBJECT_LAYER_MOVING,
+		) ==
+		1,
+	)
+	assert(
+		kineffi.JPH_ObjectLayerPairFilterTable_ShouldCollide(
+			system.object_pair_filter,
+			physics.OBJECT_LAYER_MOVING,
+			physics.OBJECT_LAYER_MOVING,
+		) ==
+		1,
+	)
+	assert(
+		kineffi.JPH_ObjectVsBroadPhaseLayerFilterTable_ShouldCollide(
+			system.object_vs_broad_filter,
+			physics.OBJECT_LAYER_NON_MOVING,
+			physics.BROAD_PHASE_LAYER_MOVING,
+		) ==
+		1,
+	)
+	assert(
+		kineffi.JPH_ObjectVsBroadPhaseLayerFilterTable_ShouldCollide(
+			system.object_vs_broad_filter,
+			physics.OBJECT_LAYER_MOVING,
+			physics.BROAD_PHASE_LAYER_NON_MOVING,
+		) ==
+		1,
+	)
 
 	half_extent := kineffi.JPH_Vec3{0.5, 0.5, 0.5}
 	shape := kineffi.JPH_BoxShape_Create(&half_extent, 0.05)
@@ -70,7 +85,7 @@ main :: proc() {
 	assert(body_id != kineffi.JPH_BODY_ID_INVALID)
 	kineffi.JPH_BodyInterface_AddBody(system.body_interface, body_id, .Activate)
 	assert(kineffi.JPH_BodyInterface_IsAdded(system.body_interface, body_id) == 1)
-	physics.System_Step(&system, 1.0/60.0)
+	physics.System_Step(&system, 1.0 / 60.0)
 	stepped_position: kineffi.JPH_RVec3
 	kineffi.JPH_BodyInterface_GetPosition(system.body_interface, body_id, &stepped_position)
 	assert(stepped_position.y < position.y)

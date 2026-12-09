@@ -1,8 +1,8 @@
 package main
 
 import engine_runtime "../src/engine/runtime"
-import vm "../src/engine/vm"
 import services "../src/engine/services"
+import vm "../src/engine/vm"
 import "core:fmt"
 import "core:sync"
 
@@ -198,7 +198,13 @@ workspace.ParallelModel:Destroy()
 	task_scheduler_desc := services.Find_Service(&env.services, "TaskScheduler")
 	assert(task_scheduler_desc != nil && task_scheduler_desc.object != nil)
 	task_scheduler := cast(^services.TaskScheduler)task_scheduler_desc.object
-	assert(task_scheduler.parallel_worker_runs > 0, "parallel Actor callbacks never reached a worker thread")
-	assert(task_scheduler.parallel_worker_thread_id != sync.current_thread_id(), "parallel Actor callbacks ran on the engine thread")
+	assert(
+		task_scheduler.parallel_worker_runs > 0,
+		"parallel Actor callbacks never reached a worker thread",
+	)
+	assert(
+		task_scheduler.parallel_worker_thread_id != sync.current_thread_id(),
+		"parallel Actor callbacks ran on the engine thread",
+	)
 	fmt.println("PASSED: parallel Luau worker-thread smoke")
 }

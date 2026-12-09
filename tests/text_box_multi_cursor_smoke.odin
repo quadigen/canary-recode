@@ -24,12 +24,23 @@ expect_text :: proc(box: ^classes.TextBox, expected, label: string) {
 
 expect_cursors :: proc(box: ^classes.TextBox, expected: int, label: string) {
 	if classes.text_box_cursor_count(box) != expected {
-		fmt.eprintfln("%s: expected %d cursors, got %d", label, expected, classes.text_box_cursor_count(box))
+		fmt.eprintfln(
+			"%s: expected %d cursors, got %d",
+			label,
+			expected,
+			classes.text_box_cursor_count(box),
+		)
 		panic("multi-cursor count mismatch")
 	}
 }
 
-key :: proc(box: ^classes.TextBox, scancode: sdl3.Scancode, shift := false, shortcut := false, alt := false) {
+key :: proc(
+	box: ^classes.TextBox,
+	scancode: sdl3.Scancode,
+	shift := false,
+	shortcut := false,
+	alt := false,
+) {
 	if !classes.text_box_handle_monaco_key(box, scancode, shift, shortcut, alt) {
 		classes.text_box_handle_edit_key(box, scancode, shift, shortcut)
 	}
@@ -164,15 +175,19 @@ _G.box = box
 	box.drag_unit = .Word
 	box.drag_origin_start, box.drag_origin_end = 6, 10
 	classes.text_box_drag_to(box, 13) // inside "gamma"
-	if box.selection_anchor != 6 || box.cursor_byte != 16 {panic("word drag right should select beta gamma")}
+	if box.selection_anchor != 6 ||
+	   box.cursor_byte != 16 {panic("word drag right should select beta gamma")}
 	classes.text_box_drag_to(box, 2) // inside "alpha"
-	if box.selection_anchor != 10 || box.cursor_byte != 0 {panic("word drag left should select alpha beta")}
+	if box.selection_anchor != 10 ||
+	   box.cursor_byte != 0 {panic("word drag left should select alpha beta")}
 	classes.text_box_drag_to(box, 8) // back inside "beta"
-	if box.selection_anchor != 6 || box.cursor_byte != 10 {panic("word drag back keeps the clicked word")}
+	if box.selection_anchor != 6 ||
+	   box.cursor_byte != 10 {panic("word drag back keeps the clicked word")}
 	box.drag_unit = .Line
 	box.drag_origin_start, box.drag_origin_end = 0, 17
 	classes.text_box_drag_to(box, 19)
-	if box.selection_anchor != 0 || box.cursor_byte != 22 {panic("line drag should select both lines")}
+	if box.selection_anchor != 0 ||
+	   box.cursor_byte != 22 {panic("line drag should select both lines")}
 	box.drag_unit = .Character
 
 	// Column selection over three lines.

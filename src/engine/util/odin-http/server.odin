@@ -20,11 +20,11 @@ import "core:time"
 Server_Opts :: struct {
 	// Whether the server should accept every request that sends a "Expect: 100-continue" header automatically.
 	// Defaults to true.
-	auto_expect_continue:    bool,
+	auto_expect_continue: bool,
 	// When this is true, any HEAD request is automatically redirected to the handler as a GET request.
 	// Then, when the response is sent, the body is removed from the response.
 	// Defaults to true.
-	redirect_head_to_get:    bool,
+	redirect_head_to_get: bool,
 	// Limit the maximum number of bytes to read for the request line (first line of request containing the URI).
 	// The HTTP spec does not specify any limits but in practice it is safer.
 	// RFC 7230 3.1.1 says:
@@ -32,13 +32,13 @@ Server_Opts :: struct {
 	// practice.  It is RECOMMENDED that all HTTP senders and recipients
 	// support, at a minimum, request-line lengths of 8000 octets.
 	// defaults to 8000.
-	limit_request_line:      int,
+	limit_request_line:   int,
 	// Limit the length of the headers.
 	// The HTTP spec does not specify any limits but in practice it is safer.
 	// defaults to 8000.
-	limit_headers:           int,
+	limit_headers:        int,
 	// The thread count to use, defaults to your core count - 1.
-	thread_count:            int,
+	thread_count:         int,
 
 	// // The initial size of the temp_allocator for each connection, defaults to 256KiB and doubles
 	// // each time it needs to grow.
@@ -51,10 +51,10 @@ Server_Opts :: struct {
 }
 
 Default_Server_Opts := Server_Opts {
-	auto_expect_continue    = true,
-	redirect_head_to_get    = true,
-	limit_request_line      = 8000,
-	limit_headers           = 8000,
+	auto_expect_continue = true,
+	redirect_head_to_get = true,
+	limit_request_line   = 8000,
+	limit_headers        = 8000,
 	// initial_temp_block_cap  = 256 * mem.Kilobyte,
 	// max_free_blocks_queued  = 64,
 }
@@ -75,7 +75,6 @@ Server :: struct {
 	tcp_sock:       net.TCP_Socket,
 	conn_allocator: mem.Allocator,
 	handler:        Handler,
-
 	threads:        []Server_Thread,
 	// Once the server starts closing/shutdown this is set to true, all threads will check it
 	// and start their thread local shutdown procedure.
@@ -105,7 +104,11 @@ Server_Thread :: struct {
 
 @(private, disabled = ODIN_DISABLE_ASSERT)
 assert_has_td :: #force_inline proc(loc := #caller_location) {
-	assert(td.state != .Uninitialized, "The thread you are calling from is not a server/handler thread", loc)
+	assert(
+		td.state != .Uninitialized,
+		"The thread you are calling from is not a server/handler thread",
+		loc,
+	)
 }
 
 @(thread_local)
@@ -120,7 +123,9 @@ listen :: proc(
 	s: ^Server,
 	endpoint: net.Endpoint = Default_Endpoint,
 	opts: Server_Opts = Default_Server_Opts,
-) -> (err: net.Network_Error) {
+) -> (
+	err: net.Network_Error,
+) {
 	s.opts = opts
 	s.conn_allocator = context.allocator
 	// initial_block_cap = int(s.opts.initial_temp_block_cap)
@@ -140,7 +145,7 @@ listen :: proc(
 }
 
 serve :: proc(s: ^Server, h: Handler) -> (err: net.Network_Error) {
-	if atomic_load(&s.closing) { return }
+	if atomic_load(&s.closing) {return}
 	s.handler = h
 
 	if s.opts.thread_count == 0 {
@@ -165,7 +170,7 @@ serve :: proc(s: ^Server, h: Handler) -> (err: net.Network_Error) {
 
 	net.shutdown(s.tcp_sock, .Both)
 	net.close(s.tcp_sock)
-	for t in s.threads[1:] { thread.destroy(t.thread) }
+	for t in s.threads[1:] {thread.destroy(t.thread)}
 	delete(s.threads)
 
 	return nil
@@ -176,7 +181,9 @@ listen_and_serve :: proc(
 	h: Handler,
 	endpoint: net.Endpoint = Default_Endpoint,
 	opts: Server_Opts = Default_Server_Opts,
-) -> (err: net.Network_Error) {
+) -> (
+	err: net.Network_Error,
+) {
 	listen(s, endpoint, opts) or_return
 	return serve(s, h)
 }
@@ -202,9 +209,9 @@ _server_thread_init :: proc(s: ^Server, ttd: ^Server_Thread) {
 	log.debug("starting event loop")
 	td.state = .Serving
 	for {
-		if atomic_load(&s.closing) { _server_thread_shutdown(s) }
-		if td.state == .Closed { break }
-		if td.state == .Cleaning { continue }
+		if atomic_load(&s.closing) {_server_thread_shutdown(s)}
+		if td.state == .Closed {break}
+		if td.state == .Cleaning {continue}
 
 		err := nbio.tick()
 		if err != nil {
@@ -395,20 +402,28 @@ connection_close :: proc(c: ^Connection, loc := #caller_location) {
 	// to process the closing and receive any remaining data.
 	net.shutdown(c.socket, net.Shutdown_Manner.Send)
 
-	nbio.timeout_poly(Conn_Close_Delay, c, proc(_: ^nbio.Operation, c: ^Connection) {
-		nbio.close_poly(c.socket, c, proc(_: ^nbio.Operation, c: ^Connection) {
-			log.debugf("closed connection: %i", c.socket)
+	nbio.timeout_poly(
+		Conn_Close_Delay,
+		c,
+		proc(_: ^nbio.Operation, c: ^Connection) {
+			nbio.close_poly(
+				c.socket,
+				c,
+				proc(_: ^nbio.Operation, c: ^Connection) {
+					log.debugf("closed connection: %i", c.socket)
 
-			c.state = .Closed
+					c.state = .Closed
 
-			// allocator_destroy(&c.temp_allocator)
-			virtual.arena_destroy(&c.temp_allocator)
+					// allocator_destroy(&c.temp_allocator)
+					virtual.arena_destroy(&c.temp_allocator)
 
-			scanner_destroy(&c.scanner)
-			delete_key(&td.conns, c.socket)
-			free(c, c.server.conn_allocator)
-		})
-	})
+					scanner_destroy(&c.scanner)
+					delete_key(&td.conns, c.socket)
+					free(c, c.server.conn_allocator)
+				},
+			)
+		},
+	)
 }
 
 @(private)
@@ -462,7 +477,7 @@ conn_handle_req :: proc(c: ^Connection, allocator := context.temp_allocator) {
 	on_rline1 :: proc(loop: rawptr, token: string, err: bufio.Scanner_Error) {
 		l := cast(^Loop)loop
 
-		if !connection_set_state(l.conn, .Active) { return }
+		if !connection_set_state(l.conn, .Active) {return}
 
 		if err != nil {
 			if err == .EOF {
@@ -631,7 +646,7 @@ server_date_start :: proc(s: ^Server) {
 // Updates the time and schedules itself for after a second.
 @(private)
 server_date_update :: proc(_: ^nbio.Operation, s: ^Server) {
-	if atomic_load(&s.closing) { return }
+	if atomic_load(&s.closing) {return}
 
 	nbio.timeout_poly(time.Second, s, server_date_update)
 

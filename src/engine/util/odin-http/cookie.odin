@@ -95,7 +95,7 @@ cookie_parse :: proc(value: string, allocator := context.allocator) -> (cookie: 
 	value := value
 
 	eq := strings.index_byte(value, '=')
-	if eq < 1 { return }
+	if eq < 1 {return}
 
 	cookie._raw = value
 	cookie.name = value[:eq]
@@ -114,7 +114,13 @@ cookie_parse :: proc(value: string, allocator := context.allocator) -> (cookie: 
 		value = value[semi + 1:]
 	}
 
-	parse_part :: proc(cookie: ^Cookie, part: string, allocator := context.temp_allocator) -> (ok: bool) {
+	parse_part :: proc(
+		cookie: ^Cookie,
+		part: string,
+		allocator := context.temp_allocator,
+	) -> (
+		ok: bool,
+	) {
 		eq := strings.index_byte(part, '=')
 		switch eq {
 		case -1:
@@ -192,7 +198,7 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 		start := -1
 		start_loop: for ch, i in transmute([]byte)value^ {
 			switch ch {
-			case 0x09, 0x20..=0x2F, 0x3B..=0x40, 0x5B..=0x60, 0x7B..=0x7E:
+			case 0x09, 0x20 ..= 0x2F, 0x3B ..= 0x40, 0x5B ..= 0x60, 0x7B ..= 0x7E:
 			case:
 				start = i
 				break start_loop
@@ -207,7 +213,7 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 		length := len(token)
 		end_loop: for ch, i in transmute([]byte)token {
 			switch ch {
-			case 0x09, 0x20..=0x2F, 0x3B..=0x40, 0x5B..=0x60, 0x7B..=0x7E:
+			case 0x09, 0x20 ..= 0x2F, 0x3B ..= 0x40, 0x5B ..= 0x60, 0x7B ..= 0x7E:
 				length = i
 				break end_loop
 			}
@@ -215,8 +221,8 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 
 		ok = true
 
-		token  = token[:length]
-		value^ = value[start+length:]
+		token = token[:length]
+		value^ = value[start + length:]
 		return
 	}
 
@@ -242,13 +248,13 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 
 	parse_time :: proc(token: string) -> (t: Time, ok: bool) {
 		hours, match1, tail := strings.partition(token, ":")
-		if match1 != ":" { return }
-		minutes, match2, seconds := strings.partition(tail,  ":")
-		if match2 != ":" { return }
+		if match1 != ":" {return}
+		minutes, match2, seconds := strings.partition(tail, ":")
+		if match2 != ":" {return}
 
-		t.hours   = parse_digits(hours,   1, 2, false) or_return
+		t.hours = parse_digits(hours, 1, 2, false) or_return
 		t.minutes = parse_digits(minutes, 1, 2, false) or_return
-		t.seconds = parse_digits(seconds, 1, 2, true)  or_return
+		t.seconds = parse_digits(seconds, 1, 2, true) or_return
 
 		ok = true
 		return
@@ -263,7 +269,7 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 		for &ch, i in lower {
 			#no_bounds_check orig := token[i]
 			switch orig {
-			case 'A'..='Z':
+			case 'A' ..= 'Z':
 				ch = orig + 32
 			case:
 				ch = orig
@@ -346,7 +352,7 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 	}
 
 	c := clock.? or_return
-	y := year.?  or_return
+	y := year.? or_return
 
 	if y < 1601 {
 		return
@@ -354,7 +360,7 @@ cookie_date_parse :: proc(value: string) -> (t: time.Time, ok: bool) {
 
 	t = time.datetime_to_time(
 		y,
-		month.?        or_return,
+		month.? or_return,
 		day_of_month.? or_return,
 		c.hours,
 		c.minutes,
@@ -374,7 +380,7 @@ request_cookie_get :: proc(r: ^Request, key: string) -> (value: string, ok: bool
 	cookies := headers_get_unsafe(r.headers, "cookie") or_return
 
 	for k, v in request_cookies_iter(&cookies) {
-		if key == k { return v, true }
+		if key == k {return v, true}
 	}
 
 	return
@@ -385,13 +391,18 @@ Allocates a map with the given allocator and puts all cookie pairs from the requ
 
 If the same key is in the header multiple times the last one is returned.
 */
-request_cookies :: proc(r: ^Request, allocator := context.temp_allocator) -> (res: map[string]string) {
+request_cookies :: proc(
+	r: ^Request,
+	allocator := context.temp_allocator,
+) -> (
+	res: map[string]string,
+) {
 	res.allocator = allocator
 
 	cookies := headers_get_unsafe(r.headers, "cookie") or_else ""
 	for k, v in request_cookies_iter(&cookies) {
 		// Don't overwrite, the iterator goes from right to left and we want the last.
-		if k in res { continue }
+		if k in res {continue}
 
 		res[k] = v
 	}
@@ -404,11 +415,11 @@ Iterates the cookies from right to left.
 */
 request_cookies_iter :: proc(cookies: ^string) -> (key: string, value: string, ok: bool) {
 	end := len(cookies)
-	eq  := -1
-	for i := end-1; i >= 0; i-=1 {
+	eq := -1
+	for i := end - 1; i >= 0; i -= 1 {
 		b := cookies[i]
 		start := i == 0
-		sep := start || b == ' ' && cookies[i-1] == ';'
+		sep := start || b == ' ' && cookies[i - 1] == ';'
 		if sep {
 			defer end = i - 1
 
@@ -419,10 +430,10 @@ request_cookies_iter :: proc(cookies: ^string) -> (key: string, value: string, o
 
 			off := 0 if start else 1
 
-			key   = cookies[i+off:eq]
-			value = cookies[eq+1:end]
+			key = cookies[i + off:eq]
+			value = cookies[eq + 1:end]
 
-			cookies^ = cookies[:i-off]
+			cookies^ = cookies[:i - off]
 
 			return key, value, true
 		} else if b == '=' {

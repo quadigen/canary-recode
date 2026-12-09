@@ -208,7 +208,6 @@ class ContentTests(unittest.TestCase):
         def prop(class_id, name, kind, payload):
             return chunk(b"PROP", struct.pack("<I", class_id) + string(name) + bytes([kind]) + payload)
 
-        # Model 10 { SoundGroup 20, Sound 30, AudioPlayer 40, AudioFader 50, Wire 60 }
         header = b"<roblox!" + bytes.fromhex("89ff0d0a1a0a") + bytes(18)
         return header + b"".join((
             chunk(b"INST", inst(1, "Model", 10)),
@@ -252,7 +251,6 @@ class ContentTests(unittest.TestCase):
             [(key, asset, kind) for key, _, asset, kind in porter.iter_asset_properties(sound, opts)],
             [("SoundId", "111", porter.ASSET_AUDIO)],
         )
-        # "Asset" on any other class is not an asset reference.
         other = porter.Inst("StringValue", 1)
         other.props["Asset"] = porter.enc_string(b"rbxassetid://333")
         self.assertEqual(list(porter.iter_asset_properties(other, opts)), [])

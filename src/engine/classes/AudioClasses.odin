@@ -1,30 +1,83 @@
 package classes
 
-// Class tables for the wire-based audio API. Behavior lives in
-// AudioGraph.odin; each class here only declares its pins and properties.
-// Defaults and ranges follow the reference engine's documented values.
-
 import audio "../audio"
 
-AudioPlayer_Class := Class_Info{name = "AudioPlayer", parent = &Instance_Class}
-AudioEmitter_Class := Class_Info{name = "AudioEmitter", parent = &Instance_Class}
-AudioListener_Class := Class_Info{name = "AudioListener", parent = &Instance_Class}
-AudioDeviceOutput_Class := Class_Info{name = "AudioDeviceOutput", parent = &Instance_Class}
-AudioDeviceInput_Class := Class_Info{name = "AudioDeviceInput", parent = &Instance_Class}
-AudioFader_Class := Class_Info{name = "AudioFader", parent = &Instance_Class}
-AudioEqualizer_Class := Class_Info{name = "AudioEqualizer", parent = &Instance_Class}
-AudioFilter_Class := Class_Info{name = "AudioFilter", parent = &Instance_Class}
-AudioEcho_Class := Class_Info{name = "AudioEcho", parent = &Instance_Class}
-AudioChorus_Class := Class_Info{name = "AudioChorus", parent = &Instance_Class}
-AudioFlanger_Class := Class_Info{name = "AudioFlanger", parent = &Instance_Class}
-AudioReverb_Class := Class_Info{name = "AudioReverb", parent = &Instance_Class}
-AudioCompressor_Class := Class_Info{name = "AudioCompressor", parent = &Instance_Class}
-AudioLimiter_Class := Class_Info{name = "AudioLimiter", parent = &Instance_Class}
-AudioGate_Class := Class_Info{name = "AudioGate", parent = &Instance_Class}
-AudioDistortion_Class := Class_Info{name = "AudioDistortion", parent = &Instance_Class}
-AudioPitchShifter_Class := Class_Info{name = "AudioPitchShifter", parent = &Instance_Class}
-AudioTremolo_Class := Class_Info{name = "AudioTremolo", parent = &Instance_Class}
-AudioAnalyzer_Class := Class_Info{name = "AudioAnalyzer", parent = &Instance_Class}
+AudioPlayer_Class := Class_Info {
+	name   = "AudioPlayer",
+	parent = &Instance_Class,
+}
+AudioEmitter_Class := Class_Info {
+	name   = "AudioEmitter",
+	parent = &Instance_Class,
+}
+AudioListener_Class := Class_Info {
+	name   = "AudioListener",
+	parent = &Instance_Class,
+}
+AudioDeviceOutput_Class := Class_Info {
+	name   = "AudioDeviceOutput",
+	parent = &Instance_Class,
+}
+AudioDeviceInput_Class := Class_Info {
+	name   = "AudioDeviceInput",
+	parent = &Instance_Class,
+}
+AudioFader_Class := Class_Info {
+	name   = "AudioFader",
+	parent = &Instance_Class,
+}
+AudioEqualizer_Class := Class_Info {
+	name   = "AudioEqualizer",
+	parent = &Instance_Class,
+}
+AudioFilter_Class := Class_Info {
+	name   = "AudioFilter",
+	parent = &Instance_Class,
+}
+AudioEcho_Class := Class_Info {
+	name   = "AudioEcho",
+	parent = &Instance_Class,
+}
+AudioChorus_Class := Class_Info {
+	name   = "AudioChorus",
+	parent = &Instance_Class,
+}
+AudioFlanger_Class := Class_Info {
+	name   = "AudioFlanger",
+	parent = &Instance_Class,
+}
+AudioReverb_Class := Class_Info {
+	name   = "AudioReverb",
+	parent = &Instance_Class,
+}
+AudioCompressor_Class := Class_Info {
+	name   = "AudioCompressor",
+	parent = &Instance_Class,
+}
+AudioLimiter_Class := Class_Info {
+	name   = "AudioLimiter",
+	parent = &Instance_Class,
+}
+AudioGate_Class := Class_Info {
+	name   = "AudioGate",
+	parent = &Instance_Class,
+}
+AudioDistortion_Class := Class_Info {
+	name   = "AudioDistortion",
+	parent = &Instance_Class,
+}
+AudioPitchShifter_Class := Class_Info {
+	name   = "AudioPitchShifter",
+	parent = &Instance_Class,
+}
+AudioTremolo_Class := Class_Info {
+	name   = "AudioTremolo",
+	parent = &Instance_Class,
+}
+AudioAnalyzer_Class := Class_Info {
+	name   = "AudioAnalyzer",
+	parent = &Instance_Class,
+}
 
 Register_AudioPlayer :: proc(registry: ^Registry) {
 	spec := audio_spec_make(
@@ -108,8 +161,6 @@ Register_AudioDeviceOutput :: proc(registry: ^Registry) {
 	audio_register(registry, spec)
 }
 
-// Microphone capture is not implemented: the device input produces silence
-// but keeps its full property surface so scripts and saves round-trip.
 Register_AudioDeviceInput :: proc(registry: ^Registry) {
 	spec := audio_spec_make(
 		&AudioDeviceInput_Class,
@@ -251,7 +302,13 @@ Register_AudioReverb :: proc(registry: ^Registry) {
 			audio_param_number("EarlyDelayTime", 0.02, 0, 0.3, audio.P_REVERB_EARLY_DELAY),
 			audio_param_number("HighCutFrequency", 20000, 20, 20000, audio.P_REVERB_HIGH_CUT),
 			audio_param_number("LateDelayTime", 0.04, 0, 0.1),
-			audio_param_number("LowShelfFrequency", 250, 20, 1000, audio.P_REVERB_LOW_SHELF_FREQUENCY),
+			audio_param_number(
+				"LowShelfFrequency",
+				250,
+				20,
+				1000,
+				audio.P_REVERB_LOW_SHELF_FREQUENCY,
+			),
 			audio_param_number("LowShelfGain", 0, -36, 12, audio.P_REVERB_LOW_SHELF_GAIN_DB),
 			audio_param_number("ReferenceFrequency", 5000, 20, 20000),
 			audio_param_db("WetLevel", -6, -80, 20, audio.P_REVERB_WET),

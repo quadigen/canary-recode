@@ -21,7 +21,11 @@ update_version_compare_test :: proc(t: ^testing.T) {
 	expect(t, compare("2.0.0", "1.9.9") > 0, "major beats minor")
 	expect(t, compare("v1.2.3", "1.2.3") == 0, "leading v is ignored")
 	expect(t, compare("v1.19.4", "1.19.4") == 0, "published 1.19.4 matches installed version")
-	expect(t, compare("v1.19.4", "1.19.0-dev") > 0, "mislabeled release binary compares as outdated")
+	expect(
+		t,
+		compare("v1.19.4", "1.19.0-dev") > 0,
+		"mislabeled release binary compares as outdated",
+	)
 
 	commit := "35e150cda4dba6279f7815338be0a4e7d570688b"
 	expect(

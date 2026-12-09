@@ -106,11 +106,11 @@ main :: proc() {
 		k.Kine_Filament_Viewport_Draw(vp, overlay, 0, 0, 320, 256, 1, 1, 1, 1)
 		if iteration == 1 || iteration == 3 {
 			for y in 0 ..< 256 {for x in 0 ..< 320 {
-				r, g, b, a: u8; k.Kine_Skia_Surface_GetPixel(overlay, i32(x), i32(y), &r, &g, &b, &a)
-				offset := (y * 320 + x) * 3
-				if iteration ==
-				   1 {before[offset] = r; before[offset + 1] = g; before[offset + 2] = b} else {output[offset] = r; output[offset + 1] = g; output[offset + 2] = b}
-			}}
+					r, g, b, a: u8; k.Kine_Skia_Surface_GetPixel(overlay, i32(x), i32(y), &r, &g, &b, &a)
+					offset := (y * 320 + x) * 3
+					if iteration ==
+					   1 {before[offset] = r; before[offset + 1] = g; before[offset + 2] = b} else {output[offset] = r; output[offset + 1] = g; output[offset + 2] = b}
+				}}
 		}
 		if iteration == 1 {
 			splash := k.KineFilamentWaterSplash{0, 0, 0.35, 1.0}

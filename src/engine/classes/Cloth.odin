@@ -32,62 +32,59 @@ Cloth_Particle :: struct {
 }
 
 Cloth :: struct {
-	using object:                          Object,
-	touched:                               ^signals.Signal,
-	attachment, attachment1:               ^Object,
-	size:                                  datatypes.Vector2,
-	color:                                 datatypes.Color3,
-	material_variant:                      string,
-	enabled, can_collide, self_collision:  bool,
-	custom_pins:                           bool,
-	cloth_type:                            enums.ClothType,
-	segments_x, segments_y:                int,
-	render_segments_x, render_segments_y:  int,
-	solver_iterations, fold_count:         int,
-	mass, damping:                         f32,
-	fold_depth, gather_ratio:              f32,
+	using object:                           Object,
+	touched:                                ^signals.Signal,
+	attachment, attachment1:                ^Object,
+	size:                                   datatypes.Vector2,
+	color:                                  datatypes.Color3,
+	material_variant:                       string,
+	enabled, can_collide, self_collision:   bool,
+	custom_pins:                            bool,
+	cloth_type:                             enums.ClothType,
+	segments_x, segments_y:                 int,
+	render_segments_x, render_segments_y:   int,
+	solver_iterations, fold_count:          int,
+	mass, damping:                          f32,
+	fold_depth, gather_ratio:               f32,
 	fold_stiffness, bend_stiffness:         f32,
 	stretch_stiffness, shear_stiffness:     f32,
-	force, impulse:                        [3]f32,
-	config_revision:                       u64,
-
-	grid:                                  [2]int,
-	particles:                             []Cloth_Particle,
-	rest, previous:                        [][3]f32,
-	links:                                 [dynamic]Cloth_Link,
-	pin_attachments:                       []^Object,
-	pin_offsets, pin_targets, pin_starts:  [][3]f32,
+	force, impulse:                         [3]f32,
+	config_revision:                        u64,
+	grid:                                   [2]int,
+	particles:                              []Cloth_Particle,
+	rest, previous:                         [][3]f32,
+	links:                                  [dynamic]Cloth_Link,
+	pin_attachments:                        []^Object,
+	pin_offsets, pin_targets, pin_starts:   [][3]f32,
 	pin_weights, active_weights, pin_links: []f32,
-	pinned:                                []bool,
-	self_heads, self_next:                 []int,
-	self_cells:                            [][3]int,
-	self_positions:                        [][3]f32,
-	sleep_frames:                          int,
-	sleep_acceleration, sleep_wind:        [3]f32,
-
-	simulation_origin:                     datatypes.Vector3,
-	initialized:                           bool,
-	pin_count:                             int,
-	width:                                 f32,
-	pose_source:                           Cloth_Pose_Source,
-	pose_anchors:                          [2]datatypes.CFrame,
-	rest_anchor:                           datatypes.CFrame,
-	revision:                              u64,
-	snapshot_start, snapshot_target:       [][3]f32,
-	snapshot_tick:                         u32,
-	snapshot_config:                       u64,
-	snapshot_elapsed, snapshot_duration:   f32,
-	snapshot_received:                     bool,
-
-	render_grid:                           [2]int,
-	topology_revision:                     u64,
-	surface_vertices, decal_vertices:      [][8]f32,
-	surface_normals:                       [][3]f32,
-	surface_indices, surface_back_indices: []u32,
-	surface_revision:                      u64,
-	mesh_revision, mesh_topology_revision: u64,
-	mesh:                                  ^kineffi.KineFilamentMesh,
-	mesh_context:                          ^kineffi.KineFilamentContext,
+	pinned:                                 []bool,
+	self_heads, self_next:                  []int,
+	self_cells:                             [][3]int,
+	self_positions:                         [][3]f32,
+	sleep_frames:                           int,
+	sleep_acceleration, sleep_wind:         [3]f32,
+	simulation_origin:                      datatypes.Vector3,
+	initialized:                            bool,
+	pin_count:                              int,
+	width:                                  f32,
+	pose_source:                            Cloth_Pose_Source,
+	pose_anchors:                           [2]datatypes.CFrame,
+	rest_anchor:                            datatypes.CFrame,
+	revision:                               u64,
+	snapshot_start, snapshot_target:        [][3]f32,
+	snapshot_tick:                          u32,
+	snapshot_config:                        u64,
+	snapshot_elapsed, snapshot_duration:    f32,
+	snapshot_received:                      bool,
+	render_grid:                            [2]int,
+	topology_revision:                      u64,
+	surface_vertices, decal_vertices:       [][8]f32,
+	surface_normals:                        [][3]f32,
+	surface_indices, surface_back_indices:  []u32,
+	surface_revision:                       u64,
+	mesh_revision, mesh_topology_revision:  u64,
+	mesh:                                   ^kineffi.KineFilamentMesh,
+	mesh_context:                           ^kineffi.KineFilamentContext,
 }
 
 cloth_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -172,7 +169,8 @@ cloth_clone :: proc(source, destination: ^Object) {
 	copy(dst.pin_offsets, src.pin_offsets)
 	copy(dst.pin_weights, src.pin_weights)
 	dst.fold_count, dst.fold_depth = src.fold_count, src.fold_depth
-	dst.gather_ratio, dst.fold_stiffness, dst.bend_stiffness = src.gather_ratio, src.fold_stiffness, src.bend_stiffness
+	dst.gather_ratio, dst.fold_stiffness, dst.bend_stiffness =
+		src.gather_ratio, src.fold_stiffness, src.bend_stiffness
 	dst.size, dst.color = src.size, src.color
 	dst.material_variant = strings.clone(src.material_variant)
 	dst.enabled, dst.can_collide = src.enabled, src.can_collide
@@ -198,7 +196,8 @@ Cloth_Anchors :: proc(
 	}
 	first, valid := cloth_anchor_frame(cloth.attachment, workspace)
 	if !valid {
-		if second, ok := cloth_anchor_frame(cloth.attachment1, workspace); ok {return {second, {}}, 1}
+		if second, ok := cloth_anchor_frame(cloth.attachment1, workspace);
+		   ok {return {second, {}}, 1}
 		return {datatypes.CFrame_Identity, {}}, 0
 	}
 	anchors[0] = first
@@ -222,7 +221,9 @@ Cloth_Anchors :: proc(
 }
 
 cloth_anchor_frame :: proc(object, workspace: ^Object) -> (datatypes.CFrame, bool) {
-	if object == nil || object.destroyed || !Is_A_Class(object, &Attachment_Class) {return {}, false}
+	if object == nil ||
+	   object.destroyed ||
+	   !Is_A_Class(object, &Attachment_Class) {return {}, false}
 	attachment := cast(^Attachment)object
 	if workspace == nil || !Is_Descendant_Of(object, workspace) {return {}, false}
 	frame := Attachment_World_Frame(attachment)
@@ -242,7 +243,10 @@ Cloth_Prepare_Surface :: proc(cloth: ^Cloth, workspace: ^Object) -> bool {
 	Cloth_Ensure_Grid(cloth)
 	if cloth.initialized && cloth.pose_source == .Replication {return true}
 	anchors, pin_count := Cloth_Anchors(cloth, workspace)
-	if !cloth.initialized && pin_count == 0 && !cloth.custom_pins && cloth.cloth_type == .Flat {return false}
+	if !cloth.initialized &&
+	   pin_count == 0 &&
+	   !cloth.custom_pins &&
+	   cloth.cloth_type == .Flat {return false}
 	if !cloth.initialized ||
 	   (cloth.pose_source == .Preview && !cloth.custom_pins && cloth.pose_anchors != anchors) {
 		Cloth_Initialize(cloth, anchors, pin_count, workspace)
@@ -259,13 +263,19 @@ Cloth_Prepare_Surface :: proc(cloth: ^Cloth, workspace: ^Object) -> bool {
 	return true
 }
 
-Cloth_Initialize :: proc(cloth: ^Cloth, anchors: [2]datatypes.CFrame, pin_count: int, workspace: ^Object) {
+Cloth_Initialize :: proc(
+	cloth: ^Cloth,
+	anchors: [2]datatypes.CFrame,
+	pin_count: int,
+	workspace: ^Object,
+) {
 	Cloth_Ensure_Grid(cloth)
 	anchor := anchors[0]
 	if pin_count == 0 {anchor = datatypes.CFrame_Identity}
 	cloth.rest_anchor = anchor
 	cloth.simulation_origin = {}
-	if max(abs(anchor.x), abs(anchor.y), abs(anchor.z)) > 4096 {cloth.simulation_origin = {anchor.x, anchor.y, anchor.z}}
+	if max(abs(anchor.x), abs(anchor.y), abs(anchor.z)) >
+	   4096 {cloth.simulation_origin = {anchor.x, anchor.y, anchor.z}}
 	start := Cloth_Local_Position(cloth, anchor)
 	right := datatypes.CFrame_RightVector(anchor)
 	up := datatypes.CFrame_UpVector(anchor)
@@ -315,7 +325,8 @@ Cloth_Initialize :: proc(cloth: ^Cloth, anchors: [2]datatypes.CFrame, pin_count:
 	for &particle, i in cloth.particles {
 		u := f32(i % stride) / f32(cloth.segments_x)
 		v := f32(i / stride) / f32(cloth.segments_y)
-		position := start + span * u + down * (v * cloth.size.Y) + sag_direction * Cloth_Sag(cloth, u)
+		position :=
+			start + span * u + down * (v * cloth.size.Y) + sag_direction * Cloth_Sag(cloth, u)
 		particle = {position + normal * Cloth_Fold_Offset(cloth, i % stride), {}}
 	}
 	if cloth.custom_pins {
@@ -373,30 +384,47 @@ cloth_get :: proc(
 	cloth := cast(^Cloth)object
 	if slot, property, ok := Cloth_Pin_Property(key); ok && slot < len(cloth.particles) {
 		switch property {
-		case .Attachment: Push_Object(L, cloth.pin_attachments[slot])
+		case .Attachment:
+			Push_Object(L, cloth.pin_attachments[slot])
 		case .Offset:
 			p := cloth.pin_offsets[slot]
 			datatypes.Push_Vector3(L, {f64(p.x), f64(p.y), f64(p.z)})
-		case .Weight: vm.PushNumber(L, f64(cloth.pin_weights[slot]))
+		case .Weight:
+			vm.PushNumber(L, f64(cloth.pin_weights[slot]))
 		}
 		return true
 	}
 	switch key {
-	case "ClothType": _ = enums.Push_Item_By_Value(L, enum_registry, "ClothType", i64(cloth.cloth_type))
-	case "SegmentsX": vm.PushNumber(L, f64(cloth.segments_x))
-	case "SegmentsY": vm.PushNumber(L, f64(cloth.segments_y))
-	case "RenderSegmentsX": vm.PushNumber(L, f64(cloth.render_segments_x))
-	case "RenderSegmentsY": vm.PushNumber(L, f64(cloth.render_segments_y))
-	case "SolverIterations": vm.PushNumber(L, f64(cloth.solver_iterations))
-	case "SelfCollision": vm.PushBoolean(L, cloth.self_collision)
-	case "StretchStiffness": vm.PushNumber(L, f64(cloth.stretch_stiffness))
-	case "ShearStiffness": vm.PushNumber(L, f64(cloth.shear_stiffness))
-	case "CustomPins": vm.PushBoolean(L, cloth.custom_pins)
-	case "FoldCount": vm.PushNumber(L, f64(cloth.fold_count))
-	case "FoldDepth": vm.PushNumber(L, f64(cloth.fold_depth))
-	case "GatherRatio": vm.PushNumber(L, f64(cloth.gather_ratio))
-	case "FoldStiffness": vm.PushNumber(L, f64(cloth.fold_stiffness))
-	case "BendStiffness": vm.PushNumber(L, f64(cloth.bend_stiffness))
+	case "ClothType":
+		_ = enums.Push_Item_By_Value(L, enum_registry, "ClothType", i64(cloth.cloth_type))
+	case "SegmentsX":
+		vm.PushNumber(L, f64(cloth.segments_x))
+	case "SegmentsY":
+		vm.PushNumber(L, f64(cloth.segments_y))
+	case "RenderSegmentsX":
+		vm.PushNumber(L, f64(cloth.render_segments_x))
+	case "RenderSegmentsY":
+		vm.PushNumber(L, f64(cloth.render_segments_y))
+	case "SolverIterations":
+		vm.PushNumber(L, f64(cloth.solver_iterations))
+	case "SelfCollision":
+		vm.PushBoolean(L, cloth.self_collision)
+	case "StretchStiffness":
+		vm.PushNumber(L, f64(cloth.stretch_stiffness))
+	case "ShearStiffness":
+		vm.PushNumber(L, f64(cloth.shear_stiffness))
+	case "CustomPins":
+		vm.PushBoolean(L, cloth.custom_pins)
+	case "FoldCount":
+		vm.PushNumber(L, f64(cloth.fold_count))
+	case "FoldDepth":
+		vm.PushNumber(L, f64(cloth.fold_depth))
+	case "GatherRatio":
+		vm.PushNumber(L, f64(cloth.gather_ratio))
+	case "FoldStiffness":
+		vm.PushNumber(L, f64(cloth.fold_stiffness))
+	case "BendStiffness":
+		vm.PushNumber(L, f64(cloth.bend_stiffness))
 	case "Touched":
 		return deformable_touched_get(L, object, &cloth.touched)
 	case "Attachment0":
@@ -419,7 +447,19 @@ cloth_get :: proc(
 		vm.PushNumber(L, f64(cloth.damping))
 	case "Force":
 		datatypes.Push_Vector3(L, {f64(cloth.force.x), f64(cloth.force.y), f64(cloth.force.z)})
-	case "ApplyImpulse", "PinVertex", "PinPoint", "PinRegion", "UnpinVertex", "UnpinPoint", "SetPinWeight", "GetPinWeight", "ResetSimulation", "ClearPins", "GetPins", "GetVertexCount", "GetVertexPosition":
+	case "ApplyImpulse",
+	     "PinVertex",
+	     "PinPoint",
+	     "PinRegion",
+	     "UnpinVertex",
+	     "UnpinPoint",
+	     "SetPinWeight",
+	     "GetPinWeight",
+	     "ResetSimulation",
+	     "ClearPins",
+	     "GetPins",
+	     "GetVertexCount",
+	     "GetVertexPosition":
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -472,44 +512,71 @@ cloth_set :: proc(
 		value := vm.ArgNumber(L, index)
 		limit, minimum := f64(CLOTH_MAX_SEGMENTS), f64(1)
 		switch key {
-		case "RenderSegmentsX", "RenderSegmentsY": minimum = 0; limit *= 2
-		case "SolverIterations": limit = 32
+		case "RenderSegmentsX", "RenderSegmentsY":
+			minimum = 0; limit *= 2
+		case "SolverIterations":
+			limit = 32
 		}
 		if !(value >= minimum && value <= limit && value == math.floor(value)) {
 			_ = vm.RaiseError(L, "Cloth property is outside its supported integer range")
 			return true
 		}
 		switch key {
-		case "SegmentsX": cloth.segments_x = int(value)
-		case "SegmentsY": cloth.segments_y = int(value)
-		case "RenderSegmentsX": cloth.render_segments_x = int(value)
-		case "RenderSegmentsY": cloth.render_segments_y = int(value)
-		case "SolverIterations": cloth.solver_iterations = int(value)
+		case "SegmentsX":
+			cloth.segments_x = int(value)
+		case "SegmentsY":
+			cloth.segments_y = int(value)
+		case "RenderSegmentsX":
+			cloth.render_segments_x = int(value)
+		case "RenderSegmentsY":
+			cloth.render_segments_y = int(value)
+		case "SolverIterations":
+			cloth.solver_iterations = int(value)
 		}
 		Cloth_Ensure_Grid(cloth)
-	case "SelfCollision": cloth.self_collision = vm.ArgBoolean(L, index)
+	case "SelfCollision":
+		cloth.self_collision = vm.ArgBoolean(L, index)
 	case "CustomPins":
 		custom := vm.ArgBoolean(L, index)
 		if cloth.custom_pins && !custom {cloth.initialized = false}
 		cloth.custom_pins = custom
-	case "FoldCount", "FoldDepth", "GatherRatio", "FoldStiffness", "BendStiffness", "StretchStiffness", "ShearStiffness":
+	case "FoldCount",
+	     "FoldDepth",
+	     "GatherRatio",
+	     "FoldStiffness",
+	     "BendStiffness",
+	     "StretchStiffness",
+	     "ShearStiffness":
 		value := f32(vm.ArgNumber(L, index))
-		if math.is_nan(value) || math.is_inf(value) || value < 0 ||
+		if math.is_nan(value) ||
+		   math.is_inf(value) ||
+		   value < 0 ||
 		   (key == "FoldCount" && (value > 32 || value != math.floor(value))) ||
 		   (key == "FoldDepth" && value > 1024) ||
 		   (key == "GatherRatio" && value > 1) ||
-		   ((key == "FoldStiffness" || key == "BendStiffness" || key == "StretchStiffness" || key == "ShearStiffness") && value > 1) {
+		   ((key == "FoldStiffness" ||
+					   key == "BendStiffness" ||
+					   key == "StretchStiffness" ||
+					   key == "ShearStiffness") &&
+				   value > 1) {
 			_ = vm.RaiseError(L, "Invalid cloth fold configuration")
 			return true
 		}
 		switch key {
-		case "FoldCount": cloth.fold_count = int(value); cloth.initialized = false
-		case "FoldDepth": cloth.fold_depth = value; cloth.initialized = false
-		case "GatherRatio": cloth.gather_ratio = value; cloth.initialized = false
-		case "FoldStiffness": cloth.fold_stiffness = value
-		case "BendStiffness": cloth.bend_stiffness = value
-		case "StretchStiffness": cloth.stretch_stiffness = value
-		case "ShearStiffness": cloth.shear_stiffness = value
+		case "FoldCount":
+			cloth.fold_count = int(value); cloth.initialized = false
+		case "FoldDepth":
+			cloth.fold_depth = value; cloth.initialized = false
+		case "GatherRatio":
+			cloth.gather_ratio = value; cloth.initialized = false
+		case "FoldStiffness":
+			cloth.fold_stiffness = value
+		case "BendStiffness":
+			cloth.bend_stiffness = value
+		case "StretchStiffness":
+			cloth.stretch_stiffness = value
+		case "ShearStiffness":
+			cloth.shear_stiffness = value
 		}
 	case "Attachment0", "Attachment1":
 		value := object_from_argument(L, index)
@@ -557,7 +624,8 @@ cloth_set :: proc(
 		if key == "Mass" {cloth.mass = value} else {cloth.damping = value}
 	case "Force":
 		force := datatypes.Arg_Vector3(L, index)
-		if !cloth_finite_vector(force) || max(abs(force.x), abs(force.y), abs(force.z)) > f64(max(f32)) {
+		if !cloth_finite_vector(force) ||
+		   max(abs(force.x), abs(force.y), abs(force.z)) > f64(max(f32)) {
 			_ = vm.RaiseError(L, "Cloth.Force must be finite")
 			return true
 		}
@@ -602,9 +670,21 @@ Register_Cloth :: proc(registry: ^Registry) {
 		namecall = cloth_namecall,
 		clone = cloth_clone,
 		properties = []string {
-			"ClothType", "SegmentsX", "SegmentsY", "RenderSegmentsX", "RenderSegmentsY",
-			"SolverIterations", "SelfCollision", "StretchStiffness", "ShearStiffness",
-			"CustomPins", "FoldCount", "FoldDepth", "GatherRatio", "FoldStiffness", "BendStiffness",
+			"ClothType",
+			"SegmentsX",
+			"SegmentsY",
+			"RenderSegmentsX",
+			"RenderSegmentsY",
+			"SolverIterations",
+			"SelfCollision",
+			"StretchStiffness",
+			"ShearStiffness",
+			"CustomPins",
+			"FoldCount",
+			"FoldDepth",
+			"GatherRatio",
+			"FoldStiffness",
+			"BendStiffness",
 			"Attachment0",
 			"Attachment1",
 			"Size",
@@ -617,7 +697,21 @@ Register_Cloth :: proc(registry: ^Registry) {
 			"Force",
 		},
 		events = []string{"Touched"},
-		methods = []string{"ApplyImpulse", "PinVertex", "PinPoint", "PinRegion", "UnpinVertex", "UnpinPoint", "SetPinWeight", "GetPinWeight", "ResetSimulation", "ClearPins", "GetPins", "GetVertexCount", "GetVertexPosition"},
+		methods = []string {
+			"ApplyImpulse",
+			"PinVertex",
+			"PinPoint",
+			"PinRegion",
+			"UnpinVertex",
+			"UnpinPoint",
+			"SetPinWeight",
+			"GetPinWeight",
+			"ResetSimulation",
+			"ClearPins",
+			"GetPins",
+			"GetVertexCount",
+			"GetVertexPosition",
+		},
 	)
 }
 

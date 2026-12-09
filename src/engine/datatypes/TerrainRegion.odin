@@ -1,7 +1,7 @@
 package datatypes
 
-import "core:fmt"
 import vm "../vm"
+import "core:fmt"
 
 TerrainRegion :: struct {
 	size:      Vector3int16,
@@ -20,8 +20,8 @@ TerrainRegion_New :: proc(size: Vector3int16) -> TerrainRegion {
 	nx, ny, nz := terrain_region_dimensions(size)
 	count := nx * ny * nz
 
-	return TerrainRegion{
-		size      = size,
+	return TerrainRegion {
+		size = size,
 		materials = make([]i64, count),
 		occupancy = make([]f32, count),
 	}
@@ -32,32 +32,20 @@ TerrainRegion_Index :: proc(region: ^TerrainRegion, x, y, z: int) -> (int, bool)
 	if x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz {
 		return 0, false
 	}
-	return (x*ny + y)*nz + z, true
+	return (x * ny + y) * nz + z, true
 }
 
-push_terrain_region :: proc(
-	L: ^vm.State,
-	binding: ^vm.Userdata_Binding,
-	value: TerrainRegion,
-) {
+push_terrain_region :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding, value: TerrainRegion) {
 	stored := new(TerrainRegion)
 	stored^ = value
 	vm.PushUserdata(&vm.VM{L = L}, stored, binding)
 }
 
-Push_TerrainRegion :: proc(
-	L: ^vm.State,
-	registry: ^Registry,
-	value: TerrainRegion,
-) {
+Push_TerrainRegion :: proc(L: ^vm.State, registry: ^Registry, value: TerrainRegion) {
 	push_terrain_region(L, &registry.terrain_region, value)
 }
 
-Arg_TerrainRegion :: proc(
-	L: ^vm.State,
-	index: int,
-	registry: ^Registry,
-) -> ^TerrainRegion {
+Arg_TerrainRegion :: proc(L: ^vm.State, index: int, registry: ^Registry) -> ^TerrainRegion {
 	if registry == nil || !vm.IsUserdataType(L, index, &registry.terrain_region) {
 		_ = vm.RaiseError(L, "expected TerrainRegion")
 		return nil
@@ -65,12 +53,7 @@ Arg_TerrainRegion :: proc(
 	return cast(^TerrainRegion)vm.UserdataValue(L, index)
 }
 
-terrain_region_get :: proc(
-	L: ^vm.State,
-	value,
-	ctx: rawptr,
-	key: string,
-) -> bool {
+terrain_region_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	region := cast(^TerrainRegion)value
 	binding := cast(^vm.Userdata_Binding)ctx
 	registry := registry_from_binding(binding)
@@ -92,12 +75,7 @@ terrain_region_get :: proc(
 	return true
 }
 
-terrain_region_namecall :: proc(
-	L: ^vm.State,
-	value,
-	ctx: rawptr,
-	method: string,
-) -> (i32, bool) {
+terrain_region_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i32, bool) {
 	switch method {
 	case "Destroy":
 		// TerrainRegion has no native resources beyond its own slices, which the
@@ -120,18 +98,15 @@ terrain_region_destroy :: proc(value, ctx: rawptr) {
 }
 
 TerrainRegion_Luau_Binding :: proc() -> vm.Userdata_Binding {
-	return vm.Userdata_Binding{
-		name     = "TerrainRegion",
-		get      = terrain_region_get,
+	return vm.Userdata_Binding {
+		name = "TerrainRegion",
+		get = terrain_region_get,
 		namecall = terrain_region_namecall,
-		string   = terrain_region_string,
-		destroy  = terrain_region_destroy,
+		string = terrain_region_string,
+		destroy = terrain_region_destroy,
 	}
 }
 
-TerrainRegion_Install_Fields :: proc(
-	L: ^vm.State,
-	binding: ^vm.Userdata_Binding,
-) {
+TerrainRegion_Install_Fields :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding) {
 	// TerrainRegion is Not Creatable; there is nothing to install.
 }

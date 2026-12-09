@@ -1,10 +1,10 @@
 package main
 
-import "core:fmt"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:fmt"
 
 STEP_DT :: f32(1.0 / 60.0)
 
@@ -48,17 +48,25 @@ main :: proc() {
 	player := services.Players_Add(players, client_vm.L, 1, "Player1")
 	players.local_player = player
 
-	run(&server_vm, `
+	run(
+		&server_vm,
+		`
 assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39477))
 local template = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 local bootstrap = Instance.new("LocalScript", template)
 bootstrap.Name = "NetBootstrap"
 bootstrap.Source = "_G.net_bootstrap_ran = true"
-`, "server_setup")
+`,
+		"server_setup",
+	)
 
-	run(&client_vm, `assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39477))`, "client_connect")
+	run(
+		&client_vm,
+		`assert(game:GetService("ReplicatorService"):ConnectClient("127.0.0.1", 39477))`,
+		"client_connect",
+	)
 
-	for frame in 0..<60 {
+	for frame in 0 ..< 60 {
 		engine_runtime.Environment_Update_Step(&server, &server_vm, STEP_DT)
 		engine_runtime.Environment_Update_Step(&client, &client_vm, STEP_DT)
 		engine_runtime.Environment_Render_Step(&server, &server_vm, STEP_DT)
@@ -68,13 +76,15 @@ bootstrap.Source = "_G.net_bootstrap_ran = true"
 			ctx := services.Ensure_Service(&client.services, "ScriptContext")
 			fmt.println("ScriptContext on client:", ctx != nil)
 			data_model := cast(^services.DataModel)ctx.parent
-			fmt.println("data_model:", data_model != nil, "registry:", data_model != nil && data_model.registry != nil)
+			fmt.println(
+				"data_model:",
+				data_model != nil,
+				"registry:",
+				data_model != nil && data_model.registry != nil,
+			)
 			starter := services.Ensure_Service(&client.services, "StarterPlayer")
 			fmt.println("starter player:", starter != nil)
-			copied := services.ClientScripts_Prepare_Local_Player(
-				data_model,
-				player,
-			)
+			copied := services.ClientScripts_Prepare_Local_Player(data_model, player)
 			fmt.println("direct Prepare copied:", copied)
 			fmt.println("player_scripts after prepare:", player.player_scripts != nil)
 			dump_children(&player.object, "client Player1 after direct Prepare")

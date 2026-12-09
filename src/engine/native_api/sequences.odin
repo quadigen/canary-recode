@@ -10,7 +10,7 @@ SDK_NumberSequenceKeypoint :: struct {
 }
 
 SDK_ColorSequenceKeypoint :: struct {
-	time: f64,
+	time:  f64,
 	value: SDK_Color3,
 }
 
@@ -30,51 +30,79 @@ SDK_ColorSequence :: struct {
 
 SDK_SEQUENCE_KEYPOINT_MAX :: 256
 
-sdk_number_sequence_from_c :: proc(input: [^]SDK_NumberSequenceKeypoint, count: u64) -> (datatypes.NumberSequence, bool) {
+sdk_number_sequence_from_c :: proc(
+	input: [^]SDK_NumberSequenceKeypoint,
+	count: u64,
+) -> (
+	datatypes.NumberSequence,
+	bool,
+) {
 	if input == nil || count < 2 || count > SDK_SEQUENCE_KEYPOINT_MAX {return {}, false}
 	keypoints := make([]datatypes.NumberSequenceKeypoint, int(count))
 	defer delete(keypoints)
 	for i in 0 ..< int(count) {
 		point := input[i]
-		keypoints[i] = datatypes.NumberSequenceKeypoint{
-			Time = f32(point.time),
-			Value = f32(point.value),
+		keypoints[i] = datatypes.NumberSequenceKeypoint {
+			Time     = f32(point.time),
+			Value    = f32(point.value),
 			Envelope = f32(point.envelope),
 		}
 	}
 	return datatypes.NumberSequence_FromKeypoints(keypoints)
 }
 
-sdk_color_sequence_from_c :: proc(input: [^]SDK_ColorSequenceKeypoint, count: u64) -> (datatypes.ColorSequence, bool) {
+sdk_color_sequence_from_c :: proc(
+	input: [^]SDK_ColorSequenceKeypoint,
+	count: u64,
+) -> (
+	datatypes.ColorSequence,
+	bool,
+) {
 	if input == nil || count < 2 || count > SDK_SEQUENCE_KEYPOINT_MAX {return {}, false}
 	keypoints := make([]datatypes.ColorSequenceKeypoint, int(count))
 	defer delete(keypoints)
 	for i in 0 ..< int(count) {
 		point := input[i]
-		keypoints[i] = datatypes.ColorSequenceKeypoint{
+		keypoints[i] = datatypes.ColorSequenceKeypoint {
 			Time = f32(point.time),
-			Value = datatypes.Color3{R = f32(point.value.r), G = f32(point.value.g), B = f32(point.value.b)},
+			Value = datatypes.Color3 {
+				R = f32(point.value.r),
+				G = f32(point.value.g),
+				B = f32(point.value.b),
+			},
 		}
 	}
 	return datatypes.ColorSequence_FromKeypoints(keypoints)
 }
 
-sdk_copy_number_sequence :: proc(value: datatypes.NumberSequence, output: [^]SDK_NumberSequenceKeypoint, capacity: u64) -> i64 {
+sdk_copy_number_sequence :: proc(
+	value: datatypes.NumberSequence,
+	output: [^]SDK_NumberSequenceKeypoint,
+	capacity: u64,
+) -> i64 {
 	if output != nil {
 		for i in 0 ..< int(min(u64(len(value.Keypoints)), capacity)) {
 			point := value.Keypoints[i]
-			output[i] = SDK_NumberSequenceKeypoint{f64(point.Time), f64(point.Value), f64(point.Envelope)}
+			output[i] = SDK_NumberSequenceKeypoint {
+				f64(point.Time),
+				f64(point.Value),
+				f64(point.Envelope),
+			}
 		}
 	}
 	return i64(len(value.Keypoints))
 }
 
-sdk_copy_color_sequence :: proc(value: datatypes.ColorSequence, output: [^]SDK_ColorSequenceKeypoint, capacity: u64) -> i64 {
+sdk_copy_color_sequence :: proc(
+	value: datatypes.ColorSequence,
+	output: [^]SDK_ColorSequenceKeypoint,
+	capacity: u64,
+) -> i64 {
 	if output != nil {
 		for i in 0 ..< int(min(u64(len(value.Keypoints)), capacity)) {
 			point := value.Keypoints[i]
-			output[i] = SDK_ColorSequenceKeypoint{
-				time = f64(point.Time),
+			output[i] = SDK_ColorSequenceKeypoint {
+				time  = f64(point.Time),
 				value = SDK_Color3{f64(point.Value.R), f64(point.Value.G), f64(point.Value.B)},
 			}
 		}
@@ -92,8 +120,13 @@ Kinemium_HandleCopyNumberSequence :: proc "c" (
 ) -> i64 {
 	context = odin_runtime.default_context()
 	object := resolve_handle(ctx, handle)
-	if ctx == nil || !ctx.active || object == nil || property == nil ||
-	   (output == nil && capacity != 0) || ctx.script_vm == nil || ctx.script_vm.L == nil ||
+	if ctx == nil ||
+	   !ctx.active ||
+	   object == nil ||
+	   property == nil ||
+	   (output == nil && capacity != 0) ||
+	   ctx.script_vm == nil ||
+	   ctx.script_vm.L == nil ||
 	   ctx.datatypes == nil {return -1}
 	L := ctx.script_vm.L
 	top := vm.StackTop(L)
@@ -126,7 +159,13 @@ Kinemium_HandleSetNumberSequence :: proc "c" (
 		return false
 	}
 	defer datatypes.NumberSequence_Destroy(value)
-	return sdk_property_set(ctx, object, string(property), .NumberSequence, number_sequence = value)
+	return sdk_property_set(
+		ctx,
+		object,
+		string(property),
+		.NumberSequence,
+		number_sequence = value,
+	)
 }
 
 @(export)
@@ -139,8 +178,13 @@ Kinemium_HandleCopyColorSequence :: proc "c" (
 ) -> i64 {
 	context = odin_runtime.default_context()
 	object := resolve_handle(ctx, handle)
-	if ctx == nil || !ctx.active || object == nil || property == nil ||
-	   (output == nil && capacity != 0) || ctx.script_vm == nil || ctx.script_vm.L == nil ||
+	if ctx == nil ||
+	   !ctx.active ||
+	   object == nil ||
+	   property == nil ||
+	   (output == nil && capacity != 0) ||
+	   ctx.script_vm == nil ||
+	   ctx.script_vm.L == nil ||
 	   ctx.datatypes == nil {return -1}
 	L := ctx.script_vm.L
 	top := vm.StackTop(L)
@@ -184,7 +228,12 @@ Kinemium_SetGlobalNumberSequence :: proc "c" (
 	count: u64,
 ) -> bool {
 	context = odin_runtime.default_context()
-	if ctx == nil || !ctx.active || name == nil || ctx.script_vm == nil || ctx.script_vm.L == nil || ctx.datatypes == nil {return false}
+	if ctx == nil ||
+	   !ctx.active ||
+	   name == nil ||
+	   ctx.script_vm == nil ||
+	   ctx.script_vm.L == nil ||
+	   ctx.datatypes == nil {return false}
 	value, valid := sdk_number_sequence_from_c(keypoints, count)
 	if !valid {
 		sdk_error(ctx, "NumberSequence requires 2 to 256 ordered keypoints spanning time 0 to 1")
@@ -205,8 +254,13 @@ Kinemium_CopyGlobalNumberSequence :: proc "c" (
 	capacity: u64,
 ) -> i64 {
 	context = odin_runtime.default_context()
-	if ctx == nil || !ctx.active || name == nil || (output == nil && capacity != 0) ||
-	   ctx.script_vm == nil || ctx.script_vm.L == nil || ctx.datatypes == nil {return -1}
+	if ctx == nil ||
+	   !ctx.active ||
+	   name == nil ||
+	   (output == nil && capacity != 0) ||
+	   ctx.script_vm == nil ||
+	   ctx.script_vm.L == nil ||
+	   ctx.datatypes == nil {return -1}
 	L := ctx.script_vm.L
 	top := vm.StackTop(L)
 	defer vm.SetStackTop(L, top)
@@ -215,7 +269,11 @@ Kinemium_CopyGlobalNumberSequence :: proc "c" (
 		sdk_error(ctx, "global is not a NumberSequence")
 		return -1
 	}
-	result := sdk_copy_number_sequence(datatypes.Arg_NumberSequence(L, -1, ctx.datatypes), output, capacity)
+	result := sdk_copy_number_sequence(
+		datatypes.Arg_NumberSequence(L, -1, ctx.datatypes),
+		output,
+		capacity,
+	)
 	sdk_clear_error(ctx)
 	return result
 }
@@ -228,7 +286,12 @@ Kinemium_SetGlobalColorSequence :: proc "c" (
 	count: u64,
 ) -> bool {
 	context = odin_runtime.default_context()
-	if ctx == nil || !ctx.active || name == nil || ctx.script_vm == nil || ctx.script_vm.L == nil || ctx.datatypes == nil {return false}
+	if ctx == nil ||
+	   !ctx.active ||
+	   name == nil ||
+	   ctx.script_vm == nil ||
+	   ctx.script_vm.L == nil ||
+	   ctx.datatypes == nil {return false}
 	value, valid := sdk_color_sequence_from_c(keypoints, count)
 	if !valid {
 		sdk_error(ctx, "ColorSequence requires 2 to 256 ordered keypoints spanning time 0 to 1")
@@ -249,8 +312,13 @@ Kinemium_CopyGlobalColorSequence :: proc "c" (
 	capacity: u64,
 ) -> i64 {
 	context = odin_runtime.default_context()
-	if ctx == nil || !ctx.active || name == nil || (output == nil && capacity != 0) ||
-	   ctx.script_vm == nil || ctx.script_vm.L == nil || ctx.datatypes == nil {return -1}
+	if ctx == nil ||
+	   !ctx.active ||
+	   name == nil ||
+	   (output == nil && capacity != 0) ||
+	   ctx.script_vm == nil ||
+	   ctx.script_vm.L == nil ||
+	   ctx.datatypes == nil {return -1}
 	L := ctx.script_vm.L
 	top := vm.StackTop(L)
 	defer vm.SetStackTop(L, top)
@@ -259,7 +327,11 @@ Kinemium_CopyGlobalColorSequence :: proc "c" (
 		sdk_error(ctx, "global is not a ColorSequence")
 		return -1
 	}
-	result := sdk_copy_color_sequence(datatypes.Arg_ColorSequence(L, -1, ctx.datatypes), output, capacity)
+	result := sdk_copy_color_sequence(
+		datatypes.Arg_ColorSequence(L, -1, ctx.datatypes),
+		output,
+		capacity,
+	)
 	sdk_clear_error(ctx)
 	return result
 }

@@ -35,23 +35,23 @@ Playtest_Warning :: struct {
 }
 
 PlaytestService :: struct {
-	using service:     Service,
-	server_process:    os.Process,
-	client_process:    os.Process,
-	server_output:     Playtest_Output,
-	client_output:     Playtest_Output,
-	forwarding_output: bool,
-	running:           bool,
-	singleplayer:      bool,
-	android_session:   bool,
-	last_exit_code:    int,
-	last_error:        string,
-	map_path:          string,
-	temp_map_dir:      string,
+	using service:      Service,
+	server_process:     os.Process,
+	client_process:     os.Process,
+	server_output:      Playtest_Output,
+	client_output:      Playtest_Output,
+	forwarding_output:  bool,
+	running:            bool,
+	singleplayer:       bool,
+	android_session:    bool,
+	last_exit_code:     int,
+	last_error:         string,
+	map_path:           string,
+	temp_map_dir:       string,
 	temp_extension_dir: string,
-	tree_dir:          string,
-	tree_sequence:     u32,
-	tree_pending:      [2]Playtest_Tree_Pending,
+	tree_dir:           string,
+	tree_sequence:      u32,
+	tree_pending:       [2]Playtest_Tree_Pending,
 }
 
 PLAYTEST_ADDRESS :: "127.0.0.1"
@@ -439,15 +439,15 @@ Playtest_Session_Mode :: enum {
 
 
 Playtest_Launch :: struct {
-	mode:            Playtest_Session_Mode,
-	map_path:        string,
-	address:         string,
-	port:            u16,
-	headless:        bool,
-	client_headless: bool,
-	pause_on_error:  bool,
-	tree_dir:        string,
-	native_extensions: [dynamic]string,
+	mode:                 Playtest_Session_Mode,
+	map_path:             string,
+	address:              string,
+	port:                 u16,
+	headless:             bool,
+	client_headless:      bool,
+	pause_on_error:       bool,
+	tree_dir:             string,
+	native_extensions:    [dynamic]string,
 	native_extension_dir: string,
 }
 
@@ -489,15 +489,24 @@ playtest_command :: proc(args: []string, launch: Playtest_Launch, client := true
 }
 
 playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, string) {
-	directory, directory_err := os.make_directory_temp("", "kinemium-playtest-extensions-*", context.allocator)
+	directory, directory_err := os.make_directory_temp(
+		"",
+		"kinemium-playtest-extensions-*",
+		context.allocator,
+	)
 	if directory_err != nil {
-		return "", false, native_plugin_owned_error("could not create the temporary native extension directory")
+		return "", false, native_plugin_owned_error(
+			"could not create the temporary native extension directory",
+		)
 	}
 	when ODIN_OS != .Windows {
-		if os.change_mode(directory, os.Permissions{.Read_User, .Write_User, .Execute_User}) != nil {
+		if os.change_mode(directory, os.Permissions{.Read_User, .Write_User, .Execute_User}) !=
+		   nil {
 			_ = os.remove_all(directory)
 			delete(directory)
-			return "", false, native_plugin_owned_error("could not secure the temporary native extension directory")
+			return "", false, native_plugin_owned_error(
+				"could not secure the temporary native extension directory",
+			)
 		}
 	}
 
@@ -512,7 +521,10 @@ playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, s
 		if archive_path == "" || (!is_directory_package && !is_zip_package) {
 			_ = os.remove_all(directory)
 			delete(directory)
-			return "", false, fmt.aprintf("native extension package is missing or invalid: %s", archive_path)
+			return "", false, fmt.aprintf(
+				"native extension package is missing or invalid: %s",
+				archive_path,
+			)
 		}
 		manifest, valid, manifest_error := native_plugin_package_manifest(archive_path)
 		if !valid {
@@ -525,7 +537,10 @@ playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, s
 			if id == manifest.id {duplicate = true; break}
 		}
 		if duplicate {
-			message := fmt.aprintf("duplicate native extension id in playtest dependencies: %s", manifest.id)
+			message := fmt.aprintf(
+				"duplicate native extension id in playtest dependencies: %s",
+				manifest.id,
+			)
 			native_plugin_manifest_destroy(&manifest)
 			_ = os.remove_all(directory)
 			delete(directory)
@@ -554,7 +569,9 @@ playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, s
 			native_plugin_manifest_destroy(&manifest)
 			_ = os.remove_all(directory)
 			delete(directory)
-			return "", false, native_plugin_owned_error("could not build a temporary native extension package path")
+			return "", false, native_plugin_owned_error(
+				"could not build a temporary native extension package path",
+			)
 		}
 		staged_package := native_plugin_extract_archive(archive_path, package_dir)
 		if is_directory_package {
@@ -585,7 +602,10 @@ playtest_append_loaded_native_extensions :: proc(
 	service: ^PlaytestService,
 	paths: ^[dynamic]string,
 ) {
-	if service == nil || service.data_model == nil || service.data_model.registry == nil || paths == nil {return}
+	if service == nil ||
+	   service.data_model == nil ||
+	   service.data_model.registry == nil ||
+	   paths == nil {return}
 	descriptor := Find_Service(service.data_model.registry, "NativePluginLoader")
 	if descriptor == nil {return}
 	loader := cast(^NativePluginLoader)descriptor.object
@@ -597,13 +617,18 @@ playtest_append_loaded_native_extensions :: proc(
 		if plugin.execution != "trusted-in-process" || plugin.archive_path == "" {continue}
 		if !os.is_directory(plugin.archive_path) &&
 		   !(os.is_file(plugin.archive_path) && strings.has_suffix(plugin.archive_path, ".zip")) {
-			fmt.printf("[Playtest] unable to stage active native extension %s: package path is unavailable\n", plugin.id)
+			fmt.printf(
+				"[Playtest] unable to stage active native extension %s: package path is unavailable\n",
+				plugin.id,
+			)
 			continue
 		}
 
 		duplicate := false
 		for existing_path in paths^ {
-			existing_manifest, existing_valid, existing_error := native_plugin_package_manifest(existing_path)
+			existing_manifest, existing_valid, existing_error := native_plugin_package_manifest(
+				existing_path,
+			)
 			if existing_error != "" {delete(existing_error)}
 			if existing_valid {
 				duplicate = existing_manifest.id == plugin.id
@@ -863,7 +888,9 @@ playtest_launch :: proc(
 		}
 	}
 	playtest_append_loaded_native_extensions(service, &launch.native_extensions)
-	extension_dir, extensions_ok, extensions_error := playtest_stage_native_extensions(launch.native_extensions[:])
+	extension_dir, extensions_ok, extensions_error := playtest_stage_native_extensions(
+		launch.native_extensions[:],
+	)
 	if !extensions_ok {
 		playtest_abandon_map(service, path, map_owned)
 		playtest_set_error(service, extensions_error)

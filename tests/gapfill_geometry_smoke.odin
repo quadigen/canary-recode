@@ -1,40 +1,40 @@
 package main
 
-import "core:fmt"
-import "core:os"
 import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import target "../src/engine/target"
 import vm "../src/engine/vm"
+import "core:fmt"
+import "core:os"
 
 main :: proc() {
-    if len(os.args) < 2 {panic("pass installed GapFill package directory")}
-    target.set_mode(.Editor)
-    state := vm.New()
-    environment: engine_runtime.Environment
-    engine_runtime.Environment_Init(&environment, &state, nil, .Editor)
-    defer {
-        vm.Close(&state)
-        engine_runtime.Environment_Destroy(&environment)
-    }
-    packages_object := services.Ensure_Service(&environment.services, "Packages")
-    assert(packages_object != nil)
-    packages := cast(^services.Packages)packages_object
-    assert(services.Packages_Run_Plugin_Directory(packages, os.args[1]))
-    for _ in 0..<50 {
-        engine_runtime.Environment_Update_Step(&environment, &state, 1.0/60.0)
-    }
-    assert(len(packages.plugin_roots) > 0)
-    root := packages.plugin_roots[0]
-    fmt.printf("GapFill root=%s children=%d\n", root.name, len(root.children))
-    src := classes.Find_First_Child(root, "Src")
-    assert(src != nil)
-    module := classes.Find_First_Child(src, "doFill")
-    assert(module != nil)
-    classes.Push_Object(state.L, module)
-    vm.SetGlobal(state.L, "GapFillDoFill")
-    code := `
+	if len(os.args) < 2 {panic("pass installed GapFill package directory")}
+	target.set_mode(.Editor)
+	state := vm.New()
+	environment: engine_runtime.Environment
+	engine_runtime.Environment_Init(&environment, &state, nil, .Editor)
+	defer {
+		vm.Close(&state)
+		engine_runtime.Environment_Destroy(&environment)
+	}
+	packages_object := services.Ensure_Service(&environment.services, "Packages")
+	assert(packages_object != nil)
+	packages := cast(^services.Packages)packages_object
+	assert(services.Packages_Run_Plugin_Directory(packages, os.args[1]))
+	for _ in 0 ..< 50 {
+		engine_runtime.Environment_Update_Step(&environment, &state, 1.0 / 60.0)
+	}
+	assert(len(packages.plugin_roots) > 0)
+	root := packages.plugin_roots[0]
+	fmt.printf("GapFill root=%s children=%d\n", root.name, len(root.children))
+	src := classes.Find_First_Child(root, "Src")
+	assert(src != nil)
+	module := classes.Find_First_Child(src, "doFill")
+	assert(module != nil)
+	classes.Push_Object(state.L, module)
+	vm.SetGlobal(state.L, "GapFillDoFill")
+	code := `
 local partA = Instance.new("Part")
 partA.Name = "SourceEdgeA"
 partA.Size = Vector3.new(2, 1, 2)
@@ -82,11 +82,11 @@ partA.CustomPhysicalProperties = nil
 assert(partA.CustomPhysicalProperties == nil)
 print("GAPFILL_GEOMETRY_TEST_PASSED", #result, #triangles)
 `
-    ok, err := vm.RunInternal(&state, code, "gapfill_geometry_smoke")
-    if !ok {
-        fmt.eprintln(err)
-        delete(err)
-        panic("GapFill geometry failed")
-    }
-    fmt.println("GAPFILL_GEOMETRY_SMOKE_PASSED")
+	ok, err := vm.RunInternal(&state, code, "gapfill_geometry_smoke")
+	if !ok {
+		fmt.eprintln(err)
+		delete(err)
+		panic("GapFill geometry failed")
+	}
+	fmt.println("GAPFILL_GEOMETRY_SMOKE_PASSED")
 }

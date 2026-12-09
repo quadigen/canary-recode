@@ -3,14 +3,14 @@ package nbio
 import "core:container/queue"
 import "core:net"
 import "core:os"
-import "core:time"
 import "core:sys/kqueue"
 import "core:sys/posix"
+import "core:time"
 
 _init :: proc(io: ^IO, allocator := context.allocator) -> (err: os.Errno) {
 	qerr: posix.Errno
 	io.kq, qerr = kqueue.kqueue()
-	if qerr != nil { return kq_err_to_os_err(qerr) }
+	if qerr != nil {return kq_err_to_os_err(qerr)}
 
 	pool_init(&io.completion_pool, allocator = allocator)
 
@@ -52,12 +52,17 @@ _listen :: proc(socket: net.TCP_Socket, backlog := 1000) -> net.Network_Error {
 	return nil
 }
 
-_accept :: proc(io: ^IO, socket: net.TCP_Socket, user: rawptr, callback: On_Accept) -> ^Completion {
+_accept :: proc(
+	io: ^IO,
+	socket: net.TCP_Socket,
+	user: rawptr,
+	callback: On_Accept,
+) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
-	completion.ctx       = context
+	completion.ctx = context
 	completion.user_data = user
-	completion.operation = Op_Accept{
+	completion.operation = Op_Accept {
 		callback = callback,
 		sock     = socket,
 	}
@@ -70,19 +75,23 @@ _accept :: proc(io: ^IO, socket: net.TCP_Socket, user: rawptr, callback: On_Acce
 _close :: proc(io: ^IO, fd: Closable, user: rawptr, callback: On_Close) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
-	completion.ctx           = context
-	completion.user_data     = user
+	completion.ctx = context
+	completion.user_data = user
 
-	completion.operation = Op_Close{
+	completion.operation = Op_Close {
 		callback = callback,
 	}
 	op := &completion.operation.(Op_Close)
 
 	switch h in fd {
-	case net.TCP_Socket: op.handle = os.Handle(h)
-	case net.UDP_Socket: op.handle = os.Handle(h)
-	case net.Socket:     op.handle = os.Handle(h)
-	case os.Handle:      op.handle = h
+	case net.TCP_Socket:
+		op.handle = os.Handle(h)
+	case net.UDP_Socket:
+		op.handle = os.Handle(h)
+	case net.Socket:
+		op.handle = os.Handle(h)
+	case os.Handle:
+		op.handle = h
 	}
 
 	queue.push_back(&io.completed, completion)
@@ -90,7 +99,15 @@ _close :: proc(io: ^IO, fd: Closable, user: rawptr, callback: On_Close) -> ^Comp
 }
 
 // TODO: maybe call this dial?
-_connect :: proc(io: ^IO, endpoint: net.Endpoint, user: rawptr, callback: On_Connect) -> (^Completion, net.Network_Error) {
+_connect :: proc(
+	io: ^IO,
+	endpoint: net.Endpoint,
+	user: rawptr,
+	callback: On_Connect,
+) -> (
+	^Completion,
+	net.Network_Error,
+) {
 	if endpoint.port == 0 {
 		return nil, net.Dial_Error.Port_Required
 	}
@@ -144,7 +161,14 @@ _read :: proc(
 	return completion
 }
 
-_recv :: proc(io: ^IO, socket: net.Any_Socket, buf: []byte, user: rawptr, callback: On_Recv, all := false) -> ^Completion {
+_recv :: proc(
+	io: ^IO,
+	socket: net.Any_Socket,
+	buf: []byte,
+	user: rawptr,
+	callback: On_Recv,
+	all := false,
+) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 	completion.ctx = context
 	completion.user_data = user
@@ -240,12 +264,19 @@ _next_tick :: proc(io: ^IO, user: rawptr, callback: On_Next_Tick) -> ^Completion
 	return completion
 }
 
-_poll :: proc(io: ^IO, fd: os.Handle, event: Poll_Event, multi: bool, user: rawptr, callback: On_Poll) -> ^Completion {
+_poll :: proc(
+	io: ^IO,
+	fd: os.Handle,
+	event: Poll_Event,
+	multi: bool,
+	user: rawptr,
+	callback: On_Poll,
+) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
 	completion.ctx = context
 	completion.user_data = user
-	completion.operation = Op_Poll{
+	completion.operation = Op_Poll {
 		callback = callback,
 		fd       = fd,
 		event    = event,
@@ -260,7 +291,7 @@ _poll_remove :: proc(io: ^IO, fd: os.Handle, event: Poll_Event) -> ^Completion {
 	completion := pool_get(&io.completion_pool)
 
 	completion.ctx = context
-	completion.operation = Op_Poll_Remove{
+	completion.operation = Op_Poll_Remove {
 		fd    = fd,
 		event = event,
 	}

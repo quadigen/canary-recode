@@ -14,29 +14,29 @@ Physics_Class := classes.Class_Info {
 }
 
 Physics_Body :: struct {
-	object:                ^classes.Object,
-	body_id:               kineffi.JPH_BodyID,
-	layer:                 kineffi.JPH_ObjectLayer,
-	size:                  datatypes.Vector3,
-	shape:                 enums.PartType,
-	material:              enums.Material,
+	object:                         ^classes.Object,
+	body_id:                        kineffi.JPH_BodyID,
+	layer:                          kineffi.JPH_ObjectLayer,
+	size:                           datatypes.Vector3,
+	shape:                          enums.PartType,
+	material:                       enums.Material,
 	has_custom_physical_properties: bool,
-	custom_physical_properties: datatypes.PhysicalProperties,
-	anchored:              bool,
-	can_collide:           bool,
-	remote:                bool,
-	gravity:               datatypes.Vector3,
-	gravity_factor:        f32,
-	motion_properties:     kineffi.JPH_MotionPropertiesRef,
-	volume:                f32,
-	water_submersion:      f32,
-	max_linear_velocity:   f32,
-	last_cframe:           datatypes.CFrame,
-	mesh_id:               string,
-	mesh_index:            u32,
-	editable_mesh_id:      u32,
-	editable_mesh_version: u64,
-	collision_fidelity:    enums.CollisionFidelity,
+	custom_physical_properties:     datatypes.PhysicalProperties,
+	anchored:                       bool,
+	can_collide:                    bool,
+	remote:                         bool,
+	gravity:                        datatypes.Vector3,
+	gravity_factor:                 f32,
+	motion_properties:              kineffi.JPH_MotionPropertiesRef,
+	volume:                         f32,
+	water_submersion:               f32,
+	max_linear_velocity:            f32,
+	last_cframe:                    datatypes.CFrame,
+	mesh_id:                        string,
+	mesh_index:                     u32,
+	editable_mesh_id:               u32,
+	editable_mesh_version:          u64,
+	collision_fidelity:             enums.CollisionFidelity,
 }
 
 Physics :: struct {
@@ -77,12 +77,12 @@ Physics :: struct {
 	sync_bumped:                  bool,
 	body_ids:                     [dynamic]kineffi.JPH_BodyID,
 	initialized:                  bool,
-	cloth_candidates: [dynamic]kineffi.JPH_BodyID,
-	cloth_collision_shape: kineffi.JPH_ShapeRef,
-	water_splashes: [WATER_SPLASH_CAPACITY]Water_Splash_Event,
-	water_splash_count: int,
-	cloth_jobs: [dynamic]Cloth_Physics_Job,
-	cloth_workers: Cloth_Physics_Workers,
+	cloth_candidates:             [dynamic]kineffi.JPH_BodyID,
+	cloth_collision_shape:        kineffi.JPH_ShapeRef,
+	water_splashes:               [WATER_SPLASH_CAPACITY]Water_Splash_Event,
+	water_splash_count:           int,
+	cloth_jobs:                   [dynamic]Cloth_Physics_Job,
+	cloth_workers:                Cloth_Physics_Workers,
 }
 
 MAX_COLLISION_SUBSTEPS :: 8
@@ -182,7 +182,8 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	service := cast(^Physics)object
 	physics_release_softbodies(service)
 	physics_stop_cloth_workers(service)
-	if service.cloth_collision_shape != nil {kineffi.JPH_Shape_Destroy(service.cloth_collision_shape)}
+	if service.cloth_collision_shape !=
+	   nil {kineffi.JPH_Shape_Destroy(service.cloth_collision_shape)}
 	delete(service.cloth_candidates)
 	delete(service.cloth_jobs)
 

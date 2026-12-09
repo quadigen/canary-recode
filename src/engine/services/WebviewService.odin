@@ -429,7 +429,10 @@ WebviewService_namecall :: proc(
 		)
 		return 1, true
 	case "GetService":
-		classes.Push_Object(L, Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)))
+		classes.Push_Object(
+			L,
+			Service_Get_Service_Accessible(L, &service.service, vm.ArgString(L, 2)),
+		)
 		return 1, true
 	case "Open":
 		when #config(KINE_ANDROID, false) {
