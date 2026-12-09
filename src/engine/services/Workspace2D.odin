@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -30,6 +30,7 @@ WORLD2D_MAX_MATERIAL_VALUE :: f32(100_000)
 World2D_Body :: struct {
 	id:           box2d.BodyId,
 	shape:        box2d.ShapeId,
+	filter:       box2d.Filter,
 	weld:         box2d.JointId,
 	weld_root:    box2d.BodyId,
 	group_index:  i32,
@@ -37,8 +38,21 @@ World2D_Body :: struct {
 	angle:        f32,
 	epoch:        u64,
 }
+World2D_Joint :: struct {
+	id:             box2d.JointId,
+	revision:       u64,
+	body_a, body_b: box2d.BodyId,
+	epoch:          u64,
+}
 Workspace2D :: struct {
-	using service: Service,
+	using service:  Service,
+	joints:         map[^classes.Constraint2D]World2D_Joint,
+	constraints:    [dynamic]^classes.Constraint2D,
+	movers:         [dynamic]World2D_Mover,
+	group_masks:    [classes.PHYSICS2D_GROUP_COUNT]u64,
+	assembly_of:    map[^classes.Part2D]int,
+	current_camera: ^classes.Object,
+	touch_scratch:  [dynamic]^classes.Part2D,
 	body_map:      map[^classes.Part2D]World2D_Body,
 	parts:         [dynamic]^classes.Part2D,
 	part_groups:   [dynamic]i32,
@@ -50,6 +64,9 @@ Workspace2D :: struct {
 	accumulator:   f32,
 	epoch:         u64,
 	width, height: i32,
+	bounds_enabled: bool,
+	bounds_body:    box2d.BodyId,
+	bounds_size:    [2]i32,
 }
 
 Workspace2D_construct :: proc(
@@ -60,7 +77,12 @@ Workspace2D_construct :: proc(
 	service.service = Service_Init(&Workspace2D_Class, "Workspace2D", data_model)
 	service.gravity = {0, 130}
 	service.width, service.height = 1280, 720
+	service.bounds_enabled = true
 	service.body_map = make(map[^classes.Part2D]World2D_Body)
+	for &mask in service.group_masks {mask = classes.PHYSICS2D_ALL_GROUPS}
+	classes.Physics2D_Track_References(&service.object, workspace2d_clear_reference)
+	workspace2d_active = service
+	classes.part2d_touching_query = workspace2d_touching_query
 	return &service.object
 }
 
@@ -70,6 +92,21 @@ workspace2d_ensure_world :: proc(ws: ^Workspace2D) {
 	def.gravity = ws.gravity / WORLD2D_PIXELS_PER_METER
 	def.enableSleep = true
 	ws.world = box2d.CreateWorld(def)
+}
+
+workspace2d_clear_reference :: proc(holder, target: ^classes.Object) {
+	ws := cast(^Workspace2D)holder
+	if ws.current_camera == target {ws.current_camera = nil}
+}
+
+workspace2d_release_joint :: proc(owner: rawptr, c: ^classes.Constraint2D) {
+	ws := cast(^Workspace2D)owner
+	if joint, found := ws.joints[c]; found {
+		if box2d.Joint_IsValid(joint.id) {box2d.DestroyJoint(joint.id)}
+		delete_key(&ws.joints, c)
+	}
+	c.joint_owner, c.joint_release = nil, nil
+	c.active = false
 }
 
 workspace2d_release :: proc(owner: rawptr, part: ^classes.Part2D) {
@@ -88,6 +125,14 @@ Workspace2D_Clear :: proc(ws: ^Workspace2D) {
 		part.physics_owner = nil
 		part.physics_release = nil
 	}
+	for c in ws.joints {
+		c.joint_owner, c.joint_release = nil, nil
+		c.active = false
+	}
+	clear(&ws.joints)
+	clear(&ws.constraints)
+	clear(&ws.movers)
+	clear(&ws.assembly_of)
 	clear(&ws.body_map)
 	clear(&ws.parts)
 	clear(&ws.part_groups)
@@ -96,6 +141,7 @@ Workspace2D_Clear :: proc(ws: ^Workspace2D) {
 	clear(&ws.stale)
 	if box2d.World_IsValid(ws.world) {box2d.DestroyWorld(ws.world)}
 	ws.world = {}
+	ws.bounds_body = {}
 	ws.accumulator = 0
 }
 
@@ -120,6 +166,9 @@ workspace2d_collect :: proc(
 			append(&ws.group_roots, nil)
 			group = -i32(len(ws.group_roots))
 		}
+		if classes.Is_A_Class(child, &classes.Constraint2D_Class) {
+			append(&ws.constraints, cast(^classes.Constraint2D)child)
+		}
 		if classes.Is_A_Class(child, &classes.Part2D_Class) {
 			append(&ws.parts, cast(^classes.Part2D)child)
 			append(
@@ -139,13 +188,13 @@ world2d_bounded :: proc(value, max_abs: f32) -> bool {
 	return world2d_finite(value) && abs(value) <= max_abs
 }
 
-workspace2d_shape :: proc(part: ^classes.Part2D, body: ^World2D_Body) {
+workspace2d_shape :: proc(ws: ^Workspace2D, part: ^classes.Part2D, body: ^World2D_Body) {
 	def := box2d.DefaultShapeDef()
 	def.density = part.density
 	def.material.friction = part.friction
 	def.material.restitution = part.elasticity
-	if !part.can_collide {def.filter.maskBits = 0}
-	def.filter.groupIndex = body.group_index
+	def.filter = workspace2d_part_filter(ws, part, body.group_index)
+	body.filter = def.filter
 	def.userData = part
 	if part.is_ball {
 		circle := box2d.Circle {
@@ -209,7 +258,7 @@ workspace2d_sync :: proc(
 			angle       = angle,
 			group_index = group_index,
 		}
-		workspace2d_shape(part, &body)
+		workspace2d_shape(ws, part, &body)
 		part.physics_owner = ws
 		part.physics_release = workspace2d_release
 		if character {(cast(^classes.CharacterController2D)part).move_and_slide = workspace2d_character_move}
@@ -224,8 +273,12 @@ workspace2d_sync :: proc(
 		if body.size != size || part.shape_dirty {
 			box2d.DestroyShape(body.shape, true)
 			body.size = size
-			workspace2d_shape(part, &body)
+			workspace2d_shape(ws, part, &body)
+		} else if filter := workspace2d_part_filter(ws, part, body.group_index); filter != body.filter {
+			box2d.Shape_SetFilter(body.shape, filter)
+			body.filter = filter
 		}
+		part.filter_dirty = false
 
 		if abs(center[0] - body.center[0]) > 0.001 ||
 		   abs(center[1] - body.center[1]) > 0.001 ||
@@ -286,9 +339,10 @@ workspace2d_sync_welds :: proc(ws: ^Workspace2D) {
 	}
 }
 
-Workspace2D_Step :: proc(ws: ^Workspace2D, workspace: ^Workspace, delta_time: f32) {
+Workspace2D_Step :: proc(ws: ^Workspace2D, workspace: ^Workspace, delta_time: f32, L: ^vm.State = nil) {
 	if ws == nil || workspace == nil {return}
 	workspace2d_ensure_world(ws)
+	workspace2d_refresh_groups(ws)
 	if ws.data_model != nil && ws.data_model.registry != nil {
 		r := ws.data_model.registry.classes.renderer
 		width, height := renderer.viewport_size(r)
@@ -301,11 +355,13 @@ Workspace2D_Step :: proc(ws: ^Workspace2D, workspace: ^Workspace, delta_time: f3
 			ws.width, ws.height = max(i32(f32(width) / scale), 1), max(i32(f32(height) / scale), 1)
 		}
 	}
+	workspace2d_sync_bounds(ws)
 	ws.epoch += 1
 	clear(&ws.parts)
 	clear(&ws.part_groups)
 	clear(&ws.group_roots)
 	clear(&ws.groups)
+	clear(&ws.constraints)
 	workspace2d_collect(ws, &workspace.object, delta_time)
 	workspace2d_collect(ws, &ws.object, delta_time)
 	ctx := classes.Class_Step_Context {
@@ -319,6 +375,12 @@ Workspace2D_Step :: proc(ws: ^Workspace2D, workspace: ^Workspace, delta_time: f3
 	}
 	for part in ws.stale {workspace2d_release(ws, part)}
 	workspace2d_sync_welds(ws)
+	workspace2d_sync_constraints(ws, &ctx)
+	workspace2d_compute_assemblies(ws)
+	if camera := workspace2d_active_camera(ws, workspace); camera != nil {
+		classes.Camera2D_Update_View(camera, &ctx)
+	}
+	defer workspace2d_update_touches(ws, L)
 	if !workspace.simulate_physics {
 		ws.accumulator = 0
 		return
@@ -350,9 +412,12 @@ Workspace2D_Step :: proc(ws: ^Workspace2D, workspace: ^Workspace, delta_time: f3
 		}
 	}
 	for ws.accumulator >= WORLD2D_STEP {
+		workspace2d_drive_servos(ws)
+		workspace2d_drive_movers(ws, WORLD2D_STEP)
 		box2d.World_Step(ws.world, WORLD2D_STEP, 4)
 		ws.accumulator -= WORLD2D_STEP
 	}
+	workspace2d_read_constraints(ws)
 	for part in ws.parts {
 		body, found := ws.body_map[part]
 		if !found ||
@@ -489,8 +554,11 @@ Render_2D :: proc(
 	guilib.clipRect(r.SkiaSurface, viewport)
 	guilib.translate(r.SkiaSurface, viewport.x, viewport.y)
 	camera: ^classes.Camera2D
-	workspace2d_find_camera(&ws.object, &camera)
-	if world_object != nil {workspace2d_find_camera(world_object, &camera)}
+	if world_object != nil {
+		camera = workspace2d_active_camera(cast(^Workspace2D)world_object, ws)
+	} else {
+		workspace2d_find_camera(&ws.object, &camera)
+	}
 	if camera != nil {classes.Camera2D_Apply(camera, &ctx)}
 	workspace2d_render_roots(&ws.object, world_object, &ctx)
 }
@@ -504,8 +572,10 @@ Workspace2D_get :: proc(
 ) -> bool {
 	ws := cast(^Workspace2D)object
 	switch key {
-	case "Raycast":
+	case "Raycast", "Spherecast", "GetPartsInPart", "GetPartBoundsInBox", "GetPartBoundsInRadius":
 		vm.PushUserdataMethod(L, key)
+	case "CurrentCamera":
+		classes.Push_Object(L, workspace2d_current_camera_object(ws))
 	case "Gravity":
 		if dr == nil {return false}
 		datatypes.Push_Vector2(L, dr, {ws.gravity[0], ws.gravity[1]})
@@ -514,6 +584,8 @@ Workspace2D_get :: proc(
 		datatypes.Push_Vector2(L, dr, {f32(ws.width), f32(ws.height)})
 	case "BodyCount":
 		vm.PushNumber(L, f64(len(ws.body_map)))
+	case "ViewportBounds":
+		vm.PushBoolean(L, ws.bounds_enabled)
 	case:
 		return false
 	}
@@ -528,6 +600,24 @@ Workspace2D_set :: proc(
 	index: int,
 ) -> bool {
 	ws := cast(^Workspace2D)object
+	if key == "ViewportBounds" {
+		ws.bounds_enabled = vm.ArgBoolean(L, index)
+		workspace2d_sync_bounds(ws)
+		return true
+	}
+	if key == "CurrentCamera" {
+		if vm.IsNil(L, index) {
+			ws.current_camera = nil
+			return true
+		}
+		camera := classes.object_from_argument(L, index)
+		if camera == nil || !classes.Is_A_Class(camera, &classes.Camera2D_Class) {
+			_ = vm.RaiseError(L, "CurrentCamera must be a Camera2D")
+			return true
+		}
+		ws.current_camera = camera
+		return true
+	}
 	if key != "Gravity" || dr == nil {return false}
 	g := datatypes.Arg_Vector2(L, index, dr)
 	if !world2d_finite(g.X) ||
@@ -549,49 +639,27 @@ Workspace2D_namecall :: proc(
 	i32,
 	bool,
 ) {
-	if method != "Raycast" || dr == nil {return 0, false}
-	ws := cast(^Workspace2D)object
-	origin := datatypes.Arg_Vector2(L, 2, dr)
-	direction := datatypes.Arg_Vector2(L, 3, dr)
-	if !world2d_finite(origin.X) ||
-	   !world2d_finite(origin.Y) ||
-	   !world2d_finite(direction.X) ||
-	   !world2d_finite(direction.Y) {
-		return vm.RaiseError(L, "Raycast origin and direction must be finite"), true
+	if dr == nil {return 0, false}
+	switch method {
+	case "Raycast", "Spherecast", "GetPartsInPart", "GetPartBoundsInBox", "GetPartBoundsInRadius":
+		return Workspace2D_Query(L, cast(^Workspace2D)object, dr, method), true
 	}
-	if !box2d.World_IsValid(ws.world) || (direction.X == 0 && direction.Y == 0) {
-		vm.PushNil(L)
-		return 1, true
-	}
-	hit := box2d.World_CastRayClosest(
-		ws.world,
-		[2]f32{origin.X, origin.Y} / WORLD2D_PIXELS_PER_METER,
-		[2]f32{direction.X, direction.Y} / WORLD2D_PIXELS_PER_METER,
-		box2d.DefaultQueryFilter(),
-	)
-	if !hit.hit {vm.PushNil(L); return 1, true}
-	part := cast(^classes.Part2D)box2d.Shape_GetUserData(hit.shapeId)
-	if part == nil || part.destroyed {vm.PushNil(L); return 1, true}
-	vm.NewTable(L, 0, 4)
-	classes.Push_Object(L, &part.object)
-	vm.SetField(L, -2, "Instance")
-	datatypes.Push_Vector2(
-		L,
-		dr,
-		{hit.point[0] * WORLD2D_PIXELS_PER_METER, hit.point[1] * WORLD2D_PIXELS_PER_METER},
-	)
-	vm.SetField(L, -2, "Position")
-	datatypes.Push_Vector2(L, dr, {hit.normal[0], hit.normal[1]})
-	vm.SetField(L, -2, "Normal")
-	vm.PushNumber(L, f64(datatypes.Vec2_Magnitude(direction) * hit.fraction))
-	vm.SetField(L, -2, "Distance")
-	vm.SetReadOnly(L, -1)
-	return 1, true
+	return 0, false
 }
 
 Workspace2D_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	ws := cast(^Workspace2D)object
 	Workspace2D_Clear(ws)
+	classes.Physics2D_Untrack_References(object)
+	if workspace2d_active == ws {
+		workspace2d_active = nil
+		classes.part2d_touching_query = nil
+	}
+	delete(ws.joints)
+	delete(ws.constraints)
+	delete(ws.movers)
+	delete(ws.assembly_of)
+	delete(ws.touch_scratch)
 	delete(ws.body_map)
 	delete(ws.parts)
 	delete(ws.part_groups)
@@ -612,7 +680,7 @@ Register_Workspace2D_Class :: proc(registry: ^classes.Registry) {
 		get = Workspace2D_get,
 		set = Workspace2D_set,
 		namecall = Workspace2D_namecall,
-		methods = []string{"Raycast"},
-		properties = []string{"Gravity", "BodyCount", "ViewportSize"},
+		methods = []string{"Raycast", "Spherecast", "GetPartsInPart", "GetPartBoundsInBox", "GetPartBoundsInRadius"},
+		properties = []string{"Gravity", "CurrentCamera", "BodyCount", "ViewportSize", "ViewportBounds"},
 	)
 }

@@ -43,3 +43,7 @@ BindToMessageParallel(topic: string, callback: (...any) -> ()): KinemiumConnecti
 ```
 
 Works like `BindToMessage()`, but callbacks begin in the parallel phase. Call `task.synchronize()` before changing ordinary instance properties. Actor callbacks don't run concurrently with one another, so Actors organize phase-safe work rather than providing multi-core Luau execution.
+
+## Sharing data
+
+Use a `SharedTable` to share state between Actors. Unlike instances and attributes, it can be written from the parallel phase. `SharedTableRegistry` finds tables by name.

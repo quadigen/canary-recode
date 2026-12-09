@@ -210,7 +210,20 @@ Camera_Get_Subject_Position :: proc(camera: ^Camera) -> (position: datatypes.Vec
 		return datatypes.Vector3{}, false
 	}
 
-	return datatypes.CFrame_Position(part.cframe), true
+	position = datatypes.CFrame_Position(part.cframe)
+	if h := camera_subject_humanoid(camera.CameraSubject); h != nil && h.camera_offset != {} {
+		// Humanoid.CameraOffset is relative to the root part's facing.
+		offset := datatypes.CFrame_VectorToWorldSpace(part.cframe, h.camera_offset)
+		position = datatypes.Vector3{position.x + offset.x, position.y + offset.y, position.z + offset.z}
+	}
+	return position, true
+}
+
+camera_subject_humanoid :: proc(subject: ^Object) -> ^Humanoid {
+	if subject == nil {return nil}
+	if Is_A_Class(subject, &Humanoid_Class) {return cast(^Humanoid)subject}
+	if h := Find_Child(subject, "Humanoid"); h != nil && Is_A_Class(h, &Humanoid_Class) {return cast(^Humanoid)h}
+	return nil
 }
 
 Camera_Update_Focus :: proc(camera: ^Camera, position: datatypes.Vector3) {

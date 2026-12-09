@@ -14,6 +14,7 @@ import fmt "core:fmt"
 
 import "core:encoding/json"
 import "core:os"
+import "core:reflect"
 import "core:strings"
 
 Plugin_Class := classes.Class_Info {
@@ -60,6 +61,10 @@ PluginButton :: struct {
 	clickable_when_viewport_hidden: bool,
 	triggered:                      ^signals.Signal,
 	clicked:                        ^signals.Signal,
+	// Kinemium extension: a key chord such as "Ctrl+Shift+K" that triggers the action.
+	shortcut:                       string,
+	shortcut_key:                   enums.KeyCode,
+	shortcut_mods:                  bit_set[enums.ModifierKey],
 }
 
 PluginAction :: struct {
@@ -506,6 +511,80 @@ plugin_find_button :: proc(service: ^Plugin, id: i64) -> ^PluginButton {
 		}
 	}
 	return nil
+}
+
+// Parses "Ctrl+Shift+K" style chords. Modifier names: Ctrl/Control,
+// Shift, Alt/Option, Meta/Cmd/Command/Super. The key is an Enum.KeyCode name;
+// single digits map to One..Nine and Zero. An empty string clears the chord.
+Plugin_Parse_Shortcut :: proc(text: string) -> (key: enums.KeyCode, mods: bit_set[enums.ModifierKey], ok: bool) {
+	trimmed := strings.trim_space(text)
+	if trimmed == "" {return .None, {}, true}
+	parts := strings.split(trimmed, "+", context.temp_allocator)
+	for part, index in parts {
+		token := strings.trim_space(part)
+		if index < len(parts) - 1 {
+			switch strings.to_lower(token, context.temp_allocator) {
+			case "ctrl", "control":
+				mods += {.Ctrl}
+			case "shift":
+				mods += {.Shift}
+			case "alt", "option":
+				mods += {.Alt}
+			case "meta", "cmd", "command", "super":
+				mods += {.Meta}
+			case:
+				return .None, {}, false
+			}
+			continue
+		}
+		digits := [10]string{"Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"}
+		if len(token) == 1 && token[0] >= '0' && token[0] <= '9' {token = digits[token[0] - '0']}
+		if len(token) == 1 && token[0] >= 'a' && token[0] <= 'z' {token = strings.to_upper(token, context.temp_allocator)}
+		value, found := reflect.enum_from_name(enums.KeyCode, token)
+		if !found || value == .None || plugin_is_modifier_key(value) {return .None, {}, false}
+		key = value
+	}
+	return key, mods, key != .None
+}
+
+plugin_is_modifier_key :: proc(key: enums.KeyCode) -> bool {
+	#partial switch key {
+	case .LeftShift, .RightShift, .LeftControl, .RightControl, .LeftAlt, .RightAlt, .LeftSuper, .RightSuper:
+		return true
+	}
+	return false
+}
+
+plugin_shortcut_owner :: proc(
+	service: ^Plugin,
+	key: enums.KeyCode,
+	mods: bit_set[enums.ModifierKey],
+) -> ^PluginButton {
+	if service == nil {return nil}
+	for button in service.buttons {
+		if button != nil && button.kind == .Action && button.shortcut_key == key && button.shortcut_mods == mods {
+			return button
+		}
+	}
+	return nil
+}
+
+// Called for every key press that no TextBox is capturing. Returns true when
+// an enabled action owned the chord, so the key is not passed to the game.
+plugin_dispatch_shortcut :: proc(
+	registry: ^Registry,
+	L: ^vm.State,
+	key: enums.KeyCode,
+	mods: bit_set[enums.ModifierKey],
+) -> bool {
+	if registry == nil || key == .None || plugin_is_modifier_key(key) {return false}
+	descriptor := Find_Service(registry, "Plugin")
+	if descriptor == nil || descriptor.object == nil {return false}
+	service := cast(^Plugin)descriptor.object
+	button := plugin_shortcut_owner(service, key, mods)
+	if button == nil || !button.enabled {return false}
+	plugin_emit_button_clicked(service, button, L)
+	return true
 }
 
 plugin_emit_button_clicked :: proc(service: ^Plugin, button: ^PluginButton, L: ^vm.State) {
@@ -1391,6 +1470,10 @@ plugin_button_free_strings :: proc(button: ^PluginButton) {
 	if len(button.action_id) > 0 {
 		delete(button.action_id)
 	}
+	if len(button.shortcut) > 0 {
+		delete(button.shortcut)
+	}
+	button.shortcut = ""
 	button.text = ""
 	button.tooltip = ""
 	button.status_tip = ""
@@ -1444,6 +1527,10 @@ plugin_button_get :: proc(L: ^vm.State, button: ^PluginButton, key: string) -> b
 		vm.PushBoolean(L, button.enabled)
 	case "Active":
 		vm.PushBoolean(L, button.active)
+	case "Shortcut":
+		vm.PushString(L, button.shortcut)
+	case "Trigger":
+		vm.PushUserdataMethod(L, key)
 	case "Triggered":
 		if button.triggered == nil {
 			button.triggered = signals.Create(button.plugin.object.signal_registry.signal_registry)
@@ -1485,6 +1572,20 @@ plugin_button_set :: proc(
 		button.icon = strings.clone(vm.ArgString(L, value_index))
 	case "Enabled":
 		button.enabled = vm.ArgBoolean(L, value_index)
+	case "Shortcut":
+		text := vm.ArgString(L, value_index)
+		key, mods, ok := Plugin_Parse_Shortcut(text)
+		if !ok {
+			_ = vm.RaiseError(L, fmt.tprintf("invalid shortcut %q: use modifiers and a KeyCode name, like \"Ctrl+Shift+K\"", text))
+			return true
+		}
+		if conflict := plugin_shortcut_owner(button.plugin, key, mods); conflict != nil && conflict != button && key != .None {
+			_ = vm.RaiseError(L, fmt.tprintf("shortcut %q is already used by %q", text, conflict.action_id))
+			return true
+		}
+		old_value = button.shortcut
+		button.shortcut = strings.clone(text)
+		button.shortcut_key, button.shortcut_mods = key, mods
 	case:
 		return false
 	}
@@ -1568,6 +1669,11 @@ plugin_action_namecall :: proc(
 	switch method {
 	case "SetActive":
 		action.button.active = vm.ArgBoolean(L, 2)
+		return 0, true
+	case "Trigger":
+		if action.button.enabled && action.button.plugin != nil {
+			plugin_emit_button_clicked(action.button.plugin, &action.button, L)
+		}
 		return 0, true
 	}
 	return 0, false
@@ -2356,6 +2462,8 @@ Plugin_get :: proc(
 	     "Deactivate",
 	     "CreateToolbar",
 	     "CreatePluginAction",
+	     "GetPluginActions",
+	     "FindPluginAction",
 	     "CreatePluginMenu",
 	     "CreateDockWidgetPluginGui",
 	     "CreateDockWidgetPluginGuiAsync",
@@ -2430,6 +2538,33 @@ Plugin_namecall :: proc(
 		return plugin_create_toolbar(service, L)
 	case "CreatePluginAction":
 		return plugin_create_action(service, L)
+	case "GetPluginActions":
+		vm.NewTable(L)
+		count := 0
+		if descriptor := classes.Find_Class(service.signal_registry, "PluginAction"); descriptor != nil {
+			for object in descriptor.instances {
+				if object == nil || object.destroyed {continue}
+				if (cast(^PluginAction)object).button.plugin != service {continue}
+				count += 1
+				classes.Push_Object(L, object)
+				vm.RawSetIndex(L, -2, count)
+			}
+		}
+		return 1, true
+	case "FindPluginAction":
+		id := vm.ArgString(L, 2)
+		if descriptor := classes.Find_Class(service.signal_registry, "PluginAction"); descriptor != nil {
+			for object in descriptor.instances {
+				if object == nil || object.destroyed {continue}
+				action := cast(^PluginAction)object
+				if action.button.plugin == service && action.button.action_id == id {
+					classes.Push_Object(L, object)
+					return 1, true
+				}
+			}
+		}
+		vm.PushNil(L)
+		return 1, true
 	case "CreatePluginMenu":
 		return plugin_create_menu(service, L)
 	case "CreateDockWidgetPluginGui":
@@ -2669,6 +2804,7 @@ Plugin_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 }
 
 Register_Plugin_Class :: proc(registry: ^classes.Registry) {
+	plugin_shortcut_handler = plugin_dispatch_shortcut
 	classes.Register_Class(
 		registry,
 		&Plugin_Class,

@@ -121,6 +121,7 @@ replication_forget_destroyed :: proc(service: ^ReplicatorService, object: ^class
 		   &connection.player.object == object {connection.player = nil}
 	}
 	delete_key(&service.suppressed, object)
+	delete_key(&service.atomic_relevance, object)
 	id := service.entity_ids[object]
 	if id == 0 {return}
 	if service.mode == .Server {
@@ -139,6 +140,7 @@ replication_forget_destroyed :: proc(service: ^ReplicatorService, object: ^class
 replication_register :: proc(service: ^ReplicatorService, object: ^classes.Object) -> u32 {
 	if object == nil || object.destroyed || service.mode != .Server {return 0}
 	delete_key(&service.suppressed, object)
+	delete_key(&service.atomic_relevance, object)
 	id := service.entity_ids[object]
 	if id != 0 {return id}
 	id = service.next_id
@@ -539,7 +541,12 @@ replication_focus :: proc(
 	ok: bool,
 ) {
 	if connection.player == nil {return 0, 0, 0, false}
-	part := classes.CharacterModel_Root(connection.player.character)
+	part: ^classes.Part
+	if focus := connection.player.replication_focus;
+	   focus != nil && !focus.destroyed && classes.Is_A_Class(focus, &classes.Part_Class) {
+		part = cast(^classes.Part)focus
+	}
+	if part == nil {part = classes.CharacterModel_Root(connection.player.character)}
 	if part == nil {part = replication_peer_focus_part(service, connection.player.user_id)}
 	if part != nil {
 		connection.focus_x = part.cframe.x
@@ -622,17 +629,83 @@ replication_relevant_to :: proc(
 	if _, owner := replication_scope(service, object); owner != nil {return true}
 
 
+	if !service.streaming_enabled {return true}
 	if !has_focus {return connection != nil && connection.handshake_complete && connection.player != nil}
-	distance_sq := f64(service.relevancy_distance) * f64(service.relevancy_distance)
 
+	// Persistent models always stream; Atomic models stream as one unit,
+	// decided by whether any of their parts is in range.
+	player: ^classes.Object
+	if connection != nil && connection.player != nil {player = &connection.player.object}
+	for current := object;
+	    current != nil && !classes.Is_A(current, "Service");
+	    current = current.parent {
+		if !classes.Is_A_Class(current, &classes.Model_Class) {continue}
+		model := cast(^classes.Model)current
+		if classes.Model_Persistent_For(model, player) {return true}
+		if model.streaming_mode == .Atomic {
+			return replication_atomic_relevant(service, connection, current, fx, fy, fz)
+		}
+	}
 	for current := object;
 	    current != nil && !classes.Is_A(current, "Service");
 	    current = current.parent {
 		if classes.Is_A(current, "Part") &&
-		   replication_distance_sq(fx, fy, fz, cast(^classes.Part)current) >
-			   distance_sq {return false}
+		   !replication_part_in_range(service, connection, cast(^classes.Part)current, fx, fy, fz) {return false}
 	}
 	return true
+}
+
+Replication_Atomic_Relevance :: struct {
+	tick:     u32,
+	peer:     ^Replication_Peer,
+	relevant: bool,
+}
+
+replication_part_in_range :: proc(
+	service: ^ReplicatorService,
+	connection: ^Replication_Peer,
+	part: ^classes.Part,
+	fx, fy, fz: f64,
+) -> bool {
+	distance_sq := f64(service.relevancy_distance) * f64(service.relevancy_distance)
+	if replication_distance_sq(fx, fy, fz, part) <= distance_sq {return true}
+	if connection != nil {
+		if point, ok := Player_Stream_Point(connection.player); ok {
+			return replication_distance_sq(point.x, point.y, point.z, part) <= distance_sq
+		}
+	}
+	return false
+}
+
+replication_any_part_in_range :: proc(
+	service: ^ReplicatorService,
+	connection: ^Replication_Peer,
+	object: ^classes.Object,
+	fx, fy, fz: f64,
+) -> bool {
+	if classes.Is_A(object, "Part") &&
+	   replication_part_in_range(service, connection, cast(^classes.Part)object, fx, fy, fz) {return true}
+	for child in object.children {
+		if child != nil && !child.destroyed && replication_any_part_in_range(service, connection, child, fx, fy, fz) {
+			return true
+		}
+	}
+	return false
+}
+
+// Cached per model, peer and tick so large atomic models are walked once.
+replication_atomic_relevant :: proc(
+	service: ^ReplicatorService,
+	connection: ^Replication_Peer,
+	model: ^classes.Object,
+	fx, fy, fz: f64,
+) -> bool {
+	if cached, found := service.atomic_relevance[model]; found && cached.tick == service.tick && cached.peer == connection {
+		return cached.relevant
+	}
+	relevant := replication_any_part_in_range(service, connection, model, fx, fy, fz)
+	service.atomic_relevance[model] = {service.tick, connection, relevant}
+	return relevant
 }
 
 

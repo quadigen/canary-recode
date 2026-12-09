@@ -220,7 +220,7 @@ Kinemium_Physics2DRaycast :: proc "c" (
 		ws.world,
 		[2]f32{f32(origin.x), f32(origin.y)} / SDK_Physics2D_Pixels_Per_Meter,
 		[2]f32{f32(direction.x), f32(direction.y)} / SDK_Physics2D_Pixels_Per_Meter,
-		box2d.DefaultQueryFilter(),
+		classes.Physics2D_Query_Filter(),
 	)
 	if !hit.hit {return false}
 	part := cast(^classes.Part2D)box2d.Shape_GetUserData(hit.shapeId)

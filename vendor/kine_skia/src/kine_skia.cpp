@@ -94,7 +94,7 @@
 #include "include/gpu/vk/VulkanMutableTextureState.h"
 #include "include/private/gpu/vk/SkiaVulkan.h"
 #include "src/gpu/GpuTypesPriv.h"
-#include "src/gpu/vk/vulkanmemoryallocator/VulkanMemoryAllocatorPriv.h"
+#include "kine_skia_vk_allocator.h"
 #endif
 
 #if KINE_SKIA_BUILD_GL
@@ -843,15 +843,12 @@ KINE_SKIA_API KineSkiaVulkanContext *Kine_Skia_Vulkan_CreateContext(
 	};
 
 
-	vkContext.fMemoryAllocator = []<typename Factory>(
-		Factory factory, const skgpu::VulkanBackendContext& context) {
-		if constexpr (std::is_invocable_v<Factory,
-			const skgpu::VulkanBackendContext&, skgpu::ThreadSafe>) {
-			return factory(context, skgpu::ThreadSafe::kYes);
-		} else {
-			return factory(context, skgpu::ThreadSafe::kYes, std::nullopt);
-		}
-	}(skgpu::VulkanMemoryAllocators::Make, vkContext);
+	// Not Skia's VMA-based allocator: Filament's prebuilt backend exports a
+	// second, differently configured VMA under the same symbol names, and the
+	// linker may bind Skia's calls to it (a null-pointer call inside
+	// VmaAllocator_T::ImportVulkanFunctions_Dynamic on Windows).
+	vkContext.fMemoryAllocator = kine_skia_vk::Allocator::Make(
+		vkContext.fInstance, vkContext.fPhysicalDevice, vkContext.fDevice, vkContext.fGetProc);
 	if (!vkContext.fMemoryAllocator) {
 		fprintf(stderr, "kine_skia: failed to create Skia Vulkan memory allocator\n");
 		delete wrapper;

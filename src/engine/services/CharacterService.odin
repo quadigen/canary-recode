@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -203,7 +203,9 @@ CharacterService_Update_Death :: proc(
 	if !player.ragdoll {
 		player.ragdoll = true
 		player.respawn_timer = 0
-		CharacterService_Begin_Ragdoll(service.data_model, player.character)
+		if humanoid.break_joints_on_death {
+			CharacterService_Begin_Ragdoll(service.data_model, player.character)
+		}
 		return
 	}
 

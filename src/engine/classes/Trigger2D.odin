@@ -154,7 +154,7 @@ Trigger2D_Query :: proc(n: ^Trigger2D, results: ^Trigger2D_Overlap_Context) {
 		n.query.world,
 		center / Query2D_PIXELS_PER_METER,
 		proxy,
-		box2d.DefaultQueryFilter(),
+		Physics2D_Touch_Filter(),
 		trigger2d_overlap_callback,
 		results,
 	)

@@ -50,6 +50,11 @@ Sound :: struct {
 	has_started:              bool,
 	last_cursor_frames:       u64,
 	cursor_valid:             bool,
+	sound_group:              ^Object,
+	meter:                    ^audio.Node,
+	meter_routed:             bool,
+	chain:                    Audio_Chain_Signature,
+	spatial_gain:             f64,
 }
 
 
@@ -190,6 +195,14 @@ Sound_get :: proc(
 		vm.PushNumber(L, sound.roll_off_min_dist)
 		return true
 
+	case "RollOffMode":
+		_ = enums.Push_Item_By_Value(L, enum_registry, "RollOffMode", i64(sound.roll_off_mode))
+		return true
+
+	case "SoundGroup":
+		Push_Object(L, sound.sound_group)
+		return true
+
 	case "Volume":
 		vm.PushNumber(L, sound.volume)
 		return true
@@ -208,6 +221,7 @@ Sound_get :: proc(
 
 Sound_update :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	sound := cast(^Sound)object
+	Sound_Audio_Update(sound, ctx)
 	if sound.editable_sample_rate > 0 && audio.is_loaded(&sound.sound) {
 		sound.time_position =
 			f64(audio.get_cursor_frames(&sound.sound)) / f64(sound.editable_sample_rate)
@@ -367,6 +381,7 @@ Sound_Load_Source :: proc(sound: ^Sound) -> bool {
 		audio.set_volume(&sound.sound, f32(sound.volume))
 		audio.set_pitch(&sound.sound, f32(sound.playback_speed))
 		audio.set_looping(&sound.sound, b32(sound.looped))
+		Sound_Audio_Loaded(sound)
 		Sound_Fire_Event(sound, sound.loaded_event)
 		return true
 	}
@@ -385,9 +400,11 @@ Sound_Load_Source :: proc(sound: ^Sound) -> bool {
 		return false
 	}
 	sound.is_loaded = true
+	sound.length = audio.get_length_seconds(&sound.sound)
 	audio.set_volume(&sound.sound, f32(sound.volume))
 	audio.set_pitch(&sound.sound, f32(sound.playback_speed))
 	audio.set_looping(&sound.sound, b32(sound.looped))
+	Sound_Audio_Loaded(sound)
 	Sound_Fire_Event(sound, sound.loaded_event)
 	return true
 }
@@ -475,14 +492,17 @@ Sound_set :: proc(
 
 	case "LoopRegion":
 		sound.loopregion = datatypes.Arg_NumberRange(L, value_index, datatype_registry)
+		Sound_Apply_Regions(sound)
 		return true
 
 	case "PlaybackRegion":
 		sound.playback_region = datatypes.Arg_NumberRange(L, value_index, datatype_registry)
+		Sound_Apply_Regions(sound)
 		return true
 
 	case "PlaybackRegionsEnabled":
 		sound.playback_regions_enabled = vm.ArgBoolean(L, value_index)
+		Sound_Apply_Regions(sound)
 		return true
 
 	case "PlaybackSpeed":
@@ -510,12 +530,26 @@ Sound_set :: proc(
 		sound.roll_off_min_dist = max(0.0, vm.ArgNumber(L, value_index))
 		return true
 
-	case "Volume":
-		sound.volume = max(0.0, vm.ArgNumber(L, value_index))
+	case "RollOffMode":
+		item := enums.Arg_Item(L, value_index, enum_registry, "RollOffMode")
+		sound.roll_off_mode = enums.RollOffMode(item.value)
+		return true
 
-		if audio.is_loaded(&sound.sound) {
-			audio.set_volume(&sound.sound, f32(sound.volume))
+	case "SoundGroup":
+		group: ^Object
+		if !vm.IsNoneOrNil(L, value_index) {
+			group = object_from_argument(L, value_index)
+			if group == nil || !Is_A_Class(group, &SoundGroup_Class) {
+				_ = vm.RaiseError(L, "expected SoundGroup or nil")
+				return true
+			}
 		}
+		sound.sound_group = group
+		return true
+
+	case "Volume":
+		sound.volume = clamp(vm.ArgNumber(L, value_index), 0, 10)
+		Sound_Apply_Volume(sound)
 		return true
 
 	case "TimePosition":
@@ -529,6 +563,9 @@ Sound_set :: proc(
 				&sound.sound,
 				u64(sound.time_position * f64(sound.editable_sample_rate)),
 			)
+		} else if audio.is_loaded(&sound.sound) {
+			if sound.length > 0 {sound.time_position = min(sound.time_position, sound.length)}
+			_ = audio.seek_seconds(&sound.sound, sound.time_position)
 		}
 		return true
 
@@ -550,6 +587,7 @@ Sound_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Obje
 	sound^ = Sound_Init()
 	sound.name = "Sound"
 	sound.sound = {}
+	Sound_Register_Audio(sound)
 
 	return &sound.object
 }
@@ -557,6 +595,7 @@ Sound_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Obje
 Sound_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	sound := cast(^Sound)object
 
+	Sound_Release_Audio(sound)
 	if audio.is_loaded(&sound.sound) {
 		audio.unload_sound(&sound.sound)
 	}
@@ -598,6 +637,7 @@ Sound_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.roll_off_max_dist = src.roll_off_max_dist
 	dst.roll_off_min_dist = src.roll_off_min_dist
 	dst.roll_off_mode = src.roll_off_mode
+	dst.sound_group = src.sound_group
 
 	dst.volume = src.volume
 	dst.time_position = src.time_position
@@ -641,6 +681,7 @@ Register_Sound :: proc(registry: ^Registry) {
 			"RollOffMaxDistance",
 			"RollOffMinDistance",
 			"RollOffMode",
+			"SoundGroup",
 			"Volume",
 			"TimePosition",
 			"TimeLength",

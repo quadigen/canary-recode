@@ -1,5 +1,5 @@
 package services
-
+// wire:service global="CollectionService"
 
 import classes "../classes"
 import datatypes "../datatypes"

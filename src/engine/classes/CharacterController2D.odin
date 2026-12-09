@@ -35,8 +35,7 @@ CharacterController2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Obj
 }
 CharacterController2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
 	p := cast(^CharacterController2D)o
-	if p.physics_release != nil &&
-	   p.physics_owner != nil {p.physics_release(p.physics_owner, &p.part)}
+	Part2D_Release(&p.part)
 	GuiObject_Free_Signals(&p.gui_object)
 	Object_Destroy(o)
 	free(p)

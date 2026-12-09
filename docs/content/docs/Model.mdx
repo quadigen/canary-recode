@@ -28,6 +28,7 @@ Parts parented to the model are still independent physics bodies; the model does
 | `Pivot` | `CFrame` | Read/write | Identity | The model's pivot. Assigning it moves the model. |
 | `WorldPivot` | `CFrame` | Read/write | Identity | Reads the model pivot; assigning stores a pivot without moving the model. |
 | `PrimaryPart` | `BasePart?` | Read/write | `nil` | A descendant part used as the model's reference. Assign `nil` to clear it. |
+| `ModelStreamingMode` | `Enum.ModelStreamingMode` | Read/write | `Default` | How the model streams to clients. See Streaming below. |
 
 When the pivot hasn't been set explicitly, reading `Pivot` returns the center of the model's bounding box. For a character model, it returns the root part's `CFrame` instead, which keeps the pivot at the character's feet rather than at the middle of its geometry.
 
@@ -95,6 +96,28 @@ model:ScaleTo(1)
 ```
 
 The scale must be finite and greater than `0`; anything else raises an error. Scaling changes part `Size` and `CFrame` values, so re-check collision and physics costs after enlarging a model.
+
+## Streaming
+
+When `Workspace.StreamingEnabled` is on, clients only receive parts within `StreamingTargetRadius` of their focus. `ModelStreamingMode` changes that for a model:
+
+| Mode | Behavior |
+| --- | --- |
+| `Default`, `Nonatomic` | Each part streams in and out on its own. |
+| `Atomic` | The whole model streams in when any of its parts is in range, and out when none is. |
+| `Persistent` | Always sent to every client. |
+| `PersistentPerPlayer` | Always sent to the players added with `AddPersistentPlayer`, and streamed normally for everyone else. |
+
+| Signature | Description |
+| --- | --- |
+| `AddPersistentPlayer(player: Player): ()` | Adds a player to a `PersistentPerPlayer` model. |
+| `RemovePersistentPlayer(player: Player): ()` | Removes a player. |
+| `GetPersistentPlayers(): {Player}` | The players the model persists for. |
+
+```lua
+local map = workspace.Lobby
+map.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+```
 
 ## Notes
 

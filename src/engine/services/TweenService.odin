@@ -1,5 +1,5 @@
 package services
-
+// wire:service global="TweenService"
 
 import "base:runtime"
 import "core:fmt"

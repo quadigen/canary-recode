@@ -225,6 +225,10 @@ def run():
         r"(?m)^[ \t]*(?P<name>Register_[A-Za-z][A-Za-z0-9_]*_Class)[ \t]*::[ \t]*proc[ \t]*\([ \t\r\n]*registry[ \t]*:[ \t]*\^classes\.Registry\b"
     )
     native_only_rx = re.compile(r"(?m)^#\+build[ \t]+!js[ \t\r]*$", re.I)
+    # A `// wire:manual` file registers its service by hand in Registry.odin,
+    # outside the generated regions (e.g. behind platform or mode checks).
+    manual_rx = re.compile(r"(?m)^[ \t]*//[ \t]*wire:manual[ \t\r]*$")
+    service_files = [f for f in service_files if not manual_rx.search(read_text(f))]
 
     service_class_procs = []
     for f in service_files:
@@ -350,14 +354,19 @@ def run():
         ctx_lines.append(f"\tregistry.{e['Field']}.ctx = &registry.{e['Field']}")
         ctx_lines.append(f"\tregistry.{e['Field']}.owner = registry")
     set_generated_region(reg_path, "datatype-contexts", ctx_lines)
+    # Datatypes that stay registered for internal use but have no Luau global.
+    no_library = {"Animated"}
     set_generated_region(
         reg_path, "datatype-libraries",
         [f'\tinstall_library(vm_state, "{e["Name"]}", &registry.{e["Field"]}, {e["Name"]}_Install_Fields)'
-         for e in datatype_entries],
+         for e in datatype_entries if e["Name"] not in no_library],
     )
 
-    # Custom native datatype tags use a range separate from built-in datatypes.
-    if len(datatype_entries) > 36:
+    # Custom native datatype tags use a range separate from built-in datatypes
+    # (NATIVE_TAG_BASE in LuaRegistry.odin).
+    reg_text = open(reg_path).read()
+    native_base = int(re.search(r"(?m)^NATIVE_TAG_BASE :: (\d+)", reg_text).group(1))
+    if datatype_tag_base + len(datatype_entries) > native_base:
         raise WireError("Engine datatype tags overlap the custom native datatype tag range")
 
     # ---- globals -------------------------------------------------------

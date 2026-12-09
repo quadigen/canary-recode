@@ -2204,6 +2204,11 @@ HumanoidHealthDisplayType :: enum {
 	AlwaysOff          = 2,
 }
 
+HumanoidRigType :: enum {
+	R6  = 0,
+	R15 = 1,
+}
+
 HumanoidStateType :: enum {
 	FallingDown       = 0,
 	Ragdoll           = 1,

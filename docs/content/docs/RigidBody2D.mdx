@@ -3,7 +3,7 @@ title: RigidBody2D
 description: Assemble multiple Part2D objects and move them together.
 ---
 
-`RigidBody2D` keeps its descendant parts together as a welded assembly. They do not collide with one another, but they can collide with other assemblies and individual parts. An anchored member pins the dynamic members in place. Nested assemblies participate in the outer assembly.
+`RigidBody2D` is a `Model2D` that keeps its descendant parts together as a welded assembly. They do not collide with one another, but they can collide with other assemblies and individual parts. An anchored member pins the dynamic members in place. Nested assemblies participate in the outer assembly.
 
 ## Getting started
 
@@ -22,6 +22,8 @@ body:PivotTo(CFrame.new(200, 120, 0))
 ```
 
 ## Methods
+
+RigidBody2D has every Model2D method and the `PrimaryPart` property.
 
 ### GetPivot
 

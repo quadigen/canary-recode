@@ -1,5 +1,5 @@
 #+build !js
-
+// wire:service
 package services
 
 import "core:bytes"

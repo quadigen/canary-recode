@@ -25,61 +25,71 @@ end
 | --- | --- | --- | --- | --- |
 | `Health` | `number` | Read/write | `100` | Current health, clamped between `0` and `MaxHealth`. |
 | `MaxHealth` | `number` | Read/write | `100` | Upper bound for health. Negative values clamp to `0`. |
-| `WalkSpeed` | `number` | Read/write | Controller value | Movement speed. Reads `nil` when there's no character controller. |
-| `JumpHeight` | `number` | Read/write | Controller value | Jump height. Reads `nil` without a controller. |
-| `AutoRotate` | `boolean` | Read/write | Controller value | Whether the character turns toward its movement direction. |
-| `HumanoidStateType` | `string` | Read-only | Current state | The state machine's current state name, or `nil` when there's no controller. |
+| `WalkSpeed` | `number` | Read/write | `16` | Movement speed in studs per second. |
+| `JumpHeight` | `number` | Read/write | `7.2` | Jump height in studs, used while `UseJumpPower` is false. |
+| `JumpPower` | `number` | Read/write | `50` | Initial jump velocity, used while `UseJumpPower` is true. |
+| `UseJumpPower` | `boolean` | Read/write | `false` | Chooses between `JumpPower` and `JumpHeight`. |
+| `HipHeight` | `number` | Read/write | `2` | Distance from the root part to the ground. `FloorMaterial` searches this far below the root. |
+| `AutoRotate` | `boolean` | Read/write | `true` | Whether the character turns toward its movement direction. |
+| `AutoJumpEnabled` | `boolean` | Read/write | `true` | Stored for mobile controls. |
+| `PlatformStand` | `boolean` | Read/write | `false` | Freezes walking and jumping and enters `PlatformStanding`. |
+| `BreakJointsOnDeath` | `boolean` | Read/write | `true` | When false, a dead player character isn't ragdolled before it respawns. |
+| `CameraOffset` | `Vector3` | Read/write | `Vector3.zero` | Offset of the camera focus when the humanoid or its model is `CameraSubject`, in the root part's frame. |
+| `DisplayName` | `string` | Read/write | `""` | Name shown above the character. |
+| `DisplayDistanceType`, `NameDisplayDistance`, `HealthDisplayDistance` | | Read/write | `Viewer`, `100`, `100` | Name and health display settings. |
+| `RigType` | `Enum.HumanoidRigType` | Read/write | `R15` | The rig the character uses. |
+| `RequiresNeck`, `EvaluateStateMachine` | `boolean` | Read/write | `true` | Stored for compatibility. |
+| `MoveDirection` | `Vector3` | Read-only | `Vector3.zero` | Unit direction the character is walking in. |
+| `RootPart` | `BasePart?` | Read-only | | The character's `HumanoidRootPart`. |
+| `FloorMaterial` | `Enum.Material` | Read-only | `Air` | Material under the character, or `Air` while airborne. Works on every peer. |
+| `WalkToPoint` | `Vector3` | Read/write | | Target of the current walk. Relative to `WalkToPart` when one is set. |
+| `WalkToPart` | `BasePart?` | Read/write | `nil` | A part to walk to. The walk follows the part as it moves. |
+| `Sit`, `SeatPart` | | | | Seating state. |
+| `HumanoidStateType` | `string` | Read-only | Current state | The state machine's current state name. |
 
-Setting `Health` above `MaxHealth` is clamped, and dropping `MaxHealth` doesn't retroactively raise or lower health beyond the clamp. Health at `0` moves the character to the `Dead` state on the next update.
-
-```lua
-humanoid.MaxHealth = 250
-humanoid.Health = 250
-```
+The humanoid keeps its own copy of the movement settings, so they keep their values, save and clone without a character controller. With a controller, `WalkSpeed`, `JumpHeight` and `AutoRotate` read and write the controller.
 
 ## Methods
 
 | Signature | Description |
 | --- | --- |
 | `TakeDamage(amount: number): ()` | Subtracts health and fires `HealthChanged`. |
-| `Move(direction: Vector3): boolean` | Sets the character's movement direction. Returns `true` when a controller was found. |
-| `Jump(): boolean` | Queues a jump. Returns `true` when a controller was found. |
-| `WalkTo(position: Vector3): boolean` | Walks toward a world position until it arrives or gets stuck. |
-| `MoveTo(position: Vector3): boolean` | Alias of `WalkTo()`. |
-| `GetState(): string?` | Returns the current state name, or `nil` without a controller. |
+| `Move(direction: Vector3): boolean` | Sets the character's movement direction. |
+| `Jump(): boolean` | Queues a jump. |
+| `MoveTo(position: Vector3, part: BasePart?): boolean` | Walks toward a position, relative to `part` when given. Fires `MoveToFinished`. `WalkTo` is an alias. |
+| `GetMoveVelocity(): Vector3` | The requested walking velocity. |
+| `LoadAnimation(animation: Animation): AnimationTrack` | Loads through the humanoid's `Animator`, creating one when needed. |
+| `GetPlayingAnimationTracks(): {AnimationTrack}` | Tracks playing on the humanoid's `Animator`. |
+| `GetState(): string?` / `ChangeState(state)` | Reads or forces the state. |
+| `GetStateEnabled(state)` / `SetStateEnabled(state, enabled)` | Enables or disables a state. |
+| `EquipTool(tool)` / `UnequipTools()` | Moves tools between the character and its backpack. |
 
-```lua
-humanoid:TakeDamage(25)
-humanoid:WalkTo(Vector3.new(10, 0, 10))
-```
-
-`TakeDamage()` only fires `HealthChanged` when the value actually changes, so hitting a dead humanoid doesn't produce a notification.
-
-`Move()` takes a direction, not a speed. Scale it if you want slower or faster movement than the controller's default.
-
-`WalkTo()` clears itself when the character gets within about 1.5 studs of the target, or after roughly two seconds without progress. It doesn't pathfind around obstacles, so use `PathfindingService` when the route isn't a straight line.
+`MoveTo()` stops when the character gets within about 1.5 studs of the target, or after 8 seconds. It doesn't pathfind, so use `PathfindingService` when the route isn't a straight line.
 
 ## Events
 
 | Event | Callback arguments | When it fires |
 | --- | --- | --- |
-| `HealthChanged` | `health: number` | Health changed after damage or assignment. |
-| `StateChanged` | Not specified | The character's state changed. |
-
-`StateChanged` is forwarded from the character's state machine. The class doesn't guarantee a particular argument list, so inspect the value from a known state source instead of relying on the callback parameters.
+| `HealthChanged` | `health: number` | Health changed. |
+| `Died` | | Health reached 0. |
+| `StateChanged` | `old: string, new: string` | The state machine changed state. |
+| `Running` | `speed: number` | Ground speed changed while running or idle. |
+| `Jumping`, `FreeFalling`, `FallingDown`, `GettingUp`, `Ragdoll`, `PlatformStanding` | `active: boolean` | `true` on entering the state and `false` on leaving it. |
+| `Climbing`, `Swimming` | `speed: number` | Speed changed in that state. |
+| `MoveToFinished` | `reached: boolean` | A `MoveTo()` arrived or gave up. |
+| `Seated` | `active: boolean, seat: Seat?` | The humanoid sat down or stood up. |
+| `StateEnabledChanged` | `state, enabled` | `SetStateEnabled()` changed a state. |
 
 ```lua
-humanoid.HealthChanged:Connect(function(health)
-    print("Health is now", health)
+humanoid.Running:Connect(function(speed)
+    footsteps.Playing = speed > 0.1 and humanoid.FloorMaterial ~= Enum.Material.Air
 end)
 ```
 
 ## Notes
 
-- Movement properties are proxies. Without a `CharacterController` child in the model, reading them gives `nil` and writing them does nothing.
-- `AutoRotate` is a controller setting, not a humanoid one; it disappears with the controller.
-- Health is stored on the humanoid, so it survives character model setup as long as the model is kept.
-- Cloning a humanoid copies health and max health, but not its live walk target or connections.
+- A player's character is simulated by that player's client. State events, `MoveDirection` and walking run where the character is simulated, so connect to them in a LocalScript. `FloorMaterial` and the stored properties work everywhere.
+- Cloning a humanoid copies its settings, but not its walk target or connections.
 
 ## See also
 

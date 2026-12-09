@@ -1,5 +1,6 @@
 #+build !js
 package services
+// wire:manual
 
 import classes "../classes"
 import datatypes "../datatypes"

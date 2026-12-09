@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -7,6 +7,7 @@ import enums "../enum"
 import signals "../signals"
 import vm "../vm"
 import "core:math"
+import "core:time"
 
 Player_Class := classes.Class_Info {
 	name   = "Player",
@@ -34,6 +35,27 @@ Player :: struct {
 	jump_power:           f32,
 	ragdoll:              bool,
 	respawn_timer:        f32,
+	// Streaming: a part to stream around instead of the character, and a
+	// temporary point from RequestStreamAroundAsync.
+	replication_focus:    ^classes.Object,
+	stream_point:         datatypes.Vector3,
+	stream_until:         time.Tick,
+	stream_active:        bool,
+}
+
+player_clear_reference :: proc(holder: ^classes.Object, released: ^classes.Object) {
+	player := cast(^Player)holder
+	if player.replication_focus == released {player.replication_focus = nil}
+}
+
+// The point RequestStreamAroundAsync asked for, while its hold lasts.
+Player_Stream_Point :: proc(player: ^Player) -> (datatypes.Vector3, bool) {
+	if player == nil || !player.stream_active {return {}, false}
+	if time.tick_diff(player.stream_until, time.tick_now()) > 0 {
+		player.stream_active = false
+		return {}, false
+	}
+	return player.stream_point, true
 }
 
 Players :: struct {
@@ -51,6 +73,7 @@ player_construct :: proc(
 	player.object = classes.Object_Init(&Player_Class, "Player")
 	player.walk_speed = 16
 	player.jump_power = 22
+	classes.Physics2D_Track_References(&player.object, player_clear_reference)
 	return &player.object
 }
 
@@ -61,6 +84,7 @@ player_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 	}
 	if player.character_added != nil {signals.Destroy(player.character_added)}
 	if player.character_removing != nil {signals.Destroy(player.character_removing)}
+	classes.Physics2D_Untrack_References(object)
 	classes.Object_Destroy(object)
 	free(player)
 }
@@ -131,7 +155,13 @@ player_get :: proc(
 		if player.character_removing ==
 		   nil {player.character_removing = signals.Create(player.signal_registry.signal_registry)}
 		signals.Push(L, player.character_removing)
-	case "LoadCharacter", "GetMouse", "GetNetworkPing", "DistanceFromCharacter":
+	case "ReplicationFocus":
+		if player.replication_focus == nil || player.replication_focus.destroyed {
+			vm.PushNil(L)
+		} else {
+			classes.Push_Object(L, player.replication_focus)
+		}
+	case "LoadCharacter", "GetMouse", "GetNetworkPing", "DistanceFromCharacter", "RequestStreamAroundAsync":
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -149,6 +179,17 @@ player_set :: proc(
 ) -> bool {
 	player := cast(^Player)object
 	switch key {
+	case "ReplicationFocus":
+		if vm.IsNoneOrNil(L, value_index) {
+			player.replication_focus = nil
+			return true
+		}
+		focus := classes.object_from_argument(L, value_index)
+		if focus == nil || !classes.Is_A_Class(focus, &classes.Part_Class) {
+			_ = vm.RaiseError(L, "ReplicationFocus must be a BasePart")
+			return true
+		}
+		player.replication_focus = focus
 	case "WalkSpeed":
 		value := vm.ArgNumber(L, value_index)
 		if value < 0 ||
@@ -237,6 +278,14 @@ player_namecall :: proc(
 	case "GetNetworkPing":
 		vm.PushNumber(L, player.network_ping)
 		return 1, true
+	case "RequestStreamAroundAsync":
+		// Streams the area around the point to this player and keeps it
+		// relevant for the timeout (default 30 seconds) or until replaced.
+		hold := vm.IsNoneOrNil(L, 3) ? 30.0 : clamp(vm.ArgNumber(L, 3), 0, 3600)
+		player.stream_point = datatypes.Arg_Vector3(L, 2)
+		player.stream_until = time.tick_add(time.tick_now(), time.Duration(hold * f64(time.Second)))
+		player.stream_active = true
+		return 0, true
 	case "Teleport":
 		if player.character == nil || player.character.destroyed {
 			return vm.RaiseError(L, "Player:Teleport requires a loaded character"), true
@@ -306,11 +355,28 @@ players_construct :: proc(
 ) -> ^classes.Object {
 	service := new(Players)
 	service.service = Service_Init(&Players_Class, "Players", data_model)
+	players_audio_service = service
+	classes.audio_local_player_proc = players_audio_local_player
 	return &service.object
+}
+
+// Lets AudioDeviceOutput.Player decide whether output reaches this device.
+@(private = "file")
+players_audio_service: ^Players
+
+@(private = "file")
+players_audio_local_player :: proc() -> ^classes.Object {
+	service := players_audio_service
+	if service == nil || service.local_player == nil || service.local_player.destroyed {return nil}
+	return &service.local_player.object
 }
 
 players_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	service := cast(^Players)object
+	if players_audio_service == service {
+		players_audio_service = nil
+		classes.audio_local_player_proc = nil
+	}
 	if service.player_added != nil {signals.Destroy(service.player_added)}
 	if service.player_removing != nil {signals.Destroy(service.player_removing)}
 	classes.Object_Destroy(object)
@@ -533,6 +599,7 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 			"DistanceFromCharacter",
 			"Teleport",
 			"ApplyImpulse",
+			"RequestStreamAroundAsync",
 		},
 		events = []string{"CharacterAdded", "CharacterRemoving"},
 		properties = []string {
@@ -545,6 +612,7 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 			"StarterGear",
 			"WalkSpeed",
 			"JumpPower",
+			"ReplicationFocus",
 		},
 	)
 	classes.Register_Class(

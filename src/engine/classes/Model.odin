@@ -3,6 +3,7 @@ package classes
 import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
+import "core:fmt"
 import "core:math"
 
 Model_Class := Class_Info {
@@ -16,6 +17,41 @@ Model :: struct {
 	pivot_set:    bool,
 	scale:        f32,
 	primary_part: ^Object,
+	streaming_mode: enums.ModelStreamingMode,
+}
+
+// Players a PersistentPerPlayer model always streams to, kept beside the
+// model so every Model subclass shares the cleanup in Model_Object_Released.
+model_persistent_players: map[^Object][dynamic]^Object
+
+Model_Persistent_For :: proc(model: ^Model, player: ^Object) -> bool {
+	switch model.streaming_mode {
+	case .Persistent:
+		return true
+	case .PersistentPerPlayer:
+		if list, found := model_persistent_players[&model.object]; found {
+			for p in list {if p == player {return true}}
+		}
+	case .Default, .Atomic, .Nonatomic:
+	}
+	return false
+}
+
+Model_Object_Released :: proc(object: ^Object) {
+	if len(model_persistent_players) == 0 {return}
+	if list, found := model_persistent_players[object]; found {
+		delete(list)
+		delete_key(&model_persistent_players, object)
+	}
+	for _, &list in model_persistent_players {
+		for i := len(list) - 1; i >= 0; i -= 1 {
+			if list[i] == object {unordered_remove(&list, i)}
+		}
+	}
+	if len(model_persistent_players) == 0 {
+		delete(model_persistent_players)
+		model_persistent_players = nil
+	}
 }
 
 Model_Init :: proc() -> Model {
@@ -40,6 +76,7 @@ Model_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.pivot, dst.pivot_set = src.pivot, src.pivot_set
 	dst.scale = src.scale
 	dst.primary_part = src.primary_part
+	dst.streaming_mode = src.streaming_mode
 }
 
 Model_Primary_Part :: proc(model: ^Model) -> ^Part {
@@ -240,6 +277,10 @@ model_get :: proc(
 	case "PrimaryPart":
 		part := Model_Primary_Part(cast(^Model)object)
 		Push_Object(L, &part.object if part != nil else nil)
+	case "ModelStreamingMode":
+		_ = enums.Push_Item_By_Value(L, enum_registry, "ModelStreamingMode", i64((cast(^Model)object).streaming_mode))
+	case "AddPersistentPlayer", "RemovePersistentPlayer", "GetPersistentPlayers":
+		vm.PushUserdataMethod(L, key)
 	case "MakeJoints",
 	     "PivotTo",
 	     "GetPivot",
@@ -294,6 +335,10 @@ model_set :: proc(
 			return true
 		}
 		model.primary_part = part
+	case "ModelStreamingMode":
+		if item := enums.Arg_Item(L, index, enum_registry, "ModelStreamingMode"); item != nil {
+			model.streaming_mode = enums.ModelStreamingMode(item.value)
+		}
 	case:
 		return false
 	}
@@ -312,6 +357,34 @@ model_namecall :: proc(
 ) {
 	model := cast(^Model)object
 	switch method {
+	case "AddPersistentPlayer", "RemovePersistentPlayer":
+		player := object_from_argument(L, 2)
+		if player == nil || !Is_A(player, "Player") {
+			return vm.RaiseError(L, fmt.tprintf("%s expects a Player", method)), true
+		}
+		if object not_in model_persistent_players {
+			if method == "RemovePersistentPlayer" {return 0, true}
+			model_persistent_players[object] = {}
+		}
+		list := &model_persistent_players[object]
+		for p, i in list {
+			if p == player {
+				if method == "RemovePersistentPlayer" {unordered_remove(list, i)}
+				return 0, true
+			}
+		}
+		if method == "AddPersistentPlayer" {append(list, player)}
+		return 0, true
+	case "GetPersistentPlayers":
+		vm.NewTable(L)
+		if list, found := model_persistent_players[object]; found {
+			for p, i in list {
+				Push_Object(L, p)
+				vm.RawSetIndex(L, -2, i + 1)
+			}
+		}
+		return 1, true
+
 	case "MakeJoints":
 		return 0, true
 	case "MoveTo":
@@ -412,8 +485,11 @@ Register_Model :: proc(registry: ^Registry) {
 		set = model_set,
 		namecall = model_namecall,
 		parallel_namecall = model_parallel_namecall,
-		properties = []string{"Pivot", "WorldPivot", "PrimaryPart"},
+		properties = []string{"Pivot", "WorldPivot", "PrimaryPart", "ModelStreamingMode"},
 		methods = []string {
+			"AddPersistentPlayer",
+			"RemovePersistentPlayer",
+			"GetPersistentPlayers",
 			"MakeJoints",
 			"PivotTo",
 			"GetPivot",

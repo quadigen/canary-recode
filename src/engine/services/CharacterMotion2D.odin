@@ -23,7 +23,9 @@ character2d_cast_callback :: proc "c" (
 	context = tracy.DefaultContext()
 	q := cast(^Character2D_Cast)data
 	part := cast(^classes.Part2D)box2d.Shape_GetUserData(id)
-	if part == nil || part == q.self || part.destroyed || !part.can_collide {return -1}
+	if part == nil {
+		if !workspace2d_is_bounds_shape(id) {return -1}
+	} else if part == q.self || part.destroyed || !part.can_collide {return -1}
 
 
 	if normal[0] * normal[0] + normal[1] * normal[1] < 0.5 ||
@@ -105,7 +107,7 @@ workspace2d_character_move :: proc(
 				center / WORLD2D_PIXELS_PER_METER,
 				proxy,
 				remaining / WORLD2D_PIXELS_PER_METER,
-				box2d.DefaultQueryFilter(),
+				workspace2d_collide_filter(ws, part),
 				character2d_cast_callback,
 				&q,
 			)
@@ -136,7 +138,7 @@ workspace2d_character_move :: proc(
 				center / WORLD2D_PIXELS_PER_METER,
 				proxy,
 				down / WORLD2D_PIXELS_PER_METER,
-				box2d.DefaultQueryFilter(),
+				workspace2d_collide_filter(ws, part),
 				character2d_cast_callback,
 				&q,
 			)

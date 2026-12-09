@@ -1,7 +1,7 @@
 #+build !js
 
 package services
-
+// wire:service global="ContentProvider"
 
 import "core:fmt"
 import "core:os"

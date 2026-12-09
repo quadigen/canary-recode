@@ -1495,6 +1495,8 @@ remap_cloned_instance_refs :: proc(
 	clones: map[^Object]^Object,
 ) {
 	for original, copy in clones {
+		Audio_Remap_Cloned(original, copy, clones)
+		Physics2D_Remap_Cloned(original, copy, clones)
 		if copy.imported_values != nil && len(copy.imported_values^) != 0 {
 			descriptor := Find_Class(registry, original.class.name)
 			if descriptor != nil {imported_remap_references(L, descriptor, copy, clones)}

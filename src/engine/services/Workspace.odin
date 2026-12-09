@@ -1,5 +1,5 @@
 package services
-
+// wire:service global="workspace"
 import "core:fmt"
 
 
@@ -1708,6 +1708,11 @@ workspace_stream_list :: proc(L: ^vm.State, workspace: ^Workspace) -> i32 {
 	return 1
 }
 
+workspace_replicator :: proc(workspace: ^Workspace) -> ^ReplicatorService {
+	if workspace == nil || workspace.data_model == nil {return nil}
+	return cast(^ReplicatorService)DataModel_Get_Service(cast(^DataModel)workspace.data_model, "ReplicatorService")
+}
+
 workspace_get :: proc(
 	L: ^vm.State,
 	object: ^classes.Object,
@@ -1726,6 +1731,17 @@ workspace_get :: proc(
 		vm.PushBoolean(L, aerodynamics != nil && aerodynamics.enabled)
 	case "SimulatePhysics", "AutoSimulate":
 		vm.PushBoolean(L, workspace.simulate_physics)
+	case "StreamingEnabled", "StreamingTargetRadius", "StreamingMinRadius":
+		replicator := workspace_replicator(workspace)
+		if replicator == nil {return false}
+		switch key {
+		case "StreamingEnabled":
+			vm.PushBoolean(L, replicator.streaming_enabled)
+		case "StreamingTargetRadius":
+			vm.PushNumber(L, f64(replicator.relevancy_distance))
+		case:
+			vm.PushNumber(L, f64(replicator.streaming_min_radius))
+		}
 	case "Dimension":
 		if enum_registry == nil {return false}
 		_ = enums.Push_Item_By_Value(L, enum_registry, "Dimension", i64(workspace.dimension))
@@ -1802,6 +1818,20 @@ workspace_set :: proc(
 ) -> bool {
 	workspace := cast(^Workspace)object
 	switch key {
+	case "StreamingEnabled", "StreamingTargetRadius", "StreamingMinRadius":
+		replicator := workspace_replicator(workspace)
+		if replicator == nil {return false}
+		switch key {
+		case "StreamingEnabled":
+			replicator.streaming_enabled = vm.ArgBoolean(L, value_index)
+		case:
+			radius := vm.ArgNumber(L, value_index)
+			if radius < 0 || radius > 1000000 {
+				_ = vm.RaiseError(L, fmt.tprintf("%s must be between 0 and 1000000", key))
+				return true
+			}
+			if key == "StreamingTargetRadius" {replicator.relevancy_distance = f32(radius)} else {replicator.streaming_min_radius = f32(radius)}
+		}
 	case "CurrentCamera":
 		camera := classes.object_from_argument(L, value_index)
 		if camera == nil || !classes.Is_A(camera, "Camera") {return false}
@@ -2217,6 +2247,9 @@ Register_Workspace_Class :: proc(registry: ^classes.Registry) {
 			"CurrentCamera",
 			"Gravity",
 			"SimulatePhysics",
+			"StreamingEnabled",
+			"StreamingTargetRadius",
+			"StreamingMinRadius",
 			"GlobalWind",
 			"FallenPartsDestroyHeight",
 			"FallHeightEnabled",

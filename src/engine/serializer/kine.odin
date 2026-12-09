@@ -583,6 +583,10 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		if property == "SoundId" {
 			return .Audio, true
 		}
+	case "AudioPlayer":
+		if property == "Asset" {
+			return .Audio, true
+		}
 	case "Animation":
 		if property == "AnimationId" {
 			return .Animation, true
@@ -1897,6 +1901,8 @@ read_class_property :: proc(
 
 
 property_is_instance_reference :: proc(object: ^classes.Object, property: string) -> bool {
+	if classes.Audio_Property_Is_Instance_Reference(object, property) {return true}
+	if classes.Physics2D_Property_Is_Instance_Reference(object, property) {return true}
 	if object.class == &classes.ObjectValue_Class && property == "Value" {return true}
 	if object.class == &classes.Cloth_Class {
 		if _, kind, ok := classes.Cloth_Pin_Property(property);
@@ -2016,6 +2022,8 @@ write_instance :: proc(
 			continue
 		}
 		if !property_is_saveable(property) ||
+		   classes.Audio_Property_Is_Read_Only(object, property) ||
+		   classes.Physics2D_Property_Is_Derived(object, property) ||
 		   classes.Imported_Property_Is_Unset(descriptor, object, property) {
 			continue
 		}

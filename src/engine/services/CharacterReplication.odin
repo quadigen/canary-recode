@@ -2,6 +2,7 @@ package services
 
 import kineffi "../bindings"
 import classes "../classes"
+import enums "../enum"
 import datatypes "../datatypes"
 import sdl3 "../platform"
 import vm "../vm"
@@ -211,6 +212,26 @@ character_ground_rest_y :: proc(
 	result, hit := Physics_Raycast(physics, workspace, origin, direction, &params)
 	if !hit {return 0, false}
 	return f32(result.Position.y + root.size.y * 0.5), true
+}
+
+// Floor below a Humanoid's root, within HipHeight plus a small margin.
+humanoid_floor_probe :: proc(h: ^classes.Humanoid, root: ^classes.Part) -> (enums.Material, bool) {
+	registry := h.signal_registry
+	if registry == nil || registry.data_model == nil || root.object.parent == nil {return .Air, false}
+	data_model := cast(^DataModel)registry.data_model
+	workspace := DataModel_Get_Service(data_model, "Workspace")
+	physics := cast(^Physics)DataModel_Get_Service(data_model, "Physics")
+	if workspace == nil || physics == nil || !physics.initialized {return .Air, false}
+	params := datatypes.RaycastParams{}
+	params.RespectCanCollide = true
+	params.ExcludeFilterSet = true
+	append(&params.ExcludeInstances, datatypes.Raycast_Instance_Reference{object = root.object.parent})
+	defer delete(params.ExcludeInstances)
+	reach := f64(root.size.y) * 0.5 + f64(max(h.hip_height, 0)) + 1.5
+	origin := datatypes.Vector3{root.cframe.x, root.cframe.y, root.cframe.z}
+	result, hit := Physics_Raycast(physics, workspace, origin, {0, -reach, 0}, &params, synchronize = false)
+	if !hit {return .Air, true}
+	return result.Material, true
 }
 
 character_client_authoritative :: proc(
@@ -477,6 +498,13 @@ CharacterController_Tick :: proc(
 		if tracking_contacts {
 			Physics_Character_Report_Contact(physics, collision, root, ground_body)
 		}
+		if cc.object.parent != nil {
+			if h := classes.Find_Child(cc.object.parent, "Humanoid"); h != nil && classes.Is_A_Class(h, &classes.Humanoid_Class) {
+				floor: ^classes.Part
+				if grounded {floor = physics_part_for_body(physics, ground_body)}
+				classes.Humanoid_Set_Floor(cast(^classes.Humanoid)h, floor)
+			}
+		}
 	}
 	if cc.vertical_speed > 0 {
 		grounded = false
@@ -690,6 +718,8 @@ CharacterController_Tick :: proc(
 			if cc.vertical_speed < 0 && !was_grounded {next = "Falling"}
 		case "Falling":
 			if was_grounded {next = moving ? "Running" : "Idle"}
+		case "GettingUp", "Landed":
+			next = was_grounded ? (moving ? "Running" : "Idle") : "Falling"
 		}
 		classes.StateMachine_Set_State(sm, L, next)
 	}

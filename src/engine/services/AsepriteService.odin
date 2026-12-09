@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import assetstore "../assetstore"
 import classes "../classes"

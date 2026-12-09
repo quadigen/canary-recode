@@ -1,5 +1,5 @@
 package services
-
+// wire:service global="terrain"
 
 import kineffi "../bindings"
 import classes "../classes"

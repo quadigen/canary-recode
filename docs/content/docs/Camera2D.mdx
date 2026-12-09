@@ -21,5 +21,30 @@ camera.Zoom = 2
 | `Rotation` | number | 0 | Rotation of the camera, in degrees. Inherited. |
 | `Zoom` | number | 1 | Uniform zoom, clamped from 0.01 to 100. |
 | `Enabled` | boolean | true | Whether this camera can control the view. |
+| `CameraSubject` | Instance? | nil | A 2D object or Model2D to keep centered. Overrides Position while set. |
 
-The first enabled camera in the active scene wins. Disable it to use another camera or the default untransformed view. To follow a player, parent the camera to their Part2D and adjust its Position.
+`Workspace2D.CurrentCamera` chooses the camera. Without one, the first enabled camera in the active scene is used. Disable it to use another camera or the default untransformed view.
+
+```lua
+local camera = Instance.new("Camera2D", workspace)
+camera.CameraSubject = player
+game:GetService("Workspace2D").CurrentCamera = camera
+```
+
+## Methods
+
+### WorldToScreenPoint
+
+```lua
+WorldToScreenPoint(point: Vector2): Vector2
+```
+
+Converts a world position to a position in the 2D viewport, using the view from the latest update.
+
+### ScreenToWorldPoint
+
+```lua
+ScreenToWorldPoint(point: Vector2): Vector2
+```
+
+Converts a viewport position, such as the mouse position, to a world position.

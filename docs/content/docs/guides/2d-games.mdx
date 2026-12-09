@@ -42,7 +42,7 @@ Read the position, rotation, and velocity during a RunService event. The positio
 
 ## Group objects
 
-Use Folder for organization, World2D to enable or disable a scene, and RigidBody2D to keep multiple physics parts together.
+Use Folder for organization, World2D to enable or disable a scene, and Model2D to move a group by its pivot. RigidBody2D is a Model2D that welds its parts into one body.
 
 ```lua
 local crate = Instance.new("RigidBody2D", level)
@@ -54,13 +54,44 @@ for i = 1, 2 do
 end
 ```
 
+## Joints
+
+Connect parts with `WeldConstraint2D`, `HingeConstraint2D`, `PrismaticConstraint2D`, `RopeConstraint2D` and `SpringConstraint2D`. They use the same properties as their 3D counterparts:
+
+```lua
+local hinge = Instance.new("HingeConstraint2D", level)
+hinge.Attachment0 = Instance.new("Attachment2D", axle)
+hinge.Attachment1 = Instance.new("Attachment2D", wheel)
+hinge.ActuatorType = Enum.ActuatorType.Motor
+hinge.MotorMaxTorque = math.huge
+hinge.AngularVelocity = 8
+```
+
+## Touches and collision groups
+
+Part2D fires `Touched` and `TouchEnded` like BasePart. Turn off `CanCollide` to make a trigger zone that parts pass through:
+
+```lua
+local coin = Instance.new("Part2D", level)
+coin.CanCollide = false
+coin.Touched:Connect(function(other)
+    coin:Destroy()
+end)
+```
+
+`CollisionGroup` uses the groups registered with `PhysicsService`, shared with 3D.
+
 ## Query and pause
 
 ```lua
-local hit = physics:Raycast(Vector2.new(200, 0), Vector2.new(0, 500))
+local params = RaycastParams.new()
+params.FilterDescendantsInstances = {player}
+local hit = physics:Raycast(Vector2.new(200, 0), Vector2.new(0, 500), params)
 if hit then
     print(hit.Instance.Name)
 end
+
+local nearby = physics:GetPartBoundsInRadius(Vector2.new(200, 200), 64)
 
 workspace.SimulatePhysics = false
 -- The scene is still visible.
@@ -84,6 +115,6 @@ ball.Anchored = false
 ball.IsBall = true
 ```
 
-For artwork use Sprite2D, which also handles sprite-sheet playback. Use Shape2D for custom lines or polygons, Trigger2D to detect touching parts, Attachment2D for markers, Camera2D for the view, and CharacterController2D for script-controlled player motion. Use Folder or RigidBody2D to group objects.
+For artwork use Sprite2D, which also handles sprite-sheet playback. Use Shape2D for custom lines or polygons, Attachment2D for joint endpoints and markers, Camera2D (with `CameraSubject`) for the view, and CharacterController2D for script-controlled player motion. Use Folder or RigidBody2D to group objects.
 
 For raycasts, use `game:GetService("Workspace2D"):Raycast(origin, direction)` rather than creating an extra node.

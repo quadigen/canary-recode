@@ -8,6 +8,7 @@
     "ui",
     "sequences",
     "spatial",
+    "sharedtable",
     "misc"
   ]
 }

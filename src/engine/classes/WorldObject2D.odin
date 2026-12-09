@@ -30,6 +30,11 @@ Camera2D :: struct {
 	using world_object: WorldObject2D,
 	enabled:            bool,
 	zoom:               f32,
+	camera_subject:     ^Object,
+	// The view used by the last render, for screen/world conversion.
+	view_center:        [2]f32,
+	view_rotation:      f32,
+	view_size:          [2]f32,
 }
 
 WorldObject2D_Init :: proc(info: ^Class_Info) -> WorldObject2D {
@@ -57,6 +62,7 @@ Camera2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {
 	n.name = "Camera2D"
 	n.enabled = true
 	n.zoom = 1
+	Physics2D_Track_References(&n.object)
 	return &n.object
 }
 WorldObject2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
@@ -66,6 +72,7 @@ Attachment2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
 	GuiObject_Free_Signals(cast(^GuiObject)o); Object_Destroy(o); free(cast(^Attachment2D)o)
 }
 Camera2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
+	Physics2D_Untrack_References(o)
 	GuiObject_Free_Signals(cast(^GuiObject)o); Object_Destroy(o); free(cast(^Camera2D)o)
 }
 world2d_rotate :: proc(p: [2]f32, degrees: f32) -> [2]f32 {
@@ -109,6 +116,10 @@ Camera2D_get :: proc(
 		vm.PushBoolean(L, n.enabled)
 	case "Zoom":
 		vm.PushNumber(L, f64(n.zoom))
+	case "CameraSubject":
+		Push_Object(L, n.camera_subject)
+	case "WorldToScreenPoint", "ScreenToWorldPoint":
+		vm.PushUserdataMethod(L, key)
 	case:
 		return GuiObject_get(L, o, dr, er, key)
 	}
@@ -131,6 +142,18 @@ Camera2D_set :: proc(
 		if !part2d_finite(v) ||
 		   v <= 0 {_ = vm.RaiseError(L, "Camera2D.Zoom must be positive and finite"); return true}
 		n.zoom = clamp(v, 0.01, 100)
+	case "CameraSubject":
+		if vm.IsNil(L, index) {
+			n.camera_subject = nil
+		} else {
+			subject := object_from_argument(L, index)
+			if subject == nil ||
+			   !(Is_A_Class(subject, &GuiObject_Class) || Is_A_Class(subject, &Model2D_Class)) {
+				_ = vm.RaiseError(L, "CameraSubject must be a 2D object or Model2D")
+				return true
+			}
+			n.camera_subject = subject
+		}
 	case:
 		return GuiObject_set(L, o, dr, er, key, index)
 	}
@@ -139,11 +162,73 @@ Camera2D_set :: proc(
 }
 Camera2D_clone :: proc(src, dst: ^Object) {
 	a, b := cast(^Camera2D)src, cast(^Camera2D)dst
-	b.enabled, b.zoom = a.enabled, a.zoom
+	b.enabled, b.zoom, b.camera_subject = a.enabled, a.zoom, a.camera_subject
+}
+
+// The world point the camera centers on: its subject's center when set.
+Camera2D_Focus :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) -> (point: [2]f32, rotation: f32) {
+	point, rotation = WorldObject2D_World_Point(&n.object, ctx, {})
+	subject := n.camera_subject
+	if subject == nil || subject.destroyed {return}
+	if Is_A_Class(subject, &Model2D_Class) {
+		pivot := Model2D_Get_Pivot(cast(^Model2D)subject, ctx)
+		return {f32(pivot.x), f32(pivot.y)}, rotation
+	}
+	if Is_A_Class(subject, &GuiObject_Class) {
+		_, _, w, h := GuiObject_get_absolute_transform(subject, ctx)
+		center, _ := WorldObject2D_World_Point(subject, ctx, {w * 0.5, h * 0.5})
+		return center, rotation
+	}
+	return
+}
+
+Camera2D_World_To_Screen :: proc(n: ^Camera2D, world: [2]f32) -> [2]f32 {
+	local := world2d_rotate(world - n.view_center, -n.view_rotation) * n.zoom
+	return local + n.view_size * 0.5
+}
+
+Camera2D_Screen_To_World :: proc(n: ^Camera2D, screen: [2]f32) -> [2]f32 {
+	local := (screen - n.view_size * 0.5) / max(n.zoom, 0.01)
+	return world2d_rotate(local, n.view_rotation) + n.view_center
+}
+
+Camera2D_Update_View :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) {
+	point, rotation := Camera2D_Focus(n, ctx)
+	if !part2d_finite(point[0]) || !part2d_finite(point[1]) || !part2d_finite(rotation) {return}
+	n.view_center, n.view_rotation = point, rotation
+	n.view_size = {f32(ctx.viewport_width), f32(ctx.viewport_height)}
+}
+
+Camera2D_namecall :: proc(
+	L: ^vm.State,
+	o: ^Object,
+	dr: ^datatypes.Registry,
+	er: ^enums.Registry,
+	method: string,
+) -> (
+	i32,
+	bool,
+) {
+	if dr == nil || (method != "WorldToScreenPoint" && method != "ScreenToWorldPoint") {return 0, false}
+	n := cast(^Camera2D)o
+	p := datatypes.Arg_Vector2(L, 2, dr)
+	result: [2]f32
+	switch method {
+	case "WorldToScreenPoint":
+		result = Camera2D_World_To_Screen(n, {p.X, p.Y})
+	case "ScreenToWorldPoint":
+		result = Camera2D_Screen_To_World(n, {p.X, p.Y})
+	case:
+		return 0, false
+	}
+	datatypes.Push_Vector2(L, dr, {result[0], result[1]})
+	return 1, true
 }
 Camera2D_Apply :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) {
-	point, rotation := WorldObject2D_World_Point(&n.object, ctx, {})
+	point, rotation := Camera2D_Focus(n, ctx)
 	if !part2d_finite(point[0]) || !part2d_finite(point[1]) || !part2d_finite(rotation) {return}
+	n.view_center, n.view_rotation = point, rotation
+	n.view_size = {f32(ctx.viewport_width), f32(ctx.viewport_height)}
 	surface := ctx.renderer.SkiaSurface
 	guilib.translate(surface, f32(ctx.viewport_width) * 0.5, f32(ctx.viewport_height) * 0.5)
 	guilib.scale(surface, n.zoom, n.zoom)
@@ -179,7 +264,9 @@ Register_Camera2D :: proc(registry: ^Registry) {
 		Camera2D_destroy,
 		get = Camera2D_get,
 		set = Camera2D_set,
+		namecall = Camera2D_namecall,
 		clone = Camera2D_clone,
-		properties = []string{"Enabled", "Zoom"},
+		properties = []string{"Enabled", "Zoom", "CameraSubject"},
+		methods = []string{"WorldToScreenPoint", "ScreenToWorldPoint"},
 	)
 }

@@ -1,5 +1,5 @@
 #+build !js
-
+// wire:service
 package services
 
 import tracy "../util/odin-tracy"

@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import ffi "../bindings"
 import jolt "../physics"

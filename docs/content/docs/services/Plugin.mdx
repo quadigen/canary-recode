@@ -1,0 +1,54 @@
+---
+title: Plugin
+description: Toolbars, actions, keyboard shortcuts, menus and dock widgets for editor plugins.
+---
+
+Editor plugins reach the editor through the `plugin` global. This page covers commands: actions that run from toolbars, menus, keyboard shortcuts and command lists.
+
+## Actions
+
+```lua
+local format = plugin:CreatePluginAction(
+    "mytools.format",     -- action id, unique within the plugin
+    "Format Selection",   -- text
+    "Formats the selected scripts",
+    "",                   -- icon
+    true                  -- allow binding
+)
+format.Shortcut = "Ctrl+Shift+F"
+format.Triggered:Connect(function()
+    formatSelection()
+end)
+```
+
+### PluginAction
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `ActionId` | `string` | The id given at creation. |
+| `Text`, `StatusTip`, `Icon` | `string` | Display information. |
+| `Enabled` | `boolean` | Disabled actions ignore their shortcut and `Trigger()`. |
+| `Shortcut` | `string` | Key chord that triggers the action, such as `"Ctrl+Shift+F"` or `"Alt+1"`. `""` clears it. |
+| `Triggered` | event | Fires when the action runs. |
+| `Trigger(): ()` | method | Runs the action, as a click or shortcut would. |
+
+A shortcut is any combination of `Ctrl`, `Shift`, `Alt` and `Meta` (or `Cmd`) followed by an `Enum.KeyCode` name. Single letters and digits are accepted as written. Setting an invalid chord, or one another action already uses, raises an error.
+
+Shortcuts are checked before the key reaches the game, so `UserInputService.InputBegan` doesn't see a chord an enabled action consumed. Keys typed into a focused `TextBox` never trigger shortcuts.
+
+## Finding actions
+
+| Signature | Description |
+| --- | --- |
+| `plugin:GetPluginActions(): {PluginAction}` | Every action, for building command palettes or help screens. |
+| `plugin:FindPluginAction(id: string): PluginAction?` | The action with this id. |
+
+```lua
+for _, action in plugin:GetPluginActions() do
+    print(action.Text, action.Shortcut)
+end
+```
+
+## Toolbars and menus
+
+`plugin:CreateToolbar(name)` returns a toolbar whose `CreateButton(id, tooltip, icon, text)` adds buttons with a `Click` event. `plugin:CreatePluginMenu(id, title, icon)` returns a menu: add actions with `AddAction`, submenus with `AddMenu`, then show it with `ShowAsync()`. `ShowAsync()` returns immediately with `nil`; listen to each action's `Triggered` event for the choice.

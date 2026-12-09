@@ -58,6 +58,8 @@ Userdata_Destroy_Proc :: proc(value, ctx: rawptr)
 Userdata_Binary_Proc :: proc(L: ^State, value, ctx: rawptr, self_index, other_index: int) -> bool
 Userdata_Unary_Proc :: proc(L: ^State, value, ctx: rawptr) -> bool
 Userdata_Equal_Proc :: proc(value, other, ctx: rawptr) -> bool
+// Raw handlers see the key at stack index 2 (and the value at 3) of any type.
+Userdata_Raw_Proc :: proc(L: ^State, value, ctx: rawptr) -> i32
 
 Userdata_Binding :: struct {
 	name:         string,
@@ -75,6 +77,10 @@ Userdata_Binding :: struct {
 	divide:       Userdata_Binary_Proc,
 	negate:       Userdata_Unary_Proc,
 	equal:        Userdata_Equal_Proc,
+	index_raw:    Userdata_Raw_Proc,
+	newindex_raw: Userdata_Raw_Proc,
+	length:       Userdata_Raw_Proc,
+	iterate:      Userdata_Raw_Proc,
 	track_values: bool,
 	values:       [dynamic]^Userdata_Header,
 }
@@ -1187,6 +1193,9 @@ userdata_index :: proc "c" (L: ^State) -> i32 {
 	if header == nil || header.binding == nil {
 		return RaiseError(L, "invalid native instance")
 	}
+	if header.binding.index_raw != nil {
+		return header.binding.index_raw(L, header.value, header.binding.ctx)
+	}
 	key := ArgString(L, 2)
 	if header.value == nil && header.binding.name == "Instance" {
 		if key == "Parent" {PushNil(L); return 1}
@@ -1214,6 +1223,9 @@ userdata_newindex :: proc "c" (L: ^State) -> i32 {
 		return 0
 	}
 
+	if header.binding.newindex_raw != nil {
+		return header.binding.newindex_raw(L, header.value, header.binding.ctx)
+	}
 	key := ArgString(L, 2)
 	if header.binding.set != nil &&
 	   header.binding.set(L, header.value, header.binding.ctx, key, 3) {
@@ -1221,6 +1233,24 @@ userdata_newindex :: proc "c" (L: ^State) -> i32 {
 	}
 
 	return RaiseError(L, "property cannot be assigned")
+}
+
+userdata_len :: proc "c" (L: ^State) -> i32 {
+	context = tracy.DefaultContext()
+	header := userdata_header(L, 1)
+	if header == nil || header.binding == nil || header.binding.length == nil {
+		return RaiseError(L, "attempt to get length of a userdata value")
+	}
+	return header.binding.length(L, header.value, header.binding.ctx)
+}
+
+userdata_iter :: proc "c" (L: ^State) -> i32 {
+	context = tracy.DefaultContext()
+	header := userdata_header(L, 1)
+	if header == nil || header.binding == nil || header.binding.iterate == nil {
+		return RaiseError(L, "attempt to iterate over a userdata value")
+	}
+	return header.binding.iterate(L, header.value, header.binding.ctx)
 }
 
 userdata_namecall :: proc "c" (L: ^State) -> i32 {
@@ -1447,6 +1477,14 @@ ensure_userdata_support :: proc(vm: ^VM, binding: ^Userdata_Binding) {
 	if binding.equal != nil {
 		PushFunction(vm.L, "__eq", userdata_equal)
 		SetField(vm.L, -2, "__eq")
+	}
+	if binding.length != nil {
+		PushFunction(vm.L, "__len", userdata_len)
+		SetField(vm.L, -2, "__len")
+	}
+	if binding.iterate != nil {
+		PushFunction(vm.L, "__iter", userdata_iter)
+		SetField(vm.L, -2, "__iter")
 	}
 
 	luauh.lua_setuserdatametatable(vm.L, tag)

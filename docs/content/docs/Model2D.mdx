@@ -1,0 +1,62 @@
+---
+title: Model2D
+description: Group 2D objects and move them by a pivot, like Model in 3D.
+---
+
+`Model2D` groups 2D objects. Its parts stay independent physics bodies; use `RigidBody2D` or `WeldConstraint2D` to hold them together.
+
+```lua
+workspace.Dimension = Enum.Dimension.D2
+
+local house = Instance.new("Model2D", workspace)
+local base = Instance.new("Part2D", house)
+base.Size = UDim2.fromOffset(80, 40)
+house.PrimaryPart = base
+
+house:PivotTo(CFrame.new(300, 200, 0) * CFrame.Angles(0, 0, math.rad(10)))
+```
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `PrimaryPart` | Part2D? | nil | When set, the pivot is this part's center and rotation. |
+
+## Methods
+
+### GetPivot
+
+```lua
+GetPivot(): CFrame
+```
+
+Returns the PrimaryPart's transform, the last pivot set with PivotTo, or the center of the model's bounds.
+
+### PivotTo
+
+```lua
+PivotTo(target: CFrame): ()
+```
+
+Moves and rotates every part so the pivot lands on the target. The target must lie in the XY plane.
+
+### GetBoundingBox
+
+```lua
+GetBoundingBox(): (CFrame, Vector2)
+```
+
+Returns the center and size of the box around every part, including rotated corners.
+
+### GetExtentsSize
+
+```lua
+GetExtentsSize(): Vector2
+```
+
+Returns the size from GetBoundingBox.
+
+## See also
+
+- `RigidBody2D`: a Model2D welded into one body.
+- `Constraint2D`: connect parts with joints.

@@ -23,7 +23,11 @@ init :: proc() -> bool {
 		return true
 	}
 
-	result := miniaudio.engine_init(nil, &audio_engine)
+	// The graph nodes are stereo; miniaudio refuses to attach buses whose
+	// channel counts differ, so the engine mixes in stereo as well.
+	config := miniaudio.engine_config_init()
+	config.channels = GRAPH_CHANNELS
+	result := miniaudio.engine_init(&config, &audio_engine)
 	if result != .SUCCESS {
 		return false
 	}
@@ -37,6 +41,7 @@ shutdown :: proc() {
 		return
 	}
 
+	graph_release_sink()
 	miniaudio.engine_uninit(&audio_engine)
 	initialized = false
 }
@@ -365,4 +370,67 @@ listener_set_velocity :: proc(x, y, z: f32) -> bool {
 
 	miniaudio.engine_listener_set_velocity(engine, 0, x, y, z)
 	return true
+}
+
+get_cursor_seconds :: proc(sound: ^Sound) -> f64 {
+	if sound == nil || !sound.loaded {return 0}
+	cursor: f32
+	if miniaudio.sound_get_cursor_in_seconds(&sound.source, &cursor) != .SUCCESS {return 0}
+	return f64(cursor)
+}
+
+get_length_seconds :: proc(sound: ^Sound) -> f64 {
+	if sound == nil || !sound.loaded {return 0}
+	length: f32
+	if miniaudio.sound_get_length_in_seconds(&sound.source, &length) != .SUCCESS {return 0}
+	return f64(length)
+}
+
+seek_seconds :: proc(sound: ^Sound, seconds: f64) -> bool {
+	if sound == nil || !sound.loaded {return false}
+	return miniaudio.sound_seek_to_second(&sound.source, f32(max(seconds, 0))) == .SUCCESS
+}
+
+@(private)
+sound_source_rate :: proc(sound: ^Sound) -> f64 {
+	rate: u32
+	if miniaudio.sound_get_data_format(&sound.source, nil, nil, &rate, nil, 0) != .SUCCESS ||
+	   rate == 0 {
+		return 0
+	}
+	return f64(rate)
+}
+
+// Restrict playback to [begin, end) seconds; end <= begin clears the range.
+set_playback_range :: proc(sound: ^Sound, begin, end: f64) {
+	if sound == nil || !sound.loaded {return}
+	source := miniaudio.sound_get_data_source(&sound.source)
+	rate := sound_source_rate(sound)
+	if source == nil || rate <= 0 {return}
+	if end <= begin {
+		miniaudio.data_source_set_range_in_pcm_frames(source, 0, max(u64))
+		return
+	}
+	miniaudio.data_source_set_range_in_pcm_frames(
+		source,
+		u64(max(begin, 0) * rate),
+		u64(max(end, 0) * rate),
+	)
+}
+
+// Loop within [begin, end) seconds; end <= begin loops the whole range.
+set_loop_region :: proc(sound: ^Sound, begin, end: f64) {
+	if sound == nil || !sound.loaded {return}
+	source := miniaudio.sound_get_data_source(&sound.source)
+	rate := sound_source_rate(sound)
+	if source == nil || rate <= 0 {return}
+	if end <= begin {
+		miniaudio.data_source_set_loop_point_in_pcm_frames(source, 0, max(u64))
+		return
+	}
+	miniaudio.data_source_set_loop_point_in_pcm_frames(
+		source,
+		u64(max(begin, 0) * rate),
+		u64(max(end, 0) * rate),
+	)
 }

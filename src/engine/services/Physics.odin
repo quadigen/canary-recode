@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import kineffi "../bindings"
 import classes "../classes"
@@ -156,6 +156,7 @@ physics_construct :: proc(
 ) -> ^classes.Object {
 	service := new(Physics)
 	service.service = Service_Init(&Physics_Class, "Physics", data_model)
+	classes.humanoid_floor_probe = humanoid_floor_probe
 	service.gravity = 196.2
 	service.mesh_shape_cache = make(map[Physics_Shape_Cache_Key]kineffi.JPH_ShapeRef)
 	service.terrain_bodies = make(map[Terrain_Chunk_Key]kineffi.JPH_BodyID)

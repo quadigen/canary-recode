@@ -1,7 +1,7 @@
 #+build !js
 
 package services
-
+// wire:service global="Filesystem"
 
 import classes "../classes"
 import datatypes "../datatypes"

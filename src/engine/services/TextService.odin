@@ -1,7 +1,7 @@
 package services
 
 import "core:reflect"
-
+// wire:service
 
 import "core:strings"
 

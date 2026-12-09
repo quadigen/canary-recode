@@ -1,5 +1,5 @@
 package services
-
+// wire:service global="EncodingService"
 
 import ffi "../bindings"
 import "core:c"

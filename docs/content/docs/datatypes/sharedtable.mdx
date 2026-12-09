@@ -1,0 +1,47 @@
+---
+title: SharedTable
+description: Share data between Actors, including from parallel code.
+---
+
+A `SharedTable` is a table that every Actor can read and write, in both the serial and the parallel phase. Its contents live outside any one script, behind a lock, so concurrent writes never corrupt it.
+
+```lua
+local registry = game:GetService("SharedTableRegistry")
+local stats = registry:GetSharedTable("Stats")
+
+actor:BindToMessageParallel("hit", function(damage)
+    SharedTable.increment(stats, "damage", damage)
+end)
+```
+
+## Values
+
+Keys are strings or numbers. Values can be `nil`, booleans, numbers, strings, vectors and other SharedTables. Assigning a plain table converts it to a new SharedTable. Instances, functions and other userdata are rejected, and a SharedTable can't contain itself.
+
+Index, assign and iterate it like a table:
+
+```lua
+local inventory = SharedTable.new({ gold = 10, items = { "sword" } })
+inventory.gold += 5
+for key, value in inventory do
+    print(key, value)
+end
+print(#inventory.items) -- 1
+```
+
+Reading a nested table returns the same shared table, not a copy. Iteration walks a snapshot, so writes during the loop are safe.
+
+## Functions
+
+| Signature | Description |
+| --- | --- |
+| `SharedTable.new(t: table?): SharedTable` | Creates an empty table, or converts `t`. |
+| `SharedTable.clear(st): ()` | Removes every entry. |
+| `SharedTable.clone(st, deep: boolean?): SharedTable` | Copies the table. A shallow clone shares nested tables. |
+| `SharedTable.cloneAndFreeze(st, deep: boolean?): SharedTable` | Copies the table and freezes the copy. |
+| `SharedTable.isFrozen(st): boolean` | Whether writes raise an error. |
+| `SharedTable.size(st): number` | Number of entries. |
+| `SharedTable.increment(st, key, delta: number): number` | Adds to a number atomically and returns the old value. A missing key counts as 0. |
+| `SharedTable.update(st, key, fn: (old) -> new): ()` | Stores `fn(old)`. The callback must not yield. |
+
+Use `increment` for counters touched by several Actors at once. Separate reads and writes from different Actors can interleave.

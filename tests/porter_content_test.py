@@ -175,5 +175,107 @@ class ContentTests(unittest.TestCase):
             {"3003", "3004"},
         )
 
+    @staticmethod
+    def rbxm_with_audio():
+        def string(value):
+            value = value.encode("utf-8")
+            return struct.pack("<I", len(value)) + value
+
+        def columns(words):
+            encoded = [w.to_bytes(4, "big") for w in words]
+            return bytes(byte for column in zip(*encoded) for byte in column)
+
+        def refs(values):
+            words, previous = [], 0
+            for value in values:
+                delta, previous = value - previous, value
+                words.append(((delta << 1) ^ (delta >> 31)) & 0xFFFFFFFF)
+            return columns(words)
+
+        def floats(values):
+            words = []
+            for value in values:
+                bits = struct.unpack("<I", struct.pack("<f", value))[0]
+                words.append(((bits << 1) | (bits >> 31)) & 0xFFFFFFFF)
+            return columns(words)
+
+        def chunk(name, body):
+            return name + struct.pack("<II", 0, len(body)) + bytes(4) + body
+
+        def inst(class_id, name, ref):
+            return struct.pack("<I", class_id) + string(name) + bytes([0]) + struct.pack("<I", 1) + refs([ref])
+
+        def prop(class_id, name, kind, payload):
+            return chunk(b"PROP", struct.pack("<I", class_id) + string(name) + bytes([kind]) + payload)
+
+        # Model 10 { SoundGroup 20, Sound 30, AudioPlayer 40, AudioFader 50, Wire 60 }
+        header = b"<roblox!" + bytes.fromhex("89ff0d0a1a0a") + bytes(18)
+        return header + b"".join((
+            chunk(b"INST", inst(1, "Model", 10)),
+            chunk(b"INST", inst(2, "SoundGroup", 20)),
+            chunk(b"INST", inst(3, "Sound", 30)),
+            chunk(b"INST", inst(4, "AudioPlayer", 40)),
+            chunk(b"INST", inst(5, "AudioFader", 50)),
+            chunk(b"INST", inst(6, "Wire", 60)),
+            prop(3, "SoundGroup", 0x13, refs([20])),
+            prop(3, "xmlRead_MaxDistance_3", 0x04, floats([250.0])),
+            prop(3, "RollOffMode", 0x12, columns([2])),
+            prop(3, "SoundId", 0x01, string("rbxassetid://111")),
+            prop(4, "Asset", 0x01, string("rbxassetid://222")),
+            prop(6, "SourceInstance", 0x13, refs([40])),
+            prop(6, "TargetInstance", 0x13, refs([50])),
+            chunk(b"PRNT", bytes([0]) + struct.pack("<I", 5) + refs([20, 30, 40, 50, 60]) + refs([10] * 5)),
+            chunk(b"END" + bytes([0]), b""),
+        ))
+
+    def test_audio_classes_references_and_assets(self):
+        for cls in ("SoundGroup", "ReverbSoundEffect", "Wire", "AudioPlayer", "AudioEmitter",
+                    "AudioListener", "AudioDeviceOutput", "AudioAnalyzer", "AudioFilter"):
+            self.assertIn(cls, porter.DEFAULT_CLASSES)
+
+        opts = porter.Options()
+        model = porter.parse_rbxm(self.rbxm_with_audio(), opts)[0]
+        by_class = {child.cls: child for child in model.children}
+        sound, player, wire = by_class["Sound"], by_class["AudioPlayer"], by_class["Wire"]
+        self.assertEqual(sound.props["SoundGroup"], 20)
+        self.assertEqual(wire.props["SourceInstance"], 40)
+        self.assertEqual(wire.props["TargetInstance"], 50)
+        self.assertEqual(sound.props["RollOffMaxDistance"], porter.enc_number(250.0))
+        self.assertNotIn("xmlRead_MaxDistance_3", sound.props)
+        self.assertEqual(sound.props["RollOffMode"], porter.enc_enum("RollOffMode", 2))
+
+        self.assertEqual(
+            [(key, asset, kind) for key, _, asset, kind in porter.iter_asset_properties(player, opts)],
+            [("Asset", "222", porter.ASSET_AUDIO)],
+        )
+        self.assertEqual(
+            [(key, asset, kind) for key, _, asset, kind in porter.iter_asset_properties(sound, opts)],
+            [("SoundId", "111", porter.ASSET_AUDIO)],
+        )
+        # "Asset" on any other class is not an asset reference.
+        other = porter.Inst("StringValue", 1)
+        other.props["Asset"] = porter.enc_string(b"rbxassetid://333")
+        self.assertEqual(list(porter.iter_asset_properties(other, opts)), [])
+
+        _, count = porter.write_kine(model, opts)
+        self.assertEqual(count, 6)
+
+    def test_legacy_kine_keeps_sound_but_drops_wire(self):
+        opts = porter.Options()
+        opts.kine_version = 7
+        model = porter.parse_rbxm(self.rbxm_with_audio(), opts)[0]
+        sound = next(child for child in model.children if child.cls == "Sound")
+        wire = next(child for child in model.children if child.cls == "Wire")
+        self.assertNotIn("SoundGroup", sound.props)
+        self.assertTrue(porter.keep(sound, opts))
+        self.assertFalse(porter.keep(wire, opts))
+
+    def test_script_audio_player_asset(self):
+        inst = porter.Inst("Script", 100)
+        source = 'local p = Instance.new("AudioPlayer")\np.Asset = "rbxassetid://4004"'
+        inst.props["Source"] = porter.enc_string(source.encode("utf-8"))
+        references = set(porter.iter_script_image_references(inst, porter.Options()))
+        self.assertEqual(references, {("4004", porter.ASSET_AUDIO)})
+
 if __name__ == "__main__":
     unittest.main()

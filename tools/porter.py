@@ -55,6 +55,17 @@ ASSET_PROPERTY_KINDS = {
     "EmissiveMap": ASSET_TEXTURE,
 }
 
+# Asset properties whose name alone is too generic to classify.
+CLASS_ASSET_PROPERTY_KINDS = {
+    "AudioPlayer": {"Asset": ASSET_AUDIO},
+}
+
+
+def asset_property_kind(cls, key):
+    kind = CLASS_ASSET_PROPERTY_KINDS.get(cls, {}).get(key)
+    return kind if kind is not None else ASSET_PROPERTY_KINDS.get(key)
+
+
 TAG_NIL, TAG_BOOL, TAG_NUMBER, TAG_INTEGER, TAG_STRING, TAG_VECTOR3, TAG_USERDATA, TAG_ENUM = range(8)
 TAG_INSTANCE_REF = 19
 DT_AXES, DT_BRICKCOLOR, DT_CFRAME, DT_COLOR3, DT_COLORSEQUENCE = 0, 1, 2, 3, 4
@@ -236,8 +247,15 @@ DEFAULT_ENUMS = {
     "HingeConstraint.ActuatorType": "ActuatorType",
     "Part.Font": "Font", "TextLabel.Font": "Font", "TextButton.Font": "Font",
     "TextBox.Font": "Font",
+    "AudioFilter.FilterType": "AudioFilterType", "AudioAnalyzer.WindowSize": "AudioWindowSize",
+    "AudioEmitter.SimulationFidelity": "AudioSimulationFidelity",
+    "AudioListener.SimulationFidelity": "AudioSimulationFidelity",
+    "AudioDeviceInput.AccessType": "AccessModifierType",
+    "SoundService.AmbientReverb": "ReverbType",
 }
-PROP_RENAMES = {"size": "Size", "Color3uint8": "Color"}
+PROP_RENAMES = {"size": "Size", "Color3uint8": "Color",
+                "xmlRead_MaxDistance_3": "RollOffMaxDistance",
+                "xmlRead_MinDistance_3": "RollOffMinDistance"}
                                                                          
                                                                            
 CONTENT_URI_ALIASES = {
@@ -251,6 +269,7 @@ CONTENT_URI_ALIASES = {
     "ParticleEmitter": {"TextureContent":"Texture"},
     "Beam": {"TextureContent":"Texture"},
     "Decal": {"TextureContent":"Texture"}, "Texture": {"TextureContent":"Texture"},
+    "Sound": {"SoundContent":"SoundId"}, "AudioPlayer": {"AudioContent":"Asset"},
     "MaterialVariant": {"ColorMapContent":"ColorMap", "NormalMapContent":"NormalMap",
                         "RoughnessMapContent":"RoughnessMap", "MetalnessMapContent":"MetalnessMap"},
 }
@@ -264,11 +283,13 @@ REFERENCE_PROPERTIES = {
     "NoCollisionConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1", "Part0": "Part0", "Part1": "Part1"},
     "WeldConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1",
                        "Part0": "Part0", "Part1": "Part1"},
+    "Wire": {"SourceInstance": "SourceInstance", "TargetInstance": "TargetInstance"},
+    "Sound": {"SoundGroup": "SoundGroup"},
 }
                                                                          
                                                                          
                                                          
-REFERENCE_PROPERTIES_REQUIRE_V8 = set(REFERENCE_PROPERTIES) - {"Model"}
+REFERENCE_PROPERTIES_REQUIRE_V8 = set(REFERENCE_PROPERTIES) - {"Model", "Sound"}
 PRIMITIVE_SHAPES = {"WedgePart": 3, "CornerWedgePart": 4, "TrussPart": 7}
                                                                              
                                                                        
@@ -430,6 +451,11 @@ SurfaceGui SurfaceLight SyntaxHighlighter TextBox TextButton TextLabel Tween UIB
 UIGradient UIGridLayout UIListLayout UIShadow UIStroke Tool ValueBase Vector2Value
 ParticleEmitter Beam Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
 Vector3Value PlayerScripts Attachment Terrain UISizeConstraint UIPadding LocalizationTable UIAspectRatioConstraint
+SoundGroup SoundEffect ChorusSoundEffect CompressorSoundEffect DistortionSoundEffect EchoSoundEffect
+EqualizerSoundEffect FlangeSoundEffect PitchShiftSoundEffect ReverbSoundEffect TremoloSoundEffect
+Wire AudioPlayer AudioEmitter AudioListener AudioDeviceOutput AudioDeviceInput AudioAnalyzer AudioFader
+AudioEqualizer AudioFilter AudioEcho AudioChorus AudioFlanger AudioReverb AudioCompressor AudioLimiter
+AudioGate AudioDistortion AudioPitchShifter AudioTremolo
 """.split()
 MAP_CONTENT_SERVICES = set("""
 Workspace ReplicatedFirst ReplicatedStorage Lighting SoundService StarterGui
@@ -1142,7 +1168,7 @@ LUA_IMAGE_PROPERTIES = {
     "SkyboxRt", "SkyboxLf", "SkyboxUp", "SkyboxDn", "SkyboxBk", "SkyboxFt",
     "SunTextureId", "MoonTextureId", "logo", "syncedLogo",
 }
-LUA_SOUND_PROPERTIES = {"SoundId", "SoundContent"}
+LUA_SOUND_PROPERTIES = {"SoundId", "SoundContent", "Asset", "AudioContent"}
 LUA_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 LUA_LONG_OPEN = re.compile(r"\[(=*)\[")
 
@@ -1526,7 +1552,7 @@ def iter_retained_instances(root, opts):
             continue
         if inst.cls in opts.drop_classes:
             continue
-        if opts.kine_version < 8 and inst.cls in REFERENCE_PROPERTIES:
+        if opts.kine_version < 8 and inst.cls in REFERENCE_PROPERTIES_REQUIRE_V8:
             continue
         if opts.allowed_classes is not None and inst.cls not in opts.allowed_classes:
             continue
@@ -1536,7 +1562,8 @@ def iter_retained_instances(root, opts):
 
 def iter_asset_properties(inst, opts):
     for key, value in inst.props.items():
-        if key not in ASSET_PROPERTY_KINDS:
+        kind = asset_property_kind(inst.cls, key)
+        if kind is None:
             continue
         if key in opts.drop_props or (inst.cls + "." + key) in opts.drop_props:
             continue
@@ -1545,7 +1572,7 @@ def iter_asset_properties(inst, opts):
             continue
         match = RBX_ASSET_ID.fullmatch(raw.decode("utf-8", "replace").strip())
         if match:
-            yield key, value, match.group(1), ASSET_PROPERTY_KINDS[key]
+            yield key, value, match.group(1), kind
 
 
 def prefetch_assets(root, opts):

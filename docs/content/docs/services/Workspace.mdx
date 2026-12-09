@@ -36,10 +36,26 @@ end
 | `LODDistance` | `number` | Read/write | `0` | Distance used for level-of-detail switching. |
 | `DistributedGameTime` | `number` | Read-only | Accumulates | Time value maintained by the service. |
 | `FinishedReplicating` | signal | Read-only | N/A | Fires when the client has received the initial world data. |
+| `StreamingEnabled` | `boolean` | Read/write | `true` | Whether clients only receive parts near their focus. |
+| `StreamingTargetRadius` | `number` | Read/write | `1024` | Radius around each player's focus whose parts are sent. Same value as `ReplicatorService.RelevancyDistance`. |
+| `StreamingMinRadius` | `number` | Read/write | `64` | Stored for compatibility. Everything inside `StreamingTargetRadius` is sent. |
 
 `GlobalWind` must contain finite components; setting it to a vector with `nan` or `inf` raises an error. `MaxDrawDistance` and `LODDistance` clamp negative values to `0`. `FallenPartsDestroyHeight` is clamped to its range rather than rejected, so a smaller value silently becomes `-50000`.
 
 Turning `SimulatePhysics` off stops the simulation but keeps the world rendered. Cloth objects on screen switch to their preview pose while simulation is off, and switching it back on resumes from the current configuration.
+
+### Instance streaming
+
+With `StreamingEnabled`, the server sends each client only the parts within `StreamingTargetRadius` of that player's focus, and removes parts from the client when they leave the radius. Non-spatial instances, such as folders and scripts, are always sent. A part's descendants follow the part.
+
+The focus is `Player.ReplicationFocus` when set, and otherwise the character's root part. `Player:RequestStreamAroundAsync()` adds a second point for a while, which is useful before teleporting. Use `Model.ModelStreamingMode` to keep models whole or always present. Turning streaming off sends everything to every client.
+
+```lua
+workspace.StreamingEnabled = true
+workspace.StreamingTargetRadius = 512
+```
+
+Scripts on the client must expect parts to be missing: use `WaitForChild` or `ChildAdded` for content that may be out of range.
 
 ### 2D scenes
 

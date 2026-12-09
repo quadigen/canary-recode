@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import "core:fmt"
 import "core:time"

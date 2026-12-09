@@ -18,8 +18,20 @@ physics.Gravity = Vector2.new(0, 300)
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
 | `Gravity` | Vector2 | Read/write | Vector2.new(0, 130) | Acceleration in logical pixels per second squared. |
+| `CurrentCamera` | Camera2D? | Read/write | First enabled camera | The camera used to draw the scene. |
 | `BodyCount` | number | Read-only | 0 | Number of registered 2D bodies. |
 | `ViewportSize` | Vector2 | Read-only | Vector2.new(1280, 720) before measurement | Logical dimensions used to resolve scaled positions and sizes. |
+| `ViewportBounds` | boolean | Read/write | true | Surrounds the world rectangle from (0, 0) to `ViewportSize` with solid walls, so colliding parts can't leave it. |
+
+### Viewport border
+
+While `ViewportBounds` is true, four static walls enclose the world rectangle from (0, 0) to `ViewportSize`. They follow the viewport when the window is resized. Parts and character controllers with `CanCollide` enabled stop at the walls; parts with `CanCollide` disabled pass through. The walls aren't parts: `Raycast`, the overlap queries and `Touched` never report them.
+
+The border is fixed in world space and does not move with a `Camera2D`. For a scrolling level, turn it off and build your own walls:
+
+```lua
+game:GetService("Workspace2D").ViewportBounds = false
+```
 
 The simulation advances in fixed 1/60-second steps, independently of drawing. Set `workspace.SimulatePhysics` to false to pause without hiding the scene. Switching to D3 removes the 2D bodies. Switching back rebuilds them.
 
@@ -28,7 +40,7 @@ The simulation advances in fixed 1/60-second steps, independently of drawing. Se
 ### Raycast
 
 ```lua
-Raycast(origin: Vector2, direction: Vector2): RaycastResult2D?
+Raycast(origin: Vector2, direction: Vector2, params: RaycastParams?): RaycastResult2D?
 ```
 
 The direction length sets the maximum distance. Returns nil if nothing is hit or the world has not been initialized.
@@ -36,13 +48,47 @@ The direction length sets the maximum distance. Returns nil if nothing is hit or
 The result is a read-only table containing `Instance: Part2D`, `Position: Vector2`, `Normal: Vector2`, and `Distance: number`.
 
 ```lua
-local hit = physics:Raycast(Vector2.new(200, 0), Vector2.new(0, 500))
+local params = RaycastParams.new()
+params.FilterDescendantsInstances = {player}
+local hit = physics:Raycast(Vector2.new(200, 0), Vector2.new(0, 500), params)
 if hit then
     print(hit.Instance.Name, hit.Distance)
 end
 ```
 
-Non-colliding parts are excluded. Results describe the most recent synchronized simulation state.
+`RaycastParams` and `OverlapParams` work as in 3D: `FilterType` with `FilterDescendantsInstances`, `CollisionGroup`, `RespectCanCollide` and `BruteForceAllSlow`. Parts with `CanQuery` disabled are skipped. Non-colliding parts are hit unless `RespectCanCollide` is set.
+
+### Spherecast
+
+```lua
+Spherecast(origin: Vector2, radius: number, direction: Vector2, params: RaycastParams?): RaycastResult2D?
+```
+
+Sweeps a circle along the direction and returns the first part it hits.
+
+### GetPartsInPart
+
+```lua
+GetPartsInPart(part: Part2D, params: OverlapParams?): { Part2D }
+```
+
+Returns the parts overlapping the given part's shape, excluding the part itself.
+
+### GetPartBoundsInBox
+
+```lua
+GetPartBoundsInBox(cframe: CFrame, size: Vector2, params: OverlapParams?): { Part2D }
+```
+
+Returns the parts overlapping a box. The CFrame sets the center and the rotation around Z.
+
+### GetPartBoundsInRadius
+
+```lua
+GetPartBoundsInRadius(position: Vector2, radius: number, params: OverlapParams?): { Part2D }
+```
+
+Returns the parts overlapping a circle. `OverlapParams.MaxParts` limits every overlap query.
 
 ## See also
 

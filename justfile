@@ -117,6 +117,12 @@ tests_services := '''
     aerodynamics_service_smoke
     aseprite_service_smoke
     editable_sound_smoke
+    audio_graph_smoke
+    physics2d_suite_smoke
+    humanoid_api_smoke
+    shared_table_smoke
+    instance_streaming_smoke
+    plugin_commands_smoke
     icon_service_smoke
     localization_smoke
     localization_table_smoke
@@ -833,13 +839,8 @@ wire:
     @python ./tools/wire_engine.py --root-path .
     @odin check src
 
-[windows]
 wire-check:
-    @powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./tools/wire_engine.ps1 -RootPath . -Check
-
-[unix]
-wire-check:
-    @python ./tools/wire_engine.py --root-path .
+    @python ./tools/wire_engine.py --root-path . --check
 
 fmt:
     odinfmt -w src

@@ -285,7 +285,7 @@ screen_gui_render_world_child :: proc(child: ^Object, ctx: ^Class_Step_Context) 
 
 	if Is_A_Class(child, &Folder_Class) ||
 	   Is_A_Class(child, &World2D_Class) ||
-	   Is_A_Class(child, &RigidBody2D_Class) ||
+	   Is_A_Class(child, &Model2D_Class) ||
 	   Is_A_Class(child, &Model_Class) {
 		for descendant in child.children {screen_gui_render_world_child(descendant, ctx)}
 	}

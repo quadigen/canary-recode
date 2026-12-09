@@ -13,10 +13,14 @@ workspace.Dimension = Enum.Dimension.D2
 local ball = Instance.new("Part2D", workspace)
 ball.Size = UDim2.fromOffset(32, 32)
 ball.Position = UDim2.fromOffset(120, 40)
-ball.IsBall = true
+ball.Shape = Enum.PartType.Ball
 ball.Anchored = false
 ball.BackgroundColor3 = Color3.fromRGB(255, 140, 60)
-ball.Velocity = Vector2.new(100, 0)
+ball.AssemblyLinearVelocity = Vector2.new(100, 0)
+
+ball.Touched:Connect(function(other)
+    print("hit", other.Name)
+end)
 ```
 
 Parent parts to Workspace directly, or use a `World2D`, `Folder`, or `RigidBody2D` container. The older Workspace2D parenting convention still works in D2 mode. Positive Y points down.
@@ -26,17 +30,30 @@ Parent parts to Workspace directly, or use a `World2D`, `Folder`, or `RigidBody2
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
 | `Anchored` | boolean | Read/write | true | Keeps the body static. |
-| `CanCollide` | boolean | Read/write | true | Controls collision response. |
-| `IsBall` | boolean | Read/write | false | Uses a circular shape with diameter equal to the shorter size dimension. |
-| `Density` | number | Read/write | 1 | Material density, clamped at zero. |
-| `Friction` | number | Read/write | 0.3 | Surface friction, clamped at zero. |
-| `Elasticity` | number | Read/write | 0 | Bounce coefficient, clamped between zero and one. |
-| `Velocity` | Vector2 | Read/write | Vector2.new(0, 0) | Linear velocity in logical pixels per second. |
-| `VelocityX` | number | Read/write | 0 | X component of Velocity. |
-| `VelocityY` | number | Read/write | 0 | Y component of Velocity. |
-| `AngularVelocity` | number | Read/write | 0 | Angular velocity in degrees per second. |
+| `CanCollide` | boolean | Read/write | true | Whether the part physically collides. Non-colliding parts still fire touches and appear in queries. |
+| `CanTouch` | boolean | Read/write | true | Whether the part fires and receives `Touched`/`TouchEnded`. |
+| `CanQuery` | boolean | Read/write | true | Whether raycasts and overlap queries see the part. |
+| `CollisionGroup` | string | Read/write | "Default" | A group registered with `PhysicsService`. Groups set as non-collidable there also ignore each other in 2D. |
+| `Shape` | PartType | Read/write | Block | `Block` or `Ball`. A ball's diameter is the shorter size dimension. |
+| `CustomPhysicalProperties` | PhysicalProperties? | Read/write | nil | Density, friction and elasticity. Set nil to restore the defaults (1, 0.3, 0). |
+| `AssemblyLinearVelocity` | Vector2 | Read/write | Vector2.new(0, 0) | Linear velocity in logical pixels per second. |
+| `AssemblyAngularVelocity` | number | Read/write | 0 | Angular velocity in degrees per second. |
+| `Mass` | number | Read-only | | Density times area, where 32 logical pixels make one meter. |
+| `AssemblyMass` | number | Read-only | | Total mass of the parts welded to this one, through a `RigidBody2D` or `WeldConstraint2D`. |
+| `IsBall` | boolean | Read/write | false | Same as `Shape == Enum.PartType.Ball`. |
+| `Density`, `Friction`, `Elasticity` | number | Read/write | 1, 0.3, 0 | Individual fields of `CustomPhysicalProperties`. |
+| `Velocity`, `VelocityX`, `VelocityY`, `AngularVelocity` | | Read/write | | Older names for the assembly velocities. |
 
 Position, size, rotation, and physical material changes synchronize on the next update. Physics updates the position offsets without discarding the scale components or anchor point.
+
+## Events
+
+| Event | Description |
+| --- | --- |
+| `Touched(other: Part2D)` | Fires when another part starts touching this one. Two anchored parts never touch, and parts welded into the same assembly never touch. |
+| `TouchEnded(other: Part2D)` | Fires when the parts separate or the other part leaves the world. |
+
+Both parts must have `CanTouch` enabled, and their collision groups must collide.
 
 ## Methods
 
@@ -52,6 +69,14 @@ Queues a linear impulse for the next physics step, in mass times logical pixels 
 ball:ApplyImpulse(Vector2.new(0, -120))
 ```
 
+### ApplyImpulseAtPosition
+
+```lua
+ApplyImpulseAtPosition(impulse: Vector2, position: Vector2): ()
+```
+
+Applies the impulse at a world position. An off-center impulse also spins the part.
+
 ### ApplyAngularImpulse
 
 ```lua
@@ -60,15 +85,32 @@ ApplyAngularImpulse(impulse: number): ()
 
 Queues a rotational impulse in mass times squared logical pixels per second. Positive values rotate clockwise on screen.
 
+### GetMass
+
+```lua
+GetMass(): number
+```
+
+Returns `Mass`.
+
+### GetTouchingParts
+
+```lua
+GetTouchingParts(): { Part2D }
+```
+
+Returns the parts touching this one now, using the same rules as `Touched`.
+
 ## Notes
 
 - 2D parts do not collide with 3D geometry.
 - Destroying a part removes its body. Detaching it removes its body on the next update.
 - Use offset-based sizes for consistent physical dimensions across displays.
-- Use a RigidBody2D container for compound objects rather than nesting physics bodies inside GUI objects.
+- Use a RigidBody2D container or WeldConstraint2D for compound objects rather than nesting physics bodies inside GUI objects.
 
 ## See also
 
 - `World2D`: organize and activate scenes.
 - `RigidBody2D`: hold multiple parts together.
+- `Constraint2D`: hinges, ropes, springs, sliders and welds, plus movers such as VectorForce2D, LinearVelocity2D and AlignPosition2D.
 - `Workspace2D`: gravity and physics queries.

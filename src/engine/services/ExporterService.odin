@@ -1,7 +1,7 @@
 #+build !js
 
 package services
-
+// wire:service global="ExporterService"
 
 import kineffi "../bindings"
 import classes "../classes"

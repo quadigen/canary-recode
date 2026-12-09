@@ -1,0 +1,165 @@
+---
+title: Constraint2D
+description: Connect Part2D bodies with welds, hinges, ropes, springs and sliders, and push them with forces and velocity movers.
+---
+
+The 2D constraints match the 3D ones by name and property. Each joins two Part2D bodies through `Attachment2D` objects parented to them (welds use `Part0` and `Part1` instead). Lengths are in logical pixels, angles in degrees, and angular velocities in radians per second.
+
+```lua
+workspace.Dimension = Enum.Dimension.D2
+
+local hinge = Instance.new("HingeConstraint2D", workspace)
+hinge.Attachment0 = Instance.new("Attachment2D", wheelMount)
+hinge.Attachment1 = Instance.new("Attachment2D", wheel)
+hinge.ActuatorType = Enum.ActuatorType.Motor
+hinge.MotorMaxTorque = math.huge
+hinge.AngularVelocity = 6
+```
+
+An attachment's Position is relative to its part's top-left corner, and its Rotation sets the axis for `PrismaticConstraint2D`.
+
+## Shared properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Enabled` | boolean | Turns the joint on and off. |
+| `Active` | boolean | Read-only. True when enabled and both endpoints are parts in the running 2D world. |
+| `Attachment0`, `Attachment1` | Attachment2D? | The endpoints. Destroying one clears the reference. |
+
+## WeldConstraint2D
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Part0`, `Part1` | Part2D? | Holds the two parts in their current relative position. Welded parts share `AssemblyMass` and do not touch or collide. |
+
+## HingeConstraint2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `ActuatorType` | None | `None` spins freely, `Motor` drives `AngularVelocity`, `Servo` turns to `TargetAngle`. |
+| `AngularVelocity` | 0 | Motor speed in radians per second. |
+| `MotorMaxTorque` | 0 | Maximum motor torque. |
+| `TargetAngle` | 0 | Servo target in degrees. |
+| `AngularSpeed` | 10 | Maximum servo speed in radians per second. |
+| `ServoMaxTorque` | 0 | Maximum servo torque. |
+| `LimitsEnabled` | false | Restricts the angle to `LowerAngle`..`UpperAngle`. |
+| `LowerAngle`, `UpperAngle` | -45, 45 | Angle limits in degrees. |
+| `CurrentAngle` | | Read-only angle between the attachments. |
+
+## PrismaticConstraint2D
+
+Slides along Attachment0's X axis.
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `ActuatorType` | None | `Motor` drives `Velocity`, `Servo` moves to `TargetPosition`. |
+| `Velocity` | 0 | Motor speed in pixels per second. |
+| `MotorMaxForce` | 0 | Maximum motor force. |
+| `TargetPosition` | 0 | Servo target in pixels. |
+| `Speed` | 100 | Maximum servo speed in pixels per second. |
+| `ServoMaxForce` | 0 | Maximum servo force. |
+| `LimitsEnabled` | false | Restricts travel to `LowerLimit`..`UpperLimit`. |
+| `LowerLimit`, `UpperLimit` | -100, 100 | Travel limits in pixels. |
+| `CurrentPosition` | | Read-only travel from the starting position. |
+
+## RopeConstraint2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Length` | 100 | The attachments can be at most this far apart. |
+| `CurrentDistance` | | Read-only distance between the attachments. |
+
+## SpringConstraint2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `FreeLength` | 100 | Rest length in pixels. |
+| `Stiffness` | 100 | Force per meter of stretch, where 32 pixels make one meter. |
+| `Damping` | 5 | Force per meter per second of stretching speed. |
+| `LimitsEnabled` | false | Restricts the length to `MinLength`..`MaxLength`. |
+| `MinLength`, `MaxLength` | 0, 1000 | Length limits in pixels. |
+| `CurrentLength` | | Read-only length. |
+
+## Movers
+
+Movers push a single part instead of joining two. Each acts on the part that holds its `Attachment0`, at that attachment, and is active only when the part is unanchored. They are `Constraint2D` subclasses and share `Enabled` and `Active`.
+
+Forces are in mass × pixels per second², so on a part of mass 1, a 32×32 square at density 1, a `Force` of 100 accelerates it by 100 px/s². Torques are in mass × pixels² per second². Velocities are in pixels per second, angles in degrees and angular velocities in radians per second.
+
+```lua
+local thruster = Instance.new("VectorForce2D")
+thruster.Attachment0 = Instance.new("Attachment2D", ship)
+thruster.Force = Vector2.new(0, -ship.AssemblyMass * game:GetService("Workspace2D").Gravity.Y) -- cancels gravity
+thruster.RelativeTo = Enum.ActuatorRelativeTo.World
+thruster.ApplyAtCenterOfMass = true
+thruster.Parent = ship
+```
+
+### VectorForce2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Force` | (1000, 0) | Constant force. |
+| `RelativeTo` | Attachment0 | `World`, or turn the force with the rotation of `Attachment0` or `Attachment1`. |
+| `ApplyAtCenterOfMass` | false | Push at the center of mass instead of at the attachment, so the force never spins the part. |
+
+### LineForce2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Magnitude` | 1000 | Force along the line from `Attachment0` to `Attachment1`. Negative values push away. |
+| `InverseSquareLaw` | false | Divide by the distance in pixels squared, for gravity and magnets. |
+| `MaxForce` | math.huge | Caps the force, useful with the inverse square law at short range. |
+| `ApplyAtCenterOfMass` | false | As for VectorForce2D. |
+| `ReactionForceEnabled` | false | Apply the opposite force to `Attachment1`'s part too. |
+
+### Torque2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Torque` | 0 | Constant torque. Positive turns clockwise on screen, the direction of increasing `Rotation`. |
+
+### LinearVelocity2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `VectorVelocity` | (0, 0) | Target velocity. |
+| `MaxForce` | 1000 | Most force used to reach it. |
+| `RelativeTo` | World | `World`, `Attachment0` or `Attachment1`, as for VectorForce2D. |
+
+### AngularVelocity2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `AngularVelocity` | 0 | Target spin in radians per second. |
+| `MaxTorque` | 1000 | Most torque used to reach it. |
+
+### AlignPosition2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Mode` | OneAttachment | `OneAttachment` moves `Attachment0` to `Position`; `TwoAttachment` moves it to `Attachment1`, following it if it moves. |
+| `Position` | (0, 0) | World target in `OneAttachment` mode. |
+| `MaxForce` | 10000 | Most force used. |
+| `MaxVelocity` | math.huge | Fastest approach speed in pixels per second. |
+| `Responsiveness` | 10 | How quickly the error closes, per second. |
+| `RigidityEnabled` | false | Reach the target in one step, ignoring the limits. |
+
+### AlignOrientation2D
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Mode` | OneAttachment | `OneAttachment` turns `Attachment0` to `Rotation`; `TwoAttachment` matches `Attachment1`'s world rotation. |
+| `Rotation` | 0 | Target world rotation in degrees. |
+| `MaxTorque` | 10000 | Most torque used. |
+| `MaxAngularVelocity` | math.huge | Fastest turn in radians per second. |
+| `Responsiveness` | 10 | As for AlignPosition2D. |
+| `RigidityEnabled` | false | As for AlignPosition2D. |
+
+LinearVelocity2D and AlignPosition2D push through the center of mass, so they never spin the part. They act on the part's own mass: in a welded assembly the welds share the push and the part may fall slightly short of its target.
+
+## Notes
+
+- Rope and spring endpoints still collide with each other; welds, hinges and sliders do not.
+- A motor at its limit stops pushing outward, so `math.huge` forces are safe with limits enabled.
+- Constraints between two anchored parts are active but have no effect.

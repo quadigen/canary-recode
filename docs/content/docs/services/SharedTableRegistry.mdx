@@ -1,0 +1,27 @@
+---
+title: SharedTableRegistry
+description: Find SharedTables by name from any Actor.
+---
+
+`SharedTableRegistry` holds named SharedTables, so Actors can find the same table without passing it around. It works in the serial and the parallel phase.
+
+```lua
+local registry = game:GetService("SharedTableRegistry")
+registry:SetSharedTable("Config", SharedTable.new({ difficulty = 2 }))
+
+-- In any Actor:
+local config = registry:GetSharedTable("Config")
+print(config.difficulty)
+```
+
+## Methods
+
+| Signature | Description |
+| --- | --- |
+| `GetSharedTable(name: string): SharedTable` | Returns the table with this name, creating an empty one if it doesn't exist. |
+| `SetSharedTable(name: string, st: SharedTable?): ()` | Stores a table under the name, or removes it when `st` is nil. Existing references keep working. |
+
+## See also
+
+- `SharedTable`: the datatype.
+- `Actor`: parallel scripting.

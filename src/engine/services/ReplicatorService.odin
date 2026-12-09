@@ -1,5 +1,5 @@
 package services
-
+// wire:service
 
 import assetstore "../assetstore"
 import classes "../classes"
@@ -264,6 +264,10 @@ ReplicatorService :: struct {
 	interpolation_delay_ticks:              f32,
 	teleport_threshold:                     f32,
 	relevancy_distance:                     f32,
+	// Workspace.StreamingEnabled; relevancy_distance is StreamingTargetRadius.
+	streaming_enabled:                      bool,
+	streaming_min_radius:                   f32,
+	atomic_relevance:                       map[^classes.Object]Replication_Atomic_Relevance,
 	lod_near_fraction:                      f32,
 	lod_far_interval:                       int,
 	bandwidth_budget:                       u32,
@@ -363,6 +367,8 @@ replication_construct :: proc(
 	service.interpolation_delay_ticks = 2
 	service.teleport_threshold = 12
 	service.relevancy_distance = 1024
+	service.streaming_enabled = true
+	service.streaming_min_radius = 64
 
 
 	service.lod_near_fraction = 0.5
@@ -472,6 +478,8 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.invoke_pending = nil
 	service.next_invoke_id = 0
 	delete(service.suppressed)
+	delete(service.atomic_relevance)
+	service.atomic_relevance = nil
 	service.suppressed = nil
 	service.remote = nil
 	service.remote_allow_client_ownership_requests = false

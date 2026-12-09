@@ -1,3 +1,4 @@
+// wire:service
 
 
 package services
