@@ -1,10 +1,3 @@
-                                                                
- 
-                                                                             
-                                                               
-                                                                            
-                                                                           
-
 include(FetchContent)
 
 set(CRASHPAD_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
@@ -62,6 +55,12 @@ add_library(kine_crashpad STATIC src/kine_crashpad.cpp)
 target_compile_features(kine_crashpad PRIVATE cxx_std_17)
 target_include_directories(kine_crashpad PUBLIC include)
 target_link_libraries(kine_crashpad PUBLIC crashpad_client crashpad_handler_lib)
+# crashpad_client links crashpad_interface privately, so its Windows defines
+# (NOMINMAX, WIN32_LEAN_AND_MEAN, UNICODE, ...) do not reach this wrapper.
+# Without NOMINMAX, windows.h's max() macro breaks mini_chromium headers.
+if(TARGET crashpad_interface)
+    target_link_libraries(kine_crashpad PRIVATE $<BUILD_INTERFACE:crashpad_interface>)
+endif()
 
 if(ANDROID)
                                                                           
