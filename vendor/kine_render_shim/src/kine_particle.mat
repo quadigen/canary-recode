@@ -24,6 +24,7 @@ fragment {
             vec2 uv = getUV0() * materialParams.uvScale + materialParams.uvOffset;
             color *= texture(materialParams_baseColorMap, uv);
         }
+        color.rgb *= color.a;
         material.baseColor = color;
     }
 }
