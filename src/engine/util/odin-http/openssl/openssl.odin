@@ -37,6 +37,8 @@ SSL_METHOD :: struct {}
 SSL_CTX :: struct {}
 SSL :: struct {}
 X509_VERIFY_PARAM :: struct {}
+X509 :: struct {}
+X509_STORE :: struct {}
 SSL_VERIFY_PEER :: 1
 SSL_ERROR_SSL :: c.int(1)
 SSL_ERROR_WANT_READ :: c.int(2)
@@ -54,6 +56,11 @@ foreign lib {
 	SSL_new :: proc(ctx: ^SSL_CTX) -> ^SSL ---
 	SSL_CTX_set_default_verify_paths :: proc(ctx: ^SSL_CTX) -> c.int ---
 	SSL_CTX_set_verify :: proc(ctx: ^SSL_CTX, mode: c.int, callback: rawptr) ---
+	SSL_CTX_get_cert_store :: proc(ctx: ^SSL_CTX) -> ^X509_STORE ---
+	X509_STORE_add_cert :: proc(store: ^X509_STORE, cert: ^X509) -> c.int ---
+	d2i_X509 :: proc(out: ^^X509, input: ^[^]byte, length: c.long) -> ^X509 ---
+	X509_free :: proc(cert: ^X509) ---
+	ERR_clear_error :: proc() ---
 	SSL_set1_host :: proc(ssl: ^SSL, hostname: cstring) -> c.int ---
 	SSL_get0_param :: proc(ssl: ^SSL) -> ^X509_VERIFY_PARAM ---
 	X509_VERIFY_PARAM_set1_ip_asc :: proc(param: ^X509_VERIFY_PARAM, ip: cstring) -> c.int ---

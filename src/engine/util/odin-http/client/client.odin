@@ -138,6 +138,9 @@ request :: proc(
 		if ctx == nil || openssl.SSL_CTX_set_default_verify_paths(ctx) != 1 {
 			return {}, SSL_Error.Certificate_Verification_Failed
 		}
+		if !load_system_roots(ctx) {
+			return {}, SSL_Error.Certificate_Verification_Failed
+		}
 		openssl.SSL_CTX_set_verify(ctx, openssl.SSL_VERIFY_PEER, nil)
 		ssl = openssl.SSL_new(ctx)
 		if ssl == nil || openssl.SSL_set_fd(ssl, c.int(socket)) != 1 {
