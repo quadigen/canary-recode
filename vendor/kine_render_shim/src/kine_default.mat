@@ -306,5 +306,8 @@ fragment {
         material.roughness = roughness;
         material.metallic  = metallic;
         material.emissive = vec4(kineLocalProbe(material.baseColor.rgb, metallic, roughness, material.ambientOcclusion) + kineAreaLights(material.baseColor.rgb, metallic, roughness), 0.0);
+#if defined(BLEND_MODE_FADE)
+        material.baseColor.rgb *= material.baseColor.a;
+#endif
     }
 }

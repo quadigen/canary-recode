@@ -803,6 +803,7 @@ Workspace_Part_State :: struct {
 	param2:          f32,
 	param3:          f32,
 	transmission:    f32,
+	alpha_bits:      u32,
 }
 
 WORKSPACE_PROMOTE_INTERVAL :: u64(30)
@@ -852,6 +853,8 @@ workspace_part_item :: proc(
 	part := state.part
 	material_kind := state.material_kind
 	param3 := state.param3
+	surface_default :=
+		material_kind == kineffi.KINE_MAT_DEFAULT || material_kind == kineffi.KINE_MAT_FADE
 
 	if mesh != nil && mesh == workspace.cylinder_mesh {
 		cframe = datatypes.CFrame_Mul_CFrame(
@@ -863,7 +866,7 @@ workspace_part_item :: proc(
 
 	draw_texture := state.render_material.texture
 	mesh_texture: ^kineffi.KineFilamentTex = nil
-	if mesh != nil && material_kind == kineffi.KINE_MAT_DEFAULT {
+	if mesh != nil && surface_default {
 		mesh_texture = kineffi.Kine_Filament_GetMeshTexture(mesh)
 		if mesh_texture != nil {
 			draw_texture = mesh_texture
@@ -877,14 +880,14 @@ workspace_part_item :: proc(
 	}
 
 	when ODIN_OS != .JS {
-		if material_kind == kineffi.KINE_MAT_DEFAULT &&
+		if surface_default &&
 		   state.render_material.texture != nil &&
 		   mesh_texture == nil &&
 		   !state.is_meshpart {
 			param3 = -0.25
 		}
 	} else {
-		if material_kind == kineffi.KINE_MAT_DEFAULT &&
+		if surface_default &&
 		   state.render_material.texture != nil &&
 		   mesh_texture == nil {
 			param3 = f32(max(1.0, max(size.x, max(size.y, size.z)) / 4.0))
@@ -896,6 +899,9 @@ workspace_part_item :: proc(
 	if state.variant != nil && renderer.Filament != nil {
 		classes.MaterialVariant_Prepare(state.variant, renderer.Filament)
 		shader, shader_revision = state.variant.filament_shader, state.variant.revision
+		if shader != nil && material_kind == kineffi.KINE_MAT_FADE {
+			shader = kineffi.Kine_Filament_Shader_ResolveFade(shader)
+		}
 	}
 	item = kineffi.KineFilamentDrawItem {
 		shader        = shader,
@@ -928,6 +934,7 @@ workspace_part_item :: proc(
 		transmission  = state.transmission,
 		materialKind  = material_kind,
 		flags         = workspace_part_flags(part) | kineffi.KINE_FILAMENT_DRAW_WORLD_POSITION,
+		reserved      = state.alpha_bits,
 		worldPosition = {cframe.x, cframe.y, cframe.z},
 	}
 	if state.special != nil {
@@ -952,6 +959,7 @@ workspace_part_item :: proc(
 	hash = workspace_hash_f32(hash, item.transmission)
 	hash = workspace_hash_u64(hash, u64(item.materialKind))
 	hash = workspace_hash_u64(hash, u64(item.flags))
+	hash = workspace_hash_u64(hash, u64(item.reserved))
 	return
 }
 
@@ -1031,8 +1039,19 @@ workspace_build_part :: proc(
 	state.param2 = material_params.param2
 	state.param3 = material_params.param3
 	state.transmission = material_params.transmission
+	state.alpha_bits = 0
 	if state.material_kind == kineffi.KINE_MAT_GLASS {
 		state.transmission = f32(part.transparency)
+	} else if part.transparency > 0 {
+		opacity := f32(1 - part.transparency)
+		switch state.material_kind {
+		case kineffi.KINE_MAT_WATER, kineffi.KINE_MAT_FORCEFIELD:
+			state.alpha_bits = transmute(u32)opacity
+		case kineffi.KINE_MAT_NEON:
+			state.material_kind, state.transmission = kineffi.KINE_MAT_NEON_FADE, opacity
+		case:
+			state.material_kind, state.transmission = kineffi.KINE_MAT_FADE, opacity
+		}
 	}
 	is_water := state.material_kind == kineffi.KINE_MAT_WATER
 	if is_water {

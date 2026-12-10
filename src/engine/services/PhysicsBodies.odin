@@ -1530,6 +1530,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 			}
 
 			body.last_cframe = part.cframe
+			body.script_moved = true
 		}
 	}
 

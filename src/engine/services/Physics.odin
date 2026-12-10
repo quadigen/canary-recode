@@ -25,6 +25,7 @@ Physics_Body :: struct {
 	anchored:                       bool,
 	can_collide:                    bool,
 	remote:                         bool,
+	script_moved:                   bool,
 	gravity:                        datatypes.Vector3,
 	gravity_factor:                 f32,
 	motion_properties:              kineffi.JPH_MotionPropertiesRef,

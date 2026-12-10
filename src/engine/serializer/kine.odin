@@ -578,8 +578,20 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		if property == "TopImage" || property == "MidImage" || property == "BottomImage" {
 			return .Texture, true
 		}
-	case "Decal":
+	case "Decal", "Texture", "Beam", "Trail", "ParticleEmitter":
 		if property == "Texture" {
+			return .Texture, true
+		}
+	case "SpecialMesh":
+		switch property {
+		case "MeshId":
+			return .Mesh, true
+		case "TextureId":
+			return .Texture, true
+		}
+	case "Sky":
+		switch property {
+		case "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SunTextureId", "MoonTextureId":
 			return .Texture, true
 		}
 	case "Sound":
@@ -1908,6 +1920,12 @@ read_class_property :: proc(
 
 	if kind, is_asset := asset_kind_of(class_name, property); is_asset {
 		_ = replace_stack_asset(w, L, base + 1, kind)
+	} else if w.embed_assets && vm.TypeOf(L, base + 1) == .String {
+		value := vm.ArgString(L, base + 1)
+		if strings.has_prefix(value, assetstore.KINE_ASSET_SCHEME) ||
+		   strings.has_prefix(value, assetstore.PROJECT_ASSET_SCHEME) {
+			_ = replace_stack_asset(w, L, base + 1, .Unknown)
+		}
 	}
 	if w.embed_assets &&
 	   property == "Source" &&

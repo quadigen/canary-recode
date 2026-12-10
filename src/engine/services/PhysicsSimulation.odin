@@ -333,6 +333,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 	tracy.ZoneNC("Jolt Step", 0xE06C75)
 	jolt.System_Step(&service.system, step_time, i32(service.collision_steps))
 	physics_read_softbodies(service)
+	physics_project_weld_assemblies(service, &workspace.object)
 
 	tracy.ZoneNC("Jolt Drain", 0xE06C75)
 	Physics_Drain_Contacts(service)

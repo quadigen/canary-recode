@@ -11867,7 +11867,8 @@ static std::string kine_shader_fade_source(const std::string &source) {
 			   source.substr(start + 1, end - start - 2) +
 			   "\n#undef material\nvoid material(inout MaterialInputs material) {\n"
 			   "    kineSoftBodyMaterial(material);\n"
-			   "    material.baseColor.a *= materialParams.kineSoftBodyOpacity;\n}\n" +
+			   "    material.baseColor.a *= materialParams.kineSoftBodyOpacity;\n"
+			   "    material.baseColor.rgb *= material.baseColor.a;\n}\n" +
 			   source.substr(end - 1);
 	}
 	return {};

@@ -19,6 +19,7 @@ WeldConstraint :: struct {
 	jolt_constraint:  kineffi.JPH_ConstraintRef,
 	jolt_body0:       kineffi.JPH_BodyID,
 	jolt_body1:       kineffi.JPH_BodyID,
+	relative:         datatypes.CFrame,
 }
 
 WeldConstraint_Init :: proc() -> WeldConstraint {
@@ -135,6 +136,10 @@ WeldConstraint_step :: proc(
 	weld.jolt_constraint = constraint
 	weld.jolt_body0 = id0
 	weld.jolt_body1 = id1
+	weld.relative = datatypes.CFrame_ToObjectSpace(
+		(cast(^Part)weld.part0).cframe,
+		(cast(^Part)weld.part1).cframe,
+	)
 }
 
 WeldConstraint_get :: proc(
