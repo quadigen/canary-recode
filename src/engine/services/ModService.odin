@@ -9,7 +9,6 @@ import signals "../signals"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 
 MOD_MAX_FILE_SIZE :: 64 * 1024 * 1024
@@ -112,15 +111,7 @@ ModService :: struct {
 }
 
 mod_service_default_folder :: proc() -> string {
-	when ODIN_OS == .JS {
-		return ""
-	} else {
-		data_dir, err := os.user_data_dir(context.temp_allocator)
-		if err != nil {return ""}
-		joined, join_err := os.join_path({data_dir, "Kinemium", "Mods"}, context.allocator)
-		if join_err != nil {return ""}
-		return joined
-	}
+	return mod_platform_default_folder()
 }
 
 mod_service_construct :: proc(
@@ -273,20 +264,9 @@ mod_read_pack :: proc(
 }
 
 mod_read_file :: proc(service: ^ModService, id: string) -> ([]u8, string) {
-	when ODIN_OS == .JS {
-		return nil, "mods can't be read from files in the web build"
-	} else {
-		if service.mods_folder == "" {return nil, "ModService.ModsFolder isn't set"}
-		if !mod_id_valid(id) {return nil, "invalid mod id"}
-		path, join_err := os.join_path({service.mods_folder, fmt.tprintf("%s.kine", id)}, context.temp_allocator)
-		if join_err != nil {return nil, "invalid mod path"}
-		info, stat_err := os.stat(path, context.temp_allocator)
-		if stat_err != nil {return nil, fmt.tprintf("mod %q wasn't found", id)}
-		if info.size > MOD_MAX_FILE_SIZE {return nil, "the mod is larger than 64 MiB"}
-		data, read_err := os.read_entire_file(path, context.allocator)
-		if read_err != nil {return nil, fmt.tprintf("mod %q couldn't be read", id)}
-		return data, ""
-	}
+	if service.mods_folder == "" {return nil, "ModService.ModsFolder isn't set"}
+	if !mod_id_valid(id) {return nil, "invalid mod id"}
+	return mod_platform_read(service.mods_folder, id)
 }
 
 mod_push_info :: proc(L: ^vm.State, id, name, version, author, description: string) {
@@ -306,15 +286,15 @@ mod_push_info :: proc(L: ^vm.State, id, name, version, author, description: stri
 mod_available :: proc(service: ^ModService, L: ^vm.State) -> i32 {
 	vm.NewTable(L)
 	result := vm.StackTop(L)
-	when ODIN_OS != .JS {
+	{
 		if service.mods_folder == "" {return 1}
-		entries, read_err := os.read_directory_by_path(service.mods_folder, -1, context.allocator)
-		if read_err != nil {return 1}
-		defer os.file_info_slice_delete(entries, context.allocator)
+		ids := mod_platform_list(service.mods_folder)
+		defer {
+			for id in ids {delete(id)}
+			delete(ids)
+		}
 		count := 0
-		for entry in entries {
-			if os.is_directory(entry.fullpath) || !strings.has_suffix(entry.name, ".kine") {continue}
-			id := entry.name[:len(entry.name) - 5]
+		for id in ids {
 			if !mod_id_valid(id) {continue}
 			data, err := mod_read_file(service, id)
 			if err != "" {continue}

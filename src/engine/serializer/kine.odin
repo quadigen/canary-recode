@@ -2465,7 +2465,15 @@ read_instance :: proc(
 	}
 
 
+	unsupported_class := ""
 	object, object_ok := classes.Push_New(registry, &vm.VM{L = L}, class_name, false)
+	if (!object_ok || object == nil) && classes.Find_Class(registry, class_name) == nil {
+		object, object_ok = classes.Push_New(registry, &vm.VM{L = L}, "Folder", false)
+		if object_ok && object != nil {
+			unsupported_class = class_name
+			class_name = "Folder"
+		}
+	}
 	if !object_ok || object == nil {
 		return nil, reader_fail(
 			r,
@@ -2499,6 +2507,13 @@ read_instance :: proc(
 		return nil, reader_context(r, "while reading the name of %s", class_name)
 	}
 	classes.Set_Name(object, name)
+	if unsupported_class != "" {
+		fmt.eprintf(
+			"[kine] %s %q uses a class this engine build doesn't have; it was loaded as a Folder\n",
+			unsupported_class,
+			object.name,
+		)
+	}
 
 	archivable, archivable_ok := read_u8(r)
 	if !archivable_ok {
@@ -2590,6 +2605,22 @@ read_instance :: proc(
 			delete(tags)
 			continue
 		}
+		if unsupported_class != "" &&
+		   r.version >= KINE_REFERENCE_VERSION &&
+		   r.pos < len(r.data) &&
+		   r.data[r.pos] == u8(Value_Tag.InstanceReference) {
+			r.pos += 1
+			if _, index_ok := read_u32(r); !index_ok {
+				classes.Destroy_Hierarchy(object)
+				return nil, reader_context(
+					r,
+					"while reading an instance reference of %s %q",
+					unsupported_class,
+					object.name,
+				)
+			}
+			continue
+		}
 		if r.version >= KINE_REFERENCE_VERSION &&
 		   property_is_instance_reference(object, key) &&
 		   r.pos < len(r.data) &&
@@ -2667,6 +2698,7 @@ read_instance :: proc(
 		value_index := vm.StackTop(L)
 
 		if key == "IsLoaded" ||
+		   unsupported_class != "" ||
 		   (vm.IsNil(L, value_index) && classes.Is_Imported_Property(descriptor, key)) {
 			vm.Pop(L)
 			continue
