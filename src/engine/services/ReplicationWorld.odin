@@ -67,6 +67,8 @@ replication_forget_peer_entity :: proc(connection: ^Replication_Peer, id: u32) {
 	delete_key(&connection.acked_state, id)
 	delete_key(&connection.acked_property, id)
 	delete_key(&connection.acked_extra, id)
+	delete_key(&connection.appearance_states, id)
+	delete_key(&connection.remote_rates, id)
 	delete_key(&connection.deformable, id)
 	delete_key(&connection.cloth_states, id)
 	if id in connection.attachment_generations {
@@ -287,6 +289,7 @@ replication_schema :: proc(
 			continue
 		}
 		if class_name == "SoftBody" && property == "LastError" {continue}
+		if descriptor != nil && !classes.Custom_Property_Replicates(descriptor.info, property) {continue}
 		if class_name == "Sound" && property == "EditableSound" {continue}
 		if class_name == "Humanoid" && property == "SeatPart" {continue}
 		if (class_name == "Seat" || class_name == "VehicleSeat") &&
@@ -958,6 +961,18 @@ replication_send_part_state :: proc(
 	u32,
 	bool,
 ) {
+	if replication_quantized_supported(service, connection, part) {
+		return replication_send_quantized_part_state(
+			service,
+			connection,
+			part,
+			tick,
+			suppress,
+			confirmed_token,
+			reliable,
+			repeat_acknowledged,
+		)
+	}
 	bytes: [dynamic]u8
 	defer delete(bytes)
 	append(&bytes, 1)
@@ -1302,8 +1317,7 @@ replication_sync_tree :: proc(service: ^ReplicatorService, object: ^classes.Obje
 	if !replication_root_service(service, object) &&
 	   replication_player_gui_owner(service, object) == nil &&
 	   object != &service.data_model.object &&
-	   (replication_builtin_class(classes.Get_Class_Name(object)) ||
-			   replication_schema(service, classes.Get_Class_Name(object)) != nil) &&
+	   replication_class_known(service, classes.Get_Class_Name(object)) &&
 	   !service.suppressed[object] {
 		_ = replication_register(service, object)
 	}
@@ -1389,7 +1403,8 @@ replication_spawn_entity :: proc(
 		_ = replication_send(service, connection.peer, 8, bytes[:])
 		delete(bytes)
 	}
-	if !replication_send_instance_mesh(service, connection, object) ||
+	if !replication_send_custom_classes_for(service, connection, object) ||
+	   !replication_send_instance_mesh(service, connection, object) ||
 	   !replication_send_spawn(service, connection.peer, object) {
 		return false
 	}
@@ -1783,8 +1798,9 @@ replication_sync :: proc(service: ^ReplicatorService) {
 		connection.bytes_this_tick = 0
 
 
-		if !connection.handshake_complete {continue}
+		if !connection.handshake_complete || connection.detached || connection.peer == nil {continue}
 		if !replication_flush_join_batch(service, &connection) {continue}
+		replication_send_mods(service, &connection)
 		connection.join_batch_enabled =
 			replication_initial_snapshot_pending(&connection) &&
 			(connection.client_capabilities &

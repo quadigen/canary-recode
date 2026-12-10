@@ -26,6 +26,8 @@ The default camera uses free-cam movement while it has no subject. Set `CameraSu
 | `CFrame` | `CFrame` | Read/write | `CFrame.new(0, 4, 10)` | Position and orientation of the view. |
 | `Focus` | `CFrame` | Read/write | `CFrame.new(0, 4, 0)` | The point the camera is focused on. |
 | `FieldOfView` | `number` | Read/write | `60` | Vertical field of view in degrees, clamped between `1` and `120`. |
+| `NearPlane` | `number` | Read/write | `0.1` | Distance in studs to the near clipping plane. |
+| `FarPlane` | `number` | Read/write | `1000` | Distance in studs to the far clipping plane. Anything farther away is not drawn. |
 | `DiagonalFieldOfView` | `number` | Read-only | Derived | Field of view across the screen diagonal. |
 | `CameraSubject` | `Instance?` | Read/write | `nil` | Object the camera follows. Assigning a non-instance raises an error. |
 | `CameraType` | `Enum.CameraType` | Read/write | `Custom` | How the camera positions itself relative to its subject. |
@@ -35,7 +37,9 @@ The default camera uses free-cam movement while it has no subject. Set `CameraSu
 | `Yaw` | `number` | Read/write | `0` | Horizontal look angle in radians. |
 | `ViewportSize` | `Vector2` | Read-only | Current viewport | Width and height used for projection. |
 
-`FieldOfView` clamps instead of raising, so assigning `200` stores `120`. `Pitch` clamps to roughly ±1.553 radians, which keeps the camera from flipping over.
+`FieldOfView` clamps instead of raising, so assigning `200` stores `120`.
+
+`NearPlane` and `FarPlane` raise an error for zero, negative, NaN or infinite values, and clamp other values between `0.001` and `1e12`. If `FarPlane` is not greater than `NearPlane`, the far plane is pushed just past the near plane when rendering. Depth uses reversed-Z, so a large `FarPlane` such as `1e7` for planet-scale scenes keeps good depth precision. Raise `FarPlane` for large open worlds or space scenes, and keep `NearPlane` as large as your closest geometry allows. `Pitch` clamps to roughly ±1.553 radians, which keeps the camera from flipping over.
 
 Setting `CFrame` also updates `Pitch` and `Yaw` from the rotation. Reading `CFrame` returns the transform used to display the scene, so it's the authoritative position even when the camera is following a subject.
 
@@ -79,8 +83,8 @@ The camera also exposes a few compatibility methods with fixed results:
 | `ProjectLocalPosition()` | Returns a zero `Vector3`. |
 | `GetLargestCutoffDistance()` | Returns `0`. |
 | `FrustumExtentsSize()` | Returns the viewport size as a `Vector2`. |
-| `FrustumExtentsNearPlaneDistance()` | Returns `0`. |
-| `FrustumExtentsFarPlaneDistance()` | Returns `0`. |
+| `FrustumExtentsNearPlaneDistance()` | Returns the effective near plane distance. |
+| `FrustumExtentsFarPlaneDistance()` | Returns the effective far plane distance. |
 | `GetFocusedPart()` | Returns `nil`. |
 
 Don't build camera logic on those placeholders; use `CFrame`, the projection methods, and raycasts instead.

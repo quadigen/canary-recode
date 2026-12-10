@@ -1,0 +1,91 @@
+---
+title: Settings
+description: Every page of the editor's Settings window and what its options change.
+---
+
+**Editor → Settings** opens the Settings window. The same settings appear in the Settings tab of the project manager. Changes apply as soon as you make them.
+
+![The Settings window](/editor/settings.png)
+
+Pick a page on the left, or type into **Search settings…** to find an option by name. **Log out** at the bottom signs you out of your account.
+
+## General
+
+**Appearance**
+
+| Option | What it changes |
+| --- | --- |
+| Interface Language | The language used throughout the editor. |
+| Theme | The editor's color theme. See [Theming](/docs/editor/theming). |
+| Interface Font | Overrides the theme's font. **Theme Default** follows the theme. |
+| Corner Shape | Square, Subtle, Rounded, or Pill-shaped controls. |
+| Spacing | Compact, Comfortable, or Spacious padding. |
+| Interface Text Size | Small, Normal, or Large labels. The code editor has its own size. |
+| Widget Backdrops | Glass backdrops behind supported widgets, sampled from the 3D view. Off by default. |
+| Monochrome Mode | A monochromatic interface. |
+| Reduce Motion | Turns off nonessential animations. |
+| UI Scale | Scales the whole interface, from 75% to 200%. |
+| Window Resolution | The editor window's size. **Automatic** uses the startup size. |
+
+**Behavior**
+
+| Option | What it changes |
+| --- | --- |
+| Restore Previous Session | Reopens your previous workspace on startup. |
+| Auto Save / Auto Save Interval | Saves the project periodically, every 1 to 15 minutes. |
+| Unfocused Frame Rate | Caps the frame rate while the editor window isn't focused, to save power. It never caps the focused window. |
+| Focus FPS Recovery Delay | How long the cap stays after you return to the window. |
+| Confirm Before Exiting | Asks before closing with unsaved changes. |
+| Show Start Page | Opens the start page on launch when no session is being restored. |
+
+**Date & Time** sets the 24-hour clock and the date format used in the Console and elsewhere.
+
+## Themes
+
+The theme editor, for building, saving, importing, and exporting your own themes. See [Theming](/docs/editor/theming).
+
+## Editor
+
+Options for the [script editor](/docs/editor/script-editor).
+
+| Group | Options |
+| --- | --- |
+| Text Editor | Enter for Newline, Insert Spaces on Tab, Tab Size, Line Numbers, Relative Line Numbers, Word Wrap, Show Minimap, Highlight Current Line, Bracket Matching, Automatic Indentation, Auto-Close Brackets, Auto-Close Quotes |
+| Code Assistance | Autocomplete, Parameter Hints, Hover Documentation, Live Diagnostics, Format on Save |
+
+## Workspace
+
+| Group | Options |
+| --- | --- |
+| Workspace | Restore Workspace Layout, and whether to show the status bar, toolbar, Explorer, Properties, and Output. |
+| Viewport | Show Grid, Show Axes, Show Gizmos, Magnetic Part Snapping and its distance, Move Grid Snapping and its step in studs, Selection Outline, and Camera Controls. |
+
+## Projects
+
+| Option | What it changes |
+| --- | --- |
+| Recent Projects | Shows the project cards on the start page. |
+| Confirm Before Deleting Files | Asks before deleting files or projects from disk, which can't be undone. On by default. |
+| Confirm Before Deleting Objects | Asks before deleting objects in the scene. Off by default, because `Ctrl+Z` brings them back. |
+| Show File Extensions | Shows extensions in the Files tab. |
+| Reopen Last Project | Opens the last project on launch. |
+
+## Playtest
+
+Defaults for [playtesting](/docs/editor/playtesting): Default Playtest Mode, Headless Server, Headless Client, Launch singleplayer, Pause on Error, Show Playtest Output, and Clear Output on Start.
+
+## Shortcuts
+
+**Enable Keyboard Shortcuts** turns the editor's shortcuts on or off. **Vim Mode** gives the script editor Vim keybindings.
+
+## Developer Tools
+
+Developer Mode, Show Debug Labels, Verbose Logging, Show Performance Statistics, and Enable Profiler. Turning on **Developer Mode** adds **Developer Console** to the Editor menu.
+
+## About
+
+The editor's version and application details.
+
+## Plugins
+
+Settings that installed plugins register for themselves.

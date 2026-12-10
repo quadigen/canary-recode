@@ -44,6 +44,7 @@ RendererObject :: struct {
 	SkiaSurface:       ^kineffi.KineSkiaSurface,
 	Filament:          ^kineffi.KineFilamentContext,
 	HasViewportRect:   bool,
+	CameraProjection:  [3]f64,
 	ViewportRect:      [4]i32,
 	ViewportRect_Host: bool,
 	Window:            ^sdl3.Window,
@@ -109,12 +110,14 @@ resize_surfaces :: proc(width, height: i32) {
 	web_state.overlay_surface = kineffi.Kine_Skia_Surface_CreateWindow(width, height, 1)
 	if web_state.renderer != nil && web_state.renderer.Filament != nil {
 		kineffi.Kine_Filament_Resize(web_state.renderer.Filament, width, height)
+		projection := web_state.renderer.CameraProjection
+		if projection[0] <= 0 {projection = {60, 0.1, 1000}}
 		kineffi.Kine_Filament_SetCameraPerspective(
 			web_state.renderer.Filament,
-			60,
+			projection[0],
 			f64(width) / f64(height),
-			0.1,
-			1000,
+			projection[1],
+			projection[2],
 		)
 	}
 	web_state.width, web_state.height = width, height

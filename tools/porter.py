@@ -251,6 +251,16 @@ DEFAULT_ENUMS = {
     "AudioListener.SimulationFidelity": "AudioSimulationFidelity",
     "AudioDeviceInput.AccessType": "AccessModifierType",
     "SoundService.AmbientReverb": "ReverbType",
+    "ParticleEmitter.Shape": "ParticleEmitterShape",
+    "ParticleEmitter.ShapeInOut": "ParticleEmitterShapeInOut",
+    "ParticleEmitter.ShapeStyle": "ParticleEmitterShapeStyle",
+    "ParticleEmitter.Orientation": "ParticleOrientation",
+    "ParticleEmitter.EmissionDirection": "NormalId",
+    "ParticleEmitter.FlipbookLayout": "ParticleFlipbookLayout",
+    "ParticleEmitter.FlipbookMode": "ParticleFlipbookMode",
+    "TextDirection": "TextDirection",
+    "SurfaceGui.SizingMode": "SurfaceGuiSizingMode",
+    "Frame.Style": "FrameStyle",
 }
 PROP_RENAMES = {"size": "Size", "Color3uint8": "Color",
                 "xmlRead_MaxDistance_3": "RollOffMaxDistance",
@@ -266,9 +276,9 @@ CONTENT_URI_ALIASES = {
     "SpecialMesh": {"MeshContent":"MeshId", "TextureContent":"TextureId"},
     "ImageLabel": {"ImageContent":"Image"}, "ImageButton": {"ImageContent":"Image"},
     "ParticleEmitter": {"TextureContent":"Texture"},
-    "Beam": {"TextureContent":"Texture"},
+    "Beam": {"TextureContent":"Texture"}, "Trail": {"TextureContent":"Texture"},
     "Decal": {"TextureContent":"Texture"}, "Texture": {"TextureContent":"Texture"},
-    "Sound": {"SoundContent":"SoundId"}, "AudioPlayer": {"AudioContent":"Asset"},
+    "Sound": {"SoundContent":"SoundId", "AudioContent":"SoundId"}, "AudioPlayer": {"AudioContent":"Asset"},
     "MaterialVariant": {"ColorMapContent":"ColorMap", "NormalMapContent":"NormalMap",
                         "RoughnessMapContent":"RoughnessMap", "MetalnessMapContent":"MetalnessMap"},
 }
@@ -277,7 +287,7 @@ REFERENCE_PROPERTIES = {
     "Model": {"PrimaryPart": "PrimaryPart"},
     **{cls: {"Attachment0": "Attachment0", "Attachment1": "Attachment1"}
        for cls in ("BallSocketConstraint", "HingeConstraint", "PrismaticConstraint",
-                   "RodConstraint", "RopeConstraint", "SpringConstraint", "PlaneConstraint", "UniversalConstraint", "CylindricalConstraint", "LinearVelocity", "AlignOrientation", "Beam")},
+                   "RodConstraint", "RopeConstraint", "SpringConstraint", "PlaneConstraint", "UniversalConstraint", "CylindricalConstraint", "LinearVelocity", "AlignOrientation", "Beam", "Trail")},
     "BillboardGui": {"Adornee": "Adornee", "PlayerToHideFrom": "PlayerToHideFrom"},
     "NoCollisionConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1", "Part0": "Part0", "Part1": "Part1"},
     "WeldConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1",
@@ -448,7 +458,7 @@ RemoteFunction RotationController SSAOEffect ScreenGui Script ScrollingFrame Sou
 SpotLight StarterCharacterScripts StateMachine StringValue SunRaysEffect
 SurfaceGui SurfaceLight SyntaxHighlighter TextBox TextButton TextLabel Tween UIBackdrop UICorner
 UIGradient UIGridLayout UIListLayout UIShadow UIStroke Tool ValueBase Vector2Value
-ParticleEmitter Beam Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
+ParticleEmitter Beam Trail Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
 Vector3Value PlayerScripts Attachment Terrain UISizeConstraint UIPadding LocalizationTable UIAspectRatioConstraint
 SoundGroup SoundEffect ChorusSoundEffect CompressorSoundEffect DistortionSoundEffect EchoSoundEffect
 EqualizerSoundEffect FlangeSoundEffect PitchShiftSoundEffect ReverbSoundEffect TremoloSoundEffect
@@ -457,8 +467,7 @@ AudioEqualizer AudioFilter AudioEcho AudioChorus AudioFlanger AudioReverb AudioC
 AudioGate AudioDistortion AudioPitchShifter AudioTremolo
 """.split()
 MAP_CONTENT_SERVICES = set("""
-Workspace ReplicatedFirst ReplicatedStorage Lighting SoundService StarterGui
-StarterPack StarterPlayer ServerScriptService ServerStorage MaterialService Teams
+AccountService Aerodynamics AsepriteService AssetService ChangeHistoryService CharacterService CollaborationService CollectionService ConsoleService ContentProvider ContextActionService CoreGui DataStoreService Debris DialogService DiscordRPC EditorService EncodingService ExampleService ExportService ExporterService Filesystem GuiService HttpService IconService InsertService KinemiumService Lighting LocalizationService LogService LuauService MarketplaceService MaterialService MatrixService MemoryStoreService MessagingService ModService NativePluginLoader Packages PathfindingService Physics PhysicsService Players PlaytestService Plugin PluginMarketplace ProfilerService Project ReflectionService ReplicatedFirst ReplicatedStorage ReplicatorService RunService ScriptContext ScriptEditorService Selection SerializationService ServerScriptService ServerStorage SharedTableRegistry SoundService SpaceService StarterGui StarterPack StarterPlayer Stats Studio StudioService StudioThemeService TaskScheduler Teams TeleportService TemplateService TerminalService Terrain TextChatService TextService TweenService UpdateService UserInputService VRService WebviewService Window Workspace Workspace2D ZipService
 """.split())
 def subtree_size(inst):
     total = 1
@@ -1665,7 +1674,9 @@ def read_chunks(data):
         if name == b"END\x00":
             return
 PART_OPERATIONS = {"UnionOperation", "NegateOperation", "IntersectOperation"}
-CSG_MESH_PROPERTIES = {"MeshData", "MeshData2"}
+CSG_MESH_PROPERTIES = {"MeshData", "MeshData2", "ChildData2"}
+CSG_BAKE_SHAPES = {"Ball": 0, "Block": 1, "Cylinder": 2}
+CSG_BAKE_TOOL_NAMES = ("kine-csg-bake", "kine-csg-bake.exe")
 CSG_XOR_KEY = bytes.fromhex("562e6e583120300434690c770c015e001a6037691d522b074f24596553047a")
 def decode_csg_mesh(payload):
     """Read indexed geometry and authored vertex attributes from a Roblox CSGMDL."""
@@ -1743,18 +1754,113 @@ def decode_csg_mesh(payload):
     if len(uvs) != len(vertices) or any(not all(map(math.isfinite, uv)) for uv in uvs):
         uvs = []
     return vertices, indices, normals, uvs
+def csg_bake_tool():
+    configured = os.environ.get("KINEMIUM_CSG_BAKE", "").strip()
+    if configured:
+        return configured if os.path.isfile(configured) else None
+    build = Path(__file__).resolve().parents[1] / "build"
+    for name in CSG_BAKE_TOOL_NAMES:
+        candidate = build / name
+        if candidate.is_file():
+            return str(candidate)
+    return None
+def csg_tree_node(inst):
+    props = inst.props
+    size = props.get("Size") or props.get("size")
+    node = {"class": inst.cls, "shape": 1, "size": [1.0, 1.0, 1.0],
+            "cframe": [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], "children": []}
+    if size and size[0] == TAG_VECTOR3:
+        node["size"] = list(struct.unpack("<3f", size[1:13]))
+    cframe = props.get("CFrame")
+    if cframe and cframe[0] == TAG_USERDATA and struct.unpack("<H", cframe[1:3])[0] == DT_CFRAME:
+        node["cframe"] = list(struct.unpack("<12f", cframe[3:51]))
+    shape = props.get("Shape")
+    if shape and shape[0] == TAG_ENUM:
+        length, offset = 0, 1
+        shift = 0
+        while True:
+            byte = shape[offset]
+            offset += 1
+            length |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                break
+        value = struct.unpack("<q", shape[offset + length:offset + length + 8])[0]
+        names = {v: k for k, v in ENGINE_ENUMS.get("PartType", {}).items()}
+        name = names.get(value)
+        if name not in CSG_BAKE_SHAPES:
+            raise ValueError("solid operand shape %r cannot be baked" % name)
+        node["shape"] = CSG_BAKE_SHAPES[name]
+    child_data = props.get("ChildData2")
+    sources = parse_rbxm(child_data, Options()) if child_data else []
+    for child in sources + inst.children:
+        if child.cls in PART_OPERATIONS or child.cls in ("Part", "Seat", "SpawnLocation"):
+            node["children"].append(csg_tree_node(child))
+    return node
+def bake_csg_child_data(inst, child_data):
+    tool = csg_bake_tool()
+    if tool is None:
+        return None, "build the CSG baker with `just csg-bake` or set KINEMIUM_CSG_BAKE"
+    import subprocess
+    import tempfile
+    root = Inst(inst.cls, -1)
+    root.props["ChildData2"] = child_data
+    try:
+        tree = csg_tree_node(root)
+    except (ValueError, struct.error, IndexError) as e:
+        return None, str(e)
+    with tempfile.TemporaryDirectory(prefix="kine-csg-") as stage:
+        tree_path = os.path.join(stage, "tree.json")
+        obj_path = os.path.join(stage, "solid.obj")
+        with open(tree_path, "w") as f:
+            json.dump(tree, f)
+        result = subprocess.run([tool, tree_path, obj_path], capture_output=True, text=True, timeout=120)
+        if result.returncode != 0:
+            return None, (result.stderr or result.stdout).strip() or "the CSG baker failed"
+        info = json.loads(result.stdout)
+        with open(obj_path) as f:
+            text = f.read()
+    half = [value * 0.5 for value in info["size"]]
+    r = info["rotation"]
+    rotation = ((r[0], r[1], r[2]), (r[3], r[4], r[5]), (r[6], r[7], r[8]))
+    def rotate(vector):
+        return tuple(sum(rotation[row][col] * vector[col] for col in range(3)) for row in range(3))
+    positions, normals, indices = [], [], []
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        if parts[0] == "v":
+            positions.append(rotate([float(parts[axis + 1]) * half[axis] for axis in range(3)]))
+        elif parts[0] == "vn":
+            normals.append(rotate([float(value) / max(h, 1e-9) for value, h in zip(parts[1:4], half)]))
+        elif parts[0] == "f":
+            indices.extend(int(corner.split("/")[0]) - 1 for corner in parts[1:4])
+    if not positions or not indices:
+        return None, "the CSG baker produced an empty mesh"
+    return (positions, indices, normals, []), None
 def import_csg_mesh(inst, opts):
     payload = inst.props.pop("MeshData2", None) or inst.props.get("MeshData")
+    child_data = inst.props.get("ChildData2")
     for prop in ("MeshData", "ChildData", "ChildData2", "PhysicsData", "PhysicalConfigData",
                  "AeroMeshData", "SolidMeshHolder", "InitialSize", "AssetId"):
         inst.props.pop(prop, None)
-    if not payload:
-        if inst.cls != "NegateOperation":
-            print(f"warning: {inst.name!r}: union has no embedded mesh", file=sys.stderr)
+    if inst.cls == "NegateOperation" and not payload:
         return
-    if opts.kine_version < 3:
+    if opts.kine_version < 3 and (payload or child_data):
         raise ValueError("importing unions requires KINE version 3 or newer")
-    vertices, indices, normals, uvs = decode_csg_mesh(payload)
+    if payload:
+        vertices, indices, normals, uvs = decode_csg_mesh(payload)
+    elif child_data:
+        mesh, problem = bake_csg_child_data(inst, child_data)
+        if mesh is None:
+            print(f"warning: {inst.name!r}: union has no embedded mesh and could not be rebuilt from its parts: {problem}", file=sys.stderr)
+            return
+        vertices, indices, normals, uvs = mesh
+        opts.stats["baked_unions"] = opts.stats.get("baked_unions", 0) + 1
+    else:
+        print(f"warning: {inst.name!r}: union has no embedded mesh", file=sys.stderr)
+        return
     axes = tuple(zip(*vertices))
     minima = tuple(map(min, axes))
     maxima = tuple(map(max, axes))

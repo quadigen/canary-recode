@@ -99,8 +99,20 @@ character_service_singleplayer :: proc(data_model: ^DataModel) -> bool {
 
 character_service_is_spawn_candidate :: proc(object: ^classes.Object) -> bool {
 	if object == nil || object.destroyed {return false}
-	if classes.Is_A(object, "SpawnLocation") {return true}
+	if classes.Is_A(object, "SpawnLocation") {
+		return (cast(^classes.SpawnLocation)object).enabled
+	}
 	return object.name == "Spawn" && classes.Is_A(object, "Part")
+}
+
+character_service_collect_spawns :: proc(object: ^classes.Object, spawns: ^[dynamic]^classes.Part) {
+	for child in object.children {
+		if child == nil || child.destroyed {continue}
+		if character_service_is_spawn_candidate(child) {
+			append(spawns, cast(^classes.Part)child)
+		}
+		character_service_collect_spawns(child, spawns)
+	}
 }
 
 CharacterService_Spawn_Position :: proc(
@@ -112,11 +124,11 @@ CharacterService_Spawn_Position :: proc(
 	workspace := DataModel_Get_Service(data_model, "Workspace")
 	if workspace == nil {return position}
 
+	spawns := make([dynamic]^classes.Part, 0, 4, context.temp_allocator)
+	character_service_collect_spawns(workspace, &spawns)
 	best_dist := f32(math.F32_MAX)
 	found := false
-	for child in workspace.children {
-		if !character_service_is_spawn_candidate(child) {continue}
-		part := cast(^classes.Part)child
+	for part in spawns {
 		candidate := datatypes.Vector3{part.cframe.x, part.cframe.y + 4, part.cframe.z}
 		if origin == nil {
 			return candidate

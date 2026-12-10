@@ -1,0 +1,83 @@
+---
+title: Project manager
+description: Create, import, open, playtest, and export projects, and edit a project's game details.
+---
+
+The project manager is the first thing you see when the editor starts. You can get back to it at any time with **Projects → Open Projects**.
+
+![The project manager with no projects](/getting-started/project-manager-empty.png)
+
+## Tabs
+
+| Tab | What it's for |
+| --- | --- |
+| Projects | Your project list. |
+| Marketplace | Browse packages and plugins. |
+| Settings | The same editor settings as **Editor → Settings**. See [Settings](/docs/editor/settings). |
+| Credits | The people and libraries behind the engine. |
+
+## The project list
+
+On an empty install you get two buttons. **Create project** starts a new one, and **Import project** adds an existing project folder to the list.
+
+The icons on the right of the search bar do the same jobs for the selected project:
+
+| Icon | Action |
+| --- | --- |
+| Folder | Import an existing project folder. |
+| `+` | Create a new project. |
+| Open folder | Open the selected project. |
+| Pencil | Edit the selected project's name, description, and icon. |
+| `×` | Remove the selected project from the list. |
+
+Each project is a row:
+
+![The project list with one project](/getting-started/project-manager.png)
+
+- Double-click a row to open the project in the editor.
+- **Playtest** runs the project without opening the editor. The arrow next to it picks **Client + Server**, **Server**, or **Client**.
+- **Build** opens the [Export Game](#export-game) window for that project.
+
+## Creating a project
+
+![The Create Project dialog](/getting-started/create-project.png)
+
+| Field | Meaning |
+| --- | --- |
+| Project Name | Shown in the project list and window title. |
+| Description | One line shown under the name in the list. |
+| Icon | The image used for the project in the list. A `builtin://` path works here. |
+| Folder Path | Where the project lives on disk. Use the folder button to browse. |
+| Game Quality | The graphics preset the project starts with: Low, Medium, or High. |
+| Dimension | `3D` for a normal world, or `2D` for a screen-space game built on `Workspace2D`. |
+| Git Support | Initializes a git repository in the project folder. |
+
+A new project folder contains:
+
+| Path | What it is |
+| --- | --- |
+| `default.project.json` | Maps folders on disk to places in the game. See [Scripts live in files](/docs/editor/script-editor#scripts-live-in-files). |
+| `scripts/server`, `scripts/client`, `scripts/shared` | Your script files. |
+| `assets` | Images, meshes, sounds, and other files the game uses. |
+| `autosave.kine` | The saved scene. |
+| `.kinemium-backups` | Earlier saves. A backup is kept each time a newer save replaces the current scene. Restore one with **File → Restore Project Backup**. |
+
+## Game Settings
+
+**Game → Game Settings** and **File → Project Settings** both open this window.
+
+![The Game Settings window](/editor/game-settings.png)
+
+**General** holds the game's identity: its name, description, version, creator, genre, website, tags, and the icons used when it's exported. These are saved inside the project, so they travel with it when you share it.
+
+**Native Extensions** manages native plugins for this project.
+
+## Export Game
+
+**Build** in the project manager and **Projects → Export** open the export window.
+
+![The Export Game window](/editor/export.png)
+
+Each row is a platform: Windows, Linux, macOS, Android, and Web. The text on the right shows its current architecture and build type. Click a row to change its options, or click **General** for settings shared by every platform. **Export Selected** builds the platform you've selected, and **Export All** builds every enabled platform.
+
+[Exporting games](/docs/guides/exporting-games) covers the options in detail.

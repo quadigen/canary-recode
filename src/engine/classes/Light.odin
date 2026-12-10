@@ -62,10 +62,12 @@ SpotLight :: struct {
 
 
 SurfaceLight :: struct {
-	using light: Light,
-	angle:       f32,
-	face:        enums.NormalId,
-	range:       f32,
+	using light:  Light,
+	angle:        f32,
+	face:         enums.NormalId,
+	range:        f32,
+	area_id:      i32,
+	area_context: ^kineffi.KineFilamentContext,
 }
 
 Light_Init :: proc(class: ^Class_Info, name: string) -> Light {
@@ -283,7 +285,7 @@ sync_point_light :: proc(light: ^PointLight, ctx: ^Class_Step_Context) {
 			max(light.range, 0.001),
 			0.35,
 			0.785398163,
-			false,
+			light.shadows,
 			true,
 		)
 
@@ -315,6 +317,8 @@ sync_point_light :: proc(light: ^PointLight, ctx: ^Class_Step_Context) {
 	)
 
 	kineffi.Kine_Filament_SetFalloffLight(filament, light.native_id, max(light.range, 0.001))
+
+	kineffi.Kine_Filament_SetShadowLight(filament, light.native_id, light.shadows)
 
 	kineffi.Kine_Filament_SetEnabledLight(filament, light.native_id, true)
 }
@@ -406,6 +410,70 @@ sync_spot_light :: proc(light: ^SpotLight, ctx: ^Class_Step_Context) {
 }
 
 
+surface_light_remove_area :: proc(light: ^SurfaceLight, renderer: ^Renderer_Object) {
+	if light.area_id != 0 &&
+	   renderer != nil &&
+	   renderer.Filament != nil &&
+	   renderer.Filament == light.area_context {
+		kineffi.Kine_Filament_RemoveAreaLight(renderer.Filament, light.area_id)
+	}
+	light.area_id = 0
+}
+
+
+surface_light_face_axes :: proc(
+	part: ^Part,
+	face: enums.NormalId,
+) -> (
+	right: datatypes.Vector3,
+	up: datatypes.Vector3,
+) {
+	hx := part.size.x * 0.5
+	hy := part.size.y * 0.5
+	hz := part.size.z * 0.5
+	switch face {
+	case .Right:
+		right, up = {0, hy, 0}, {0, 0, hz}
+	case .Left:
+		right, up = {0, 0, hz}, {0, hy, 0}
+	case .Top:
+		right, up = {0, 0, hz}, {hx, 0, 0}
+	case .Bottom:
+		right, up = {hx, 0, 0}, {0, 0, hz}
+	case .Back:
+		right, up = {hx, 0, 0}, {0, hy, 0}
+	case .Front:
+		right, up = {0, hy, 0}, {hx, 0, 0}
+	}
+	right = datatypes.CFrame_VectorToWorldSpace(part.cframe, right)
+	up = datatypes.CFrame_VectorToWorldSpace(part.cframe, up)
+	return
+}
+
+
+surface_light_sync_area :: proc(
+	light: ^SurfaceLight,
+	part: ^Part,
+	filament: ^kineffi.KineFilamentContext,
+) {
+	position := surface_world_position(part, light.face)
+	right, up := surface_light_face_axes(part, light.face)
+	inner, outer := light_cone(light.angle)
+	desc := kineffi.KineAreaLightDesc {
+		position  = {f64(position.x), f64(position.y), f64(position.z)},
+		right     = {f32(right.x), f32(right.y), f32(right.z)},
+		up        = {f32(up.x), f32(up.y), f32(up.z)},
+		color     = {light.color.R, light.color.G, light.color.B},
+		intensity = light_intensity(&light.light),
+		range     = max(light.range, 0.001),
+		innerCone = inner,
+		outerCone = outer,
+		enabled   = true,
+	}
+	light.area_id = kineffi.Kine_Filament_SetAreaLight(filament, light.area_id, &desc)
+}
+
+
 sync_surface_light :: proc(light: ^SurfaceLight, ctx: ^Class_Step_Context) {
 	filament := light_prepare_context(&light.light, ctx)
 
@@ -413,12 +481,26 @@ sync_surface_light :: proc(light: ^SurfaceLight, ctx: ^Class_Step_Context) {
 		return
 	}
 
+	if light.area_context != filament {
+		light.area_id = 0
+		light.area_context = filament
+	}
+
 	part := light_parent_part(&light.light)
 
 	if part == nil || !light.enabled {
 		light_remove_native(&light.light, ctx.renderer)
+		surface_light_remove_area(light, ctx.renderer)
 		return
 	}
+
+	if !light.shadows {
+		light_remove_native(&light.light, ctx.renderer)
+		surface_light_sync_area(light, part, filament)
+		return
+	}
+
+	surface_light_remove_area(light, ctx.renderer)
 
 	position := surface_world_position(part, light.face)
 
@@ -738,6 +820,7 @@ surface_light_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	light := cast(^SurfaceLight)object
 
 	light_remove_native(&light.light, renderer)
+	surface_light_remove_area(light, renderer)
 
 	Object_Destroy(object)
 	free(light)

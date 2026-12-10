@@ -311,7 +311,10 @@ ScriptContext_Forget_Script :: proc(script_context: ^ScriptContext, object: ^cla
 		TaskScheduler_Cancel_Thread(scheduler, common.thread)
 	}
 
-	if script_context.vm_state != nil && script_context.vm_state.L != nil {
+	if vm.Is_Closing() {
+		classes.Require_Forget_Thread(script_context.object_registry, common.thread)
+		classes.Script_Release_Thread(nil, common)
+	} else if script_context.vm_state != nil && script_context.vm_state.L != nil {
 		vm.Debugger_ForgetThread(common.thread)
 		classes.Require_Forget_Thread(script_context.object_registry, common.thread)
 		classes.Script_Release_Thread(script_context.vm_state.L, common)
@@ -480,6 +483,7 @@ ScriptContext_Run_Source :: proc(
 	script_context: ^ScriptContext,
 	source: string,
 	chunk_name: string = "RunSource",
+	capabilities: vm.Thread_Security_Capabilities = vm.THREAD_SECURITY_NONE,
 ) -> bool {
 	if script_context == nil ||
 	   script_context.vm_state == nil ||
@@ -490,6 +494,9 @@ ScriptContext_Run_Source :: proc(
 
 	main_thread := script_context.vm_state.L
 	thread := vm.NewThread(main_thread)
+	if capabilities.bits_low != 0 || capabilities.bits_high != 0 {
+		vm.SetThreadSecurityCapabilities(thread, capabilities)
+	}
 
 	thread_ref := vm.RetainValue(main_thread)
 	vm.Pop(main_thread)
@@ -638,6 +645,7 @@ ScriptContext_namecall :: proc(
 			cast(^ScriptContext)object,
 			vm.ArgString(L, 2),
 			vm.ArgString(L, 3),
+			vm.GetThreadSecurityCapabilities(L),
 		)
 		vm.PushBoolean(L, success)
 		return 1, true

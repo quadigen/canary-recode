@@ -1,0 +1,53 @@
+---
+title: ProjectedDecal
+description: Project an image onto whatever geometry sits inside a box.
+---
+
+A `ProjectedDecal` projects its texture along its `LookVector` onto every part inside its box. Unlike `Decal`, it isn't limited to one face of one part: it wraps across floors, walls, wedges, balls and meshes. Use it for footprints, scorch marks, puddles, graffiti and blob shadows.
+
+```lua
+local scorch = Instance.new("ProjectedDecal")
+scorch.Texture = "assets/scorch.png"
+scorch.CFrame = CFrame.lookAt(hit.Position + hit.Normal, hit.Position)
+scorch.Size = vector.create(6, 6, 4)
+scorch.Parent = workspace
+```
+
+The decal must be a descendant of `Workspace`. It doesn't need to be parented to the parts it covers.
+
+## Properties
+
+| Property | Type | Access | Default | Description |
+| --- | --- | --- | --- | --- |
+| `CFrame` | `CFrame` | Read/write | Identity | Centre and orientation of the projection box. The image is projected along `LookVector`, and its top points along `UpVector`. |
+| `Position` | `Vector3` | Read/write | Origin | The box's centre. Writing it keeps the rotation. |
+| `Size` | `Vector3` | Read/write | `4, 4, 2` | Width (X), height (Y) and projection depth (Z) of the box. All components must be positive. |
+| `Texture` | `string` | Read/write | `""` | The image to project. |
+| `Color3` | `Color3` | Read/write | White | Tint multiplied with the texture. |
+| `Transparency` | `number` | Read/write | `0` | From 0 (opaque) to 1 (hidden). |
+| `MaxAngle` | `number` | Read/write | `80` | Surfaces whose normal points more than this many degrees away from the projector are skipped. This stops the image from smearing down steep walls. |
+| `ZOffset` | `number` | Read/write | `0.01` | How far the decal floats off each surface, in studs, to avoid flickering. |
+| `Enabled` | `boolean` | Read/write | `true` | Whether the decal is drawn. |
+| `CastShadows` | `boolean` | Read/write | `false` | Whether the decal geometry casts shadows. |
+| `TriangleCount` | `number` | Read-only | `0` | Triangles in the generated geometry. It's useful for checking what the decal hit. |
+
+## How it updates
+
+The decal builds its geometry by clipping the surfaces inside its box. That geometry is rebuilt when:
+
+- the decal's `CFrame`, `Size`, `MaxAngle` or `ZOffset` changes,
+- a part it covers moves, resizes or changes shape, or
+- a part enters or leaves the box. These are found by a scan every 15 frames, so a part that moves into the box can take up to a quarter of a second to receive the decal.
+
+A part being covered isn't changed in any way. Parts with `Transparency` 1 are ignored, and so are parts inside a `ViewportFrame`.
+
+## Notes
+
+- Each decal covers at most 256 parts and 65536 triangles.
+- Mesh triangles are loaded once per mesh and cached, so the first decal over a new mesh costs more than later ones.
+- Rebuilding is CPU work. A few hundred static decals are cheap, but a decal over many moving parts rebuilds every frame.
+- Projected decals aren't drawn in the web build yet.
+
+## See also
+
+- `Decal`, for an image on one face of a part.

@@ -3,12 +3,14 @@
 #include <steam/steamnetworkingsockets.h>
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/isteamnetworkingutils.h>
+#include <steam/steamnetworkingcustomsignaling.h>
 
 #include <array>
 #include <chrono>
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -267,11 +269,14 @@ extern "C" bool Kine_Gns_Poll(KineGnsHost *host, KineGnsEvent *out_event) {
 
 
     if (host->pending.empty()) {
-        g_sockets->RunCallbacks();
         SteamNetworkingMessage_t *messages[32];
         const int count = g_sockets->ReceiveMessagesOnPollGroup(host->group, messages, 32);
         for (int i = 0; i < count; ++i) {
             auto *message = messages[i];
+            if (host->connected.count(message->m_conn) == 0 &&
+                host->peers.count(message->m_conn) != 0 &&
+                host->connected.insert(message->m_conn).second)
+                host->pending.push_back({1, message->m_conn, 0, {}});
             if (host->connected.count(message->m_conn) != 0 &&
                 message->m_cbSize > 0 && message->m_pData) {
                 auto *bytes = static_cast<const uint8_t *>(message->m_pData);
@@ -281,6 +286,8 @@ extern "C" bool Kine_Gns_Poll(KineGnsHost *host, KineGnsEvent *out_event) {
             }
             message->Release();
         }
+        if (count < 32)
+            g_sockets->RunCallbacks();
     }
     if (host->pending.empty())
         return false;
@@ -360,4 +367,204 @@ extern "C" void Kine_Gns_Destroy(KineGnsHost *host) {
         g_sockets->DestroyPollGroup(host->group);
     g_hosts.erase(host);
     delete host;
+}
+
+extern "C" bool Kine_Gns_GetStatus(KineGnsHost *host, uint32_t peer, KineGnsStatus *out_status) {
+    if (!host || !g_sockets || !out_status)
+        return false;
+    auto conn = static_cast<HSteamNetConnection>(peer);
+    if (host->peers.count(conn) == 0)
+        return false;
+    SteamNetConnectionRealTimeStatus_t status{};
+    if (g_sockets->GetConnectionRealTimeStatus(conn, &status, 0, nullptr) != k_EResultOK)
+        return false;
+    SteamNetConnectionInfo_t info{};
+    const bool has_info = g_sockets->GetConnectionInfo(conn, &info);
+    *out_status = {};
+    out_status->state = static_cast<int32_t>(status.m_eState);
+    out_status->ping_ms = status.m_nPing;
+    out_status->quality_local = status.m_flConnectionQualityLocal;
+    out_status->quality_remote = status.m_flConnectionQualityRemote;
+    out_status->out_packets_per_second = status.m_flOutPacketsPerSec;
+    out_status->out_bytes_per_second = status.m_flOutBytesPerSec;
+    out_status->in_packets_per_second = status.m_flInPacketsPerSec;
+    out_status->in_bytes_per_second = status.m_flInBytesPerSec;
+    out_status->send_rate_bytes_per_second = status.m_nSendRateBytesPerSecond;
+    out_status->pending_unreliable = status.m_cbPendingUnreliable;
+    out_status->pending_reliable = status.m_cbPendingReliable;
+    out_status->unacked_reliable = status.m_cbSentUnackedReliable;
+    out_status->queue_time_usec = static_cast<int64_t>(status.m_usecQueueTime);
+    out_status->flags = has_info ? info.m_nFlags : 0;
+    return true;
+}
+
+struct KineSignal {
+    std::string peer;
+    std::vector<uint8_t> data;
+};
+
+static std::mutex g_signal_mutex;
+static std::deque<KineSignal> g_signal_outbox;
+static constexpr size_t kKineMaxQueuedSignals = 256;
+
+struct KineConnectionSignaling final : ISteamNetworkingConnectionSignaling {
+    std::string peer;
+
+    explicit KineConnectionSignaling(std::string identity) : peer(std::move(identity)) {}
+
+    bool SendSignal(HSteamNetConnection, const SteamNetConnectionInfo_t &, const void *message,
+                    int size) override {
+        if (!message || size <= 0)
+            return false;
+        std::lock_guard<std::mutex> lock(g_signal_mutex);
+        while (g_signal_outbox.size() >= kKineMaxQueuedSignals)
+            g_signal_outbox.pop_front();
+        KineSignal signal;
+        signal.peer = peer;
+        auto *bytes = static_cast<const uint8_t *>(message);
+        signal.data.assign(bytes, bytes + size);
+        g_signal_outbox.push_back(std::move(signal));
+        return true;
+    }
+
+    void Release() override { delete this; }
+};
+
+struct KineSignalingContext final : ISteamNetworkingSignalingRecvContext {
+    ISteamNetworkingConnectionSignaling *OnConnectRequest(HSteamNetConnection,
+                                                          const SteamNetworkingIdentity &peer,
+                                                          int) override {
+        SteamNetworkingIdentityRender rendered(peer);
+        return new KineConnectionSignaling(rendered.c_str());
+    }
+
+    void SendRejectionSignal(const SteamNetworkingIdentity &peer, const void *message,
+                             int size) override {
+        SteamNetworkingIdentityRender rendered(peer);
+        KineConnectionSignaling signaling(rendered.c_str());
+        SteamNetConnectionInfo_t info{};
+        signaling.SendSignal(k_HSteamNetConnection_Invalid, info, message, size);
+    }
+};
+
+static bool parse_identity(const char *text, SteamNetworkingIdentity &identity) {
+    identity.Clear();
+    if (!text || !*text)
+        return false;
+    if (std::strchr(text, ':'))
+        return identity.ParseString(text);
+    return identity.SetGenericString(text);
+}
+
+extern "C" bool Kine_Gns_SetIdentity(const char *text) {
+    if (!g_sockets)
+        return false;
+    SteamNetworkingIdentity identity;
+    if (!parse_identity(text, identity))
+        return false;
+    SteamNetworkingIdentity current;
+    current.Clear();
+    if (g_sockets->GetIdentity(&current) && current == identity)
+        return true;
+    g_sockets->ResetIdentity(&identity);
+    return true;
+}
+
+extern "C" int32_t Kine_Gns_GetIdentity(char *out, int32_t capacity) {
+    if (!g_sockets)
+        return -1;
+    SteamNetworkingIdentity identity;
+    identity.Clear();
+    if (!g_sockets->GetIdentity(&identity) || identity.IsInvalid())
+        return 0;
+    SteamNetworkingIdentityRender rendered(identity);
+    const auto length = static_cast<int32_t>(std::strlen(rendered.c_str()));
+    if (out && capacity > length) {
+        std::memcpy(out, rendered.c_str(), static_cast<size_t>(length) + 1);
+    }
+    return length;
+}
+
+static bool set_global_string(ESteamNetworkingConfigValue key, const char *value) {
+    auto *utils = SteamNetworkingUtils();
+    if (!utils)
+        return false;
+    return utils->SetGlobalConfigValueString(key, value ? value : "");
+}
+
+extern "C" bool Kine_Gns_SetP2PConfig(const char *stun_servers, const char *turn_servers,
+                                      const char *turn_users, const char *turn_passwords) {
+    auto *utils = SteamNetworkingUtils();
+    if (!g_sockets || !utils)
+        return false;
+    bool ok = utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
+                                               k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All);
+    ok = set_global_string(k_ESteamNetworkingConfig_P2P_STUN_ServerList, stun_servers) && ok;
+    ok = set_global_string(k_ESteamNetworkingConfig_P2P_TURN_ServerList, turn_servers) && ok;
+    ok = set_global_string(k_ESteamNetworkingConfig_P2P_TURN_UserList, turn_users) && ok;
+    ok = set_global_string(k_ESteamNetworkingConfig_P2P_TURN_PassList, turn_passwords) && ok;
+    return ok;
+}
+
+extern "C" KineGnsHost *Kine_Gns_CreateServerP2P(int32_t virtual_port, int32_t max_peers) {
+    auto *host = make_host(max_peers);
+    if (!host)
+        return nullptr;
+    auto options = connection_options(host->send_rate_bytes_per_second);
+    host->listener = g_sockets->CreateListenSocketP2P(virtual_port,
+                                                      static_cast<int>(options.size()),
+                                                      options.data());
+    if (host->listener == k_HSteamListenSocket_Invalid) {
+        Kine_Gns_Destroy(host);
+        return nullptr;
+    }
+    g_listener_owners[host->listener] = host;
+    return host;
+}
+
+extern "C" uint32_t Kine_Gns_ConnectP2P(KineGnsHost *host, const char *remote_identity,
+                                         int32_t virtual_port) {
+    if (!host || !g_sockets || !host->peers.empty())
+        return 0;
+    SteamNetworkingIdentity remote;
+    if (!parse_identity(remote_identity, remote))
+        return 0;
+    SteamNetworkingIdentityRender rendered(remote);
+    auto *signaling = new KineConnectionSignaling(rendered.c_str());
+    auto options = connection_options(host->send_rate_bytes_per_second);
+    auto conn = g_sockets->ConnectP2PCustomSignaling(signaling, &remote, virtual_port,
+                                                     static_cast<int>(options.size()),
+                                                     options.data());
+    if (conn == k_HSteamNetConnection_Invalid)
+        return 0;
+    if (!g_sockets->SetConnectionPollGroup(conn, host->group)) {
+        g_sockets->CloseConnection(conn, 0, "Poll group failure", false);
+        return 0;
+    }
+    host->peers.insert(conn);
+    g_connection_owners[conn] = host;
+    return static_cast<uint32_t>(conn);
+}
+
+extern "C" int32_t Kine_Gns_PollSignal(char *peer_out, int32_t peer_capacity, uint8_t *data_out,
+                                        int32_t data_capacity) {
+    std::lock_guard<std::mutex> lock(g_signal_mutex);
+    if (g_signal_outbox.empty())
+        return 0;
+    const auto &front = g_signal_outbox.front();
+    if (!peer_out || !data_out || peer_capacity <= static_cast<int32_t>(front.peer.size()) ||
+        data_capacity < static_cast<int32_t>(front.data.size()))
+        return -1;
+    std::memcpy(peer_out, front.peer.c_str(), front.peer.size() + 1);
+    std::memcpy(data_out, front.data.data(), front.data.size());
+    const auto size = static_cast<int32_t>(front.data.size());
+    g_signal_outbox.pop_front();
+    return size;
+}
+
+extern "C" bool Kine_Gns_ReceiveSignal(const uint8_t *data, uint32_t size) {
+    if (!g_sockets || !data || size == 0 || size > 64 * 1024)
+        return false;
+    KineSignalingContext context;
+    return g_sockets->ReceivedP2PCustomSignal(data, static_cast<int>(size), &context);
 }

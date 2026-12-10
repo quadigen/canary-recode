@@ -6,6 +6,7 @@ import datatypes "../datatypes"
 import enums "../enum"
 import signals "../signals"
 import vm "../vm"
+import "core:fmt"
 import "core:math"
 import "core:time"
 
@@ -160,6 +161,7 @@ player_get :: proc(
 		}
 	case "LoadCharacter",
 	     "GetMouse",
+	     "Kick",
 	     "GetNetworkPing",
 	     "DistanceFromCharacter",
 	     "RequestStreamAroundAsync":
@@ -279,6 +281,17 @@ player_namecall :: proc(
 	case "GetNetworkPing":
 		vm.PushNumber(L, player.network_ping)
 		return 1, true
+	case "Kick":
+		message := vm.ArgOptionalString(L, 2, "")
+		if len(message) > REPLICATION_MAX_DISCONNECT_REASON {
+			message = message[:REPLICATION_MAX_DISCONNECT_REASON]
+		}
+		model := cast(^DataModel)player.signal_registry.data_model
+		replicator := cast(^ReplicatorService)DataModel_Get_Service(model, "ReplicatorService")
+		if replicator == nil || !Replication_Kick(replicator, L, player, .Kicked, message) {
+			fmt.printf("[Players] %s was kicked%s%s\n", player.name, len(message) > 0 ? ": " : "", message)
+		}
+		return 0, true
 	case "RequestStreamAroundAsync":
 		hold := vm.IsNoneOrNil(L, 3) ? 30.0 : clamp(vm.ArgNumber(L, 3), 0, 3600)
 		player.stream_point = datatypes.Arg_Vector3(L, 2)
@@ -597,6 +610,7 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 			"LoadCharacter",
 			"GetMouse",
 			"GetNetworkPing",
+			"Kick",
 			"DistanceFromCharacter",
 			"Teleport",
 			"ApplyImpulse",

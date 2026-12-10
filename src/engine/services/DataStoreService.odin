@@ -816,6 +816,22 @@ data_store_lua_userdata_to_json :: proc(
 		data_store_json_put(object, "Keypoints", keypoints)
 		return object^, ""
 
+	case "Spline":
+		value := cast(^datatypes.Spline)ptr
+		object := data_store_json_typed_object("Spline")
+		points := make(json.Array, 0, len(value.Points))
+		for point in value.Points {
+			item := make(json.Object)
+			data_store_json_put_number(&item, "X", point.x)
+			data_store_json_put_number(&item, "Y", point.y)
+			data_store_json_put_number(&item, "Z", point.z)
+			append(&points, item)
+		}
+		data_store_json_put(object, "Points", points)
+		data_store_json_put(object, "Closed", json.Boolean(value.Closed))
+		data_store_json_put(object, "Linear", json.Boolean(value.Linear))
+		return object^, ""
+
 	case "PathWaypoint":
 		value := cast(^datatypes.PathWaypoint)ptr
 		object := data_store_json_typed_object("PathWaypoint")
@@ -1306,6 +1322,38 @@ data_store_push_datatype :: proc(
 			datatypes_registry,
 			datatypes.NumberSequence{Keypoints = keypoints[:]},
 		)
+
+	case "Spline":
+		points := make([dynamic]datatypes.Vector3, 0)
+		defer delete(points)
+		if value, ok := object["Points"]; ok {
+			#partial switch array in value {
+			case json.Array:
+				for item in array {
+					#partial switch point in item {
+					case json.Object:
+						append(
+							&points,
+							datatypes.Vector3 {
+								data_store_json_number(point, "X"),
+								data_store_json_number(point, "Y"),
+								data_store_json_number(point, "Z"),
+							},
+						)
+					}
+				}
+			}
+		}
+		closed, linear := false, false
+		if value, ok := object["Closed"].(json.Boolean); ok {closed = bool(value)}
+		if value, ok := object["Linear"].(json.Boolean); ok {linear = bool(value)}
+		spline, ok := datatypes.Spline_New(points[:], closed, linear)
+		if !ok {
+			vm.PushNil(L)
+		} else {
+			datatypes.Push_Spline(L, datatypes_registry, spline)
+			datatypes.Spline_Destroy(spline)
+		}
 
 	case "PathWaypoint":
 		datatypes.Push_PathWaypoint(

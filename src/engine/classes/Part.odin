@@ -36,6 +36,7 @@ Part :: struct {
 	castshadow:                     bool,
 	position:                       datatypes.Vector3,
 	touched:                        ^signals.Signal,
+	collision_events:               ^Part_Collision_Events,
 	ownership_changed:              ^signals.Signal,
 	part_index:                     int,
 	render_epoch:                   u64,
@@ -66,6 +67,52 @@ Part_Init :: proc() -> Part {
 	}
 }
 
+Part_Collision_Events :: struct {
+	touch_ended:      ^signals.Signal,
+	collision_began:  ^signals.Signal,
+	collision_ended:  ^signals.Signal,
+}
+
+part_collision_signal :: proc(part: ^Part, key: string) -> ^^signals.Signal {
+	if part.collision_events == nil {
+		part.collision_events = new(Part_Collision_Events)
+	}
+	switch key {
+	case "TouchEnded":
+		return &part.collision_events.touch_ended
+	case "CollisionBegan":
+		return &part.collision_events.collision_began
+	case "CollisionEnded":
+		return &part.collision_events.collision_ended
+	}
+	return nil
+}
+
+Part_Collision_Signal :: proc(part: ^Part, key: string) -> ^signals.Signal {
+	if part == nil || part.collision_events == nil {return nil}
+	switch key {
+	case "TouchEnded":
+		return part.collision_events.touch_ended
+	case "CollisionBegan":
+		return part.collision_events.collision_began
+	case "CollisionEnded":
+		return part.collision_events.collision_ended
+	}
+	return nil
+}
+
+part_destroy_collision_events :: proc(part: ^Part) {
+	events := part.collision_events
+	if events == nil {return}
+	part.collision_events = nil
+	if part.object.signal_registry != nil && part.object.signal_registry.signal_registry != nil {
+		for signal in ([]^signals.Signal{events.touch_ended, events.collision_began, events.collision_ended}) {
+			if signal != nil {signals.Destroy(signal)}
+		}
+	}
+	free(events)
+}
+
 part_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	part := new(Part)
 	part^ = Part_Init()
@@ -87,6 +134,7 @@ part_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 		signals.Destroy(part.ownership_changed)
 		part.ownership_changed = nil
 	}
+	part_destroy_collision_events(part)
 	delete(part.collision_group)
 	delete(part.material_variant)
 	Object_Destroy(object)
@@ -203,6 +251,14 @@ part_get :: proc(
 		}
 		if part.touched == nil {return false}
 		signals.Push(L, part.touched)
+	case "TouchEnded", "CollisionBegan", "CollisionEnded":
+		if part.object.signal_registry == nil ||
+		   part.object.signal_registry.signal_registry == nil {return false}
+		slot := part_collision_signal(part, key)
+		if slot^ == nil {
+			slot^ = signals.Create(part.object.signal_registry.signal_registry)
+		}
+		signals.Push(L, slot^)
 	case "OwnershipChanged":
 		if part.ownership_changed == nil &&
 		   part.object.signal_registry != nil &&
@@ -566,7 +622,7 @@ Register_Part :: proc(registry: ^Registry) {
 			"IntersectAsync",
 			"Negate",
 		},
-		events = []string{"Touched"},
+		events = []string{"Touched", "TouchEnded", "CollisionBegan", "CollisionEnded"},
 	)
 }
 

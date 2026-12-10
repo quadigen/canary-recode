@@ -175,6 +175,31 @@ KineFilamentDrawItem :: struct {
 }
 
 
+KineReflectionProbeDesc :: struct {
+	position:        [3]f64,
+	rotation:        [9]f32,
+	halfExtents:     [3]f32,
+	intensity:       f32,
+	blendDistance:   f32,
+	refreshInterval: f32,
+	resolution:      i32,
+	revision:        u32,
+	enabled:         bool,
+	boxProjection:   bool,
+}
+
+KineAreaLightDesc :: struct {
+	position:  [3]f64,
+	right:     [3]f32,
+	up:        [3]f32,
+	color:     [3]f32,
+	intensity: f32,
+	range:     f32,
+	innerCone: f32,
+	outerCone: f32,
+	enabled:   bool,
+}
+
 KineFilamentWaterParams :: struct {
 	speed:              f32,
 	strength:           f32,
@@ -813,6 +838,14 @@ foreign kine_filament {
 
 
 	Kine_Filament_SetSun :: proc(ctx: ^KineFilamentContext, sunDirX: f32, sunDirY: f32, sunDirZ: f32, sunIntensity: f32) ---
+	Kine_Filament_SetSunColor :: proc(ctx: ^KineFilamentContext, r: f32, g: f32, b: f32) ---
+	Kine_Filament_SetReflectionProbe :: proc(ctx: ^KineFilamentContext, id: i32, desc: ^KineReflectionProbeDesc) -> i32 ---
+	Kine_Filament_RemoveReflectionProbe :: proc(ctx: ^KineFilamentContext, id: i32) ---
+	Kine_Filament_GetActiveReflectionProbe :: proc(ctx: ^KineFilamentContext) -> i32 ---
+	Kine_Filament_GetReflectionProbeCaptures :: proc(ctx: ^KineFilamentContext, id: i32) -> u64 ---
+	Kine_Filament_SetAreaLight :: proc(ctx: ^KineFilamentContext, id: i32, desc: ^KineAreaLightDesc) -> i32 ---
+	Kine_Filament_RemoveAreaLight :: proc(ctx: ^KineFilamentContext, id: i32) ---
+	Kine_Filament_GetActiveAreaLightCount :: proc(ctx: ^KineFilamentContext) -> i32 ---
 
 
 	Kine_Filament_CreateLight :: proc(ctx: ^KineFilamentContext, px: f64, py: f64, pz: f64, cr: f32, cg: f32, cb: f32, intensity: f32, falloff: f32) -> i32 ---

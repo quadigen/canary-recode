@@ -1,0 +1,81 @@
+---
+title: Building tools
+description: Sculpt terrain, make materials with a node graph, and animate characters in the editor.
+---
+
+The three large buttons on the Home ribbon open the editor's building tools. Each one opens a window over the viewport.
+
+## Terrain
+
+**Home → Terrain Editor** opens the Terrain window. While it's open, clicking in the viewport sculpts or paints voxel terrain with the brush. The cyan shape in the viewport is a preview of where the brush will land.
+
+![The Terrain window with its brush preview](/editor/terrain-editor.png)
+
+| Section | Setting | What it does |
+| --- | --- | --- |
+| Tool | Mode | **Add** fills terrain, **Subtract** carves it away, and **Paint** changes the material of terrain that's already there. |
+| Tool | Shape | The brush shape: Ball, Block, Cylinder, or Wedge. |
+| Material | Material | The material that Add and Paint use. Hidden in Subtract mode. |
+| Material | Replace | Paint only. Limits painting to one existing material, or **Any**. |
+| Brush | Radius / Height / Size | How big the brush is. Ball and Cylinder use a radius, Cylinder also has a height, and Block and Wedge use a size. |
+| Brush | Rotation | Turns the brush shape. |
+| Placement | Snap to grid, Grid size, Y offset | Snaps the brush to a grid, which helps with flat, blocky terrain. |
+| Stroke | Hold to paint, Spacing, Interval | Whether holding the mouse keeps painting, and how far apart and how often brush stamps land. |
+| Preview | Show preview | Shows or hides the brush preview. |
+
+Shortcuts while the Terrain window is open:
+
+| Key | Effect |
+| --- | --- |
+| `]` / `[` | Make the brush bigger / smaller. |
+| `V` / `C` | Rotate the brush by 15° one way or the other. |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo a stroke. |
+
+For generating terrain from a script, see [Terrain and environment](/docs/guides/terrain-and-environment).
+
+## Material Maker
+
+**Home → Material Maker** opens the Material Maker. It builds a `MaterialVariant`, a custom surface you can apply to parts, from a node graph.
+
+![The Material Maker](/editor/material-maker.png)
+
+The left side has a live preview sphere and the variant controls:
+
+| Control | What it does |
+| --- | --- |
+| Name | The variant's name. Parts refer to it by this name. |
+| New Variant | Starts over with a fresh variant. |
+| Load Existing Variant | Opens a variant that's already in the project. |
+| Save Variant | Saves the variant to the project. |
+| Save and Apply to Selection | Saves, then applies the variant to the selected parts, or to every part inside a selected model or folder. |
+| Preview Controls | Turns the sphere's auto-rotation on and off, and sets its spin speed and light angle. |
+
+The tabs on the right:
+
+| Tab | What it's for |
+| --- | --- |
+| Graph | The node graph. Texture and value nodes on the left feed the **Material Output** node, which has an input for every channel: base color, color map, normal map, roughness, metalness, occlusion, emissive, height, and studs per tile. Use **Add node** to add nodes, and drag between sockets to connect them. |
+| Surface | Plain values for the channels: whether the variant is enabled, base and emissive color, roughness, and so on. Connected graph nodes override these. |
+| Textures | Image paths for each texture map. Browse for a file or type a content URI. |
+| Height | Height map and displacement settings. |
+| Shader | Whether the preview shader compiled, and a **Show Preview Log** button for shader or texture errors. |
+
+Drag the grid to pan, use space-drag or middle-drag over nodes, and scroll to zoom. **Frame all** fits the whole graph in view.
+
+## Animation Editor
+
+**Home → Animator** opens the Animation Editor for keyframe animation of characters and rigged models.
+
+![The Animation Editor's start screen](/editor/animator.png)
+
+The start screen lists the animatable models in the scene: anything with joints, such as a character with a `Humanoid` or a model with an `AnimationController`. Pick one from the list, or select it in the viewport and click **Use selected model**. Then name the animation and click **Start**. Click **Refresh** after adding a new character.
+
+Once you start, the window shows a timeline with a track for each joint:
+
+1. Select a joint and pose it in the viewport by moving or rotating it.
+2. Click **Add Keyframe** to record the pose at the playhead.
+3. Move the playhead and repeat.
+
+The timeline's diamonds are keyframes. Select one to move, copy, paste, or delete it. Use **Previous** and **Next** to jump between keyframes, and the play button to preview. The loop toggle repeats the animation. **Simple** and **Advanced** switch between a minimal set of controls and the full timeline and pose controls.
+
+Saving stores the animation as an `Animation` inside the rig, with its keyframes in a `KeyframeSequence`. Save the project afterwards to keep it. To play it from a script, see [Animation and rigs](/docs/guides/animation-authoring).

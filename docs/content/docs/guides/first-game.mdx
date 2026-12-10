@@ -1,0 +1,370 @@
+---
+title: "Tutorial: Coin Rush"
+description: Build a small multiplayer game from an empty project, with spinning coins, a round timer, scores, and a HUD.
+---
+
+In this tutorial you'll build **Coin Rush**. Gold coins spin around the map, players run into them to collect them, and whoever has the most coins when the timer hits zero wins the round. Then the next round starts.
+
+![Coin Rush running in a playtest](/getting-started/playtest-client.png)
+
+Along the way you'll use the main parts of the editor and the scripting basics: building a part in the Inspector, cloning it from a script, reacting to `Touched`, animating with `Heartbeat`, and sharing state between server and client with attributes.
+
+If you haven't opened the editor before, skim the [Editor](/docs/editor) section first. This page assumes you know which panel is which.
+
+## 1. Create the project
+
+Run `./kinemium`. In the project manager, click **Create project** and fill in the dialog:
+
+- **Project Name:** `Coin Rush`
+- **Description:** anything you like
+- **Folder Path:** an empty folder for the project
+- **Dimension:** `3D`
+
+![Creating the Coin Rush project](/getting-started/create-project.png)
+
+Click **Create**, then double-click the new project in the list to open it. You start with a world that has a large baseplate, a camera, and a sky.
+
+## 2. Build the coin
+
+The coin is a template. You'll make one by hand, and the server script will clone it as many times as it needs.
+
+Open the **Model** tab on the ribbon and click **Part**. A new block appears at the center of the world, and it's selected in the Explorer.
+
+![A new part inserted into Workspace](/getting-started/part-inserted.png)
+
+With the part still selected, set these properties in the Inspector. Type a property name into **Search Properties** if you can't find it.
+
+| Property | Value | Why |
+| --- | --- | --- |
+| `Name` | `Coin` | The script looks the template up by this name. |
+| `Shape` | `Cylinder` | Makes a disc instead of a block. |
+| `Size` | `0.5, 3, 3` | A cylinder runs along its X axis, so a short X makes it a thin disc. |
+| `Position` | `0, 4, 0` | Lifts it above the baseplate so you can see it. The script moves the clones anyway. |
+| `Color` | `255, 200, 0` | Gold. |
+| `Material` | `SmoothPlastic` | A clean, shiny finish. |
+| `Anchored` | on | Keeps the coin floating instead of falling. |
+| `CanCollide` | off | Players run through the coin instead of bumping into it. `Touched` still fires. |
+
+`Shape` is a dropdown:
+
+![Picking Cylinder from the Shape dropdown](/getting-started/shape-dropdown.png)
+
+When you're done, the coin's properties look like this:
+
+![The finished coin in the Inspector](/getting-started/inspector-coin.png)
+
+Save with **File → Save**.
+
+## 3. Spawn coins from the server
+
+Game rules belong on the server, so every player sees the same coins and nobody can award themselves points.
+
+Open the **Script** tab on the ribbon and click **New Script**. Pick **Server**, name it `CoinSpawner`, and press `Enter`. That creates a `Script` in `ServerScriptService` and opens it.
+
+Scripts in Kinemium are also files in your project folder. This one is saved as `scripts/server/CoinSpawner.server.luau`. The `.server.luau` ending makes it a `Script`, and the `scripts/server` folder puts it in `ServerScriptService`. If you'd rather use another text editor, create the file there and it shows up in the Explorer on its own.
+
+Here's the script one piece at a time. The full file is at the end of this section.
+
+### Settings and the template
+
+```lua
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local COIN_COUNT = 10
+local ARENA_SIZE = 80
+local ROUND_TIME = 60
+local SPIN_SPEED = 3
+
+local template = workspace:FindFirstChild("Coin")
+assert(template and template:IsA("Part"), "Add a part named Coin to the Workspace")
+template.Parent = nil
+
+local coins = Instance.new("Folder")
+coins.Name = "Coins"
+coins.Parent = workspace
+```
+
+The constants at the top are the knobs you'll want to tune later. Keeping them together makes that easy.
+
+`FindFirstChild()` returns `nil` when nothing has that name, and it can find any kind of object. The `assert()` stops the script with a clear message if the coin is missing or isn't a part. After that line, the type checker knows `template` is a `Part`, and so is every `Clone()` of it. Setting the template's `Parent` to `nil` takes it out of the world, so the coin you built in step 2 doesn't sit at the origin during the game. The script keeps the reference, so it can still clone it.
+
+The `Coins` folder holds every live coin. That makes it easy to loop over them, and to clear them all at once between rounds.
+
+### Spawning and collecting
+
+```lua
+local roundActive = false
+
+local function randomPosition()
+	local half = ARENA_SIZE / 2
+	return Vector3.new(math.random(-half, half), 3.5, math.random(-half, half))
+end
+
+local function spawnCoin()
+	local coin = template:Clone()
+	coin.Position = randomPosition()
+	coin.Parent = coins
+
+	local collected = false
+	coin.Touched:Connect(function(other)
+		if collected or not roundActive then
+			return
+		end
+
+		local player = Players:GetPlayerFromCharacter(other.Parent)
+		if not player then
+			return
+		end
+
+		collected = true
+		player:SetAttribute("Coins", (player:GetAttribute("Coins") or 0) + 1)
+		coin:Destroy()
+		spawnCoin()
+	end)
+end
+```
+
+`Touched` fires with the part that touched the coin. When a player walks into it, that's a part of their character, so `other.Parent` is the character model and `GetPlayerFromCharacter()` turns it into the `Player`. Anything else that touches the coin, like the baseplate, returns `nil` and is ignored.
+
+The `collected` flag matters. A character usually touches a coin over several frames, and without the flag one coin could count more than once.
+
+The score lives in an attribute called `Coins` on the `Player`. Attributes replicate to clients, which is how the HUD in the next step reads the score without any extra networking. Collecting a coin spawns a replacement, so the map never runs out.
+
+### Spinning
+
+```lua
+RunService.Heartbeat:Connect(function(deltaTime)
+	for _, child in coins:GetChildren() do
+		if child:IsA("Part") then
+			child.CFrame = child.CFrame * CFrame.Angles(0, SPIN_SPEED * deltaTime, 0)
+		end
+	end
+end)
+```
+
+`Heartbeat` runs every frame. `GetChildren()` returns plain instances, so `IsA("Part")` both skips anything that isn't a part and tells the type checker that `child` is one. Multiplying a `CFrame` by `CFrame.Angles()` rotates it around its own axes, so each coin turns in place. Scaling by `deltaTime` keeps the spin speed in radians per second, whatever the frame rate.
+
+### The round loop
+
+```lua
+local function startRound()
+	for _, player in Players:GetPlayers() do
+		player:SetAttribute("Coins", 0)
+	end
+
+	coins:ClearAllChildren()
+	for _ = 1, COIN_COUNT do
+		spawnCoin()
+	end
+
+	roundActive = true
+	for timeLeft = ROUND_TIME, 0, -1 do
+		workspace:SetAttribute("TimeLeft", timeLeft)
+		task.wait(1)
+	end
+	roundActive = false
+
+	local winner, best = nil, -1
+	for _, player in Players:GetPlayers() do
+		local score = player:GetAttribute("Coins") or 0
+		if score > best then
+			winner, best = player, score
+		end
+	end
+
+	if winner then
+		workspace:SetAttribute("Winner", `{winner.Name} wins with {best} coins!`)
+	end
+	task.wait(5)
+	workspace:SetAttribute("Winner", nil)
+end
+
+while true do
+	startRound()
+end
+```
+
+A round resets everyone's score, puts out a fresh set of coins, and counts down. The time left goes into an attribute on `workspace`, so every client can read it. When the clock runs out, `roundActive` turns off collection, the winner is announced for five seconds through another attribute, and setting it back to `nil` clears the announcement.
+
+The `while true do` loop is safe here because `startRound()` yields with `task.wait()` on every pass.
+
+### The whole file
+
+```lua
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local COIN_COUNT = 10
+local ARENA_SIZE = 80
+local ROUND_TIME = 60
+local SPIN_SPEED = 3
+
+local template = workspace:FindFirstChild("Coin")
+assert(template and template:IsA("Part"), "Add a part named Coin to the Workspace")
+template.Parent = nil
+
+local coins = Instance.new("Folder")
+coins.Name = "Coins"
+coins.Parent = workspace
+
+local roundActive = false
+
+local function randomPosition()
+	local half = ARENA_SIZE / 2
+	return Vector3.new(math.random(-half, half), 3.5, math.random(-half, half))
+end
+
+local function spawnCoin()
+	local coin = template:Clone()
+	coin.Position = randomPosition()
+	coin.Parent = coins
+
+	local collected = false
+	coin.Touched:Connect(function(other)
+		if collected or not roundActive then
+			return
+		end
+
+		local player = Players:GetPlayerFromCharacter(other.Parent)
+		if not player then
+			return
+		end
+
+		collected = true
+		player:SetAttribute("Coins", (player:GetAttribute("Coins") or 0) + 1)
+		coin:Destroy()
+		spawnCoin()
+	end)
+end
+
+RunService.Heartbeat:Connect(function(deltaTime)
+	for _, child in coins:GetChildren() do
+		if child:IsA("Part") then
+			child.CFrame = child.CFrame * CFrame.Angles(0, SPIN_SPEED * deltaTime, 0)
+		end
+	end
+end)
+
+local function startRound()
+	for _, player in Players:GetPlayers() do
+		player:SetAttribute("Coins", 0)
+	end
+
+	coins:ClearAllChildren()
+	for _ = 1, COIN_COUNT do
+		spawnCoin()
+	end
+
+	roundActive = true
+	for timeLeft = ROUND_TIME, 0, -1 do
+		workspace:SetAttribute("TimeLeft", timeLeft)
+		task.wait(1)
+	end
+	roundActive = false
+
+	local winner, best = nil, -1
+	for _, player in Players:GetPlayers() do
+		local score = player:GetAttribute("Coins") or 0
+		if score > best then
+			winner, best = player, score
+		end
+	end
+
+	if winner then
+		workspace:SetAttribute("Winner", `{winner.Name} wins with {best} coins!`)
+	end
+	task.wait(5)
+	workspace:SetAttribute("Winner", nil)
+end
+
+while true do
+	startRound()
+end
+```
+
+Open the script from the Explorer and check the status bar. It should say **No problems**. If it lists errors, they point at the line to fix.
+
+![CoinSpawner open in the script editor](/getting-started/script-editor.png)
+
+## 4. Show the score on each client
+
+Each player needs to see their own score and the timer. That's interface work, so it runs on the client.
+
+Click **Script → New Script** again, pick **Client**, and name it `Hud`. That creates a `LocalScript` in `StarterPlayer.StarterPlayerScripts`, saved as `scripts/client/Hud.client.luau`, so it runs once for each player who joins.
+
+```lua
+local Players = game:GetService("Players")
+
+local player = Players.LocalPlayer :: Player
+
+local hud = Instance.new("ScreenGui")
+hud.Name = "Hud"
+hud.ResetOnSpawn = false
+hud.Parent = player.PlayerGui
+
+local label = Instance.new("TextLabel")
+label.Size = UDim2.fromOffset(320, 48)
+label.Position = UDim2.new(0.5, -160, 0, 16)
+label.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+label.BackgroundTransparency = 0.3
+label.TextColor3 = Color3.fromRGB(255, 210, 60)
+label.TextSize = 24
+label.Parent = hud
+
+local function refresh()
+	local winner = workspace:GetAttribute("Winner")
+	if winner then
+		label.Text = winner
+		return
+	end
+
+	local coins = player:GetAttribute("Coins") or 0
+	local timeLeft = workspace:GetAttribute("TimeLeft") or 0
+	label.Text = `Coins: {coins}   Time: {timeLeft}`
+end
+
+player:GetAttributeChangedSignal("Coins"):Connect(refresh)
+workspace:GetAttributeChangedSignal("TimeLeft"):Connect(refresh)
+workspace:GetAttributeChangedSignal("Winner"):Connect(refresh)
+refresh()
+```
+
+`Players.LocalPlayer` is only set in client scripts, so its type allows `nil`. The `:: Player` cast tells the type checker that here it's always set.
+
+The label is 320 pixels wide. Its position puts its left edge at the middle of the screen minus half its width, which centers it, 16 pixels from the top.
+
+`ResetOnSpawn = false` keeps the HUD when the character respawns, so the GUI isn't rebuilt every time.
+
+Instead of polling every frame, the script listens for changes to the three attributes the server writes and redraws only when one of them changes. The last `refresh()` fills in the label right away, before anything has changed.
+
+## 5. Play it
+
+Press `F5`, or click **Play** in the viewport header. The editor starts a server and a client in their own windows. After a moment, your character spawns among the coins and the HUD starts counting down.
+
+![The playtest windows over the editor](/getting-started/playtest-editor.png)
+
+Click into the client window and walk into a coin with `W` `A` `S` `D`. It disappears, a new one appears somewhere else, and your score goes up. When the timer reaches zero, the HUD announces the winner, and a new round starts five seconds later.
+
+Click **Stop** to end the playtest. Nothing that happens during play changes the scene in the editor.
+
+To test with more than one player, open **Playtest settings** (the gear in the viewport header) and raise the client count.
+
+## If something doesn't work
+
+- **No coins appear.** Check that the part is named exactly `Coin` and sits directly in `Workspace`. Then check the Console for an error from `CoinSpawner`.
+- **Coins fall through the floor.** `Anchored` is off on the template. Turn it on and save.
+- **You bounce off coins.** `CanCollide` is still on.
+- **The HUD never appears.** Make sure the file name ends in `.client.luau` and the file is in `scripts/client`.
+- **The score jumps by two.** The `collected` check is missing or comes after the `SetAttribute()` call.
+
+## Where to go next
+
+Some changes to try on your own:
+
+- Change `ARENA_SIZE`, `COIN_COUNT`, and `ROUND_TIME` to tune the pace.
+- Make a rarer coin worth five points. Give the template a `Value` attribute and add that instead of 1.
+- Play a sound when a coin is collected, using a [`Sound`](/docs/Sound).
+- Save each player's best score between sessions with [Saving player data](/docs/guides/saving-player-data).
+
+For more depth on the pieces used here, read [Scripting with Luau](/docs/guides/scripting) for events and modules, and [Networking](/docs/guides/networking) for what replicates and when.

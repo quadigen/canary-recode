@@ -129,8 +129,10 @@ TaskScheduler_Cancel_Thread :: proc(scheduler: ^TaskScheduler, thread: ^vm.State
 	cancelled := false
 	for index := len(scheduler.tasks) - 1; index >= 0; index -= 1 {
 		if scheduler.tasks[index].thread == thread {
-			vm.Debugger_ForgetThread(thread)
-			vm.ReleaseValue(scheduler.L, scheduler.tasks[index].thread_ref)
+			if !vm.Is_Closing() {
+				vm.Debugger_ForgetThread(thread)
+				vm.ReleaseValue(scheduler.L, scheduler.tasks[index].thread_ref)
+			}
 			ordered_remove(&scheduler.tasks, index)
 			cancelled = true
 		}
@@ -536,7 +538,7 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.State) {
 	tracy.ZoneNC("Scheduled Task Resume", 0xD19A66)
 	actor := vm.ThreadActor(task.thread)
-	if actor != 0 && !classes.Actor_Is_Alive(actor) {
+	if vm.CapabilitiesRevoked(task.capabilities) || (actor != 0 && !classes.Actor_Is_Alive(actor)) {
 		classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
 		vm.ReleaseValue(scheduler.L, task.thread_ref)
 		return

@@ -10,7 +10,11 @@ foreign import "kinemium_net"
 foreign kinemium_net {
 	host_net_connect :: proc(url: cstring) -> i32 ---
 	host_net_state :: proc(handle: i32) -> i32 ---
-	host_net_send :: proc(handle: i32, data: [^]u8, len: i32, disposable: i32) -> i32 ---
+	host_net_send :: proc(handle: i32, data: [^]u8, len: i32, disposable: i32, unreliable: i32) -> i32 ---
+	host_net_rtc_begin :: proc(handle: i32, ice_servers: cstring) -> i32 ---
+	host_net_rtc_offer :: proc(handle: i32, out: [^]u8, cap: i32) -> i32 ---
+	host_net_rtc_answer :: proc(handle: i32, sdp: cstring) -> i32 ---
+	host_net_rtc_open :: proc(handle: i32) -> i32 ---
 	host_net_message_size :: proc(handle: i32) -> i32 ---
 	host_net_receive :: proc(handle: i32, out: [^]u8, cap: i32) -> i32 ---
 	host_net_close :: proc(handle: i32) ---
@@ -162,7 +166,16 @@ transport_peer_send :: proc(
 	unsequenced: bool = false,
 ) -> bool {
 	if peer == nil || len(data) > int(Replication_Max_Frame_Payload) + 5 {return false}
-	return host_net_send(peer.handle, raw_data(data), i32(len(data)), unsequenced ? 1 : 0) == 1
+	return(
+		host_net_send(
+			peer.handle,
+			raw_data(data),
+			i32(len(data)),
+			unsequenced ? 1 : 0,
+			reliable ? 0 : 1,
+		) ==
+		1 \
+	)
 }
 
 transport_peer_disconnect :: proc(peer: ^Replication_Transport_Peer) {

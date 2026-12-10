@@ -1,0 +1,147 @@
+---
+title: Theming
+description: Switch editor themes, adjust fonts and spacing, design your own theme, and share it as a JSON file.
+---
+
+Everything you see in the editor, from panel colors to corner rounding and fonts, comes from the active theme. You can switch between the built-in themes, tweak a few appearance options on top of any theme, or design a complete theme of your own and share it.
+
+Themes only change the editor. They don't affect your game.
+
+![The editor using the Catppuccin Mocha theme](/editor/theme-mocha.png)
+
+## Picking a theme
+
+Open **Editor → Settings → General** and choose a **Theme**. The change applies immediately.
+
+| Theme | Look |
+| --- | --- |
+| Dark | The default. Neutral grays with an orange accent, in Montserrat. |
+| Red | Near-black panels with a red accent, in Ubuntu. |
+| Void | Almost black, with no visible borders, a violet accent, and tight square corners, in Google Sans Code. |
+| Catppuccin Mocha | The Catppuccin Mocha palette, with soft mauve accents and very round corners, in Nunito. |
+| Night | Deep blue-black with an indigo accent and sharp corners, in Roboto. |
+| Blue | Mid grays with a blue accent and rounded corners, in Nunito. |
+| Light | White panels with a blue accent, in Source Sans 3. |
+
+## Adjusting any theme
+
+The same page has options that layer on top of whichever theme you pick. Leave one on **Theme Default** to use the theme's own value.
+
+| Option | Choices |
+| --- | --- |
+| Interface Font | Montserrat, Roboto, Source Sans 3, Nunito, Ubuntu, Arimo, Google Sans Code, Roboto Mono |
+| Corner Shape | Square, Subtle, Rounded, Pill |
+| Spacing | Compact, Comfortable, Spacious |
+| Interface Text Size | Small, Normal, Large |
+
+**UI Scale**, **Monochrome Mode**, **Reduce Motion**, and **Widget Backdrops** are on the same page. See [Settings](/docs/editor/settings#general).
+
+## The theme editor
+
+**Settings → Themes** is a full theme editor. You start from an existing theme, change whatever you like, and save the result under a new name.
+
+![The theme editor](/editor/theme-editor.png)
+
+### Theme Library
+
+| Control | What it does |
+| --- | --- |
+| Source Theme | The theme you're starting from. Picking one loads all of its values into the editor. |
+| Theme Name | The name to save under. |
+| Save & Apply | Saves the theme and switches to it. |
+| Restore Source | Throws away your changes and reloads the source theme. |
+| Delete Saved | Deletes a theme you saved. Built-in themes can't be deleted. |
+
+You can't overwrite a built-in theme. Save under a new name instead. Names can be up to 64 characters and can't contain slashes. You can keep up to 48 saved themes.
+
+### Typography
+
+**Font Family** picks from the eight bundled fonts. **Font Weight** goes from Thin to Heavy, and **Font Style** is Normal or Italic. The editor only uses bundled fonts for its own interface, so a theme never needs a download.
+
+### Window Background
+
+You can put an image behind the editor's windows.
+
+| Control | What it does |
+| --- | --- |
+| Image Source | The image file. **Browse Image** picks one: PNG, JPG, WebP, GIF, or SVG. **Remove Image** clears it. |
+| Image Scaling | **Crop** fills the window, cutting off the edges. **Fit** shows the whole image. **Stretch** fills the window and distorts the image. |
+| Image Opacity % | How strongly the image shows. |
+| Panel Tint % | How opaque the panels are on top of the image. Lower values let more of the image through. |
+
+### Widget Backdrop
+
+When **Widget Backdrops** is on in General settings, supported widgets get a frosted-glass backdrop. This section shapes that effect: whether it samples the 3D viewport, its tint color and transparency, blur radius, brightness, contrast, saturation, hue shift, and a few stylized options like pixelate, displacement, zoom, offset, and parallax.
+
+### Tokens
+
+The rest of the page edits the theme's design tokens, the named values every editor widget draws with.
+
+![Editing color tokens](/editor/theme-colors.png)
+
+**Color Tokens** take a hex color, or click the swatch for a picker:
+
+| Token | Used for |
+| --- | --- |
+| `canvas` | The background behind every panel. |
+| `panel`, `panelRaised` | Panel backgrounds, and slightly raised areas such as headers. |
+| `surface`, `surfaceAlt` | Controls and cards inside panels. |
+| `rowEven`, `rowOdd` | Alternating rows in lists like the Explorer and Inspector. |
+| `hover`, `pressed` | Controls under the pointer and while clicked. |
+| `input` | Text fields. |
+| `border`, `borderStrong` | Dividers and outlines, and the stronger outline around windows. |
+| `text`, `subtext`, `muted` | Primary text, secondary text, and hints. |
+| `accent`, `accentSoft` | The highlight color, and a gentle version of it for backgrounds. |
+| `selection`, `selectionHover` | Selected rows and items. |
+| `focus` | The highlight on the focused control. |
+| `warning`, `error`, `success` | Status colors in the Console, toasts, and validation messages. |
+| `chart1` to `chart8` | Series colors for charts. |
+
+**Spacing Tokens** (`xs`, `sm`, `md`, `lg`) set padding and gaps, from 0 to 48 pixels. **Corner Radii** (`xs`, `sm`, `md`) set rounding, from 0 to 64 pixels. **Text Sizes** (`caption`, `small`, `body`, `title`) set label sizes, from 8 to 32 pixels. All three take whole numbers.
+
+## Sharing themes
+
+**Export JSON** writes the selected theme to a `.json` file in a folder you pick. Save the theme first, since only saved themes can be exported. **Import JSON** loads a theme file, saves it, and applies it. If its name is already taken, the imported copy gets a number on the end, like `Ocean (2)`, so nothing is overwritten.
+
+If the theme has a window background image from your computer, the image is embedded in the exported file, up to 8 MB. When someone imports it, the image is extracted next to their copy of the JSON file, so the theme works on their machine too.
+
+### The file format
+
+A theme file looks like this. Any token you leave out takes its value from the Dark theme, so a small file that changes only a few colors is valid:
+
+```json
+{
+  "format": "kinemium-theme",
+  "version": 1,
+  "name": "Ocean",
+  "tokens": {
+    "color": {
+      "canvas": "#0B1620",
+      "panel": "#102230",
+      "panelRaised": "#16303F",
+      "surface": "#1B3A4C",
+      "accent": "#3FB8C9",
+      "selection": "#1F5866",
+      "text": "#E6F4F7"
+    },
+    "font": {
+      "family": "builtin://fonts/Nunito-Regular.ttf",
+      "weight": "Regular",
+      "style": "Normal"
+    },
+    "radius": { "xs": 4, "sm": 6, "md": 10 }
+  }
+}
+```
+
+| Key | Contents |
+| --- | --- |
+| `format`, `version` | Always `"kinemium-theme"` and `1`. |
+| `name` | The theme's name. |
+| `tokens.color` | Color tokens as `"#RRGGBB"` strings. |
+| `tokens.font` | `family` is one of the bundled fonts, such as `builtin://fonts/Roboto-Regular.ttf`. `weight` is a name from `Thin` to `Heavy`, and `style` is `Normal` or `Italic`. |
+| `tokens.space`, `tokens.radius`, `tokens.type` | Whole numbers within the ranges above. |
+| `tokens.window` | `backgroundImage` (a file path, `builtin://`, or `project://` image), `backgroundImageScaleType` (`Crop`, `Fit`, or `Stretch`), and `backgroundImageTransparency` and `contentTransparency` from 0 to 1. |
+| `tokens.backdrop` | The widget backdrop settings, as numbers, booleans, and a `tintColor` hex string. |
+
+The editor checks imported files strictly. A file is rejected if it has an unknown token, a malformed color, a number out of range, a font that isn't bundled, or an image from a web URL. Since theme files contain only data, importing one can't run any code.

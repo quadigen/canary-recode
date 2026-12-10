@@ -1,0 +1,94 @@
+---
+title: ModService
+description: Find, load, and unload player-made content packs, and run their code in a sandbox.
+---
+
+ModService loads mods: `.kine` content packs that players put in a mods folder. Your game decides which mods to load and what each one may touch. Mod code runs in a sandbox and can only reach the services and functions you grant it. See the [modding guide](/docs/guides/modding) for how to build a pack and design a mod API.
+
+```lua
+local ModService = game:GetService("ModService")
+
+for _, info in ModService:GetAvailableMods() do
+    print(info.Id, info.Name, info.Version, info.Author)
+end
+
+local content = ModService:LoadMod("better_crates", {
+    Grants = { "Workspace" },
+    Api = table.freeze({
+        registerCrate = function(model) ... end,
+    }),
+})
+content.Parent = game:GetService("ServerStorage")
+```
+
+## Properties
+
+| Property | Type | Behavior |
+| --- | --- | --- |
+| `ModsFolder` | `string` | The folder `GetAvailableMods` and `LoadMod` read from. Defaults to `Kinemium/Mods` in the user data folder: `~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows. It's empty in the web build. |
+
+## Methods
+
+| Signature | Behavior |
+| --- | --- |
+| `GetAvailableMods(): {ModInfo}` | Lists the `.kine` files in `ModsFolder`. Files that aren't valid packs are skipped. |
+| `LoadMod(id: string, options: LoadOptions?): Instance` | Loads `<ModsFolder>/<id>.kine`, runs its `Main` module, and returns the pack's content. Raises an error if the file is missing or invalid, or if the mod is already loaded. |
+| `LoadModFromBuffer(id: string, data: buffer, options: LoadOptions?): Instance` | Same as `LoadMod`, but reads the pack from a buffer. Use this for mods your game downloads or receives another way, and in the web build. |
+| `UnloadMod(id: string): boolean` | Stops the mod and destroys its content. Returns `false` if no mod with that id is loaded. |
+| `GetLoadedMods(): {ModInfo}` | Lists loaded mods in load order. Each entry also has `FromServer`, true for mods the server sent, and `Replicated`, true for mods this machine sends to clients. |
+| `SetReplicatedModHandler(handler: ((info: ModInfo) -> LoadOptions | false | nil)?): ()` | Client only. Decides how mods sent by the server load. Pass `nil` to remove the handler. |
+
+## Events
+
+| Event | Arguments | Fires when |
+| --- | --- | --- |
+| `ModLoaded` | `id: string, content: Instance` | A mod finishes loading, after its `Main` module returns or first yields. It fires for mods you load and for mods the server sends. |
+
+A mod id can use letters, digits, spaces, `_`, `-`, and `.`, up to 128 characters. Ids that could reach outside the mods folder, such as `..`, are rejected.
+
+`ModInfo` is a table with `Id`, `Name`, `Version`, `Author`, and `Description`. `Name` falls back to the id when the pack doesn't set `ModName`.
+
+## Load options
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Grants` | `{string}` | `{}` | Services the mod can see, such as `"Workspace"` or `"Players"`. Granted services appear in `mod.Services`. |
+| `CreateInstances` | `boolean` | `false` | Gives the mod `Instance.new`. Mods still can't create scripts, services, or plugin classes. |
+| `DefineClasses` | `boolean` | `false` | Gives the mod `Classes`, so it can define [custom classes](/docs/guides/custom-classes). Requires `CreateInstances`. |
+| `Api` | any | `nil` | Passed to the mod as `mod.Api`. This is how your game exposes its own functions. |
+| `Replicate` | `boolean` | `false` | Server only. Sends the pack to every client, including players who join later, and each client loads it. Unloading the mod on the server unloads it on clients. |
+
+## Mods from the server
+
+When the server loads a mod with `Replicate = true`, each client receives the pack and loads it automatically. The server decides which mods to send. It doesn't decide what they can do on the client: the server's `Grants`, `CreateInstances`, `DefineClasses`, and `Api` apply only on the server.
+
+On the client, the function you pass to `SetReplicatedModHandler` chooses the options. It receives the mod's `ModInfo` and returns one of these:
+
+| Return | Result |
+| --- | --- |
+| A `LoadOptions` table | The mod loads with those options. `Replicate` is ignored. |
+| `nil` | The mod loads with no grants and no `Api`. It can run code and see its own content, nothing else. |
+| `false` | The mod isn't loaded. |
+
+Without a handler, every server mod loads as if the handler returned `nil`.
+
+```lua
+-- A LocalScript
+local ModService = game:GetService("ModService")
+
+ModService:SetReplicatedModHandler(function(info)
+    if not playerSettings.allowServerMods then
+        return false
+    end
+    return { Grants = { "Workspace" }, Api = clientModApi }
+end)
+```
+
+Set the handler before the client connects, so it's in place for the mods the server sends during the join. When the client disconnects, every mod the server sent is unloaded. A server mod is skipped if the client already has a mod with the same id.
+
+## Limits
+
+- A pack can be at most 64 MiB and contain at most 512 modules.
+- At most 256 mods can be loaded at once.
+- Mods can't call ModService.
+- Packs are read from disk on desktop only. In the web build, use `LoadModFromBuffer`.

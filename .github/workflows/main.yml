@@ -1228,9 +1228,15 @@ jobs:
           assets=(release/archives/*.zip release/archives/*.apk)
           latest_flag=--latest
           if [[ "$GITHUB_REF" == refs/heads/master ]]; then
-            branch_head=$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)
-            if [[ "$branch_head" != "$GITHUB_SHA" ]]; then
-              latest_flag=--latest=false
+            current_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+            if [[ -n "$current_tag" && "$current_tag" != "$TAG" ]]; then
+              current_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$current_tag" --jq .sha 2>/dev/null || true)
+              if [[ -n "$current_sha" ]]; then
+                order=$(gh api "repos/$GITHUB_REPOSITORY/compare/$current_sha...$GITHUB_SHA" --jq .status 2>/dev/null || echo unknown)
+                if [[ "$order" != "ahead" && "$order" != "identical" ]]; then
+                  latest_flag=--latest=false
+                fi
+              fi
             fi
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

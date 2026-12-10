@@ -71,6 +71,7 @@ Environment_3D_Dirty :: proc(environment: ^Environment) -> bool {
 install_classes :: proc(vm_state: ^vm.VM, ctx: rawptr) {
 	registry := cast(^classes.Registry)ctx
 	classes.Install_Instance_Library(registry, vm_state)
+	classes.Install_Classes_Library(registry, vm_state)
 }
 
 install_datatypes :: proc(vm_state: ^vm.VM, ctx: rawptr) {

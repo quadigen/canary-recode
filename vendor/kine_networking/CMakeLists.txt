@@ -1,5 +1,8 @@
 # Stable C ABI shim for Valve's standalone GameNetworkingSockets.
-add_library(kine_networking STATIC steam_sockets.cpp)
+add_library(kine_networking STATIC steam_sockets.cpp kine_tls.cpp kine_webrtc.cpp)
+if(UNIX)
+    target_link_libraries(kine_networking PUBLIC ${CMAKE_DL_LIBS})
+endif()
 target_compile_features(kine_networking PRIVATE cxx_std_20)
 target_include_directories(kine_networking PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(TARGET GameNetworkingSockets::shared)

@@ -20,7 +20,7 @@ default:
     @just --list
 
 native-libs:
-    cmake --build vendor/build --target KinemiumLibs KinemiumOdinAliases --parallel 6
+    cmake --build vendor/build --target KinemiumOdinLibraries --parallel 6
 
 build: native-libs
     odin build src -o:speed -out:build/kinemium{{exe}} {{gns_linker}}
@@ -259,6 +259,12 @@ tests_replication := '''
     character_owned_rest_smoke
     player_impulse_smoke
     part_velocity_smoke
+    replication_session_smoke
+    replication_wire_efficiency_smoke
+    replication_transport_extras_smoke
+    replication_browser_webrtc_smoke
+    replication_listen_host_smoke
+    replication_remote_rate_limit_smoke
 '''
 
                                                                                  
@@ -810,6 +816,9 @@ test-odin-compositor:
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/native_compositor_lifecycle_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/odin_compositor_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
     odin build src -o:speed -out:build/kinemium-odin-release-verify -define:BUILD_TARGET=editor {{gns_linker}}
+
+csg-bake: native-libs
+    odin build tools/csg_bake -out:build/kine-csg-bake{{exe}} -thread-count:2
 
 test-porter-content:
     {{python}} tests/porter_content_test.py

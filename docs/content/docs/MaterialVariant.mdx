@@ -114,6 +114,33 @@ Emission makes a surface look self-lit; it doesn't automatically create a separa
 
 `AOStrength` controls how much the ambient occlusion map affects shading, from `0` to `1`.
 
+## Clear coat, sheen, and anisotropy
+
+These controls add extra reflective layers for surfaces that a single roughness value can't describe.
+
+- `ClearCoat` adds a thin glossy layer on top of the base material, like car paint, varnished wood, or lacquered plastic. `ClearCoatRoughness` controls how sharp that top layer's reflections are.
+- `SheenColor` adds the soft rim highlight of fabrics such as velvet, satin, and cloth. Black turns it off. `SheenRoughness` controls how widely the highlight spreads.
+- `Anisotropy` stretches highlights along the surface, like brushed metal or hair. Positive and negative values stretch in perpendicular directions.
+
+```lua
+local function configureCarPaint(variant)
+    variant.Color = Color3.fromRGB(150, 20, 25)
+    variant.Metalness = 0.6
+    variant.Roughness = 0.45
+    variant.ClearCoat = 1
+    variant.ClearCoatRoughness = 0.05
+end
+
+local function configureVelvet(variant)
+    variant.Color = Color3.fromRGB(70, 10, 40)
+    variant.Roughness = 0.9
+    variant.SheenColor = Color3.fromRGB(220, 140, 190)
+    variant.SheenRoughness = 0.4
+end
+```
+
+Each control only adds shader work while it is in use: `ClearCoat` above `0`, a non-black `SheenColor`, or a non-zero `Anisotropy`. Turning one on or off recompiles the shader once, while changing its value afterwards is immediate. They need the default `Source`. If you replace the full source, declare and set these material inputs yourself.
+
 ## Custom shader source
 
 Most materials only need the built-in shader and texture controls. If you want a custom vertex deformation or surface effect, there are three source properties:
@@ -192,6 +219,11 @@ All map properties have type `string` and default to `""`.
 | `AOStrength` | `number` | `1` | Clamped to 0–1. |
 | `EmissiveColor` | `Color3` | White | Tint of the emissive contribution. |
 | `EmissiveStrength` | `number` | `1` | Clamped to zero or greater. |
+| `ClearCoat` | `number` | `0` | Clamped to 0–1. Strength of the glossy top layer. |
+| `ClearCoatRoughness` | `number` | `0.1` | Clamped to 0–1. |
+| `SheenColor` | `Color3` | Black | Fabric sheen tint; black disables sheen. |
+| `SheenRoughness` | `number` | `0.5` | Clamped to 0–1. |
+| `Anisotropy` | `number` | `0` | Clamped to -1–1. Direction and strength of stretched highlights. |
 
 These numeric surface controls reject NaN and infinity. The default shader uses these controls; a custom shader can behave differently.
 

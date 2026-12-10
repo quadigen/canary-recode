@@ -391,6 +391,36 @@ typedef enum KineAdvancedEffect {
 	KINE_EFFECT_FILM_GRAIN = 9,
 	KINE_EFFECT_COUNT = 10
 } KineAdvancedEffect;
+typedef struct KineReflectionProbeDesc {
+	double position[3];
+	float rotation[9];
+	float halfExtents[3];
+	float intensity;
+	float blendDistance;
+	float refreshInterval;
+	int32_t resolution;
+	uint32_t revision;
+	bool enabled;
+	bool boxProjection;
+} KineReflectionProbeDesc;
+KINE_API int Kine_Filament_SetReflectionProbe(KineFilamentContext *ctx, int id, const KineReflectionProbeDesc *desc);
+KINE_API void Kine_Filament_RemoveReflectionProbe(KineFilamentContext *ctx, int id);
+KINE_API int Kine_Filament_GetActiveReflectionProbe(KineFilamentContext *ctx);
+KINE_API uint64_t Kine_Filament_GetReflectionProbeCaptures(KineFilamentContext *ctx, int id);
+typedef struct KineAreaLightDesc {
+	double position[3];
+	float right[3];
+	float up[3];
+	float color[3];
+	float intensity;
+	float range;
+	float innerCone;
+	float outerCone;
+	bool enabled;
+} KineAreaLightDesc;
+KINE_API int Kine_Filament_SetAreaLight(KineFilamentContext *ctx, int id, const KineAreaLightDesc *desc);
+KINE_API void Kine_Filament_RemoveAreaLight(KineFilamentContext *ctx, int id);
+KINE_API int Kine_Filament_GetActiveAreaLightCount(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx, int effect, bool enabled, const float *values, int count);
 KINE_API bool Kine_Filament_GetAdvancedEffect(KineFilamentContext *ctx, int effect, bool *enabled, float *values, int capacity);
 KINE_API bool Kine_Filament_GetDDGIStats(KineFilamentContext *ctx,
@@ -742,6 +772,8 @@ KINE_API void Kine_Filament_SetSun(
 	KineFilamentContext *ctx,
 	float sunDirX, float sunDirY, float sunDirZ,
 	float sunIntensity);
+
+KINE_API void Kine_Filament_SetSunColor(KineFilamentContext *ctx, float r, float g, float b);
 
 KINE_API int Kine_Filament_CreateLight(
 	KineFilamentContext *ctx,

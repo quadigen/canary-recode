@@ -26,6 +26,7 @@ These are present in every Luau runtime, including the editor.
 | `workspace` | `Workspace` | Shortcut for `game:GetService("Workspace")`. |
 | `script` | `Instance` | The script object that owns the running thread. |
 | `Instance` | table | Instance constructor. `Instance.new(className)` creates an object. |
+| `Classes` | table | Defines and inspects [custom classes](/docs/guides/custom-classes), such as `Classes.define(name, spec)` and `Classes.undefine(name)`. |
 | `Enum` | table | Enum lookup, such as `Enum.Material.Plastic` or `Enum.KeyCode.E`. |
 | `EnumItem` | table | Enum item helpers. `EnumItem.fromValue()` resolves a numeric value. |
 | `require` | function | Loads a `ModuleScript` by object. Results are cached per runtime. |

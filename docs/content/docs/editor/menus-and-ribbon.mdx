@@ -1,0 +1,120 @@
+---
+title: Menus and ribbon
+description: The four menus and seven ribbon tabs along the top of the editor, and what each button does.
+---
+
+The top bar holds two things: four menus on the left, and the ribbon tabs next to them. The menus hold commands you don't need every minute. The ribbon holds the tools you reach for constantly.
+
+Double-click a ribbon tab, or click the chevron at the right end of the ribbon, to collapse it. Click any tab to bring it back.
+
+## Menus
+
+![The File menu](/getting-started/file-menu.png)
+
+### File
+
+| Item | What it does |
+| --- | --- |
+| Project Settings | Opens [Game Settings](/docs/editor/project-manager#game-settings) for the open project. |
+| Report Bug | Opens a new issue on the engine's GitHub repository in your browser. |
+| Import Object | Imports an object from a file into the scene. |
+| Save | Writes the scene into the project folder. |
+| Save to File | Writes a copy of the scene to a path you choose. |
+| Sync Now | Syncs script files on disk with the scripts in the game right away. |
+| Manage Sync Mappings | Edits which folders on disk map to which places in the game. |
+| Pause / Resume Source Sync | Stops or restarts syncing. |
+| Sync Conflicts | Lists scripts that changed both on disk and in the editor, so you can pick which version to keep. |
+| Restore Project Backup | Rolls the scene back to an earlier save. |
+| Close Project | Closes the project. |
+| Exit | Quits the editor. |
+
+How syncing works is covered in [Scripts live in files](/docs/editor/script-editor#scripts-live-in-files).
+
+### Game
+
+**Play** and **Stop** start and end a [playtest](/docs/editor/playtesting). **Game Settings** opens the [Game Settings](/docs/editor/project-manager#game-settings) window.
+
+### Projects
+
+| Item | What it does |
+| --- | --- |
+| Open Projects | Shows the [project manager](/docs/editor/project-manager). |
+| New Project | Opens the Create Project dialog. |
+| Export | Opens [Export Game](/docs/editor/project-manager#export-game). |
+| Marketplace | Opens the marketplace. |
+| Settings | Opens the editor [settings](/docs/editor/settings). |
+
+### Editor
+
+**Settings** opens the editor [settings](/docs/editor/settings), **Credits** lists the people and libraries behind the engine, and **Marketplace** opens the marketplace. When **Developer Mode** is on in Settings → Developer Tools, a **Developer Console** item appears here too.
+
+## Ribbon tabs
+
+### Home
+
+![The Home ribbon](/getting-started/ribbon-home.png)
+
+| Group | What it does |
+| --- | --- |
+| Undo / Redo | Steps through your edit history. `Ctrl+Z` undoes, and `Ctrl+Y` or `Ctrl+R` redoes. |
+| Paste, Cut, Copy, Paste Into | Clipboard actions for the current selection. **Paste** puts the copy next to the selected object, and **Paste Into** puts it inside the selected object. |
+| Select, Move, Rotate, Scale | The transform tools. They match the [tool strip](/docs/editor/viewport#the-tool-strip) in the viewport. |
+| Snapping | The left box turns move snapping on or off, and the field next to it sets the grid size in studs. The second row does the same for rotation, in degrees. |
+| Terrain Editor, Material Maker, Animator | Open the [building tools](/docs/editor/building-tools). |
+| Toggle Anchor | Anchors every selected part, including the parts inside selected models and folders. If they're all anchored already, it unanchors them instead. |
+| Weld | Welds the selected parts together with `WeldConstraint`s, so they move as one. Select two or more parts, or a model. Each part is welded to the model's `PrimaryPart`, or to the first selected part. |
+
+### Plugins
+
+![The Plugins ribbon](/getting-started/ribbon-plugins.png)
+
+**Marketplace** opens the plugin store. **See Luau Plugins** opens the [Plugins window](/docs/editor/libraries-and-plugins#plugins). Buttons added by plugins also appear on this tab.
+
+### Model
+
+![The Model ribbon](/getting-started/ribbon-model.png)
+
+| Button | What it does |
+| --- | --- |
+| Part | Inserts a new `Part` into `Workspace`. |
+| MeshPart | Inserts a new `MeshPart`. |
+| Union | Combines the selected parts into one union. |
+| Separate | Restores the original parts stored in a selected union. It's greyed out until you select one. |
+| Group | Puts the selected objects into a `Model`. |
+| Ungroup | Moves a `Model`'s children up to its parent. |
+| Select Parent | Selects the parent of the current selection. |
+| Select Children | Selects the direct children of the current selection. |
+| Duplicate | Copies the selection in place. |
+
+### Test
+
+![The Test ribbon](/getting-started/ribbon-test.png)
+
+**Play** and **Stop** start and end a [playtest](/docs/editor/playtesting). The third button switches what the Explorer shows while a playtest is running: the editor's own tree, the client's tree, or the server's. Its label tells you which one you're looking at.
+
+### View
+
+![The View ribbon](/getting-started/ribbon-view.png)
+
+**Explorer**, **Inspector**, and **Output** show or hide those panels. **Scene Analysis** opens the [Scene Analysis](/docs/editor/script-tools#scene-analysis) window.
+
+### UI
+
+![The UI ribbon](/getting-started/ribbon-ui.png)
+
+The first two groups insert interface objects: `Frame`, `TextButton`, `ImageLabel`, and `ImageButton`, then the modifiers `UICorner`, `UIStroke`, `UIShadow`, `UIPadding`, and `UIGradient`. The new object goes inside the selected object, so select a `ScreenGui` or a `Frame` first. Nothing happens if nothing is selected.
+
+**Icon Library** and **Font Library** open the [libraries](/docs/editor/libraries-and-plugins).
+
+### Script
+
+![The Script ribbon](/getting-started/ribbon-script.png)
+
+| Button | What it does |
+| --- | --- |
+| New Script | Asks for a name and a kind, then creates the script in the right place and opens it. See [Creating scripts](/docs/editor/script-editor#creating-scripts). |
+| Terminal | Switches the bottom panel to the [Terminal](/docs/editor/console-and-terminal#terminal). |
+| Find In Project | Opens the [Find in Project](/docs/editor/script-tools#find-in-project) search window. |
+| Profiler | Opens the [Profiler](/docs/editor/script-tools#profiler). |
+| Debugger | Opens the [Luau Debugger](/docs/editor/script-tools#debugger). |
+| Dependencies | Opens the [Script Dependency Explorer](/docs/editor/script-tools#dependencies). |

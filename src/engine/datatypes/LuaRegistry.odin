@@ -68,6 +68,7 @@ Registry :: struct {
 	region3int16: vm.Userdata_Binding,
 	security_capabilities: vm.Userdata_Binding,
 	shared_table: vm.Userdata_Binding,
+	spline: vm.Userdata_Binding,
 	terrain_region: vm.Userdata_Binding,
 	tween_info: vm.Userdata_Binding,
 	u_dim: vm.Userdata_Binding,
@@ -112,6 +113,7 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.region3int16 = Region3int16_Luau_Binding()
 	registry.security_capabilities = SecurityCapabilities_Luau_Binding()
 	registry.shared_table = SharedTable_Luau_Binding()
+	registry.spline = Spline_Luau_Binding()
 	registry.terrain_region = TerrainRegion_Luau_Binding()
 	registry.tween_info = TweenInfo_Luau_Binding()
 	registry.u_dim = UDim_Luau_Binding()
@@ -151,16 +153,17 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.region3int16.tag = DATATYPE_TAG_BASE + 24
 	registry.security_capabilities.tag = DATATYPE_TAG_BASE + 25
 	registry.shared_table.tag = DATATYPE_TAG_BASE + 26
-	registry.terrain_region.tag = DATATYPE_TAG_BASE + 27
-	registry.tween_info.tag = DATATYPE_TAG_BASE + 28
-	registry.u_dim.tag = DATATYPE_TAG_BASE + 29
-	registry.u_dim2.tag = DATATYPE_TAG_BASE + 30
-	registry.unique_id.tag = DATATYPE_TAG_BASE + 31
-	registry.vector2.tag = DATATYPE_TAG_BASE + 32
-	registry.vector2int16.tag = DATATYPE_TAG_BASE + 33
-	registry.vector3.tag = DATATYPE_TAG_BASE + 34
-	registry.vector3int16.tag = DATATYPE_TAG_BASE + 35
-	registry.animated.tag = DATATYPE_TAG_BASE + 36
+	registry.spline.tag = DATATYPE_TAG_BASE + 27
+	registry.terrain_region.tag = DATATYPE_TAG_BASE + 28
+	registry.tween_info.tag = DATATYPE_TAG_BASE + 29
+	registry.u_dim.tag = DATATYPE_TAG_BASE + 30
+	registry.u_dim2.tag = DATATYPE_TAG_BASE + 31
+	registry.unique_id.tag = DATATYPE_TAG_BASE + 32
+	registry.vector2.tag = DATATYPE_TAG_BASE + 33
+	registry.vector2int16.tag = DATATYPE_TAG_BASE + 34
+	registry.vector3.tag = DATATYPE_TAG_BASE + 35
+	registry.vector3int16.tag = DATATYPE_TAG_BASE + 36
+	registry.animated.tag = DATATYPE_TAG_BASE + 37
 	// wire:end datatype-tags
 	// wire:begin datatype-contexts
 	registry.axes.ctx = &registry.axes
@@ -217,6 +220,8 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.security_capabilities.owner = registry
 	registry.shared_table.ctx = &registry.shared_table
 	registry.shared_table.owner = registry
+	registry.spline.ctx = &registry.spline
+	registry.spline.owner = registry
 	registry.terrain_region.ctx = &registry.terrain_region
 	registry.terrain_region.owner = registry
 	registry.tween_info.ctx = &registry.tween_info
@@ -421,6 +426,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	install_library(vm_state, "Region3int16", &registry.region3int16, Region3int16_Install_Fields)
 	install_library(vm_state, "SecurityCapabilities", &registry.security_capabilities, SecurityCapabilities_Install_Fields)
 	install_library(vm_state, "SharedTable", &registry.shared_table, SharedTable_Install_Fields)
+	install_library(vm_state, "Spline", &registry.spline, Spline_Install_Fields)
 	install_library(vm_state, "TerrainRegion", &registry.terrain_region, TerrainRegion_Install_Fields)
 	install_library(vm_state, "TweenInfo", &registry.tween_info, TweenInfo_Install_Fields)
 	install_library(vm_state, "UDim", &registry.u_dim, UDim_Install_Fields)

@@ -44,6 +44,16 @@ Running the executable opens the editor by default. The engine also accepts flag
 
 Every flag is optional. For singleplayer work, one standalone session is enough, and it runs both the server and client sides in the same process.
 
+## The editor
+
+The editor opens on the project manager. Create a project there, and double-click it to open it.
+
+![The editor with a project open](/getting-started/editor-overview.png)
+
+The viewport in the middle is your world. The Explorer on the right is the tree of everything in the game, and the Inspector below it edits whatever you've selected. The ribbon along the top holds the tools, and the Console at the bottom shows script output. The [Editor](/docs/editor) section explains every panel, window, and button.
+
+If you'd rather learn by building, the [Coin Rush tutorial](/docs/guides/first-game) takes you from an empty project to a playable multiplayer game.
+
 ## The data model
 
 Everything in a running game lives in one tree under `game`. Services are the top-level branches. Your content hangs below them.
@@ -149,6 +159,7 @@ The delay starts when you call `AddItem()`. There's no cancel method, so keep th
 
 ## Next steps
 
+- [Tutorial: Coin Rush](/docs/guides/first-game) puts all of this together in a small game.
 - [Scripting with Luau](/docs/guides/scripting) covers modules, events, and scheduling in more depth.
 - [3D and rendering](/docs/guides/3d) goes from primitive parts to meshes, cameras, and lighting.
 - [Physics](/docs/guides/physics) explains how to make parts fall, collide, and react.

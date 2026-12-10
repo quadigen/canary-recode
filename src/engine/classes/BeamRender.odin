@@ -222,14 +222,14 @@ Beam_Draw_Item :: proc(
 			repeat = length / f64(max(beam.texture_length, 0.001))
 		}
 		texture_offset := f64(beam.texture_offset) - time * f64(beam.texture_speed)
-		u := f32((distance / length) * repeat + texture_offset)
+		along := -f32((distance / length) * repeat + texture_offset)
 		transparency, _ := datatypes.NumberSequence_At(beam.transparency, f32(t))
 		alpha := f32(clamp((1 - transparency) * (1 - beam.local_transparency_modifier), 0, 1))
 		tint := datatypes.ColorSequence_At(beam.color, f32(t))
 		base := i * 2
 		for side_index in 0 ..< 2 {
 			position := left if side_index == 0 else right
-			v := f32(side_index)
+			across := f32(side_index)
 			vertex_index := base + i32(side_index)
 			vertices[vertex_index] = {
 				f32(position.x - origin.x),
@@ -238,8 +238,8 @@ Beam_Draw_Item :: proc(
 				f32(normal.x),
 				f32(normal.y),
 				f32(normal.z),
-				u,
-				v,
+				across,
+				along,
 			}
 			colors[vertex_index] = {tint.R, tint.G, tint.B, alpha}
 		}

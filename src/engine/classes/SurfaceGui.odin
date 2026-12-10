@@ -530,7 +530,7 @@ surfacegui_ray_face :: proc(
 
 	point := datatypes.Vec3_Add(origin, datatypes.Vec3_Multiply(direction, f64(distance)))
 	delta := datatypes.Vec3_Subtract(point, info.center)
-	u := datatypes.Vec3_Dot(delta, info.horizontal) / f64(info.width) + 0.5
+	u := 0.5 - datatypes.Vec3_Dot(delta, info.horizontal) / f64(info.width)
 	v := 0.5 - datatypes.Vec3_Dot(delta, info.vertical) / f64(info.height)
 
 	if u < 0 || u > 1 || v < 0 || v > 1 {

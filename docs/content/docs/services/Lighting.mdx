@@ -26,7 +26,7 @@ Lighting.Ambient = Color3.fromRGB(40, 45, 60)
 | `Brightness` | `number` | Read/write | `2` | Overall light intensity. Negative values clamp to `0`. |
 | `Ambient` | `Color3` | Read/write | White | Light applied to all faces. |
 | `OutdoorAmbient` | `Color3` | Read/write | White | Ambient light outside shadowed areas. |
-| `SunColor` | `Color3` | Read/write | `Color3.new(1, 0.98, 0.95)` | Color of the sun's light. |
+| `SunColor` | `Color3` | Read/write | `Color3.new(1, 0.98, 0.95)` | Color of the sun's light. An enabled `SunLightEffect` overrides it. |
 | `GlobalShadows` | `boolean` | Read/write | `true` | Whether shadows are rendered. |
 | `ShadowSoftness` | `number` | Read/write | `0` | Shadow blur, clamped between `0` and `1`. |
 | `ExposureCompensation` | `number` | Read/write | `0` | Exposure adjustment applied to the final image. |

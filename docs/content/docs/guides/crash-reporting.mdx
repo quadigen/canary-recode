@@ -26,6 +26,8 @@ Crash reporting is supported on Linux, Windows, macOS, and Android. Web builds u
 
 The web build doesn't store reports locally.
 
+While Kinemium runs, it keeps the log and the screenshot location for the current process in a `sessions/<process id>` folder inside the crash report directory. Kinemium deletes session folders that haven't been written to for three days.
+
 ## What a report contains
 
 A report can include:
@@ -33,14 +35,19 @@ A report can include:
 - A minidump used to produce a native stack trace.
 - CPU architecture, processor information, and operating-system version.
 - The graphics device and graphics API selected by the renderer, when initialization has progressed far enough.
+- With Vulkan, the GPU driver version, the Vulkan version, the swapchain present mode (such as `MAILBOX` or `FIFO`), and the swapchain image count. Sentry shows these as the `gpu_driver`, `vulkan_version`, `present_mode`, and `swapchain_images` tags.
 - Installed memory and build metadata.
 - Loaded-library paths, register state, and thread stack memory from the crashed process.
+- A `kinemium-log.txt` attachment with the engine's `[Kine]` log lines from the session, on desktop platforms. Kinemium replaces your home directory with `~` in these lines. The file keeps up to about 2 MB of the most recent lines.
+- On Windows, a `screenshot.png` attachment taken at the moment of the crash. It covers only the parts of the screen occupied by Kinemium's own windows; other windows that overlap them are cut out.
 
 Some details aren't available on every platform. For example, browsers don't expose the host CPU model, and a crash during early startup may happen before a graphics device is selected.
 
 ## Privacy
 
 Kinemium avoids collecting hostnames, serial numbers, network addresses, and disk information in crash metadata. Diagnostic dumps can still contain process memory and operating-system details, so treat them as sensitive diagnostic data.
+
+The log attachment can contain project and asset paths outside your home directory. The Windows screenshot shows whatever Kinemium's windows displayed when the crash happened, such as scripts, chat, or other game content.
 
 Sentry receives the network address used to submit an upload. If you operate the Sentry project, enable **Prevent Storing of IP Addresses** in the project's **Security & Privacy** settings to prevent Sentry from retaining that address.
 

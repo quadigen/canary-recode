@@ -13,6 +13,7 @@ Replication_Transport_Peer_Kind :: enum {
 
 Replication_Transport_Peer :: struct {
 	kind:     Replication_Transport_Peer_Kind,
+	p2p:      bool,
 	gns_host: kineffi.KineGnsHost,
 	gns_peer: u32,
 	ws:       ^Replication_Ws_Connection,
@@ -31,6 +32,15 @@ Replication_Ws_Connection :: struct {
 	fragment:         [dynamic]u8,
 	fragment_opcode:  u8,
 	peer:             ^Replication_Transport_Peer,
+	tls:              kineffi.KineTlsSession,
+	tls_out:          [dynamic]u8,
+	closing_at_ms:    u32,
+	ping_sent_ms:     u32,
+	ping_pending:     bool,
+	rtt_ms:           f32,
+	rtt_measured:     bool,
+	rtc:              kineffi.KineRtcPeer,
+	rtc_answer_sent:  bool,
 }
 
 Replication_Transport_Host :: struct {
@@ -42,6 +52,9 @@ Replication_Transport_Host :: struct {
 	client_peer:       Replication_Transport_Peer,
 	pending:           [dynamic]Replication_Transport_Event,
 	pending_head:      int,
+	tls_context:       kineffi.KineTlsContext,
+	ice_servers:       string,
+	p2p:               bool,
 }
 
 Replication_Transport_Event :: struct {
@@ -206,6 +219,7 @@ transport_host_service :: proc(
 	}
 
 	replication_ws_pump(host)
+	replication_ws_pump_rtc(host)
 	return transport_take_pending(host)
 }
 
@@ -231,6 +245,8 @@ transport_host_set_send_rate :: proc(
 transport_host_destroy :: proc(host: ^Replication_Transport_Host) {
 	if host == nil {return}
 	replication_ws_shutdown(host)
+	if host.tls_context != nil {kineffi.Kine_Tls_ContextDestroy(host.tls_context)}
+	if len(host.ice_servers) > 0 {delete(host.ice_servers)}
 	for index := host.pending_head; index < len(host.pending); index += 1 {
 		transport_event_dispose(&host.pending[index])
 	}
@@ -265,6 +281,10 @@ transport_peer_send :: proc(
 			unsequenced,
 		)
 	case .WebSocket:
+		if !reliable && peer.ws != nil && peer.ws.rtc != nil && kineffi.Kine_Rtc_State(peer.ws.rtc) == 1 {
+			if kineffi.Kine_Rtc_Buffered(peer.ws.rtc) > 256 * 1024 {return false}
+			if kineffi.Kine_Rtc_Send(peer.ws.rtc, raw_data(data), i32(len(data))) {return true}
+		}
 		if unsequenced && (peer.ws == nil || len(peer.ws.write_buffer) > 16 * 1024) {return false}
 		return replication_ws_send(peer, data)
 	}

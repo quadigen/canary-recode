@@ -106,6 +106,9 @@ Replication_Peer :: struct {
 	player:                    ^Player,
 	known:                     map[u32]u64,
 	mesh_assets:               map[string]bool,
+	custom_classes:            map[string]bool,
+	mods_sent:                 map[string]bool,
+	mod_send:                  Replication_Mod_Send,
 	initialized:               map[u32]bool,
 	part_states:               map[u32]Replication_Part_Send_State,
 	property_hashes:           map[u32]u32,
@@ -172,6 +175,13 @@ Replication_Peer :: struct {
 	script_send:               Replication_Script_Send,
 	metadata_revisions:        map[u64]u64,
 	metadata_send:             Replication_Metadata_Send,
+	session_token:             string,
+	detached:                  bool,
+	detached_at:               f32,
+	kicked:                    bool,
+	ping_ms:                   f32,
+	appearance_states:         map[u32]Replication_Appearance_State,
+	remote_rates:              map[u32]Replication_Remote_Rate,
 }
 
 Replication_Event_Callback :: struct {
@@ -194,11 +204,22 @@ Replication_Peer_Dispose :: proc(connection: ^Replication_Peer) {
 	delete(connection.reliable_join_properties)
 	for id in connection.mesh_assets {delete(id)}
 	delete(connection.mesh_assets)
+	for name in connection.custom_classes {delete(name)}
+	delete(connection.custom_classes)
+	for name in connection.mods_sent {delete(name)}
+	delete(connection.mods_sent)
+	delete(connection.mod_send.id)
 	delete(connection.script_sources)
 	connection.script_sources = nil
 	replication_clear_script_send(&connection.script_send)
 	delete(connection.metadata_revisions)
 	connection.metadata_revisions = nil
+	delete(connection.appearance_states)
+	connection.appearance_states = nil
+	delete(connection.remote_rates)
+	connection.remote_rates = nil
+	if len(connection.session_token) > 0 {delete(connection.session_token)}
+	connection.session_token = ""
 	replication_clear_metadata_send(&connection.metadata_send)
 	delete(connection.initialized)
 	delete(connection.part_states)
@@ -275,6 +296,7 @@ ReplicatorService :: struct {
 	scene_ready:                            bool,
 	replication_finished:                   bool,
 	script_receive:                         Replication_Script_Receive,
+	mod_receive:                            Replication_Mod_Receive,
 	metadata_receive:                       Replication_Metadata_Receive,
 	event_signal:                           ^signals.Signal,
 	event_callbacks:                        [dynamic]Replication_Event_Callback,
@@ -327,9 +349,9 @@ ReplicatorService :: struct {
 	terrain_sync_due:                       bool,
 	ack_elapsed:                            f32,
 	ack_full_elapsed:                       f32,
-	diag_kind_counts:                       [38]u64,
-	diag_kind_bytes:                        [38]u64,
-	diag_subtype_counts:                    [16][38]u64,
+	diag_kind_counts:                       [REPLICATION_DIAG_KINDS]u64,
+	diag_kind_bytes:                        [REPLICATION_DIAG_KINDS]u64,
+	diag_subtype_counts:                    [16][REPLICATION_DIAG_KINDS]u64,
 	invoke_pending:                         [dynamic]Remote_Invoke_Pending,
 	next_invoke_id:                         u32,
 	client_remote_window_ms:                u32,
@@ -352,6 +374,42 @@ ReplicatorService :: struct {
 	auto_ownership_acquire_radius:          f32,
 	auto_ownership_release_radius:          f32,
 	auto_ownership_clock:                   f32,
+	join_port:                              u16,
+	connect_kind:                           Replication_Connect_Kind,
+	p2p_identity:                           string,
+	p2p_signaling_address:                  string,
+	p2p_signaling_port:                     u16,
+	p2p_signaling:                          ^P2P_Signaling_Client,
+	p2p_signaling_server:                   ^P2P_Signaling_Server,
+	reconnect_grace_period:                 f32,
+	auto_reconnect:                         bool,
+	session_token:                          string,
+	reconnecting:                           bool,
+	reconnect_started:                      f32,
+	reconnect_timer:                        f32,
+	reconnect_attempts:                     int,
+	session_ended:                          bool,
+	disconnect_code:                        Replication_Disconnect_Code,
+	disconnect_reason:                      string,
+	disconnected_signal:                    ^signals.Signal,
+	reconnecting_signal:                    ^signals.Signal,
+	reconnected_signal:                     ^signals.Signal,
+	remote_rate_limited_signal:             ^signals.Signal,
+	remote_calls_limited:                   u64,
+	shutting_down:                          bool,
+	sessions_resumed:                       u64,
+	players_kicked:                         u64,
+	rtt_ms:                                 f32,
+	rtt_measured:                           bool,
+	quantized_states_sent:                  u64,
+	quantized_bytes_sent:                  u64,
+	join_zstd_batches:                      u64,
+	join_zstd_bytes_saved:                  u64,
+	join_dictionary:                        Replication_Join_Dictionary,
+	webrtc_signal_sent:                     bool,
+	tls_certificate:                        string,
+	tls_private_key:                        string,
+	ice_servers:                            string,
 }
 
 replication_construct :: proc(
@@ -389,6 +447,8 @@ replication_construct :: proc(
 	service.base_bandwidth_budget = 48 * 1024
 	service.next_id = 1
 	service.next_user_id = 1
+	service.reconnect_grace_period = REPLICATION_DEFAULT_GRACE_PERIOD
+	service.auto_reconnect = true
 
 
 	service.client_capabilities = Replication_Local_Capabilities
@@ -397,6 +457,7 @@ replication_construct :: proc(
 }
 
 replication_stop :: proc(service: ^ReplicatorService) {
+	was_client := service.mode == .Client
 	delete(service.terrain_pending)
 	service.terrain_pending = nil
 	service.terrain_receiving = false
@@ -414,13 +475,28 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	}
 	players :=
 		cast(^Players)DataModel_Get_Service(service.data_model, "Players") if L != nil else nil
+	if was_client {replication_client_reset_mods(service, L)}
 	if service.host != nil {
 		if service.mode == .Client && service.remote != nil {
+			if service.handshake_complete {
+				_ = replication_send_disconnect(service, service.remote, .Client_Left, "")
+				transport_host_flush(service.host)
+			}
 			transport_peer_disconnect(service.remote)
 			transport_host_flush(service.host)
 		}
+		if service.mode == .Server {
+			for &item in service.peers {
+				if item.peer != nil && item.handshake_complete {
+					_ = replication_send_disconnect(service, item.peer, .Server_Shutdown, "")
+				}
+			}
+			transport_host_flush(service.host)
+		}
 		for &item in service.peers {
-			if item.peer != nil {transport_peer_disconnect_now(item.peer)}
+			if item.peer != nil {
+				if item.handshake_complete {transport_peer_disconnect(item.peer)} else {transport_peer_disconnect_now(item.peer)}
+			}
 			if L != nil && item.player != nil {Players_Remove(players, L, item.player)}
 			Replication_Peer_Dispose(&item)
 		}
@@ -482,6 +558,15 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.suppressed = nil
 	service.remote = nil
 	service.remote_allow_client_ownership_requests = false
+	replication_p2p_stop(service)
+	if len(service.session_token) > 0 {delete(service.session_token)}
+	service.session_token = ""
+	service.reconnecting = false
+	service.reconnect_attempts = 0
+	service.shutting_down = false
+	service.rtt_measured = false
+	service.rtt_ms = 0
+	service.webrtc_signal_sent = false
 	service.mode = .Stopped
 	service.connected = false
 	service.scene_ready = false
@@ -500,8 +585,9 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.time_sync_sequence = 0
 	service.server_nonce = 0
 	if L != nil {
-		vm.AddGlobal_Boolean(service.signal_registry.vm_state, "IsServer", target.is_server())
-		vm.AddGlobal_Boolean(service.signal_registry.vm_state, "IsClient", target.is_client())
+		local := replication_hosts_local_player(service)
+		vm.AddGlobal_Boolean(service.signal_registry.vm_state, "IsServer", target.is_server() || local)
+		vm.AddGlobal_Boolean(service.signal_registry.vm_state, "IsClient", target.is_client() || local)
 	}
 	service.elapsed = 0
 	service.pose_elapsed = 0
@@ -511,7 +597,8 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.clock = 0
 	service.next_id = 1
 	service.next_user_id = 1
-	if L != nil &&
+	if was_client &&
+	   L != nil &&
 	   players != nil &&
 	   players.local_player != nil {Players_Remove(players, L, players.local_player)}
 	if service.transport_initialized {
@@ -549,6 +636,17 @@ replication_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 	service.join_token = ""
 	if len(service.join_address) > 0 {delete(service.join_address)}
 	service.join_address = ""
+	replication_set_owned_string(&service.disconnect_reason, "")
+	replication_set_owned_string(&service.p2p_identity, "")
+	replication_set_owned_string(&service.p2p_signaling_address, "")
+	replication_set_owned_string(&service.tls_certificate, "")
+	replication_set_owned_string(&service.tls_private_key, "")
+	replication_set_owned_string(&service.ice_servers, "")
+	replication_join_dictionary_destroy(&service.join_dictionary)
+	if service.disconnected_signal != nil {signals.Destroy(service.disconnected_signal)}
+	if service.reconnecting_signal != nil {signals.Destroy(service.reconnecting_signal)}
+	if service.reconnected_signal != nil {signals.Destroy(service.reconnected_signal)}
+	if service.remote_rate_limited_signal != nil {signals.Destroy(service.remote_rate_limited_signal)}
 	classes.Object_Destroy(object)
 	free(service)
 }
@@ -593,8 +691,35 @@ replication_get :: proc(
 		vm.PushBoolean(L, service.connected)
 	case "SceneReady":
 		vm.PushBoolean(L, service.scene_ready)
+	case "ReconnectGracePeriod":
+		vm.PushNumber(L, f64(service.reconnect_grace_period))
+	case "AutoReconnect":
+		vm.PushBoolean(L, service.auto_reconnect)
+	case "IsReconnecting":
+		vm.PushBoolean(L, service.reconnecting)
+	case "DisconnectReason":
+		vm.PushString(L, service.disconnect_reason)
+	case "DisconnectCode":
+		vm.PushString(L, replication_disconnect_code_name(service.disconnect_code))
+	case "P2PIdentity":
+		vm.PushString(L, service.p2p_identity)
+	case "IceServers":
+		vm.PushString(L, service.ice_servers)
+	case "Disconnected":
+		signals.Push(L, replication_session_signal(service, &service.disconnected_signal))
+	case "Reconnecting":
+		signals.Push(L, replication_session_signal(service, &service.reconnecting_signal))
+	case "Reconnected":
+		signals.Push(L, replication_session_signal(service, &service.reconnected_signal))
+	case "RemoteRateLimited":
+		signals.Push(L, replication_session_signal(service, &service.remote_rate_limited_signal))
 	case "StartServer",
 	     "ConnectClient",
+	     "StartP2PHost",
+	     "ConnectP2P",
+	     "StartSignalingServer",
+	     "Shutdown",
+	     "GetConnectionStats",
 	     "Stop",
 	     "SendEvent",
 	     "SendEventTo",
@@ -647,6 +772,32 @@ replication_set :: proc(
 		}
 		service.allow_client_ownership_requests = vm.ArgBoolean(L, value_index)
 		if service.mode == .Server {replication_send_ownership_policy(service)}
+		return true
+	}
+	if key == "ReconnectGracePeriod" {
+		period := vm.ArgNumber(L, value_index)
+		if !(period >= 0 && period <= REPLICATION_MAX_GRACE_PERIOD) {
+			_ = vm.RaiseError(L, "ReconnectGracePeriod must be between 0 and 600 seconds")
+			return true
+		}
+		service.reconnect_grace_period = f32(period)
+		return true
+	}
+	if key == "AutoReconnect" {
+		if !vm.IsBoolean(L, value_index) {
+			_ = vm.RaiseError(L, "AutoReconnect expects a boolean")
+			return true
+		}
+		service.auto_reconnect = vm.ArgBoolean(L, value_index)
+		return true
+	}
+	if key == "IceServers" {
+		value := vm.ArgString(L, value_index)
+		if len(value) > 2048 {
+			_ = vm.RaiseError(L, "IceServers must be 2048 characters or fewer")
+			return true
+		}
+		replication_set_owned_string(&service.ice_servers, value)
 		return true
 	}
 	if key == "SnapshotRate" {
@@ -752,6 +903,9 @@ replication_namecall :: proc(
 		if port < 1 ||
 		   port > 65535 ||
 		   f64(i64(port)) != port {return vm.RaiseError(L, "invalid network port"), true}
+		if method == "StartServer" && vm.IsTable(L, 4) {
+			if !replication_read_server_options(L, service, 4) {return 0, true}
+		}
 		ok := replication_start(
 			service,
 			address,
@@ -759,10 +913,6 @@ replication_namecall :: proc(
 			method == "StartServer" ? .Server : .Client,
 		)
 		if ok {
-
-
-			if len(service.join_address) > 0 {delete(service.join_address)}
-			service.join_address = strings.clone(address)
 			classes.Push_Object(L, object)
 		} else {
 			vm.PushNil(L)
@@ -770,6 +920,16 @@ replication_namecall :: proc(
 		return 1, true
 	case "Stop":
 		replication_stop(service); return 0, true
+	case "Shutdown":
+		if service.mode != .Server {return vm.RaiseError(L, "Shutdown is server-only"), true}
+		reason := vm.ArgOptionalString(L, 2, "")
+		Replication_Shutdown(service, L, reason)
+		return 0, true
+	case "GetConnectionStats":
+		return replication_push_connection_stats(service, L, collection_object_from_argument(L, 2)),
+			true
+	case "StartP2PHost", "ConnectP2P", "StartSignalingServer":
+		return replication_p2p_namecall(service, L, object, method), true
 	case "SetClientEventAllowed":
 		if service.mode ==
 		   .Client {return vm.RaiseError(L, "client event policy is server-only"), true}
@@ -1097,6 +1257,30 @@ replication_namecall :: proc(
 			L,
 			f64(service.owned_states_rejected),
 		); vm.SetField(L, -2, "ownedStatesRejected")
+		vm.PushNumber(L, f64(service.sessions_resumed)); vm.SetField(L, -2, "sessionsResumed")
+		vm.PushNumber(L, f64(service.remote_calls_limited)); vm.SetField(L, -2, "remoteCallsLimited")
+		vm.PushNumber(L, f64(service.players_kicked)); vm.SetField(L, -2, "playersKicked")
+		vm.PushNumber(
+			L,
+			f64(service.quantized_states_sent),
+		); vm.SetField(L, -2, "quantizedStatesSent")
+		vm.PushNumber(
+			L,
+			f64(service.quantized_bytes_sent),
+		); vm.SetField(L, -2, "quantizedBytesSent")
+		vm.PushNumber(L, f64(service.join_zstd_batches)); vm.SetField(L, -2, "joinZstdBatches")
+		vm.PushNumber(
+			L,
+			f64(service.join_zstd_bytes_saved),
+		); vm.SetField(L, -2, "joinZstdBytesSaved")
+		detached := 0
+		for connection in service.peers {if connection.detached {detached += 1}}
+		vm.PushNumber(L, f64(detached)); vm.SetField(L, -2, "heldSessions")
+		vm.PushBoolean(L, service.reconnecting); vm.SetField(L, -2, "reconnecting")
+		vm.PushString(L, replication_disconnect_code_name(service.disconnect_code)); vm.SetField(L, -2, "disconnectCode")
+		vm.PushString(L, service.disconnect_reason); vm.SetField(L, -2, "disconnectReason")
+		_ = replication_push_connection_list(service, L)
+		vm.SetField(L, -2, "connections")
 		return 1, true
 	}
 	return 0, false
@@ -1126,8 +1310,19 @@ Register_ReplicatorService_Class :: proc(registry: ^classes.Registry) {
 			"EventReceived",
 			"Connected",
 			"SceneReady",
+			"ReconnectGracePeriod",
+			"AutoReconnect",
+			"IsReconnecting",
+			"DisconnectReason",
+			"DisconnectCode",
+			"P2PIdentity",
+			"IceServers",
+			"Disconnected",
+			"Reconnecting",
+			"Reconnected",
+			"RemoteRateLimited",
 		},
-		events = []string{"EventReceived"},
+		events = []string{"EventReceived", "Disconnected", "Reconnecting", "Reconnected", "RemoteRateLimited"},
 		methods = []string {
 			"StartServer",
 			"ConnectClient",
@@ -1149,6 +1344,11 @@ Register_ReplicatorService_Class :: proc(registry: ^classes.Registry) {
 			"GetStats",
 			"GetActiveReplicator",
 			"SetJoinToken",
+			"Shutdown",
+			"GetConnectionStats",
+			"StartP2PHost",
+			"ConnectP2P",
+			"StartSignalingServer",
 		},
 	)
 }

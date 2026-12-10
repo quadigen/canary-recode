@@ -59,7 +59,7 @@ main :: proc() {
 		network.peers[0].receive_rate_count == services.REPLICATION_MAX_CLIENT_PACKETS_PER_SECOND,
 	)
 	assert(network.rejected_packets == 20, "untrusted ACK packets must be rate limited")
-	network.clock = 1.1
+	network.peers[0].rpc_rate_window = services.transport_time_get() - 1100
 	services.replication_receive(&network, nil, &peer, ack[:])
 	assert(network.peers[0].receive_rate_count == 1, "packet budget should reset")
 	assert(network.rejected_packets == 20)

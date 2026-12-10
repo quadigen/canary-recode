@@ -288,6 +288,7 @@ JPH_ContactManifoldData :: struct {
 	penetrationDepth: f32,
 	numContactPoints: u32,
 	contactPoints:    [4]JPH_RVec3,
+	relativeVelocity: JPH_Vec3,
 }
 
 JPH_ContactAddedCallback :: proc "c" (

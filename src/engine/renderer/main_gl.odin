@@ -54,6 +54,7 @@ when KINE_RENDERER_GL {
 		SkiaSurface:       ^kineffi.KineSkiaSurface,
 		Filament:          ^kineffi.KineFilamentContext,
 		HasViewportRect:   bool,
+		CameraProjection:  [3]f64,
 		RenderFilament:    bool,
 		ViewportRect:      [4]i32,
 		ViewportRect_Host: bool,
@@ -106,12 +107,14 @@ when KINE_RENDERER_GL {
 		renderer.ViewportRect = {x, y, width, height}
 
 		if changed && renderer.Filament != nil {
+			projection := renderer.CameraProjection
+			if projection[0] <= 0 {projection = {60, 0.1, 1000}}
 			kineffi.Kine_Filament_SetCameraPerspective(
 				renderer.Filament,
-				60,
+				projection[0],
 				f64(width) / f64(height),
-				0.1,
-				1000,
+				projection[1],
+				projection[2],
 			)
 		}
 		return true

@@ -1,0 +1,56 @@
+---
+title: Inspector
+description: Read and edit the properties, attributes, and tags of the selected object.
+---
+
+The Inspector shows every property of the selected object and lets you change it. It sits under the Explorer.
+
+![The Inspector](/getting-started/inspector-coin.png)
+
+## Sections
+
+Properties are grouped into sections such as **Object**, **Transform**, **Appearance**, and **Behavior**. Properties without a group go under **Uncategorized**. Click a section header to collapse it. The number on the right of a header is how many properties it holds.
+
+When you're looking for one property, type part of its name into **Search Properties**.
+
+## Editing values
+
+How you edit a property depends on its type:
+
+| Type | Editor |
+| --- | --- |
+| Text and numbers | A field. Press `Enter` to apply. |
+| Booleans | A checkbox. |
+| `Vector3`, `Vector2`, `CFrame` | One field per axis, labeled X, Y, and Z. `CFrame` adds RX, RY, and RZ for rotation. |
+| `Color3` | A swatch that opens a color picker, plus R, G, and B fields from 0 to 255. |
+| Enums such as `Material` and `Shape` | A dropdown. The `Material` dropdown shows a small rendered sample of each material. |
+| Number and color sequences | A popup editor with keypoints. |
+| Object references | Click the field, then click the object you want it to point to. |
+| Asset properties | A field that takes an asset URI or a file path. |
+
+Every change goes into the undo history, so `Ctrl+Z` reverts it.
+
+## Several objects at once
+
+Select more than one object and the Inspector shows the properties they share. A field reads **Multiple values** when the objects disagree. Editing it sets that value on all of them.
+
+## Attributes
+
+The **Attributes** section lists the selected object's attributes, the same ones scripts read with `GetAttribute()`. Click **Add Attribute**, then type a name and a value:
+
+- `true` or `false` becomes a boolean.
+- Anything that reads as a number becomes a number.
+- Everything else becomes a string.
+
+Attributes are a good way to tune values without editing a script. For example, a script can read `coin:GetAttribute("Value")` and you can set `Value` per coin in the Inspector.
+
+## Tags
+
+Below the attributes, the tags section lists the object's `CollectionService` tags. **Add Tag** adds one.
+
+## Special sections
+
+Some classes get extra sections:
+
+- `PostProcess`, `UIShader`, and `MaterialVariant` have **Uniforms**, with **Add Uniform** for custom shader inputs.
+- `Cloth` has **Cloth Pins** for pinning vertices to attachments.

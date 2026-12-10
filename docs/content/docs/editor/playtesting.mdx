@@ -1,0 +1,51 @@
+---
+title: Playtesting
+description: Run your game from the editor with a server and clients, inspect both sides, and copy objects back.
+---
+
+A playtest runs your game for real, with a server and one or more clients. Nothing that happens during a playtest changes the scene in the editor.
+
+## Starting and stopping
+
+Use any of these:
+
+- Press `F5`.
+- Click **Play** in the viewport header.
+- Click **Play** on the Test ribbon tab, or choose **Game → Play**.
+
+The editor opens a server and a client in their own windows, labeled **Kinemium Server** and **Kinemium Client**. Click into the client window to control your character.
+
+![A playtest running over the editor](/getting-started/playtest-editor.png)
+
+Click **Stop** (or **Game → Stop**) to end the playtest and close those windows.
+
+## Playtest settings
+
+The gear in the viewport header opens the playtest settings:
+
+![Playtest settings](/getting-started/playtest-settings.png)
+
+| Option | Effect |
+| --- | --- |
+| Disable Server | Starts only clients. |
+| Disable Client | Starts only a server. |
+| Single Player | Runs the server and one client in a single process. |
+| The number field | How many clients to start. |
+
+If you disable both the server and the client without turning on Single Player, Play shows a warning instead of starting.
+
+[Settings → Playtest](/docs/editor/settings) holds the defaults: the starting mode, headless server and client, pausing on errors, and whether to clear the Console on start.
+
+## Looking inside a running game
+
+While a playtest runs, the view switch on the Test ribbon tab changes what the Explorer shows: the editor's own tree, the client's tree, or the server's. That's the quickest way to check whether something replicated. Comparing the two trees tells you which side an object exists on.
+
+Output from both sides goes to the [Console](/docs/editor/console-and-terminal).
+
+## Keeping changes
+
+Changes made inside a playtest are thrown away when it stops. To keep an object you built or changed during play, right-click it in the Explorer while viewing the client or server tree, and choose **Copy to Editor**. Then paste it into the editor's tree.
+
+## Playtesting without the editor
+
+The project manager's **Playtest** button runs a project without opening it in the editor. Its arrow picks **Client + Server**, **Server**, or **Client**.

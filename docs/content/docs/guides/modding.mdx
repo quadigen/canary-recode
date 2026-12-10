@@ -1,0 +1,110 @@
+---
+title: Modding
+description: Let players add content and code to your game with sandboxed mod packs.
+---
+
+Kinemium games can load player-made mods. A mod is a `.kine` content pack: models, parts, and other instances, plus Luau modules. Your game chooses which mods to load and what each one can reach. Mod code runs in a sandbox, so a mod can only do what you allow it to.
+
+## Making a pack
+
+A pack is one root instance saved as a `.kine` file. Put metadata on the root as attributes, and put the mod's code in `ModuleScript`s inside it:
+
+| Attribute | Meaning |
+| --- | --- |
+| `ModName` | The display name. Defaults to the pack's id. |
+| `Version` | Any version string. |
+| `Author` | The author's name. |
+| `Description` | A short description. |
+
+```
+BetterCrates (Folder)          ModName = "Better Crates", Version = "1.0.0"
+├── Main (ModuleScript)        runs when the mod loads
+├── Lib (Folder)
+│   └── Loot (ModuleScript)    require("Lib/Loot")
+└── GoldCrate (Model)
+```
+
+Save the root from the editor, or with `SerializationService:SerializeInstancesAsync({ root })`, and write the buffer to a file named `<id>.kine`. Players put the file in the mods folder (`ModService.ModsFolder`).
+
+When the game loads the pack, every `Script`, `LocalScript`, and `ModuleScript` is removed from the content. Scripts in a pack never run on their own. The module sources stay with the mod and run only in its sandbox, starting with the module named `Main` at the root. A pack without `Main` is content only.
+
+## Loading mods in your game
+
+```lua
+local ModService = game:GetService("ModService")
+local Crates = require(script.Crates)
+
+local api = table.freeze({
+    registerCrate = function(model)
+        Crates.register(model)
+    end,
+    onRoundStart = Crates.roundStarted,
+})
+
+for _, info in ModService:GetAvailableMods() do
+    if isEnabledInSettings(info.Id) then
+        local ok, err = pcall(function()
+            local content = ModService:LoadMod(info.Id, { Grants = { "Workspace" }, Api = api })
+            content.Parent = game:GetService("ServerStorage")
+        end)
+        if not ok then
+            warn("couldn't load", info.Name, err)
+        end
+    end
+end
+```
+
+`LoadMod` returns the pack's content. Put it wherever your game keeps mod content. The mod can always see its own content, wherever you parent it.
+
+## Inside a mod
+
+```lua
+-- BetterCrates/Main
+local Loot = require("Lib/Loot")
+
+for _, crate in mod.Content:GetChildren() do
+    mod.Api.registerCrate(crate)
+end
+
+mod.Api.onRoundStart:Connect(function(round)
+    print("round", round, "drops", Loot.roll())
+end)
+```
+
+A mod sees these globals:
+
+| Global | Contents |
+| --- | --- |
+| `mod` | `Id`, `Name`, `Version`, `Author`, `Content` (the pack's root), `Services` (granted services by name), and `Api` (whatever the game passed). |
+| `require(path)` | Runs a module from the pack, such as `"Lib/Loot"`, and caches its result. |
+| Luau libraries | `math`, `string`, `table`, `coroutine`, `bit32`, `utf8`, `buffer`, `vector`, `task`, and `os.clock`, `os.time`, `os.date`. |
+| Datatypes | `Vector3`, `CFrame`, `Color3`, `UDim2`, `TweenInfo`, `Random`, `Enum`, and the other value types. |
+| `Instance`, `Classes` | Only with `CreateInstances` and `DefineClasses`. |
+
+A mod doesn't get `game`, `workspace`, `script`, `_G`, `shared`, `loadstring`, `getfenv`, `setfenv`, or `debug`. Its library tables are frozen copies, so a mod can't change `string` or `math` for the rest of the game. Globals a mod sets stay inside that mod.
+
+## What the sandbox enforces
+
+The sandbox follows the mod's code everywhere it runs, including event handlers, `task.spawn` and `task.delay` callbacks, and coroutines.
+
+- **Instances.** A mod can use its own content, instances under the services you grant, and instances that aren't in the game tree. Everything else reads as `nil`. That includes the DataModel itself, so a mod can't climb from a part in `workspace` to `game`. If your API hands a mod an instance it isn't allowed to see, any use of it raises an error.
+- **Scripts.** A mod can't see or create scripts. When a mod clones a model that contains scripts, the copy leaves them out.
+- **Services.** Only the services in `Grants`. Don't grant `HttpService`, `DataStoreService`, or other services with side effects unless you mean to.
+- **Your code.** Functions in `Api` run with your game's privileges, because they're your code. Check their arguments the way you'd check a `RemoteEvent`. Freeze the `Api` table so the mod can't replace its functions.
+- **Custom classes.** A mod with `DefineClasses` can define its own classes. Their methods and hooks run in the mod's sandbox. A mod can't replace the methods of a class your game defined, or fire its events. Unloading a mod undefines its classes, and their instances become the base class. If your game defined a class that extends one of the mod's classes, the mod's class stays defined, but its methods raise an error and its hooks stop running. `Classes.undefine` your subclass, then the mod's class, to remove it.
+
+## Unloading
+
+`ModService:UnloadMod(id)` destroys the mod's content. The mod's event handlers stop firing, and its waiting threads don't resume. Anything the mod passed to your API, such as callbacks, stays in your tables. Clear those yourself.
+
+## Multiplayer
+
+ModService runs on whichever machine loads the mod. Mods loaded on the server change the shared world, and their content replicates like any other instance. Mods loaded on a client are local to that player.
+
+To run a server mod on every client too, load it with `Replicate = true`. Each client receives the pack and loads it automatically, including players who join later:
+
+```lua
+ModService:LoadMod("better_crates", { Grants = { "Workspace" }, Api = serverApi, Replicate = true })
+```
+
+The server's options don't travel with the pack. On the client, the mod gets only what your client code grants it through `ModService:SetReplicatedModHandler`. Without a handler it gets no services and no `Api`. A server can't use mods to give code more access on a player's machine than your client allows. See [ModService](/docs/services/ModService#mods-from-the-server) for the handler.

@@ -1,6 +1,7 @@
 #+build !js
 package services
 
+import kineffi "../bindings"
 import "core:encoding/base64"
 import "core:fmt"
 import "core:net"
@@ -65,6 +66,14 @@ replication_ws_pump :: proc(host: ^Replication_Transport_Host) {
 			conn.host = host
 			conn.connected_at_ms = transport_time_get()
 			conn.socket = client
+			if host.tls_context != nil {
+				conn.tls = kineffi.Kine_Tls_SessionCreate(host.tls_context, nil)
+				if conn.tls == nil {
+					net.close(client)
+					free(conn)
+					continue
+				}
+			}
 			peer := new(Replication_Transport_Peer)
 			peer.kind = .WebSocket
 			peer.ws = conn
@@ -81,6 +90,60 @@ replication_ws_pump :: proc(host: ^Replication_Transport_Host) {
 			continue
 		}
 		replication_ws_read(host, conn)
+		if conn.handshake_done && !conn.closing {replication_ws_ping(conn, now_ms)}
+	}
+}
+
+WS_PING_INTERVAL_MS :: 1000
+
+replication_ws_ping :: proc(conn: ^Replication_Ws_Connection, now_ms: u32) {
+	if conn.ping_pending && transmute(i32)(now_ms - conn.ping_sent_ms) < 10_000 {return}
+	if !conn.ping_pending &&
+	   conn.ping_sent_ms != 0 &&
+	   transmute(i32)(now_ms - conn.ping_sent_ms) < WS_PING_INTERVAL_MS {return}
+	payload: [4]u8
+	for i in 0 ..< 4 {payload[i] = u8(now_ms >> u32(i * 8))}
+	replication_ws_enqueue(conn, WS_OP_PING, payload[:])
+	conn.ping_sent_ms = now_ms
+	conn.ping_pending = true
+}
+
+replication_ws_receive_pong :: proc(conn: ^Replication_Ws_Connection, payload: []u8) {
+	if !conn.ping_pending || len(payload) != 4 {return}
+	stamp := u32(payload[0]) | u32(payload[1]) << 8 | u32(payload[2]) << 16 | u32(payload[3]) << 24
+	if stamp != conn.ping_sent_ms {return}
+	conn.ping_pending = false
+	sample := f32(transport_time_get() - stamp)
+	if !conn.rtt_measured {
+		conn.rtt_ms = sample
+		conn.rtt_measured = true
+	} else {
+		conn.rtt_ms += (sample - conn.rtt_ms) * 0.25
+	}
+}
+
+replication_ws_pump_rtc :: proc(host: ^Replication_Transport_Host) {
+	for conn in host.ws_connections {
+		if conn.closing || conn.rtc == nil {continue}
+		for {
+			size := kineffi.Kine_Rtc_MessageSize(conn.rtc)
+			if size <= 0 || size > i32(WS_MAX_MESSAGE) {break}
+			data := make([]u8, int(size))
+			got := kineffi.Kine_Rtc_Receive(conn.rtc, raw_data(data), size)
+			if got != size {
+				delete(data)
+				break
+			}
+			append(
+				&host.pending,
+				Replication_Transport_Event {
+					type = .RECEIVE,
+					peer = conn.peer,
+					channel = Replication_Transport_Channel_Unreliable,
+					data = data,
+				},
+			)
+		}
 	}
 }
 
@@ -89,14 +152,51 @@ replication_ws_reap :: proc(host: ^Replication_Transport_Host) {
 	for index := len(host.ws_connections) - 1; index >= 0; index -= 1 {
 		conn := host.ws_connections[index]
 		if !conn.closing || !conn.disconnect_fired {continue}
-		net.close(conn.socket)
-		free(conn.peer)
-		delete(conn.read_buffer)
-		delete(conn.write_buffer)
-		delete(conn.fragment)
-		free(conn)
+		replication_ws_flush_connection(conn)
+		drained := len(conn.write_buffer) == 0 && len(conn.tls_out) == 0
+		if !drained && transmute(i32)(transport_time_get() - conn.closing_at_ms) < 2000 {continue}
+		replication_ws_free_connection(conn)
 		ordered_remove(&host.ws_connections, index)
 	}
+}
+
+replication_ws_free_connection :: proc(conn: ^Replication_Ws_Connection) {
+	net.close(conn.socket)
+	if conn.tls != nil {kineffi.Kine_Tls_SessionDestroy(conn.tls)}
+	if conn.rtc != nil {kineffi.Kine_Rtc_Destroy(conn.rtc)}
+	free(conn.peer)
+	delete(conn.read_buffer)
+	delete(conn.write_buffer)
+	delete(conn.tls_out)
+	delete(conn.fragment)
+	free(conn)
+}
+
+replication_ws_accept_bytes :: proc(
+	host: ^Replication_Transport_Host,
+	conn: ^Replication_Ws_Connection,
+	bytes: []u8,
+) -> bool {
+	limit := WS_MAX_FRAME_BUFFER if conn.handshake_done else WS_MAX_HANDSHAKE
+	if conn.tls == nil {
+		if len(bytes) > limit - len(conn.read_buffer) {return false}
+		append(&conn.read_buffer, ..bytes)
+		return true
+	}
+	if kineffi.Kine_Tls_Feed(conn.tls, raw_data(bytes), i32(len(bytes))) != i32(len(bytes)) {
+		return false
+	}
+	if kineffi.Kine_Tls_Drive(conn.tls) < 0 {return false}
+	plain: [16384]u8
+	for {
+		count := kineffi.Kine_Tls_Read(conn.tls, raw_data(plain[:]), i32(len(plain)))
+		if count < 0 {return false}
+		if count == 0 {break}
+		if int(count) > limit - len(conn.read_buffer) {return false}
+		append(&conn.read_buffer, ..plain[:count])
+	}
+	replication_ws_flush_connection(conn)
+	return true
 }
 
 replication_ws_read :: proc(host: ^Replication_Transport_Host, conn: ^Replication_Ws_Connection) {
@@ -104,12 +204,10 @@ replication_ws_read :: proc(host: ^Replication_Transport_Host, conn: ^Replicatio
 	for {
 		count, err := net.recv_tcp(conn.socket, buffer[:])
 		if count > 0 {
-			limit := WS_MAX_FRAME_BUFFER if conn.handshake_done else WS_MAX_HANDSHAKE
-			if count > limit - len(conn.read_buffer) {
+			if !replication_ws_accept_bytes(host, conn, buffer[:count]) {
 				replication_ws_begin_close(host, conn)
 				return
 			}
-			append(&conn.read_buffer, ..buffer[:count])
 			if !conn.handshake_done {replication_ws_try_handshake(host, conn)}
 			if conn.closing {return}
 			if conn.handshake_done {replication_ws_process_frames(host, conn)}
@@ -209,6 +307,7 @@ replication_ws_begin_close :: proc(
 ) {
 	if conn.closing {return}
 	conn.closing = true
+	conn.closing_at_ms = transport_time_get()
 	replication_ws_enqueue(conn, WS_OP_CLOSE, nil)
 	replication_ws_flush_connection(conn)
 	if !conn.disconnect_fired {
@@ -259,7 +358,7 @@ replication_ws_process_frames :: proc(
 			}
 			replication_ws_enqueue(conn, WS_OP_PONG, payload)
 		case WS_OP_PONG:
-
+			replication_ws_receive_pong(conn, payload)
 		case WS_OP_BINARY:
 			if conn.fragment_opcode != 0 {
 				replication_ws_begin_close(host, conn)
@@ -402,7 +501,7 @@ replication_ws_send :: proc(peer: ^Replication_Transport_Peer, data: []u8) -> bo
 	   peer.ws == nil ||
 	   peer.ws.closing ||
 	   len(data) > WS_MAX_MESSAGE ||
-	   len(data) + 14 > WS_MAX_SEND_QUEUE - len(peer.ws.write_buffer) {return false}
+	   len(data) + 14 > WS_MAX_SEND_QUEUE - len(peer.ws.write_buffer) - len(peer.ws.tls_out) {return false}
 	replication_ws_enqueue(peer.ws, WS_OP_BINARY, data)
 	return true
 }
@@ -415,30 +514,54 @@ replication_ws_close :: proc(peer: ^Replication_Transport_Peer) {
 replication_ws_flush :: proc(host: ^Replication_Transport_Host) {
 	if host == nil {return}
 	for conn in host.ws_connections {
-		if conn.closing {continue}
 		replication_ws_flush_connection(conn)
 	}
 }
 
-replication_ws_flush_connection :: proc(conn: ^Replication_Ws_Connection) {
-	if len(conn.write_buffer) == 0 {return}
+replication_ws_send_raw :: proc(conn: ^Replication_Ws_Connection, buffer: ^[dynamic]u8) {
+	if len(buffer^) == 0 {return}
 	sent := 0
-	for sent < len(conn.write_buffer) {
-		count, err := net.send_tcp(conn.socket, conn.write_buffer[sent:])
-
-
+	for sent < len(buffer^) {
+		count, err := net.send_tcp(conn.socket, buffer^[sent:])
 		if count > 0 {sent += count}
-		if err != nil {
-			if err != .Would_Block {break}
-			break
-		}
-		if count == 0 {break}
+		if err != nil || count == 0 {break}
 	}
 	if sent > 0 {
-		remaining := len(conn.write_buffer) - sent
-		copy(conn.write_buffer[:], conn.write_buffer[sent:])
-		resize(&conn.write_buffer, remaining)
+		remaining := len(buffer^) - sent
+		copy(buffer^[:], buffer^[sent:])
+		resize(buffer, remaining)
 	}
+}
+
+replication_ws_flush_connection :: proc(conn: ^Replication_Ws_Connection) {
+	if conn.tls == nil {
+		replication_ws_send_raw(conn, &conn.write_buffer)
+		return
+	}
+	if kineffi.Kine_Tls_Drive(conn.tls) == 1 && len(conn.write_buffer) > 0 {
+		written := 0
+		for written < len(conn.write_buffer) {
+			count := kineffi.Kine_Tls_Write(
+				conn.tls,
+				raw_data(conn.write_buffer[written:]),
+				i32(min(len(conn.write_buffer) - written, 16384)),
+			)
+			if count <= 0 {break}
+			written += int(count)
+		}
+		if written > 0 {
+			remaining := len(conn.write_buffer) - written
+			copy(conn.write_buffer[:], conn.write_buffer[written:])
+			resize(&conn.write_buffer, remaining)
+		}
+	}
+	cipher: [16384]u8
+	for len(conn.tls_out) < WS_MAX_SEND_QUEUE {
+		count := kineffi.Kine_Tls_TakeOutput(conn.tls, raw_data(cipher[:]), i32(len(cipher)))
+		if count <= 0 {break}
+		append(&conn.tls_out, ..cipher[:count])
+	}
+	replication_ws_send_raw(conn, &conn.tls_out)
 }
 
 replication_ws_shutdown :: proc(host: ^Replication_Transport_Host) {
@@ -449,12 +572,8 @@ replication_ws_shutdown :: proc(host: ^Replication_Transport_Host) {
 		host.ws_listener = nil
 	}
 	for conn in host.ws_connections {
-		net.close(conn.socket)
-		free(conn.peer)
-		delete(conn.read_buffer)
-		delete(conn.write_buffer)
-		delete(conn.fragment)
-		free(conn)
+		replication_ws_flush_connection(conn)
+		replication_ws_free_connection(conn)
 	}
 	delete(host.ws_connections)
 	host.ws_connections = nil

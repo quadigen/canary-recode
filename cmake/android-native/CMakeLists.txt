@@ -192,7 +192,9 @@ find_package(GameNetworkingSockets CONFIG REQUIRED)
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG "${_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG}")
 unset(_KINE_PREVIOUS_FIND_PACKAGE_PREFER_CONFIG)
 add_library(kine_networking STATIC
-    "${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_networking/steam_sockets.cpp")
+    "${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_networking/steam_sockets.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_networking/kine_tls.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../vendor/kine_networking/kine_webrtc.cpp")
 target_compile_features(kine_networking PRIVATE cxx_std_20)
 target_include_directories(kine_networking PRIVATE "${KINE_ANDROID_VCPKG_DIR}/include")
 if(TARGET GameNetworkingSockets::static)

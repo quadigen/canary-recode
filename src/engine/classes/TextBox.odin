@@ -87,6 +87,8 @@ TextBox :: struct {
 	content_measure_valid:         bool,
 	placeholder_text:              string,
 	text_size:                     f32,
+	base_text_size:                f32,
+	text_scaled:                   bool,
 	text_x_alignment:              enums.TextXAlignment,
 	text_y_alignment:              enums.TextYAlignment,
 	text_color3:                   datatypes.Color3,
@@ -225,6 +227,7 @@ TextBox_Init :: proc() -> TextBox {
 		max_undo_entries = 1000,
 		placeholder_text = strings.clone(""),
 		text_size = 16,
+		base_text_size = 16,
 		text_x_alignment = .Left,
 		text_y_alignment = .Center,
 		text_color3 = datatypes.Color3{0, 0, 0},
@@ -948,6 +951,50 @@ text_box_measure_range :: proc(box: ^TextBox, start: int, finish: int) -> f32 {
 	}
 
 	return text_box_measure_text(box, box.text[a:b])
+}
+
+text_box_apply_text_size :: proc(box: ^TextBox, size: f32) {
+	if box.text_size == size {return}
+	box.text_size = size
+	box.visual_dirty = true
+	box.content_measure_valid = false
+	box.single_full_width_valid = false
+	box.single_prefix_valid = false
+	box.single_draw_valid = false
+	box.line_widths_valid = false
+	Gui_Layout_Mark_Dirty()
+}
+
+TEXT_BOX_MAX_SCALED_SIZE :: f32(100)
+
+text_box_measure_at_size :: proc(box: ^TextBox, text: cstring, size: f32) -> f32 {
+	if box.stored_typeface != nil {
+		return guilib.measureTextTypeface(box.stored_typeface, text, size)
+	}
+	return guilib.measureText(text, size, "")
+}
+
+text_box_scaled_size :: proc(box: ^TextBox, max_width, max_height: f32) -> f32 {
+	if max_width <= 0 || max_height <= 0 {return box.text_size}
+	high := min(max_height, TEXT_BOX_MAX_SCALED_SIZE)
+	sample := box.text if len(box.text) > 0 else box.placeholder_text
+	if len(sample) == 0 {return max(math.floor(high), 1)}
+	value := text_box_display_cstring(sample, box.tab_size)
+	defer delete(value)
+	low: f32 = 1
+	best: f32 = 1
+	for _ in 0 ..< 12 {
+		if high - low < 0.5 {break}
+		middle := (low + high) * 0.5
+		if text_box_measure_at_size(box, value, middle) <= max_width {
+			best = middle
+			low = middle
+		} else {
+			high = middle
+		}
+	}
+	if text_box_measure_at_size(box, value, high) <= max_width {best = high}
+	return max(math.floor(best), 1)
 }
 
 text_box_measure_text :: proc(box: ^TextBox, text: string) -> f32 {
@@ -4068,7 +4115,11 @@ TextBox_get :: proc(
 		return true
 
 	case "TextSize":
-		vm.PushNumber(L, f64(box.text_size))
+		vm.PushNumber(L, f64(box.base_text_size))
+		return true
+
+	case "TextScaled":
+		vm.PushBoolean(L, box.text_scaled)
 		return true
 
 	case "TextColor3":
@@ -4627,6 +4678,12 @@ TextBox_set :: proc(
 		}
 		return true
 
+	case "TextScaled":
+		box.text_scaled = vm.ArgBoolean(L, value_index)
+		if !box.text_scaled {text_box_apply_text_size(box, box.base_text_size)}
+		Gui_Layout_Mark_Dirty()
+		return true
+
 	case "WordWrap", "TextWrapped":
 		box.wrap = vm.ArgBoolean(L, value_index)
 		Gui_Layout_Mark_Dirty()
@@ -4677,16 +4734,8 @@ TextBox_set :: proc(
 
 	case "TextSize":
 		size := max(f32(vm.ArgNumber(L, value_index)), f32(1))
-		if box.text_size != size {
-			box.text_size = size
-			box.visual_dirty = true
-			box.content_measure_valid = false
-			box.single_full_width_valid = false
-			box.single_prefix_valid = false
-			box.single_draw_valid = false
-			box.line_widths_valid = false
-			Gui_Layout_Mark_Dirty()
-		}
+		box.base_text_size = size
+		if !box.text_scaled {text_box_apply_text_size(box, size)}
 
 		return true
 
@@ -5090,6 +5139,10 @@ TextBox_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 
 	dt := clamp(f32(ctx.delta_time), f32(0), f32(0.1))
 
+	if box.text_scaled && !box.code_editor && !box.multi_line {
+		text_box_apply_text_size(box, text_box_scaled_size(box, rect.width - padding * 2, rect.height))
+	}
+
 	ctx.gui_dynamic = ctx.gui_dynamic || box.focused || box.focus_animation > 0.001
 	if box.code_editor || box.multi_line {
 		text_box_render_code_editor(box, rect, ctx, dt)
@@ -5435,6 +5488,8 @@ TextBox_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.auto_indent = src.auto_indent
 	dst.auto_close = src.auto_close
 	dst.wrap = src.wrap
+	dst.text_scaled = src.text_scaled
+	dst.base_text_size = src.base_text_size
 	dst.show_indent_guides = src.show_indent_guides
 	dst.highlight_active_indent_guide = src.highlight_active_indent_guide
 	dst.show_whitespace = src.show_whitespace
@@ -6187,6 +6242,7 @@ Register_TextBox :: proc(registry: ^Registry) {
 		clone = TextBox_clone,
 		properties = []string {
 			"Text",
+			"TextScaled",
 			"TextBufferCapacity",
 			"TextByteLength",
 			"MaxUndoEntries",

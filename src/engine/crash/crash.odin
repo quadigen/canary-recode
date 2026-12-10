@@ -3,6 +3,7 @@
 
 package crash
 
+import "core:fmt"
 import "core:strings"
 
 WATCHDOG_FLAG :: "--watchdog"
@@ -102,4 +103,69 @@ gpu_vendor_name :: proc(vendor_id: u32) -> string {
 		return "Mesa"
 	}
 	return ""
+}
+
+
+format_vulkan_version :: proc(version: u32, allocator := context.temp_allocator) -> string {
+	return fmt.aprintf(
+		"%d.%d.%d",
+		(version >> 22) & 0x7f,
+		(version >> 12) & 0x3ff,
+		version & 0xfff,
+		allocator = allocator,
+	)
+}
+
+
+format_driver_version :: proc(
+	vendor_id, version: u32,
+	windows := ODIN_OS == .Windows,
+	allocator := context.temp_allocator,
+) -> string {
+	if vendor_id == 0x10DE {
+		return fmt.aprintf(
+			"%d.%d.%d.%d",
+			(version >> 22) & 0x3ff,
+			(version >> 14) & 0xff,
+			(version >> 6) & 0xff,
+			version & 0x3f,
+			allocator = allocator,
+		)
+	}
+	if vendor_id == 0x8086 && windows {
+		return fmt.aprintf("%d.%d", version >> 14, version & 0x3fff, allocator = allocator)
+	}
+	return format_vulkan_version(version, allocator)
+}
+
+
+set_vulkan_details :: proc(
+	api_version, vendor_id, driver_version: u32,
+	driver_name, driver_info: string,
+) {
+	vulkan := format_vulkan_version(api_version)
+	driver := format_driver_version(vendor_id, driver_version)
+	set_annotation("sentry[tags][vulkan_version]", vulkan)
+	set_annotation("sentry[contexts][gpu][vulkan_version]", vulkan)
+	set_annotation("sentry[tags][gpu_driver]", driver)
+	set_annotation("sentry[contexts][gpu][version]", driver)
+	set_annotation("sentry[contexts][gpu][driver_name]", driver_name)
+	set_annotation("sentry[contexts][gpu][driver_info]", driver_info)
+}
+
+
+set_swapchain :: proc(present_mode: string, requested_images: u32) {
+	set_annotation("sentry[tags][present_mode]", present_mode)
+	set_annotation("sentry[contexts][gpu][present_mode]", present_mode)
+	set_annotation(
+		"sentry[contexts][gpu][swapchain_images_requested]",
+		fmt.tprintf("%d", requested_images),
+	)
+}
+
+
+set_swapchain_image_count :: proc(images: u32) {
+	count := fmt.tprintf("%d", images)
+	set_annotation("sentry[tags][swapchain_images]", count)
+	set_annotation("sentry[contexts][gpu][swapchain_images]", count)
 }

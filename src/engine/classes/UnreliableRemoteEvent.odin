@@ -23,6 +23,9 @@ Register_UnreliableRemoteEvent :: proc(registry: ^Registry) {
 		UnreliableRemoteEvent_construct,
 		RemoteEvent_destroy,
 		get = RemoteEvent_get,
+		set = RemoteEvent_set,
+		clone = RemoteEvent_clone,
+		properties = []string{"RateLimit"},
 		methods = []string{"FireServer", "FireClient", "FireAllClients"},
 		events = []string{"OnServerEvent", "OnClientEvent"},
 	)

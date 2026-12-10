@@ -100,6 +100,8 @@ TextLabel_Resolve_Font_Memory :: proc(family: string) -> (data: []u8, ok: bool) 
 		return TextLabel_Find_Builtin_Font("Montserrat-Regular.ttf")
 	case "rbxasset://fonts/families/SourceSansPro.json":
 		return TextLabel_Find_Builtin_Font("SourceSans3-Regular.ttf")
+	case "rbxasset://fonts/families/Zekton.json":
+		return TextLabel_Find_Builtin_Font("Michroma-Regular.ttf")
 	}
 	if !strings.has_prefix(resolved_family, BUILTIN_FONT_PREFIX) {
 		return nil, false

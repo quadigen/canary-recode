@@ -6,6 +6,7 @@ import serializer "../src/engine/serializer"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:strings"
 
 run :: proc(script_vm: ^vm.VM, source: string) {
 	ok, err := vm.Run(script_vm, source, "material_variant_smoke")
@@ -17,6 +18,27 @@ main :: proc() {
 	env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &script_vm)
 	defer {vm.Close(&script_vm); engine_runtime.Environment_Destroy(&env)}
+	all_features :=
+		classes.MATERIAL_VARIANT_FEATURE_CLEAR_COAT |
+		classes.MATERIAL_VARIANT_FEATURE_SHEEN |
+		classes.MATERIAL_VARIANT_FEATURE_ANISOTROPY
+	featured, featured_ok := classes.MaterialVariant_Feature_Source(
+		classes.MATERIAL_VARIANT_SOURCE,
+		all_features,
+	)
+	assert(featured_ok)
+	defer delete(featured)
+	assert(strings.contains(featured, "{ type : float, name : clearCoatRoughness }"))
+	assert(strings.contains(featured, "{ type : float3, name : sheenColor }"))
+	assert(strings.contains(featured, "material.anisotropy = materialParams.anisotropy;"))
+	assert(
+		strings.index(featured, "material.clearCoat = ") <
+		strings.index(featured, classes.MATERIAL_VARIANT_FRAGMENT_HOOK),
+	)
+	_, plain_ok := classes.MaterialVariant_Feature_Source(classes.MATERIAL_VARIANT_SOURCE, 0)
+	assert(!plain_ok)
+	_, custom_ok := classes.MaterialVariant_Feature_Source("material {}", all_features)
+	assert(!custom_ok)
 	run(
 		&script_vm,
 		`
@@ -37,6 +59,16 @@ variant.DisplacementBounds = 1.5
 variant.AOStrength = 0.5
 variant.EmissiveColor = Color3.new(1,0.5,0.25)
 variant.EmissiveStrength = 2
+assert(variant.ClearCoat == 0 and variant.SheenRoughness == 0.5 and variant.Anisotropy == 0)
+assert(variant.SheenColor == Color3.new(0, 0, 0))
+variant.ClearCoat = 2
+variant.ClearCoatRoughness = 0.125
+variant.SheenColor = Color3.new(0.5, 0.25, 0.75)
+variant.SheenRoughness = 0.375
+variant.Anisotropy = -3
+assert(variant.ClearCoat == 1 and variant.ClearCoatRoughness == 0.125 and variant.Anisotropy == -1)
+assert(variant.SheenRoughness == 0.375 and variant.SheenColor == Color3.new(0.5, 0.25, 0.75))
+assert(not pcall(function() variant.ClearCoat = 0/0 end))
 variant.VertexSource = "material.worldPosition.y += 0.1;"
 variant.FragmentSource = "material.baseColor.rgb *= 0.5;"
 assert(variant.ParallaxSteps == 64 and variant.DisplacementSubdivisions == 4)
@@ -79,6 +111,7 @@ assert(copy.Source == variant.Source and copy.Color == variant.Color)
 assert(copy.FragmentSource == variant.FragmentSource and copy.VertexSource == variant.VertexSource)
 assert(copy.HeightScale == 0.25 and copy.DisplacementBounds == 1.5 and copy.EmissiveStrength == 2)
 assert(copy:GetUniform("customVector")[3] == 3)
+assert(copy.ClearCoat == 1 and copy.Anisotropy == -1 and copy.SheenColor == variant.SheenColor)
 variant.Source = string.rep("temporary source ", 100)
 collectgarbage("collect")
 assert(#variant.Source == 1700)
@@ -135,6 +168,8 @@ assert(v.Color == variant.Color and v.Roughness == 0.25 and v.Metalness == 1)
 assert(v.VertexSource == variant.VertexSource and v.FragmentSource == variant.FragmentSource)
 assert(v.HeightScale == 0.25 and v.ParallaxSteps == 64 and v.DisplacementSubdivisions == 4)
 assert(v.NormalStrength == 0.75 and v.AOStrength == 0.5 and v.EmissiveColor == variant.EmissiveColor)
+assert(v.ClearCoat == 1 and v.ClearCoatRoughness == 0.125 and v.SheenRoughness == 0.375)
+assert(v.SheenColor == variant.SheenColor and v.Anisotropy == -1)
 assert(loaded:FindFirstChild("Part").MaterialVariant == "Copper")
 assert(loaded:FindFirstChild("PostProcess").Enabled and loaded:FindFirstChild("PostProcess").Priority == 12)
 assert(not v.Compiled and v.LastError == "")

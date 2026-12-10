@@ -774,6 +774,12 @@ Lighting_Apply :: proc(
 			f32(profile.intensity),
 		)
 	}
+	kineffi.Kine_Filament_SetSunColor(
+		filament,
+		service.sun_color.R,
+		service.sun_color.G,
+		service.sun_color.B,
+	)
 
 
 	kineffi.Kine_Filament_SetShadowOptions(

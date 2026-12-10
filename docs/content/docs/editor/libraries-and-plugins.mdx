@@ -1,0 +1,46 @@
+---
+title: Libraries and plugins
+description: Bring icons and fonts into a project, and manage the plugins that extend the editor.
+---
+
+## Icon Library
+
+**UI → Icon Library** opens a searchable library of [Lucide](https://lucide.dev) icons.
+
+![The Icon Library](/editor/icon-library.png)
+
+1. Type into the search box. Matching icons appear as tiles, with a count underneath.
+2. Click an icon to select it. Its SVG appears in the panel at the bottom.
+3. Set **Color** to a hex color if you want the icon tinted.
+4. Click **Import to Project**. The icon is saved as an SVG in your project's `assets/icons` folder.
+
+Use the imported file as the `Image` of an `ImageLabel` or `ImageButton`. [Asset paths and references](/docs/guides/asset-paths) explains how to refer to project files.
+
+## Font Library
+
+**UI → Font Library** opens a browser for [Google Fonts](https://fonts.google.com). It needs an internet connection, because it downloads the catalog and fonts as you use them.
+
+![The Font Library](/editor/font-library.png)
+
+Search by name or category, then click a font to preview it in the sample box. **Import to Project** downloads the font and saves it to `assets/fonts`, so your game doesn't need a connection to use it.
+
+## Plugins
+
+**Plugins → See Luau Plugins** opens the plugin manager.
+
+![The Plugins window](/editor/plugins.png)
+
+| Section | What it shows |
+| --- | --- |
+| Luau Plugins | Every Luau plugin installed in the editor. |
+| Active Plugin Toolbars | Toolbars that plugins have added in this session. Their buttons appear on the Plugins ribbon tab. |
+
+Use the search box to filter the list, and the refresh button to rescan. Changes to Luau plugins apply immediately, with no restart.
+
+Native extensions are separate. They're managed per project in [Game Settings → Native Extensions](/docs/editor/project-manager#game-settings).
+
+Plugins with their own settings show them under [Settings → Plugins](/docs/editor/settings).
+
+## Marketplace
+
+**Plugins → Marketplace**, **Editor → Marketplace**, and the Marketplace tab in the project manager all open the marketplace, where you can browse and install packages and plugins. It needs an internet connection.

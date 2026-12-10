@@ -1,0 +1,59 @@
+---
+title: Console and Terminal
+description: Read script output, run Luau commands, and use a shell without leaving the editor.
+---
+
+The panel along the bottom of the editor has two tabs: **Console** for script output, and **Terminal** for a system shell.
+
+## Console
+
+![The Console](/getting-started/console.png)
+
+The Console collects `print`, `warn`, and error output from the editor and from [playtests](/docs/editor/playtesting). Each line shows when it was logged. Warnings are highlighted and marked with a warning icon, and errors are marked too.
+
+| Control | What it does |
+| --- | --- |
+| Search | Shows only lines that contain the text you type. |
+| Filter button | Picks which levels to show: Info, Warn, and Error. |
+| Clear | Empties the Console. |
+
+[Settings → Playtest](/docs/editor/settings) has **Clear Output on Start** if you'd rather start every playtest with an empty Console.
+
+### The command bar
+
+The **Run a command…** bar at the bottom runs Luau in the editor. Press `Enter` to run it. The Console echoes the command with a `>` in front, followed by anything it prints:
+
+```lua
+print(#workspace:GetChildren(), "objects in Workspace")
+```
+
+It's handy for quick changes that would be tedious by hand, like anchoring every part in `Workspace`:
+
+```lua
+for _, child in workspace:GetChildren() do
+	if child:IsA("BasePart") then
+		child.Anchored = true
+	end
+end
+```
+
+Press `Shift+Enter` to start a new line. The bar grows as you type, and pasting several lines works too. `Up` and `Down` step back through the commands you've run.
+
+Commands run with the editor's own permissions, so they can do things game scripts can't, such as reading a script's `Source`. They also change the scene directly, so save before running anything sweeping. Errors appear in the Console in red.
+
+## Terminal
+
+![The Terminal](/editor/terminal.png)
+
+The Terminal runs a local shell, starting in your project folder. Use it for git, build tools, or anything else you'd normally run in a separate terminal window.
+
+| Control | What it does |
+| --- | --- |
+| `+` | Opens another terminal session. Each one gets a tab. |
+| `×` | Closes the current session. |
+| `Up` / `Down` | Steps through the commands you've run. |
+| `Ctrl+C` | Interrupts the running command. |
+
+The prompt shows how long the last command took and the current folder. The status line at the bottom shows which shell is running.
+
+**Terminal** on the Script ribbon tab jumps straight to this tab.

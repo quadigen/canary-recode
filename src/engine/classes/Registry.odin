@@ -341,7 +341,24 @@ Registry :: struct {
 	remote_call_ctx:         rawptr,
 	part_body:               Part_Body_Access,
 	part_body_ctx:           rawptr,
+	mesh_triangles:          Mesh_Triangles_Proc,
+	mesh_triangles_ctx:      rawptr,
+	custom_class_adopted:    proc(ctx: rawptr, object: ^Object),
+	custom_class_adopted_ctx: rawptr,
+	custom_class_defined:    proc(ctx: rawptr, name: string),
+	custom_class_defined_ctx: rawptr,
+	custom_class_undefined:  proc(ctx: rawptr, name: string),
+	custom_class_undefined_ctx: rawptr,
 }
+
+Mesh_Triangles_Proc :: proc(
+	ctx: rawptr,
+	mesh_part: ^MeshPart,
+) -> (
+	vertices: []datatypes.Vector3,
+	indices: []u32,
+	ok: bool,
+)
 
 Registry_Init :: proc(
 	datatype_registry: ^datatypes.Registry = nil,
@@ -505,6 +522,8 @@ descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 		return true
 	}
 
+	if Custom_Hook_Get(L, object, key) {return true}
+
 	if descriptor != nil &&
 	   descriptor.get != nil &&
 	   descriptor.get(L, object, descriptor.registry.datatypes, descriptor.registry.enums, key) {
@@ -516,6 +535,21 @@ descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 }
 
 descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_index: int) -> bool {
+	object := cast(^Object)value
+	if !custom_hooks_enabled ||
+	   object == nil ||
+	   vm.ThreadIsParallel(L) ||
+	   !Object_Is_Accessible(L, object) ||
+	   !Can_Access_Member(L, cast(^Class_Descriptor)ctx, key, .Write) {
+		return descriptor_set_apply(L, value, ctx, key, value_index)
+	}
+	if Custom_Hook_Set(L, object, key, value_index) {return true}
+	if !descriptor_set_apply(L, value, ctx, key, value_index) {return false}
+	Custom_Hook_Changed(L, object, key)
+	return true
+}
+
+descriptor_set_apply :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_index: int) -> bool {
 	descriptor := cast(^Class_Descriptor)ctx
 	object := cast(^Object)value
 	if object == nil {
@@ -826,6 +860,8 @@ descriptor_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) ->
 		return vm.RaiseError(L, "method requires task.synchronize()"), true
 	}
 
+	if count, hooked := Custom_Hook_Namecall(L, object, method); hooked {return count, true}
+
 	if descriptor.registry != nil && descriptor.registry.network_ownership != nil {
 		switch method {
 		case "SetNetworkOwner",
@@ -905,6 +941,11 @@ descriptor_destroy :: proc(value, ctx: rawptr) {
 		if descriptor.registry.destroy_hook != nil {
 			descriptor.registry.destroy_hook(object, descriptor.registry.destroy_hook_ctx)
 		}
+		if Is_A_Class(object, &Part_Class) {
+			ProjectedDecal_Forget_Part(descriptor.registry, cast(^Part)object)
+		}
+		Custom_Class_Forget_Placeholder(object)
+		Sandbox_Forget_Object(object)
 	}
 
 	Audio_Object_Released(object)
@@ -1196,6 +1237,9 @@ Flush_Pending_Destroy :: proc(registry: ^Registry) {
 		if registry.destroy_hook != nil {
 			registry.destroy_hook(object, registry.destroy_hook_ctx)
 		}
+		if Is_A_Class(object, &Part_Class) {ProjectedDecal_Forget_Part(registry, cast(^Part)object)}
+		Custom_Class_Forget_Placeholder(object)
+		Sandbox_Forget_Object(object)
 
 		Audio_Object_Released(object)
 		Physics2D_Object_Released(object)
@@ -1335,9 +1379,16 @@ instance_new :: proc "c" (L: ^vm.State) -> i32 {
 		}
 	}
 
+	if denied := Sandbox_Check_Create(L, Find_Class(registry, class_name)); denied != "" {
+		return vm.RaiseError(L, denied)
+	}
 	object, ok := Push_New(registry, &vm.VM{L = L}, class_name)
 	if !ok {
 		return vm.RaiseError(L, "unknown or non-creatable class")
+	}
+	if init_err := Custom_Class_Run_Init(L, object); init_err != "" {
+		Destroy_Hierarchy(object)
+		return vm.RaiseError(L, init_err)
 	}
 
 	if parent != nil {
@@ -1902,7 +1953,9 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_PostProcess(registry)
 	Register_PrismaticConstraint(registry)
 	Register_PrismaticConstraint2D(registry)
+	Register_ProjectedDecal(registry)
 	Register_RayValue(registry)
+	Register_ReflectionProbe(registry)
 	Register_RemoteEvent(registry)
 	Register_RemoteFunction(registry)
 	Register_ReverbSoundEffect(registry)
@@ -1926,6 +1979,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_SpawnLocation(registry)
 	Register_SpecialMesh(registry)
 	Register_SphereHandleAdornment(registry)
+	Register_SplineValue(registry)
 	Register_SpotLight(registry)
 	Register_SpringConstraint(registry)
 	Register_SpringConstraint2D(registry)
@@ -1942,6 +1996,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_Texture(registry)
 	Register_Tool(registry)
 	Register_Torque2D(registry)
+	Register_Trail(registry)
 	Register_TremoloSoundEffect(registry)
 	Register_Trigger2D(registry)
 	Register_UIAspectRatioConstraint(registry)

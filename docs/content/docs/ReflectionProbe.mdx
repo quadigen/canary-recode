@@ -1,0 +1,56 @@
+---
+title: ReflectionProbe
+description: Capture local reflections and bounce light for a room or area.
+---
+
+`ReflectionProbe` captures the surroundings of a box-shaped area into a cubemap and uses it for reflections and ambient light while the camera is inside that box. Use it for interiors, where reflections of the outdoor sky would look wrong.
+
+The box is the parent part: its `CFrame` and `Size` define the probe volume. Make the volume part invisible with `Transparency = 1` and `CanCollide = false`.
+
+## Getting started
+
+```lua
+local volume = Instance.new("Part")
+volume.Anchored = true
+volume.CanCollide = false
+volume.Transparency = 1
+volume.Size = Vector3.new(40, 12, 30)
+volume.CFrame = CFrame.new(0, 6, 0)
+volume.Parent = workspace
+
+local probe = Instance.new("ReflectionProbe")
+probe.Resolution = 256
+probe.Parent = volume
+```
+
+## Properties
+
+| Property | Type | Access | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | `boolean` | Read/write | `true` | Whether the probe is captured and used. |
+| `BoxProjection` | `boolean` | Read/write | `true` | Corrects reflections so they line up with the walls of the box instead of looking infinitely far away. |
+| `Resolution` | `number` | Read/write | `256` | Cubemap face size. Rounded up to a power of two between `32` and `512`. |
+| `Intensity` | `number` | Read/write | `1` | Brightness of the captured light. Changing it doesn't recapture. |
+| `BlendDistance` | `number` | Read/write | `2` | Distance in studs over which box-projected reflections fade out at the edges of the box. |
+| `RefreshInterval` | `number` | Read/write | `0` | Seconds between automatic recaptures. `0` captures only when needed. |
+
+## Methods
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `Refresh()` | `nil` | Requests a new capture, for example after moving furniture inside the room. |
+
+## Notes
+
+- A probe recaptures when its part moves or resizes, when `Resolution` changes, when the sky changes, or when `Refresh` is called.
+- The first capture of the active probe happens in one frame. Other probes recapture one cube face per frame in the background.
+- Only one probe is active at a time. When the camera is inside several boxes, the smallest one wins. Outside every box, the scene uses the sky or `ReflectionProbeEffect`.
+- While a probe is active, its lighting replaces the sky lighting for the whole scene, including surfaces outside the box.
+- The parent must be a `Part` inside the workspace.
+- Box projection applies to parts, terrain and `MaterialVariant` surfaces.
+
+## See also
+
+- `ReflectionProbeEffect` for a single camera-following probe.
+- `ScreenSpaceReflectionsEffect` for reflections of on-screen objects.
+- `Lighting` for sky and ambient settings.

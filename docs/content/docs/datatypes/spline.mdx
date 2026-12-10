@@ -1,0 +1,77 @@
+---
+title: Spline
+description: Smooth or straight curves through 3D points, with constant-speed sampling.
+---
+
+A `Spline` is a curve through a list of `Vector3` points. Use it for rails, camera paths, roads, patrol routes and cutscenes. Splines are immutable values: build a new one to change the points.
+
+```lua
+local track = Spline.new({
+    vector.create(0, 5, 0),
+    vector.create(40, 12, 0),
+    vector.create(80, 5, 30),
+})
+
+local travelled = 0
+game:GetService("RunService").Heartbeat:Connect(function(dt)
+    travelled = math.min(travelled + 20 * dt, track.Length)
+    cart:PivotTo(track:GetCFrameAtDistance(travelled))
+end)
+```
+
+## Constructors
+
+| Constructor | Description |
+| --- | --- |
+| `Spline.new(points, closed?)` | A smooth curve that passes through every point. It uses centripetal Catmull-Rom, so it doesn't loop or overshoot at sharp corners. |
+| `Spline.linear(points, closed?)` | Straight segments between the points. |
+
+`points` must be an array of 2 to 1024 finite `Vector3` values. With `closed` set, the curve joins the last point back to the first, and it needs at least 3 points.
+
+## Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Points` | `{Vector3}` | A read-only copy of the points. |
+| `Closed` | `boolean` | Whether the curve loops back to the start. |
+| `Linear` | `boolean` | Whether the segments are straight. |
+| `Length` | `number` | The arc length of the whole curve. |
+| `SegmentCount` | `number` | The number of segments between points. |
+
+## Methods
+
+There are two ways to say where you are on the curve:
+
+- **`t`**, from 0 to 1, where each segment covers an equal share. A point at index `i` sits at `t = (i - 1) / SegmentCount`. Speed varies along the curve when segments differ in length.
+- **Distance** in studs along the curve, from 0 to `Length`. Stepping the distance by a fixed amount moves at constant speed.
+
+On an open spline both are clamped to the ends. On a closed spline both wrap around.
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `GetPosition(t)` | `Vector3` | The point at `t`. |
+| `GetTangent(t)` | `Vector3` | The unit direction of travel at `t`. |
+| `GetCFrame(t, up?)` | `CFrame` | Positioned at `t`, looking along the tangent, with `up` (default `0, 1, 0`) as the up hint. |
+| `GetPositionAtDistance(d)` | `Vector3` | The point `d` studs along the curve. |
+| `GetTangentAtDistance(d)` | `Vector3` | The direction of travel `d` studs along the curve. |
+| `GetCFrameAtDistance(d, up?)` | `CFrame` | The orientation `d` studs along the curve. |
+| `GetDistanceAtT(t)` | `number` | Converts `t` to a distance. |
+| `GetTAtDistance(d)` | `number` | Converts a distance to `t`. |
+| `GetClosestPoint(position)` | `Vector3, number, number` | The nearest point on the curve, its `t`, and its distance along the curve. |
+| `Sample(count)` | `{Vector3}` | `count` points spaced evenly by distance, from 2 to 100000. A closed spline doesn't repeat its start point at the end. |
+
+```lua
+local nearest, t, along = track:GetClosestPoint(player.Character:GetPivot().Position)
+local ahead = track:GetPositionAtDistance(along + 10)
+```
+
+Two splines are equal when they have the same points, `Closed` and `Linear`.
+
+## Storing splines
+
+Splines can be stored in a `SplineValue` and in attributes. They're saved with the place, replicated, sent through remotes, and stored in DataStores.
+
+## Notes
+
+- `GetCFrame` uses the `up` hint you give it, so a curve that goes straight up or down can flip. Pass an `up` that isn't parallel to the curve there.
+- Distances come from a lookup table built when the spline is created, accurate to about 0.01% of a typical curve's length. Build splines once and reuse them rather than recreating them every frame.

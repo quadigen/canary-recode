@@ -30,7 +30,34 @@ MaterialVariant :: struct {
 	normal_strength, ao_strength, emissive_strength:               f32,
 	displacement_subdivisions, displacement_bounds:                f32,
 	emissive_color:                                                datatypes.Color3,
+	clear_coat, clear_coat_roughness:                              f32,
+	sheen_color:                                                   datatypes.Color3,
+	sheen_roughness, anisotropy:                                   f32,
+	features:                                                      u8,
 	vertex_source, fragment_source:                                string,
+}
+
+MATERIAL_VARIANT_FEATURE_CLEAR_COAT :: u8(1)
+MATERIAL_VARIANT_FEATURE_SHEEN :: u8(2)
+MATERIAL_VARIANT_FEATURE_ANISOTROPY :: u8(4)
+MATERIAL_VARIANT_PARAMETER_ANCHOR :: "{ type : float, name : emissiveStrength }"
+
+MaterialVariant_Features :: proc(variant: ^MaterialVariant) -> u8 {
+	features: u8
+	if variant.clear_coat > 0 {features |= MATERIAL_VARIANT_FEATURE_CLEAR_COAT}
+	if variant.sheen_color.R > 0 || variant.sheen_color.G > 0 || variant.sheen_color.B > 0 {
+		features |= MATERIAL_VARIANT_FEATURE_SHEEN
+	}
+	if variant.anisotropy != 0 {features |= MATERIAL_VARIANT_FEATURE_ANISOTROPY}
+	return features
+}
+
+MaterialVariant_Refresh_Features :: proc(variant: ^MaterialVariant) {
+	if MaterialVariant_Features(variant) != variant.features {
+		variant.dirty = true
+		variant.source_failed = false
+	}
+	variant.tiling_dirty = true
 }
 
 MaterialVariant_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -48,6 +75,8 @@ MaterialVariant_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr
 	variant.ao_strength = 1
 	variant.emissive_strength = 1
 	variant.emissive_color = {1, 1, 1}
+	variant.clear_coat_roughness = 0.1
+	variant.sheen_roughness = 0.5
 	variant.displacement_subdivisions = 2
 	append(
 		&variant.uniforms,
@@ -89,6 +118,11 @@ MaterialVariant_get :: proc(
 		datatypes.Push_Color3(L, datatype_registry, variant.emissive_color)
 		return true
 	}
+	if key == "SheenColor" {
+		if datatype_registry == nil {return false}
+		datatypes.Push_Color3(L, datatype_registry, variant.sheen_color)
+		return true
+	}
 	if key == "Color" {
 		if datatype_registry == nil {return false}
 		v := variant.uniforms[0].values
@@ -127,6 +161,13 @@ MaterialVariant_set :: proc(
 		variant.tiling_dirty = true
 		return true
 	}
+	if key == "SheenColor" {
+		if datatype_registry == nil {return false}
+		color := datatypes.Arg_Color3(L, index, datatype_registry)
+		variant.sheen_color = {max(color.R, 0), max(color.G, 0), max(color.B, 0)}
+		MaterialVariant_Refresh_Features(variant)
+		return true
+	}
 	if field := MaterialVariant_Number_Property(variant, key); field != nil {
 		value := f32(vm.ArgNumber(L, index))
 		if math.is_nan(value) ||
@@ -134,8 +175,10 @@ MaterialVariant_set :: proc(
 			   value,
 		   ) {_ = vm.RaiseError(L, "Material controls require a finite number"); return true}
 		switch key {
-		case "HeightMidlevel", "AOStrength":
+		case "HeightMidlevel", "AOStrength", "ClearCoat", "ClearCoatRoughness", "SheenRoughness":
 			value = clamp(value, 0, 1)
+		case "Anisotropy":
+			value = clamp(value, -1, 1)
 		case "ParallaxSteps":
 			value = math.floor(clamp(value, 8, 64))
 		case "DisplacementSubdivisions":
@@ -145,7 +188,7 @@ MaterialVariant_set :: proc(
 			value = max(f32(0), value)
 		}
 		field^ = value
-		variant.tiling_dirty = true
+		MaterialVariant_Refresh_Features(variant)
 		return true
 	}
 	if map_index := MaterialVariant_Map_Index(key); map_index >= 0 {
@@ -235,6 +278,9 @@ MaterialVariant_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.parallax_depth = src.parallax_depth; dst.parallax_steps = src.parallax_steps
 	dst.normal_strength = src.normal_strength; dst.ao_strength = src.ao_strength
 	dst.emissive_strength = src.emissive_strength; dst.emissive_color = src.emissive_color
+	dst.clear_coat = src.clear_coat; dst.clear_coat_roughness = src.clear_coat_roughness
+	dst.sheen_color = src.sheen_color; dst.sheen_roughness = src.sheen_roughness
+	dst.anisotropy = src.anisotropy
 	dst.displacement_subdivisions =
 		src.displacement_subdivisions; dst.displacement_bounds = src.displacement_bounds
 	delete(dst.vertex_source); dst.vertex_source = strings.clone(src.vertex_source)
@@ -261,6 +307,14 @@ MaterialVariant_Number_Property :: proc(variant: ^MaterialVariant, key: string) 
 		return &variant.displacement_subdivisions
 	case "DisplacementBounds":
 		return &variant.displacement_bounds
+	case "ClearCoat":
+		return &variant.clear_coat
+	case "ClearCoatRoughness":
+		return &variant.clear_coat_roughness
+	case "SheenRoughness":
+		return &variant.sheen_roughness
+	case "Anisotropy":
+		return &variant.anisotropy
 	}
 	return nil
 }
@@ -307,6 +361,59 @@ MATERIAL_VARIANT_MAP_FLAGS := [7]cstring {
 MATERIAL_VARIANT_VERTEX_HOOK :: "// MATERIAL_VARIANT_VERTEX_HOOK"
 MATERIAL_VARIANT_FRAGMENT_HOOK :: "// MATERIAL_VARIANT_FRAGMENT_HOOK"
 
+MaterialVariant_Feature_Source :: proc(source: string, features: u8) -> (string, bool) {
+	if features == 0 ||
+	   !strings.contains(source, MATERIAL_VARIANT_PARAMETER_ANCHOR) ||
+	   !strings.contains(source, MATERIAL_VARIANT_FRAGMENT_HOOK) {
+		return "", false
+	}
+	parameters := strings.builder_make()
+	defer strings.builder_destroy(&parameters)
+	code := strings.builder_make()
+	defer strings.builder_destroy(&code)
+	strings.write_string(&parameters, MATERIAL_VARIANT_PARAMETER_ANCHOR)
+	if features & MATERIAL_VARIANT_FEATURE_CLEAR_COAT != 0 {
+		strings.write_string(
+			&parameters,
+			",\n        { type : float, name : clearCoat },\n        { type : float, name : clearCoatRoughness }",
+		)
+		strings.write_string(
+			&code,
+			"material.clearCoat = materialParams.clearCoat;\n        material.clearCoatRoughness = materialParams.clearCoatRoughness;\n        ",
+		)
+	}
+	if features & MATERIAL_VARIANT_FEATURE_SHEEN != 0 {
+		strings.write_string(
+			&parameters,
+			",\n        { type : float3, name : sheenColor },\n        { type : float, name : sheenRoughness }",
+		)
+		strings.write_string(
+			&code,
+			"material.sheenColor = materialParams.sheenColor;\n        material.sheenRoughness = materialParams.sheenRoughness;\n        ",
+		)
+	}
+	if features & MATERIAL_VARIANT_FEATURE_ANISOTROPY != 0 {
+		strings.write_string(&parameters, ",\n        { type : float, name : anisotropy }")
+		strings.write_string(&code, "material.anisotropy = materialParams.anisotropy;\n        ")
+	}
+	strings.write_string(&code, MATERIAL_VARIANT_FRAGMENT_HOOK)
+	with_parameters, parameters_allocated := strings.replace(
+		source,
+		MATERIAL_VARIANT_PARAMETER_ANCHOR,
+		strings.to_string(parameters),
+		1,
+	)
+	defer if parameters_allocated {delete(with_parameters)}
+	result, result_allocated := strings.replace(
+		with_parameters,
+		MATERIAL_VARIANT_FRAGMENT_HOOK,
+		strings.to_string(code),
+		1,
+	)
+	if result_allocated {return result, true}
+	return strings.clone(result), true
+}
+
 MaterialVariant_Hooked_Source :: proc(variant: ^MaterialVariant) -> (string, bool) {
 	if (len(variant.vertex_source) > 0 &&
 		   !strings.contains(variant.source, MATERIAL_VARIANT_VERTEX_HOOK)) ||
@@ -319,8 +426,12 @@ MaterialVariant_Hooked_Source :: proc(variant: ^MaterialVariant) -> (string, boo
 		variant.source_failed = true; variant.dirty = false
 		return "", false
 	}
+	base := variant.source
+	featured, has_features := MaterialVariant_Feature_Source(variant.source, variant.features)
+	defer if has_features {delete(featured)}
+	if has_features {base = featured}
 	vertex, allocated := strings.replace_all(
-		variant.source,
+		base,
 		MATERIAL_VARIANT_VERTEX_HOOK,
 		variant.vertex_source,
 	)
@@ -339,9 +450,10 @@ MaterialVariant_Prepare :: proc(
 	filament: ^kineffi.KineFilamentContext,
 ) {
 	override: string
+	if variant.dirty {variant.features = MaterialVariant_Features(variant)}
 	if variant.dirty &&
 	   len(variant.source) > 0 &&
-	   (len(variant.vertex_source) > 0 || len(variant.fragment_source) > 0) {
+	   (len(variant.vertex_source) > 0 || len(variant.fragment_source) > 0 || variant.features != 0) {
 		runtime_shader_release_compile(&variant.shader_state)
 		generated, ok := MaterialVariant_Hooked_Source(variant)
 		if ok {override = generated}
@@ -498,6 +610,32 @@ MaterialVariant_Prepare :: proc(
 			&color[0],
 			3,
 		)
+		kineffi.Kine_Filament_Shader_SetUniform(
+			variant.filament_shader,
+			"clearCoat",
+			&variant.clear_coat,
+			1,
+		)
+		kineffi.Kine_Filament_Shader_SetUniform(
+			variant.filament_shader,
+			"clearCoatRoughness",
+			&variant.clear_coat_roughness,
+			1,
+		)
+		sheen := [3]f32{variant.sheen_color.R, variant.sheen_color.G, variant.sheen_color.B}
+		kineffi.Kine_Filament_Shader_SetUniform(variant.filament_shader, "sheenColor", &sheen[0], 3)
+		kineffi.Kine_Filament_Shader_SetUniform(
+			variant.filament_shader,
+			"sheenRoughness",
+			&variant.sheen_roughness,
+			1,
+		)
+		kineffi.Kine_Filament_Shader_SetUniform(
+			variant.filament_shader,
+			"anisotropy",
+			&variant.anisotropy,
+			1,
+		)
 		padding := abs(variant.height_scale) + variant.displacement_bounds
 		levels :=
 			abs(variant.height_scale) > 0 || len(variant.vertex_source) > 0 ? i32(variant.displacement_subdivisions) : 0
@@ -578,6 +716,11 @@ Register_MaterialVariant :: proc(registry: ^Registry) {
 			"EmissiveMap",
 			"EmissiveColor",
 			"EmissiveStrength",
+			"ClearCoat",
+			"ClearCoatRoughness",
+			"SheenColor",
+			"SheenRoughness",
+			"Anisotropy",
 			"VertexSource",
 			"FragmentSource",
 		},

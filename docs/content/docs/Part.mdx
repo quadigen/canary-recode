@@ -43,7 +43,7 @@ Parts default to anchored, so they stay where you put them until you turn `Ancho
 | `Anchored` | `boolean` | Read/write | `true` | Whether the part is fixed in place. |
 | `CanCollide` | `boolean` | Read/write | `true` | Whether the part collides with other bodies. |
 | `CanQuery` | `boolean` | Read/write | `true` | Whether spatial queries such as raycasts can hit it. |
-| `CanTouch` | `boolean` | Read/write | `true` | Whether the part can report contact through `Touched`. |
+| `CanTouch` | `boolean` | Read/write | `true` | Whether the part reports contact through `Touched`, `TouchEnded`, `CollisionBegan` and `CollisionEnded`. |
 | `CastShadow` | `boolean` | Read/write | `true` | Whether the part casts a shadow. |
 | `CollisionGroup` | `string` | Read/write | `"Default"` | Name of the collision group the part belongs to. |
 | `AssemblyLinearVelocity` | `Vector3` | Read/write | Zero | Linear velocity of the part's assembly. `Velocity` is an alias. |
@@ -98,21 +98,54 @@ The class also exposes `UnionAsync()`, `SubtractAsync()`, `IntersectAsync()`, an
 
 ### Touched
 
-Part contact notifications. Connect with `:Connect()`:
+Fires every time the physics engine reports a new contact between this part and another one. It passes the other part:
 
 ```lua
-part.Touched:Connect(function(...)
-    print("Contact", ...)
+part.Touched:Connect(function(other)
+    print("Touched", other.Name)
 end)
 ```
 
-The exact callback arguments aren't specified by the class definition, so treat this as a notification that contact happened and query the parts involved yourself if you need details.
+`Touched` can fire more than once for one collision, because each pair of touching sub-shapes reports separately. Use `CollisionBegan` when you want exactly one call per collision.
 
-The part must have `CanTouch` enabled and participate in the simulation for contact to be reported. Anchored parts can still report contact with moving bodies.
+### TouchEnded
+
+Fires with the other part once the two parts stop touching. It always comes paired with `CollisionEnded`.
+
+### CollisionBegan
+
+Fires once when this part starts touching another part, with the other part and a read-only contact table:
+
+```lua
+part.CollisionBegan:Connect(function(other, contact)
+    if contact.ImpactSpeed > 50 then
+        print("Hard hit from", other.Name, "at", contact.Position)
+    end
+end)
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Position` | `Vector3` | The average of the contact points. |
+| `Points` | `{Vector3}` | Up to four world-space contact points. |
+| `Normal` | `Vector3` | Unit vector pointing from this part toward the other part. |
+| `PenetrationDepth` | `number` | How far the shapes overlapped when the contact started. |
+| `RelativeVelocity` | `Vector3` | The other part's velocity relative to this part at the first contact point, measured before the collision was resolved. |
+| `ImpactSpeed` | `number` | How fast the parts were closing along `Normal`. This is zero when they were moving apart, and it's the same for both parts. |
+
+Both parts get the event. Each part sees the other one as `other`, with `Normal` and `RelativeVelocity` flipped.
+
+### CollisionEnded
+
+Fires with the other part once the two parts stop touching. It fires once for each `CollisionBegan`.
+
+A part that falls asleep while resting on something stays in contact: neither part gets `CollisionEnded` until they actually separate. Destroying a part, or changing something that rebuilds its physics body (such as `Anchored`), ends its current contacts. Those contacts begin again on the next step if the parts still touch.
+
+Every touch event requires `CanTouch` on both parts. Welded parts report contact through the part at the root of their assembly. For a character, the contact data for its body is estimated from the body's position and the closest point on the other part.
 
 ## Cloning
 
-A cloned part copies its gravity, size, shape, color, transparency, material, variant, face surfaces, collision settings, collision group, anchors, and transform. It does not copy its live velocity or its `Touched` connections. The clone starts with no parent, like any other cloned instance.
+A cloned part copies its gravity, size, shape, color, transparency, material, variant, face surfaces, collision settings, collision group, anchors, and transform. It does not copy its live velocity or any event connections. The clone starts with no parent, like any other cloned instance.
 
 ## Notes
 

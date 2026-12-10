@@ -371,6 +371,7 @@ Workspace_Render_Kind :: enum u8 {
 	Cloth,
 	SoftBody,
 	Beam,
+	Trail,
 	Rope,
 	Part,
 	MeshPart,
@@ -395,6 +396,8 @@ workspace_classify :: #force_no_inline proc(object: ^classes.Object) -> Workspac
 		kind = .SoftBody
 	case classes.Is_A_Class(object, &classes.Beam_Class):
 		kind = .Beam
+	case classes.Is_A_Class(object, &classes.Trail_Class):
+		kind = .Trail
 	case classes.Is_A_Class(object, &classes.RopeConstraint_Class):
 		kind = .Rope
 	case classes.Is_A_Class(object, &classes.MeshPart_Class):
@@ -413,7 +416,7 @@ workspace_has_parts :: proc(object: ^classes.Object) -> bool {
 		switch workspace_render_kind(child) {
 		case .ViewportFrame:
 			continue
-		case .Part, .MeshPart, .Cloth, .SoftBody, .Rope, .Beam:
+		case .Part, .MeshPart, .Cloth, .SoftBody, .Rope, .Beam, .Trail:
 			return true
 		case .Unclassified, .Other:
 		}
@@ -473,7 +476,6 @@ workspace_part_flags :: proc(part: ^classes.Part) -> u32 {
 
 
 WORKSPACE_FRUSTUM_NEAR :: f32(0.1)
-WORKSPACE_FRUSTUM_FAR :: f32(1000.0)
 WORKSPACE_CULL_MARGIN :: f32(2.0)
 
 
@@ -1211,7 +1213,7 @@ workspace_cache_walk :: proc(
 		kind := workspace_render_kind(child)
 		if kind == .ViewportFrame || child == params.hidden_character {continue}
 		switch kind {
-		case .Cloth, .SoftBody, .Beam, .Rope:
+		case .Cloth, .SoftBody, .Beam, .Trail, .Rope:
 			append(&workspace.dynamic_objects, child)
 		case .Part, .MeshPart:
 			workspace_cache_part(
@@ -1378,6 +1380,19 @@ workspace_emit_dynamic :: proc(
 				hash := workspace_hash_u64(dynamic_stream.hash, u64(uintptr(item.mesh)))
 				hash = workspace_hash_u64(hash, u64(uintptr(item.tex)))
 				dynamic_stream.hash = workspace_hash_u64(hash, beam.mesh_revision)
+				append(&dynamic_stream.items, item)
+			}
+		case .Trail:
+			trail := cast(^classes.Trail)object
+			if item, ok := classes.Trail_Draw_Item(
+				trail,
+				&workspace.object,
+				renderer.Filament,
+				workspace.water_time,
+			); ok {
+				hash := workspace_hash_u64(dynamic_stream.hash, u64(uintptr(item.mesh)))
+				hash = workspace_hash_u64(hash, u64(uintptr(item.tex)))
+				dynamic_stream.hash = workspace_hash_u64(hash, trail.mesh_revision)
 				append(&dynamic_stream.items, item)
 			}
 		case .Rope:
@@ -1555,7 +1570,8 @@ workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 
 			xr_active := VR_Service_Enabled(&workspace.service)
 			if workspace.cull_parts && !xr_active {
-				far := WORKSPACE_FRUSTUM_FAR
+				_, camera_far := classes.Camera_Clip_Planes(camera)
+				far := f32(camera_far)
 				if workspace.max_draw_distance > 0 && workspace.max_draw_distance < far {
 					far = workspace.max_draw_distance
 				}

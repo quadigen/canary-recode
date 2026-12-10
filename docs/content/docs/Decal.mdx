@@ -26,6 +26,7 @@ Parent the decal to a `Part` that's in the Workspace. A decal parented anywhere 
 | `Face` | `Enum.NormalId` | Read/write | `Enum.NormalId.Front` | The part face the decal is placed on. |
 | `StudsPerTileU` | `number` | Read/write | `1` | Horizontal tiling size in studs. Values below `0.001` clamp. |
 | `StudsPerTileV` | `number` | Read/write | `1` | Vertical tiling size in studs. Values below `0.001` clamp. |
+| `Stretch` | `boolean` | Read/write | `true` (`false` on Texture) | When true, one copy of the image stretches across the whole face and the tiling and offset properties are ignored. |
 | `OffsetStudsU` | `number` | Read/write | `0` | Horizontal offset in studs. |
 | `OffsetStudsV` | `number` | Read/write | `0` | Vertical offset in studs. |
 | `ZOffset` | `number` | Read/write | `0.002` | Distance from the face, used to avoid z-fighting. |
@@ -38,10 +39,11 @@ Parent the decal to a `Part` that's in the Workspace. A decal parented anywhere 
 
 ### Positioning on a face
 
-`Face` selects the surface. `StudsPerTileU` and `StudsPerTileV` control how many studs one copy of the texture covers; smaller values repeat the texture more often.
+`Face` selects the surface. By default a Decal stretches one copy of its image across the face. Set `Stretch` to `false` to tile it instead: `StudsPerTileU` and `StudsPerTileV` then control how many studs one copy of the texture covers, and smaller values repeat the texture more often.
 
 ```lua
 decal.Face = Enum.NormalId.Top
+decal.Stretch = false
 decal.StudsPerTileU = 4
 decal.StudsPerTileV = 4
 decal.OffsetStudsU = 2

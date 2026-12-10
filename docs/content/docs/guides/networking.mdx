@@ -13,7 +13,7 @@ You don't need to write a networking layer to make a multiplayer game. Use the n
 | --- | --- |
 | Server | Runs server scripts, manages players, and distributes world state to connected clients. |
 | Client | Connects to a server, receives replicated state, runs client scripts, and renders the game. |
-| Singleplayer | Runs server and client logic in one process without a network connection. |
+| Singleplayer | Runs server and client logic in one process. It can also [host other players](/docs/guides/sessions-and-hosting#host-also-plays). |
 | Editor | Lets you author the game and launch separate playtest processes. |
 
 Use [RunService](/docs/services/RunService) to determine which side a script is running on:
@@ -40,7 +40,7 @@ For example, from a directory containing the engine executable and a saved map:
 
 Use the server's reachable address when connecting from another computer. The default port is 1234. A server can listen on `0.0.0.0` to accept connections through its network interfaces; that isn't a destination address for clients.
 
-Desktop connections use SteamNetworkingSockets. Browser clients use WebSocket connections, so their message delivery characteristics differ from desktop clients.
+Desktop connections use SteamNetworkingSockets. Browser clients use WebSocket connections, so their message delivery characteristics differ from desktop clients. See [Sessions, hosting and P2P](/docs/guides/sessions-and-hosting) for secure WebSocket, browser WebRTC channels, peer-to-peer hosting, and handling disconnects.
 
 ## Joining and receiving the world
 
@@ -199,9 +199,11 @@ Replication carries world state; remote objects carry gameplay messages and requ
 
 Create remotes in an eligible shared container such as ReplicatedStorage. The receiving side must know the remote before it can receive messages through it.
 
-On desktop connections, unreliable events may be lost or arrive out of order. On browser connections, sent WebSocket messages are ordered and reliable, but disposable messages may be dropped under send pressure. Don't use unreliable events as the only record of an important gameplay change.
+On desktop connections, unreliable events may be lost or arrive out of order. Browser connections behave the same way once their WebRTC channel is open. Until then, WebSocket messages are ordered and reliable, but disposable messages may be dropped under send pressure. Don't use unreliable events as the only record of an important gameplay change.
 
 The server should validate client requests and decide gameplay outcomes. Network ownership of a part isn't permission to modify unrelated gameplay state.
+
+Set `RateLimit` on a remote to cap how often each player may call it, for example `attack.RateLimit = 10`. Calls over the limit are dropped on the server, and `ReplicatorService.RemoteRateLimited` reports who sent them. See [RemoteEvent](/docs/RemoteEvent#per-player-rate-limit).
 
 ## Inspect a network session
 
@@ -232,6 +234,7 @@ Use a real server/client playtest to test these behaviors. Singleplayer can exer
 - [NetworkEmulator](/docs/NetworkEmulator)
 
 - [Network ownership](/docs/guides/network-ownership)
+- [Sessions, hosting and P2P](/docs/guides/sessions-and-hosting)
 - [Workspace](/docs/services/Workspace)
 - [RunService](/docs/services/RunService)
 - [ReplicatedStorage](/docs/services/ReplicatedStorage)

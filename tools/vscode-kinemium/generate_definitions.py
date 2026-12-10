@@ -97,7 +97,7 @@ def native_type(snippet: str, name: str) -> str:
     # values or return types from opaque helper calls.
     if re.search(r'PushUserdataMethod', snippet):
         return 'method'
-    if re.search(r'(?i)signal|event_ref|fire_event', snippet):
+    if re.search(r'(?i)signal(?!_registry)|event_ref|fire_event', snippet):
         return 'signal'
     specific = re.search(r'(?:datatypes\.)?Push_(Vector3|Vector2|Vector3int16|Vector2int16|UDim2|UDim|Color3|CFrame|Ray|Rect|DateTime|BrickColor|NumberRange|NumberSequence|ColorSequence|TweenInfo)\s*\(', snippet)
     if specific:
@@ -255,6 +255,37 @@ DATATYPE_MEMBERS = {
     'CFrame': {'Position': 'Vector3', 'LookVector': 'Vector3', 'UpVector': 'Vector3', 'RightVector': 'Vector3'},
     'NumberRange': {'Min': 'number', 'Max': 'number'},
 }
+DATATYPE_OPERATORS = {
+    'Vector3': [
+        ('__add', 'Vector3', 'Vector3'), ('__sub', 'Vector3', 'Vector3'),
+        ('__mul', 'Vector3', 'Vector3'), ('__mul', 'number', 'Vector3'),
+        ('__div', 'Vector3', 'Vector3'), ('__div', 'number', 'Vector3'),
+        ('__idiv', 'Vector3', 'Vector3'), ('__idiv', 'number', 'Vector3'),
+        ('__unm', None, 'Vector3'),
+    ],
+    'Vector2': [
+        ('__add', 'Vector2', 'Vector2'), ('__sub', 'Vector2', 'Vector2'),
+        ('__mul', 'Vector2', 'Vector2'), ('__mul', 'number', 'Vector2'),
+        ('__div', 'Vector2', 'Vector2'), ('__div', 'number', 'Vector2'),
+        ('__unm', None, 'Vector2'),
+    ],
+    'CFrame': [
+        ('__mul', 'CFrame', 'CFrame'), ('__mul', 'Vector3', 'Vector3'),
+        ('__add', 'Vector3', 'CFrame'), ('__sub', 'Vector3', 'CFrame'),
+    ],
+    'Color3': [
+        ('__add', 'Color3', 'Color3'), ('__sub', 'Color3', 'Color3'),
+        ('__mul', 'Color3', 'Color3'), ('__mul', 'number', 'Color3'),
+        ('__div', 'Color3', 'Color3'), ('__div', 'number', 'Color3'),
+        ('__unm', None, 'Color3'),
+    ],
+    'UDim': [('__add', 'UDim', 'UDim'), ('__sub', 'UDim', 'UDim')],
+    'UDim2': [('__add', 'UDim2', 'UDim2'), ('__sub', 'UDim2', 'UDim2')],
+    'Vector2int16': [('__add', 'Vector2int16', 'Vector2int16'), ('__sub', 'Vector2int16', 'Vector2int16')],
+    'Vector3int16': [('__add', 'Vector3int16', 'Vector3int16'), ('__sub', 'Vector3int16', 'Vector3int16')],
+    'Quaternion': [('__mul', 'Quaternion', 'Quaternion')],
+}
+HOISTED_MEMBERS = {'BasePart': 'Part'}
 SPECIAL_METHODS = {
     'Instance': {
         'Clone': 'Instance', 'Destroy': '()', 'GetChildren': '{Instance}',
@@ -369,12 +400,26 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
         elif name == 'GPUCompute':
             output.append('--- Native GPU compute API. Use `Instance.new("GPUCompute")` to create an instance.')
         output.append(f'declare extern type {luau_name}' + (f' extends {base}' if base else '') + ' with')
-        for field, typ in sorted(desc['props'].items()):
-            if not IDENT.fullmatch(field) or field in desc['methods'] or field in desc['events']:
+        props = {field: PROPERTY_OVERRIDES.get(name, {}).get(field, typ) for field, typ in desc['props'].items()}
+        events = set(desc['events'])
+        methods = set(desc['methods'])
+        donor = HOISTED_MEMBERS.get(name)
+        if donor in by_name:
+            donor_desc = by_name[donor][1]
+            for field, typ in donor_desc['props'].items():
+                if field not in donor_desc['methods']:
+                    props.setdefault(field, PROPERTY_OVERRIDES.get(donor, {}).get(field, typ))
+            events |= set(donor_desc['events'])
+        receiver = next((r for r, d in HOISTED_MEMBERS.items() if d == name and r in by_name), None)
+        if receiver is not None:
+            props = {}
+            events = set()
+        for field, typ in sorted(props.items()):
+            if not IDENT.fullmatch(field) or field in methods or field in events:
                 continue
-            output.append(f'    {field}: {PROPERTY_OVERRIDES.get(name, {}).get(field, typ)}')
-        for field in sorted(desc['events']):
-            if IDENT.fullmatch(field):
+            output.append(f'    {field}: {typ}')
+        for field in sorted(events):
+            if IDENT.fullmatch(field) and field not in methods:
                 output.append(f'    {field}: RBXScriptSignal')
         for field in sorted(desc['methods']):
             if not IDENT.fullmatch(field):
@@ -414,6 +459,9 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
                     output.append(f'    --- {signature.description}')
                 args = ', ' + signature.params if signature.params else ''
                 output.append(f'    function {method}(self{args}): {signature.returns}')
+        for operator, operand, result in DATATYPE_OPERATORS.get(name, []):
+            args = f', other: {operand}' if operand else ''
+            output.append(f'    function {operator}(self{args}): {result}')
         output.extend(['end', ''])
         funcs = data['functions']
         fields = data['fields']

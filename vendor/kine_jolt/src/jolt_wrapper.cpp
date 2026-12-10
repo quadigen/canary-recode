@@ -537,8 +537,13 @@ class ManagedContactListener final : public JPH::ContactListener {
 		event.subShapeID1 = 0;
 		event.subShapeID2 = 0;
 
-		if (inManifold != nullptr)
+		if (inManifold != nullptr) {
 			event.manifold = CopyManifold(*inManifold);
+			JPH::RVec3 point = inManifold->mBaseOffset;
+			if (!inManifold->mRelativeContactPointsOn1.empty())
+				point += inManifold->mRelativeContactPointsOn1[0];
+			event.manifold.relativeVelocity = FromJPH(inBody2.GetPointVelocity(point) - inBody1.GetPointVelocity(point));
+		}
 
 		Enqueue(std::move(event));
 	}

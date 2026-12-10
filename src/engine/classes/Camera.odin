@@ -30,12 +30,25 @@ Camera :: struct {
 	pending_scroll:    f32,
 	orbit_distance:    f32,
 	field_of_view:     f32,
+	near_plane:        f64,
+	far_plane:         f64,
 	viewport_width:    f32,
 	viewport_height:   f32,
 	viewport_x:        f32,
 	viewport_y:        f32,
 	velocity:          datatypes.Vector3,
 	move_smoothing:    f32,
+}
+
+CAMERA_DEFAULT_NEAR_PLANE :: 0.1
+CAMERA_DEFAULT_FAR_PLANE :: 1000.0
+CAMERA_MIN_NEAR_PLANE :: 0.001
+CAMERA_MAX_FAR_PLANE :: 1.0e12
+
+Camera_Clip_Planes :: proc(camera: ^Camera) -> (f64, f64) {
+	near := clamp(camera.near_plane, CAMERA_MIN_NEAR_PLANE, CAMERA_MAX_FAR_PLANE)
+	far := clamp(camera.far_plane, near * 1.0001, CAMERA_MAX_FAR_PLANE * 1.0001)
+	return near, far
 }
 
 Camera_Init :: proc() -> Camera {
@@ -50,6 +63,8 @@ Camera_Init :: proc() -> Camera {
 		yaw = 0,
 		pitch = 0,
 		field_of_view = 60,
+		near_plane = CAMERA_DEFAULT_NEAR_PLANE,
+		far_plane = CAMERA_DEFAULT_FAR_PLANE,
 		move_speed = 10,
 		mouse_sensitivity = 0.003,
 		mouse_captured = false,
@@ -420,6 +435,8 @@ Camera_Update_World_To_View :: proc(camera: ^Camera, renderer: ^Renderer_Object)
 		return
 	}
 
+	near, far := Camera_Clip_Planes(camera)
+	renderer.CameraProjection = {f64(camera.field_of_view), near, far}
 	if renderer.HasViewportRect && renderer.Filament != nil {
 		rect := renderer.ViewportRect
 		if rect[2] > 0 && rect[3] > 0 {
@@ -427,8 +444,8 @@ Camera_Update_World_To_View :: proc(camera: ^Camera, renderer: ^Renderer_Object)
 				renderer.Filament,
 				f64(camera.field_of_view),
 				f64(rect[2]) / f64(rect[3]),
-				0.1,
-				1000,
+				near,
+				far,
 			)
 		}
 	}
@@ -582,6 +599,8 @@ Camera_clone :: proc(source: ^Object, destination: ^Object) {
 	dst := cast(^Camera)destination
 
 	dst.field_of_view = src.field_of_view
+	dst.near_plane = src.near_plane
+	dst.far_plane = src.far_plane
 	dst.CFrame = src.CFrame
 	dst.Focus = src.Focus
 
@@ -638,7 +657,8 @@ Camera_Namecall :: proc(
 		)
 		return 1, true
 	case "FrustumExtentsNearPlaneDistance", "FrustumExtentsFarPlaneDistance":
-		vm.PushNumber(L, 0)
+		near, far := Camera_Clip_Planes(cast(^Camera)object)
+		vm.PushNumber(L, method_name == "FrustumExtentsNearPlaneDistance" ? near : far)
 		return 1, true
 	case "GetFocusedPart":
 		Push_Object(L, nil)
@@ -656,6 +676,8 @@ camera_parallel_get :: proc(
 ) -> bool {
 	switch key {
 	case "FieldOfView",
+	     "NearPlane",
+	     "FarPlane",
 	     "InputEnabled",
 	     "Sensitivity",
 	     "CFrame",
@@ -713,6 +735,8 @@ Register_Camera :: proc(registry: ^Registry) {
 		_step_phase = .Render_3D,
 		properties = []string {
 			"FieldOfView",
+			"NearPlane",
+			"FarPlane",
 			"CFrame",
 			"Focus",
 			"CameraSubject",
@@ -746,6 +770,10 @@ Camera_Get :: proc(
 	switch key {
 	case "FieldOfView":
 		vm.PushNumber(L, f64(camera.field_of_view))
+	case "NearPlane":
+		vm.PushNumber(L, camera.near_plane)
+	case "FarPlane":
+		vm.PushNumber(L, camera.far_plane)
 	case "DiagonalFieldOfView":
 		width, height := Camera_Effective_Viewport(camera)
 		tangent_v := math.tan(math.to_radians(f64(camera.field_of_view)) * 0.5)
@@ -921,6 +949,17 @@ Camera_Set :: proc(
 	switch key {
 	case "FieldOfView":
 		camera.field_of_view = clamp(f32(vm.ArgNumber(L, index)), 1, 120)
+	case "NearPlane", "FarPlane":
+		value := vm.ArgNumber(L, index)
+		if math.is_nan(value) || math.is_inf(value) || value <= 0 {
+			_ = vm.RaiseError(
+				L,
+				key == "NearPlane" ? "NearPlane must be a positive finite number" : "FarPlane must be a positive finite number",
+			)
+			return true
+		}
+		value = clamp(value, CAMERA_MIN_NEAR_PLANE, CAMERA_MAX_FAR_PLANE)
+		if key == "NearPlane" {camera.near_plane = value} else {camera.far_plane = value}
 	case "CFrame":
 		if types == nil {
 			return false

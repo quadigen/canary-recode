@@ -48,6 +48,10 @@ Physics :: struct {
 	character_capsules:           map[kineffi.JPH_BodyID]^classes.Part,
 	deformable_contacts:          map[Deformable_Contact_Key]Deformable_Contact,
 	previous_deformable_contacts: map[Deformable_Contact_Key]Deformable_Contact,
+	active_contacts:              map[Contact_Pair_Key]i32,
+	character_bodies:             map[kineffi.JPH_BodyID]bool,
+	dormant_contacts:             map[Contact_Pair_Key]u8,
+	removed_contact_bodies:       map[kineffi.JPH_BodyID]^classes.Part,
 	gravity:                      f32,
 	mesh_shape_cache:             map[Physics_Shape_Cache_Key]kineffi.JPH_ShapeRef,
 	primitive_shape_cache:        []Physics_Primitive_Shape_Entry,
@@ -198,6 +202,10 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	delete(service.character_capsules)
 	delete(service.deformable_contacts)
 	delete(service.previous_deformable_contacts)
+	delete(service.active_contacts)
+	delete(service.character_bodies)
+	delete(service.dormant_contacts)
+	delete(service.removed_contact_bodies)
 	delete(service.bodies)
 	delete(service.body_ids)
 

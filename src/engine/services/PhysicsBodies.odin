@@ -163,11 +163,7 @@ physics_create_primitive_shape :: proc(
 	case .Ball:
 		return kineffi.JPH_SphereShape_Create(f32(max(min(half.x, min(half.y, half.z)), 0.001)))
 	case .Cylinder:
-		return kineffi.JPH_CylinderShape_Create(
-			f32(half.y),
-			f32(max(min(half.x, half.z), 0.001)),
-			0,
-		)
+		return physics_cylinder_shape(half)
 	case .Capsule:
 		return physics_capsule_shape(size)
 	case .Wedge:
@@ -260,6 +256,15 @@ physics_cone_shape :: proc(scale: datatypes.Vector3) -> kineffi.JPH_ShapeRef {
 	}
 	append(&points, kineffi.JPH_Vec3{0, f32(scale.y), 0})
 	return kineffi.JPH_ConvexHullShape_Create(raw_data(points), u32(len(points)), 0)
+}
+
+physics_cylinder_shape :: proc(half: datatypes.Vector3) -> kineffi.JPH_ShapeRef {
+	inner := kineffi.JPH_CylinderShape_Create(f32(half.x), f32(max(min(half.y, half.z), 0.001)), 0)
+	if inner == nil {return nil}
+	defer kineffi.JPH_Shape_Destroy(inner)
+	position := kineffi.JPH_Vec3{}
+	rotation := kineffi.JPH_Quat{0, 0, -math.SQRT_TWO * 0.5, math.SQRT_TWO * 0.5}
+	return kineffi.JPH_RotatedTranslatedShape_Create(inner, &position, &rotation)
 }
 
 physics_capsule_shape :: proc(size: datatypes.Vector3) -> kineffi.JPH_ShapeRef {
@@ -1183,6 +1188,7 @@ physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_i
 		}
 		kineffi.JPH_BodyInterface_RemoveAndDestroyBody(service.system.body_interface, body.body_id)
 	}
+	physics_contacts_body_removed(service, body.body_id)
 	delete_key(&service.body_to_part, body.body_id)
 
 
@@ -1195,6 +1201,7 @@ physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_i
 }
 
 physics_forget_part :: proc(service: ^Physics, part: ^classes.Part) {
+	defer physics_contacts_forget_part(service, part)
 	index := part.part_index
 	if index < 0 || index >= len(service.bodies) || service.bodies[index].object != &part.object {
 		index = physics_find_body_index(service, &part.object)
@@ -1662,6 +1669,7 @@ Physics_Ensure_Character_Capsule :: proc(
 	activation: kineffi.JPH_ActivationMode = coll.ragdoll ? .Activate : .DontActivate
 	kineffi.JPH_BodyInterface_AddBody(service.system.body_interface, body_id, activation)
 	coll.body_id = body_id
+	service.character_bodies[body_id] = true
 	if !deformable_only {service.body_to_part[coll.body_id] = root}
 	coll.deformable_only = deformable_only
 	coll.body_created = true
@@ -1886,7 +1894,9 @@ Physics_Destroy_Character_Capsule :: proc(service: ^Physics, coll: ^classes.Coll
 				coll.body_id,
 			)
 		}
+		physics_contacts_body_removed(service, coll.body_id)
 		delete_key(&service.body_to_part, coll.body_id)
+		delete_key(&service.character_bodies, coll.body_id)
 		coll.body_created = false
 		coll.deformable_only = false
 		coll.body_id = kineffi.JPH_BODY_ID_INVALID
@@ -2024,14 +2034,100 @@ Physics_Character_Touch_End :: proc(
 		if coll.touching_prev[body_id] {continue}
 		append(&new_contacts, body_id)
 	}
-
+	ended_contacts: [dynamic]kineffi.JPH_BodyID
+	defer delete(ended_contacts)
+	for body_id in coll.touching_prev {
+		if coll.touching_now[body_id] {continue}
+		append(&ended_contacts, body_id)
+	}
 
 	coll.touching_prev, coll.touching_now = coll.touching_now, coll.touching_prev
 	clear(&coll.touching_now)
 	for body_id in new_contacts {
 		if root.destroyed {break}
 		physics_fire_touched(service, body_id, root)
+		physics_character_collision_began(service, body_id, root)
 	}
+	for body_id in ended_contacts {
+		if root.destroyed {break}
+		physics_character_collision_ended(service, body_id, root)
+	}
+}
+
+physics_service_lua_state :: proc(service: ^Physics) -> ^vm.State {
+	if service == nil ||
+	   service.data_model == nil ||
+	   service.data_model.registry == nil ||
+	   service.data_model.registry.vm_state == nil {return nil}
+	return service.data_model.registry.vm_state.L
+}
+
+physics_closest_point_on_part :: proc(part: ^classes.Part, point: datatypes.Vector3) -> datatypes.Vector3 {
+	center := datatypes.CFrame_Position(part.cframe)
+	axes := [3]datatypes.Vector3 {
+		datatypes.CFrame_XVector(part.cframe),
+		datatypes.CFrame_YVector(part.cframe),
+		datatypes.CFrame_ZVector(part.cframe),
+	}
+	half := [3]f64{part.size.x * 0.5, part.size.y * 0.5, part.size.z * 0.5}
+	offset := datatypes.Vector3{point.x - center.x, point.y - center.y, point.z - center.z}
+	result := center
+	for axis, i in axes {
+		distance := clamp(offset.x * axis.x + offset.y * axis.y + offset.z * axis.z, -half[i], half[i])
+		result.x += axis.x * distance
+		result.y += axis.y * distance
+		result.z += axis.z * distance
+	}
+	return result
+}
+
+physics_character_contact_info :: proc(
+	service: ^Physics,
+	root, other: ^classes.Part,
+) -> Contact_Info {
+	origin := datatypes.CFrame_Position(root.cframe)
+	point := physics_closest_point_on_part(other, origin)
+	direction := datatypes.Vector3{point.x - origin.x, point.y - origin.y, point.z - origin.z}
+	length := math.sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
+	info := Contact_Info {
+		point_count = 1,
+	}
+	info.points[0] = point
+	if length > 1e-6 {
+		info.normal = {direction.x / length, direction.y / length, direction.z / length}
+	} else {
+		info.normal = {0, -1, 0}
+	}
+	registry := root.object.signal_registry
+	mine := classes.Part_Linear_Velocity(registry, &root.object)
+	theirs := classes.Part_Linear_Velocity(registry, &other.object)
+	info.relative_velocity = {theirs.x - mine.x, theirs.y - mine.y, theirs.z - mine.z}
+	return info
+}
+
+physics_character_collision_began :: proc(
+	service: ^Physics,
+	body_id: kineffi.JPH_BodyID,
+	root: ^classes.Part,
+) {
+	L := physics_service_lua_state(service)
+	other := physics_part_for_body(service, body_id)
+	if L == nil || other == nil || other == root || other.destroyed {return}
+	info := physics_character_contact_info(service, root, other)
+	part_collision_began(root, other, info, L)
+	part_collision_began(other, root, contact_info_flipped(info), L)
+}
+
+physics_character_collision_ended :: proc(
+	service: ^Physics,
+	body_id: kineffi.JPH_BodyID,
+	root: ^classes.Part,
+) {
+	L := physics_service_lua_state(service)
+	other := physics_part_for_body(service, body_id)
+	if L == nil || other == nil || other == root {return}
+	part_collision_ended(root, other, L)
+	part_collision_ended(other, root, L)
 }
 
 physics_fire_touched :: proc(

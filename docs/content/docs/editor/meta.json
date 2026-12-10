@@ -1,0 +1,19 @@
+{
+  "title": "Editor",
+  "pages": [
+    "index",
+    "project-manager",
+    "menus-and-ribbon",
+    "viewport",
+    "explorer",
+    "inspector",
+    "console-and-terminal",
+    "script-editor",
+    "playtesting",
+    "building-tools",
+    "script-tools",
+    "libraries-and-plugins",
+    "settings",
+    "theming"
+  ]
+}

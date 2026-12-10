@@ -25,6 +25,7 @@
     "MaterialService",
     "MemoryStoreService",
     "MessagingService",
+    "ModService",
     "PathfindingService",
     "Physics",
     "PhysicsService",

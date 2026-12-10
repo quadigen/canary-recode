@@ -36,6 +36,7 @@ print(score) -- 40
 | `InvokeServer(...)` | method | | Client calls the server and yields for the result. |
 | `InvokeClient(player, ...)` | method | | Server calls one client and yields for the result. |
 | `InvokeClients(...)` | method | | Server calls every client. |
+| `RateLimit` | `number` | Read/write | Server-side calls per second allowed from each player; 0 means unlimited. |
 
 Reading an unassigned slot returns `nil`. Assigning `nil` clears the handler; assigning anything that isn't a function leaves the previous handler in place.
 
@@ -71,6 +72,23 @@ Argument serialization failures and client-side RPC rate-limit failures raise er
 Successful networked RemoteFunction requests and responses may be compressed with Zstd level 1 when both peers support it. Small or incompressible responses stay uncompressed. See [RemoteEvent](/docs/RemoteEvent) for compression thresholds and the `GetStats()` counters.
 
 Calls time out after about 10 seconds. Build your protocol so a slow handler doesn't leave the caller hanging.
+
+## Per-player rate limit
+
+Set `RateLimit` on the server to cap how often each player can call this remote, in calls per second:
+
+```lua
+local remote = game:GetService("ReplicatedStorage").Attack
+remote.RateLimit = 10
+
+game:GetService("ReplicatorService").RemoteRateLimited:Connect(function(player, limited)
+    warn(player.Name, "is sending", limited.Name, "too fast")
+end)
+```
+
+Each player can make a short burst of up to `RateLimit` calls, then is held to that average rate. Extra calls don't run the handler; the caller gets `nil` and the message `RemoteFunction rate limit exceeded`. `ReplicatorService.RemoteRateLimited` fires with the player and the remote at most once per second for each pair. `GetStats().remoteCallsLimited` counts every rejected call.
+
+`RateLimit` defaults to 0, meaning no per-remote limit; the connection-wide limits still apply. Values range from 0 to 10000. It's a server-side setting, and clients always read 0.
 
 ## Which side can call
 

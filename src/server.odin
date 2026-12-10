@@ -2,7 +2,9 @@
 package main
 
 import sandbox "./sandboxed"
+import "core:c/libc"
 import "core:fmt"
+import "core:sync"
 import "core:time"
 import classes "engine/classes"
 import engine_runtime "engine/runtime"
@@ -10,6 +12,47 @@ import services "engine/services"
 import target "engine/target"
 import tracy "engine/util/odin-tracy"
 import vm "engine/vm"
+
+HEADLESS_CLOSE_TIMEOUT :: 30 * time.Second
+
+headless_stop_requested: i32
+
+headless_on_signal :: proc "c" (signal: i32) {
+	sync.atomic_store(&headless_stop_requested, 1)
+}
+
+headless_install_signals :: proc() {
+	libc.signal(libc.SIGINT, headless_on_signal)
+	libc.signal(libc.SIGTERM, headless_on_signal)
+}
+
+headless_close :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM) {
+	fmt.println("[Server] shutting down; running BindToClose handlers")
+	threads := services.DataModel_Begin_Close(script_vm.L, environment.services.data_model)
+	defer services.DataModel_Close_Release(script_vm.L, &threads)
+	started := time.tick_now()
+	previous := time.now()
+	for services.DataModel_Close_Pending(script_vm.L, &threads) &&
+	    time.tick_since(started) < HEADLESS_CLOSE_TIMEOUT {
+		now := time.now()
+		delta_time := f32(time.diff(previous, now)) / f32(time.Second)
+		previous = now
+		engine_runtime.Environment_Update_Step(environment, script_vm, min(delta_time, 0.1))
+		time.sleep(16 * time.Millisecond)
+	}
+	if len(threads) > 0 {
+		fmt.eprintf("[Server] %d BindToClose handlers were still running after 30 s\n", len(threads))
+	}
+	if object := services.Find_Service(&environment.services, "ReplicatorService");
+	   object != nil && object.object != nil {
+		replicator := cast(^services.ReplicatorService)object.object
+		services.Replication_Shutdown(replicator, script_vm.L, "The server is shutting down")
+		for _ in 0 ..< 10 {
+			services.Replication_Step(replicator, script_vm.L, 0.016)
+			time.sleep(10 * time.Millisecond)
+		}
+	}
+}
 
 run_headless :: proc(options: Startup_Options) -> bool {
 	tracy.SetThreadName("Main/Headless")
@@ -88,8 +131,10 @@ run_headless :: proc(options: Startup_Options) -> bool {
 			return false
 		}
 	}
+	headless_install_signals()
 	previous := time.now()
-	for !engine_runtime.Game_Exit_Requested(&environment.game_library) {
+	for !engine_runtime.Game_Exit_Requested(&environment.game_library) &&
+	    sync.atomic_load(&headless_stop_requested) == 0 {
 		now := time.now()
 		delta_time := f32(time.diff(previous, now)) / f32(time.Second)
 		previous = now
@@ -100,5 +145,6 @@ run_headless :: proc(options: Startup_Options) -> bool {
 		tracy.FrameMark()
 		time.sleep(16 * time.Millisecond)
 	}
+	headless_close(&environment, &script_vm)
 	return true
 }

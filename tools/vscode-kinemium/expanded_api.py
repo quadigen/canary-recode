@@ -1,9 +1,4 @@
-"""Additional source-reviewed Luau API contracts for the Kinemium runtime.
 
-No Roblox API dump is used. Contracts below are verified against the actual
-classes/services Odin implementations, primarily *Namecall and *Get. An API
-that is not implemented in Kinemium must not be added to this file.
-"""
 from native_signatures import Signature as S
 
 EXTRA_TYPES = '''-- Native interfaces and tables that are returned from Kinemium services.
@@ -42,8 +37,6 @@ declare extern type DataStorePages with
 end
 '''
 
-# Source-checked property types. These override registered properties only;
-# the generator never fabricates class members absent from native registration.
 PROPERTY_OVERRIDES: dict[str, dict[str, str]] = {
     'Instance': {
         'Name': 'string', 'ClassName': 'string', 'Parent': 'Instance?',
@@ -55,7 +48,10 @@ PROPERTY_OVERRIDES: dict[str, dict[str, str]] = {
     },
     'Lighting': {'QualityPreset': 'EnumQualityPreset'},
     'Players': {'LocalPlayer': 'Player?'},
-    'Player': {'Character': 'Model?', 'PlayerScripts': 'Instance?', 'PlayerGui': 'Instance?'},
+    'Player': {
+        'Character': 'Model?', 'PlayerScripts': 'PlayerScripts', 'PlayerGui': 'PlayerGui',
+        'Backpack': 'Backpack', 'StarterGear': 'StarterGear',
+    },
     'Workspace': {
         'CurrentCamera': 'Camera?', 'Terrain': 'Terrain?',
         'Dimension': 'EnumDimension', 'FinishedReplicating': 'RBXScriptSignal',
@@ -84,6 +80,7 @@ CLASS_METHODS: dict[str, dict[str, S]] = {
         'LoadCharacter': S('', 'Model?'),
         'GetMouse': S('', 'Mouse'),
         'GetNetworkPing': S('', 'number'),
+        'Kick': S('message: string?', '()'),
         'Teleport': S('destination: CFrame', '()'),
         'ApplyImpulse': S('impulse: Vector3', '()'),
     },
@@ -94,6 +91,15 @@ CLASS_METHODS: dict[str, dict[str, S]] = {
         **{name: S('', 'boolean') for name in (
             'IsServer','IsRunning','IsClient','IsStudio','IsEdit',
             'IsStandalone','IsSingleplayer','IsRunningAsync')},
+    },
+    'ReplicatorService': {
+        'StartServer': S('address: string?, port: number?, options: {tlsCertificate: string?, tlsPrivateKey: string?, iceServers: string?}?', 'ReplicatorService?'),
+        'ConnectClient': S('address: string?, port: number?', 'ReplicatorService?'),
+        'Shutdown': S('reason: string?', '()', 'Server-only: disconnect every player with ServerShutdown.'),
+        'GetConnectionStats': S('player: Player?', '{[string]: any}?', 'Ping, quality, traffic and transport of one connection.'),
+        'StartSignalingServer': S('address: string?, port: number?', 'ReplicatorService?'),
+        'StartP2PHost': S('name: string, signalingAddress: string?, signalingPort: number?', 'ReplicatorService?'),
+        'ConnectP2P': S('name: string, signalingAddress: string?, signalingPort: number?', 'ReplicatorService?'),
     },
     'TweenService': {
         'Create': S('target: Instance, tweenInfo: TweenInfo, goals: {[string]: any}', 'Tween'),

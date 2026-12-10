@@ -29,6 +29,7 @@ render_static_is_renderable :: proc(object: ^Object) -> bool {
 		Is_A_Class(object, &Cloth_Class) ||
 		Is_A_Class(object, &SoftBody_Class) ||
 		Is_A_Class(object, &Beam_Class) ||
+		Is_A_Class(object, &Trail_Class) ||
 		Is_A_Class(object, &RopeConstraint_Class) \
 	)
 }

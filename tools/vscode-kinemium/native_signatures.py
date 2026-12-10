@@ -164,7 +164,7 @@ def infer_method_signature(method: str, body: str, first_index: int = 2) -> Sign
         position = int(match.group('index') or match.group('dtindex') or match.group('enindex'))
         if position < first_index or position > 24:
             continue
-        kind = match.group('dt') or (('Enum' + match.group('enum')) if match.group('enum') else '')
+        kind = (match.group('dt') or '').replace('_', '') or (('Enum' + match.group('enum')) if match.group('enum') else '')
         if not kind:
             kind = {'Number':'number','Integer':'number','String':'string','Boolean':'boolean','Buffer':'buffer',
                     'Vector2':'Vector2','Vector3':'Vector3'}[match.group('typ')]

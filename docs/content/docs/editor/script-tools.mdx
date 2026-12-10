@@ -1,0 +1,108 @@
+---
+title: Script tools
+description: Search code, profile frames, debug with breakpoints, map script dependencies, and analyze what a scene costs.
+---
+
+The Script ribbon tab opens the tools for working with code. Scene Analysis, on the View tab, is here too because it answers the same kind of question: what's making the game slow or heavy?
+
+## Find in Project
+
+**Script → Find In Project** opens a window that searches the source of every script in the game.
+
+![Find in Project searching for "Coins"](/editor/find-in-place.png)
+
+Type a search and press `Enter`. The summary line shows how many matches it found, in how many scripts, and how long the search took. Results are grouped by where each script lives in the tree, and each result shows its line and column. Click a result to open the script at that spot.
+
+The filter button next to the search box sets options:
+
+| Option | Effect |
+| --- | --- |
+| Match case | Only match text with the same capitalization. |
+| Whole word | Don't match inside longer words. |
+| Regular expression | Treat the search as a regular expression. |
+| Selection only | Only search the scripts selected in the Explorer. |
+| Script / LocalScript / ModuleScript | Which kinds of script to include. |
+| Include / Exclude paths | Only search, or skip, scripts whose path contains one of these strings. Separate several with semicolons. Matching ignores case. |
+
+**Reset** in the filter panel puts every option back.
+
+## Profiler
+
+**Script → Profiler** shows where each frame's time goes.
+
+![The Profiler](/editor/profiler.png)
+
+The top left shows the current frame rate and frame time. **CPU Usage** breaks the frame down into categories such as rendering, scripts, physics, animation, garbage collection, global illumination, and UI. The bar chart next to it is the recent history of frames, with guide lines at 60 and 30 frames per second.
+
+The tabs below show detail:
+
+| Tab | What it shows |
+| --- | --- |
+| Timeline | Every profiled zone in the selected frame, laid out in time. Use **Zoom in** and **Zoom out** to look closer. |
+| Threads | Each Luau thread's CPU time, resumes, and memory allocation per frame. |
+| Scripts | Each script's CPU time per frame, resumes and allocations per second, live memory, and totals. |
+
+**LIVE** means the profiler is following the newest frame. **Pause** freezes it so you can study one frame, and the arrows step back and forward through the history.
+
+## Debugger
+
+**Script → Debugger** opens the Luau Debugger.
+
+![The Luau Debugger](/editor/debugger.png)
+
+To debug a script:
+
+1. Open the script and press `F9` on a line to set a breakpoint. The **Breakpoints** list at the bottom of the debugger shows every breakpoint you've set.
+2. Click **Attach** before you start the playtest.
+3. Pick **Server** or **Client**, depending on which side the script runs on.
+4. Start a [playtest](/docs/editor/playtesting). When a breakpoint is hit, that thread pauses and appears under **Paused Threads**.
+5. Select the thread to see its **Call Stack**, and select a frame to see its **Locals**.
+
+| Button | What it does |
+| --- | --- |
+| Attach / Detach | Turns debugging on or off. |
+| Pause | Pauses running scripts. |
+| Continue | Resumes the selected thread. |
+| Step Into | Runs to the next line, entering function calls. |
+| Step Over | Runs to the next line in the current function. |
+| Step Out | Runs until the current function returns. |
+| Refresh | Reloads the thread list. |
+
+## Dependencies
+
+**Script → Dependencies** opens the Script Dependency Explorer, a graph of which scripts `require()` which modules.
+
+![The Script Dependency Explorer](/editor/dependencies.png)
+
+Each bubble is a script, and each line is a `require()`. Drag to pan, scroll to zoom, and press `F` or click **Fit graph** to fit everything in view. Double-click a bubble to open that script, or select one to see its details on the right.
+
+| Control | What it does |
+| --- | --- |
+| Refresh | Rescans every script. |
+| Physics | Turns the graph's springy auto-layout on or off. |
+| Isolated | Shows or hides scripts that don't require anything and aren't required by anything. |
+| Cycles | Shows only scripts caught in circular requires, where modules end up requiring each other. |
+| Script / LocalScript / ModuleScript | Which kinds of script to show. |
+
+The status line at the bottom counts scripts, links, and any `require()` calls the explorer couldn't resolve.
+
+## Scene Analysis
+
+**View → Scene Analysis** breaks the game down to show where memory and rendering time go.
+
+![Scene Analysis showing script memory](/editor/scene-analysis.png)
+
+Pick what to measure from the dropdown:
+
+| Mode | What it shows |
+| --- | --- |
+| Script Memory Usage | Memory used by each script. |
+| Memory Overview | Memory by category. |
+| Unparented Instances | Objects that are no longer in the tree but are still held in memory, often a sign of a leak. |
+| Instance Composition | How many objects of each class exist. |
+| Audio Memory | Memory used by sounds. |
+| Animation Memory | Memory used by animations. |
+| Triangle Composition | Which meshes and parts contribute the most triangles. |
+| Profiler Render Stats | Rendering statistics from the profiler. |
+
+The block chart at the top shows each entry's share at a glance, and the table below lists them with exact values. Use the search box to narrow the list, **Pause** to freeze the numbers, and the refresh button to update them.

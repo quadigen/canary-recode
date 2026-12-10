@@ -14,6 +14,30 @@ RemoteEvent :: struct {
 	using object:    Object,
 	on_server_event: ^signals.Signal,
 	on_client_event: ^signals.Signal,
+	rate_limit:      f64,
+}
+
+REMOTE_RATE_LIMIT_MAX :: 10000
+
+Remote_Rate_Limit_Set :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	target: ^f64,
+	value_index: int,
+) -> bool {
+	if !vm.IsNumber(L, value_index) {
+		_ = vm.RaiseError(L, "RateLimit expects a number")
+		return true
+	}
+	value := vm.ArgNumber(L, value_index)
+	if !(value >= 0 && value <= REMOTE_RATE_LIMIT_MAX) {
+		_ = vm.RaiseError(L, "RateLimit must be between 0 and 10000 calls per second")
+		return true
+	}
+	if target^ == value {return true}
+	target^ = value
+	Object_Fire_Property_Changed(object, "RateLimit", L)
+	return true
 }
 
 RemoteEvent_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -73,10 +97,28 @@ RemoteEvent_get :: proc(
 	case "OnClientEvent":
 		RemoteEvent_ensure_signals(remote_event)
 		signals.Push(L, remote_event.on_client_event)
+	case "RateLimit":
+		vm.PushNumber(L, remote_event.rate_limit)
 	case:
 		return false
 	}
 	return true
+}
+
+RemoteEvent_set :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	datatype_registry: ^datatypes.Registry,
+	enum_registry: ^enums.Registry,
+	key: string,
+	value_index: int,
+) -> bool {
+	if key != "RateLimit" {return false}
+	return Remote_Rate_Limit_Set(L, object, &(cast(^RemoteEvent)object).rate_limit, value_index)
+}
+
+RemoteEvent_clone :: proc(source: ^Object, destination: ^Object) {
+	(cast(^RemoteEvent)destination).rate_limit = (cast(^RemoteEvent)source).rate_limit
 }
 
 RemoteEvent_Server_Signal :: proc(remote_event: ^RemoteEvent) -> ^signals.Signal {
@@ -96,6 +138,9 @@ Register_RemoteEvent :: proc(registry: ^Registry) {
 		RemoteEvent_construct,
 		RemoteEvent_destroy,
 		get = RemoteEvent_get,
+		set = RemoteEvent_set,
+		clone = RemoteEvent_clone,
+		properties = []string{"RateLimit"},
 		events = []string{"OnServerEvent", "OnClientEvent"},
 		methods = []string{"FireServer", "FireClient", "FireAllClients"},
 	)

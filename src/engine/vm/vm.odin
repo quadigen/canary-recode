@@ -605,6 +605,15 @@ Remove :: proc(L: ^State, index: int) {
 	luauh.lua_remove(L, i32(index))
 }
 
+RebindUserdata :: proc(L: ^State, index: int, binding: ^Userdata_Binding) -> bool {
+	header := userdata_header(L, index)
+	if header == nil || binding == nil || header.binding == nil || header.binding.name != binding.name {
+		return false
+	}
+	header.binding = binding
+	return true
+}
+
 PushLightUserdata :: proc(L: ^State, value: rawptr, tag: i32 = 0) {
 	luauh.lua_pushlightuserdatatagged(L, value, tag)
 }
@@ -1517,6 +1526,7 @@ LoadSource :: proc(
 	L: ^State,
 	source: string,
 	chunk_name: string = "Kinemium",
+	environment: int = 0,
 ) -> (
 	ok: bool,
 	err: string,
@@ -1557,7 +1567,7 @@ LoadSource :: proc(
 
 	defer luauh.luau_free(cast(rawptr)bytecode)
 
-	status := luauh.luau_load(L, c_chunk, bytecode, bytecode_size, 0)
+	status := luauh.luau_load(L, c_chunk, bytecode, bytecode_size, i32(environment))
 
 	if status != 0 {
 		err = get_stack_error(L)

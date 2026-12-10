@@ -14,7 +14,7 @@ Security_Requirement :: struct {
 }
 
 THREAD_SECURITY_NONE :: Thread_Security_Capabilities{}
-THREAD_SECURITY_ALL :: Thread_Security_Capabilities{~u64(0), ~u64(0)}
+THREAD_SECURITY_ALL :: Thread_Security_Capabilities{~u64(0), ~(SANDBOX_ID_MASK | SANDBOX_FLAG_MASK)}
 SECURITY_REQUIREMENT_NONE :: Security_Requirement{}
 
 SecurityRequirementFromCapabilities :: proc(
@@ -230,4 +230,81 @@ RunInternal :: proc(
 	err: string,
 ) {
 	return RunWithSecurityCapabilities(vm, source, THREAD_SECURITY_ALL, chunk_name)
+}
+
+SANDBOX_FLAG_CAPABILITY :: 119
+SANDBOX_ID_FIRST_CAPABILITY :: 100
+SANDBOX_ID_BIT_COUNT :: 16
+SANDBOX_ID_MASK :: u64(0xFFFF) << u64(SANDBOX_ID_FIRST_CAPABILITY - 64)
+SANDBOX_FLAG_MASK :: u64(1) << u64(SANDBOX_FLAG_CAPABILITY - 64)
+
+sandbox_revoked: map[u16]bool
+sandbox_next_id: u16
+
+NewSandboxId :: proc() -> (u16, bool) {
+	if sandbox_next_id == max(u16) {return 0, false}
+	sandbox_next_id += 1
+	return sandbox_next_id, true
+}
+
+CapabilitiesSandboxId :: proc(capabilities: Thread_Security_Capabilities) -> (u16, bool) {
+	if capabilities.bits_high & SANDBOX_FLAG_MASK == 0 {return 0, false}
+	return u16((capabilities.bits_high & SANDBOX_ID_MASK) >> u64(SANDBOX_ID_FIRST_CAPABILITY - 64)), true
+}
+
+ThreadSandboxId :: proc(L: ^State) -> (u16, bool) {
+	return CapabilitiesSandboxId(GetThreadSecurityCapabilities(L))
+}
+
+SandboxCapabilities :: proc(id: u16) -> Thread_Security_Capabilities {
+	result := THREAD_SECURITY_NONE
+	result.bits_high = SANDBOX_FLAG_MASK | (u64(id) << u64(SANDBOX_ID_FIRST_CAPABILITY - 64))
+	return result
+}
+
+RevokeSandbox :: proc(id: u16) {
+	sandbox_revoked[id] = true
+}
+
+CapabilitiesRevoked :: proc(capabilities: Thread_Security_Capabilities) -> bool {
+	id, sandboxed := CapabilitiesSandboxId(capabilities)
+	return sandboxed && sandbox_revoked[id]
+}
+
+ThreadTrustAtLeast :: proc(L: ^State, capabilities: Thread_Security_Capabilities) -> bool {
+	current := GetThreadSecurityCapabilities(L)
+	current_id, current_sandboxed := CapabilitiesSandboxId(current)
+	other_id, other_sandboxed := CapabilitiesSandboxId(capabilities)
+	if current_sandboxed && (!other_sandboxed || other_id != current_id) {return false}
+	mask := ~(SANDBOX_ID_MASK | SANDBOX_FLAG_MASK)
+	return(
+		current.bits_low & capabilities.bits_low == capabilities.bits_low &&
+		current.bits_high & capabilities.bits_high & mask == capabilities.bits_high & mask \
+	)
+}
+
+SandboxGetMetatable :: proc "c" (L: ^State) -> i32 {
+	context = tracy.DefaultContext()
+	if TypeOf(L, 1) != .Table || luauh.lua_getmetatable(L, 1) == 0 {
+		PushNil(L)
+		return 1
+	}
+	_ = GetField(L, -1, "__metatable")
+	if TypeOf(L, -1) != .Nil {return 1}
+	Pop(L)
+	return 1
+}
+
+PushFrozenTableCopy :: proc(L: ^State, index: int) {
+	source := luauh.lua_absindex(L, i32(index))
+	NewTable(L)
+	copy_index := StackTop(L)
+	PushNil(L)
+	for Next(L, int(source)) {
+		PushValue(L, -2)
+		PushValue(L, -2)
+		RawSet(L, copy_index)
+		Pop(L)
+	}
+	SetReadonly(L, copy_index, true)
 }

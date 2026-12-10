@@ -25,7 +25,11 @@ bool kine_crashpad_start(const char* handler_path,
                          const char* upload_url,
                          const char* const* annotation_keys,
                          const char* const* annotation_values,
-                         int annotation_count);
+                         int annotation_count,
+                         const char* const* attachment_paths,
+                         int attachment_count,
+                         const char* screenshot_path);
+bool kine_crashpad_capture_log(const char* log_path, const char* home);
 
 
 

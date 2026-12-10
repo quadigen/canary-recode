@@ -22,6 +22,17 @@ map_keep_child :: proc(parent, child: ^classes.Object) -> bool {
 	)
 }
 
+map_adopt_saved_camera :: proc(workspace: ^Workspace, child: ^classes.Object) {
+	if workspace == nil || child == nil || child.class != &classes.Camera_Class {return}
+	live := workspace.current_camera
+	if live == nil || &live.object == child {return}
+	saved := cast(^classes.Camera)child
+	live.CFrame = saved.CFrame
+	live.Focus = saved.Focus
+	live.field_of_view = saved.field_of_view
+	classes.Camera_Sync_Angles_From_CFrame(live)
+}
+
 clear_editor_selection :: proc(registry: ^Registry, L: ^vm.State) {
 	if registry.mode != .Editor {return}
 	if descriptor := Find_Service(registry, "Selection");
@@ -124,6 +135,9 @@ Restore_Map :: proc(
 		kept := slice.clone(target.children[:], context.temp_allocator)
 		children := slice.clone(source.children[:], context.temp_allocator)
 		for child in children {
+			if registry.mode != .Editor && classes.Is_A(source, "Workspace") {
+				map_adopt_saved_camera(cast(^Workspace)target, child)
+			}
 			if map_keep_child(source, child) || map_is_saved_editor_helper(kept, child) {
 				classes.Destroy_Hierarchy(child)
 			} else {

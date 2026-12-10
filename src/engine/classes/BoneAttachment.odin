@@ -28,6 +28,7 @@ bone_attachment_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	b := cast(^BoneAttachment)object
 	Cloth_Forget_Attachment(object)
 	Beam_Forget_Attachment(object)
+	Trail_Forget_Attachment(object)
 	handles_forget_adornee(object)
 	delete(b.bone_name)
 	Object_Destroy(object)

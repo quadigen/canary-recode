@@ -113,6 +113,7 @@ Datatype_Id :: enum u16 {
 	Vector3int16,
 	Rect,
 	Animated,
+	Spline,
 }
 
 
@@ -172,6 +173,8 @@ Datatype_Id_Name :: proc(id: Datatype_Id) -> string {
 		return "Vector3int16"
 	case .Rect:
 		return "Rect"
+	case .Spline:
+		return "Spline"
 	}
 	return fmt.tprintf("datatype #%d", int(id))
 }
@@ -803,6 +806,8 @@ datatype_id_of_binding :: proc(name: string) -> (Datatype_Id, bool) {
 		return .Vector3int16, true
 	case "Rect":
 		return .Rect, true
+	case "Spline":
+		return .Spline, true
 	}
 	return {}, false
 }
@@ -909,6 +914,18 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		value := cast(^datatypes.NumberRange)ptr
 		write_f32(w, value.Min)
 		write_f32(w, value.Max)
+	case .Spline:
+		value := cast(^datatypes.Spline)ptr
+		flags: u8 = 0
+		if value.Closed {flags |= 1}
+		if value.Linear {flags |= 2}
+		write_u8(w, flags)
+		write_u32(w, u32(len(value.Points)))
+		for point in value.Points {
+			write_coordinate(w, point.x)
+			write_coordinate(w, point.y)
+			write_coordinate(w, point.z)
+		}
 	case .NumberSequence:
 		value := cast(^datatypes.NumberSequence)ptr
 		write_u32(w, u32(len(value.Keypoints)))
@@ -1418,6 +1435,33 @@ read_datatype_value_record :: proc(
 
 		datatypes.Push_NumberSequence(L, registry, datatypes.NumberSequence{Keypoints = keypoints})
 		delete(keypoints)
+	case .Spline:
+		flags, flags_ok := read_u8(r)
+		if !flags_ok {
+			return false
+		}
+		count, ok := read_u32(r)
+		if !ok {
+			return false
+		}
+		if count < 2 || count > datatypes.SPLINE_MAX_POINTS || count > u32((len(r.data) - r.pos) / 12) {
+			return reader_fail(r, .Malformed_Record, "spline declares %d points", count)
+		}
+		points := make([]datatypes.Vector3, count)
+		defer delete(points)
+		for i in 0 ..< int(count) {
+			values := [3]f64{}
+			if !read_coordinates(r, values[:]) {
+				return false
+			}
+			points[i] = {values[0], values[1], values[2]}
+		}
+		spline, spline_ok := datatypes.Spline_New(points, flags & 1 != 0, flags & 2 != 0)
+		if !spline_ok {
+			return reader_fail(r, .Malformed_Record, "spline points are invalid")
+		}
+		datatypes.Push_Spline(L, registry, spline)
+		datatypes.Spline_Destroy(spline)
 	case .PathWaypoint:
 		values := [3]f64{}
 		if !read_coordinates(r, values[:]) {
@@ -1901,6 +1945,7 @@ read_class_property :: proc(
 
 
 property_is_instance_reference :: proc(object: ^classes.Object, property: string) -> bool {
+	if classes.Custom_Property_Is_Instance(object.signal_registry, object, property) {return true}
 	if classes.Audio_Property_Is_Instance_Reference(object, property) {return true}
 	if classes.Physics2D_Property_Is_Instance_Reference(object, property) {return true}
 	if object.class == &classes.ObjectValue_Class && property == "Value" {return true}
@@ -1927,7 +1972,8 @@ property_is_instance_reference :: proc(object: ^classes.Object, property: string
 		(property == "Attachment0" || property == "Attachment1") &&
 		(object.class == &classes.Cloth_Class ||
 				classes.Is_A_Class(object, &classes.Constraint_Class) ||
-				object.class == &classes.Beam_Class) \
+				object.class == &classes.Beam_Class ||
+				object.class == &classes.Trail_Class) \
 	)
 }
 
@@ -1989,7 +2035,12 @@ write_instance :: proc(
 	if w.version >= KINE_REFERENCE_VERSION {
 		w.instance_indices[object] = u32(len(w.instance_indices)) + 1
 	}
-	write_symbol(w, object.class.name)
+	serialized_name, serialized_base := classes.Custom_Class_Serialized_Name(object)
+	if serialized_base != "" {
+		write_symbol(w, fmt.tprintf("%s\x00%s", serialized_name, serialized_base))
+	} else {
+		write_symbol(w, serialized_name)
+	}
 	write_symbol(w, object.name)
 	write_u8(w, object.archivable ? 1 : 0)
 	write_i64(w, object.unique_id.Random)
@@ -2133,6 +2184,30 @@ write_instance :: proc(
 			}
 		}
 	}
+	extras := classes.Custom_Class_Placeholder_Extras(registry, object)
+	for key in extras {
+		ref, stored := classes.object_imported_value(object, key)
+		if !stored {continue}
+		base := vm.StackTop(L)
+		vm.PushRegistryReference(L, ref)
+		offset := len(w.data)
+		symbol_count := len(w.symbols)
+		write_symbol(w, key)
+		target := classes.Object_From_Argument(L, base + 1)
+		if w.version >= KINE_REFERENCE_VERSION && target != nil {
+			write_u8(w, u8(Value_Tag.InstanceReference))
+			append(&w.instance_patches, Instance_Reference_Patch{len(w.data), target})
+			write_u32(w, 0)
+			property_count += 1
+		} else if write_value(w, L, registry, base + 1) {
+			property_count += 1
+		} else {
+			rollback_symbols(w, offset, symbol_count)
+			report_skip(w, object, "property %q", key)
+		}
+		vm.SetStackTop(L, base)
+	}
+	delete(extras)
 	patch_u32(w, property_count_offset, property_count)
 
 
@@ -2216,7 +2291,10 @@ apply_property :: proc(
 	if L == nil || object == nil || descriptor == nil {
 		return false, ""
 	}
-	_ = registry
+	if classes.Custom_Class_Store_Placeholder_Value(L, registry, object, key, value_index) {
+		vm.SetStackTop(L, value_index - 1)
+		return true, ""
+	}
 
 	apply_context := deserialize_apply_context {
 		registry   = registry,
@@ -2356,6 +2434,17 @@ read_instance :: proc(
 	if !ok {
 		return nil, reader_context(r, "while reading an instance's class name")
 	}
+	placeholder_name := ""
+	if separator := strings.index_byte(class_name, 0); separator >= 0 {
+		custom_name := class_name[:separator]
+		root_name := class_name[separator + 1:]
+		if classes.Find_Class(registry, custom_name) != nil {
+			class_name = custom_name
+		} else {
+			class_name = root_name
+			placeholder_name = custom_name
+		}
+	}
 
 
 	object, object_ok := classes.Push_New(registry, &vm.VM{L = L}, class_name, false)
@@ -2425,6 +2514,9 @@ read_instance :: proc(
 		}
 	}
 
+	if placeholder_name != "" {
+		classes.Custom_Class_Mark_Placeholder(object, placeholder_name)
+	}
 	descriptor := classes.Find_Class(registry, class_name)
 	if descriptor == nil {
 		classes.Destroy_Hierarchy(object)
@@ -3536,6 +3628,7 @@ Deserialize :: proc(
 		}
 		delete(apply_err)
 	}
+	classes.Custom_Class_Run_Init_List(L, reader.instances[:])
 	return object, Error_None
 }
 

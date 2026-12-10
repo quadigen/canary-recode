@@ -8,6 +8,7 @@ import "core:strings"
 import "core:time"
 
 import kineffi "../bindings"
+import crash "../crash"
 import sdl3 "../platform"
 import profiling "../profiling"
 import target "../target"
@@ -108,6 +109,7 @@ when !KINE_RENDERER_GL {
 		SkiaSurface:                  ^kineffi.KineSkiaSurface,
 		Filament:                     ^kineffi.KineFilamentContext,
 		HasViewportRect:              bool,
+		CameraProjection:             [3]f64,
 		RenderFilament:               bool,
 		ViewportRect:                 [4]i32,
 		ViewportRect_Host:            bool,
@@ -167,12 +169,14 @@ when !KINE_RENDERER_GL {
 		renderer.ViewportRect = {x, y, width, height}
 
 		if changed && renderer.Filament != nil {
+			projection := renderer.CameraProjection
+			if projection[0] <= 0 {projection = {60, 0.1, 1000}}
 			kineffi.Kine_Filament_SetCameraPerspective(
 				renderer.Filament,
-				60,
+				projection[0],
 				f64(width) / f64(height),
-				0.1,
-				1000,
+				projection[1],
+				projection[2],
 			)
 		}
 		return true
@@ -325,6 +329,10 @@ when !KINE_RENDERER_GL {
 				return
 			}
 			fmt.eprintln("[Kine] Odin compositor and Vulkan presentation enabled")
+		}
+		if kineffi.Kine_VulkanCompositor_IsOffscreen(compositor) == 0 {
+			images := kineffi.Kine_VulkanCompositor_GetSwapchainImages(compositor, nil, 0)
+			if images > 0 {crash.set_swapchain_image_count(images)}
 		}
 		defer {
 			native_compositor.detach(&wsi)

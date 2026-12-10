@@ -348,6 +348,7 @@ Object_Hierarchy_Signal :: proc(self: ^Object, kind: Hierarchy_Signal_Kind) -> ^
 }
 
 Object_Fire_Destroying :: proc(self: ^Object) {
+	if self != nil && !vm.Is_Closing() {Custom_Hook_Destroying(self)}
 	if self == nil ||
 	   self.event_state == nil ||
 	   self.event_state.destroying == nil ||
@@ -719,7 +720,10 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 	surfacegui_mark_dirty_for(self)
 
 	self.destroyed = true
-	if Is_A_Class(self, &Attachment_Class) {Beam_Forget_Attachment(self)}
+	if Is_A_Class(self, &Attachment_Class) {
+		Beam_Forget_Attachment(self)
+		Trail_Forget_Attachment(self)
+	}
 	if Is_A_Class(self, &Part2D_Class) {
 		part := cast(^Part2D)self
 		if part.physics_owner != nil && part.physics_release != nil {
@@ -847,6 +851,9 @@ Get_Full_Name :: proc(self: ^Object) -> string {
 
 Object_Is_Accessible :: proc(L: ^vm.State, object: ^Object) -> bool {
 	if object == nil {
+		return false
+	}
+	if !Sandbox_Object_Accessible(L, object) {
 		return false
 	}
 
@@ -1465,6 +1472,9 @@ clone_base_state :: proc(L: ^vm.State, source: ^Object, destination: ^Object) {
 	destination.replication_mode = source.replication_mode
 	delete(destination.replication_group)
 	destination.replication_group = strings.clone(source.replication_group)
+	if placeholder, found := Custom_Class_Placeholder_Name(source); found {
+		Custom_Class_Mark_Placeholder(destination, placeholder)
+	}
 
 
 	Object_Copy_Metadata(L, source, destination)
@@ -1486,6 +1496,7 @@ Clone_Object :: proc(L: ^vm.State, registry: ^Registry, source: ^Object) -> (^Ob
 	if !ok {return nil, false}
 
 	remap_cloned_instance_refs(L, registry, clones)
+	Custom_Class_Run_Init_Tree(L, destination, clones)
 	return destination, true
 }
 
@@ -1501,6 +1512,7 @@ remap_cloned_instance_refs :: proc(
 			descriptor := Find_Class(registry, original.class.name)
 			if descriptor != nil {imported_remap_references(L, descriptor, copy, clones)}
 		}
+		Custom_Class_Remap_Cloned(L, copy, clones)
 		if Is_A_Class(original, &Model_Class) {
 			model := cast(^Model)copy
 			model.primary_part = clones[model.primary_part]
@@ -1519,6 +1531,15 @@ remap_cloned_instance_refs :: proc(
 			}
 			if endpoint := clones[constraint.attachment1]; endpoint != nil {
 				constraint.attachment1 = endpoint
+			}
+		}
+		if Is_A_Class(original, &Trail_Class) {
+			trail := cast(^Trail)copy
+			if endpoint := clones[trail.attachment0]; endpoint != nil {
+				trail.attachment0 = endpoint
+			}
+			if endpoint := clones[trail.attachment1]; endpoint != nil {
+				trail.attachment1 = endpoint
 			}
 		}
 		if Is_A_Class(original, &Beam_Class) {
@@ -1565,6 +1586,9 @@ clone_object_tree :: proc(
 	bool,
 ) {
 	if !source.archivable {return nil, false}
+	if Sandbox_Class_Forbidden(source.class) {
+		if _, sandboxed := vm.ThreadSandboxId(L); sandboxed {return nil, false}
+	}
 	destination, ok := Push_New(registry, &vm.VM{L = L}, Get_Class_Name(source), false)
 	if !ok || destination == nil {return nil, false}
 

@@ -665,6 +665,20 @@ replication_encode_value :: proc(
 				replication_put_f32(bytes, value.Keypoints[i].Value)
 				replication_put_f32(bytes, value.Keypoints[i].Envelope)
 			}
+		} else if binding.name == "Spline" {
+			value := cast(^datatypes.Spline)vm.UserdataValue(L, index)
+			if value == nil || len(value.Points) > datatypes.SPLINE_MAX_POINTS {return false}
+			append(bytes, 24)
+			flags: u8 = 0
+			if value.Closed {flags |= 1}
+			if value.Linear {flags |= 2}
+			append(bytes, flags)
+			replication_put_u32(bytes, u32(len(value.Points)))
+			for point in value.Points {
+				replication_put_f64(bytes, point.x)
+				replication_put_f64(bytes, point.y)
+				replication_put_f64(bytes, point.z)
+			}
 		} else if binding.name == "Font" {
 			append(bytes, 15)
 			value := cast(^datatypes.Font)vm.UserdataValue(L, index)
@@ -970,6 +984,30 @@ replication_decode_value :: proc(
 		   0 {reader.valid = false; vm.PushNil(L); return}
 		if tag ==
 		   22 {vm.PushNumber(L, f64(transmute(i8)replication_read_u8(reader)))} else {vm.PushNumber(L, f64(replication_read_f32(reader)))}
+	case 24:
+		if reader.offset >= len(reader.data) {reader.valid = false; vm.PushNil(L); return}
+		flags := reader.data[reader.offset]
+		reader.offset += 1
+		count := replication_read_u32(reader)
+		if !reader.valid ||
+		   count < 2 ||
+		   count > datatypes.SPLINE_MAX_POINTS ||
+		   int(count) > (len(reader.data) - reader.offset) / 24 {
+			reader.valid = false; vm.PushNil(L); return
+		}
+		points := make([]datatypes.Vector3, count)
+		defer delete(points)
+		for i in 0 ..< int(count) {
+			points[i] = {
+				replication_read_f64(reader),
+				replication_read_f64(reader),
+				replication_read_f64(reader),
+			}
+		}
+		spline, ok := datatypes.Spline_New(points, flags & 1 != 0, flags & 2 != 0)
+		if !reader.valid || !ok {reader.valid = false; vm.PushNil(L); return}
+		datatypes.Push_Spline(L, datatype_registry, spline)
+		datatypes.Spline_Destroy(spline)
 	case 21:
 		size := replication_read_u32(reader)
 		if !reader.valid ||

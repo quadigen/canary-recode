@@ -35,6 +35,7 @@ remote:FireServer(3)
 | `FireServer(...)` | method | Client sends an event to the server. |
 | `FireClient(player, ...)` | method | Server sends an event to one player. |
 | `FireAllClients(...)` | method | Server sends an event to every connected client. |
+| `RateLimit` | number | Server-side calls per second allowed from each player; 0 means unlimited. See [per-player rate limit](#per-player-rate-limit). |
 
 Both signals are created lazily the first time the property is read.
 
@@ -77,6 +78,23 @@ Reliable RemoteEvents automatically use Zstd level 1 when both peers advertise s
 The client currently permits at most 200 outgoing RPC packets, 1.5 MiB of actual wire traffic, and 1.5 MiB of expanded remote payload per second. The expanded limit prevents highly compressed floods from exceeding the server's inbound decoding budget. The server also enforces inbound limits. Sending a burst above those limits raises an error on the client; events are not automatically queued for later delivery. Pace high-frequency events, send fewer messages, or split large payloads into application-managed chunks.
 
 Use `ReplicatorService:GetStats()` to inspect `remoteZstdSent`, `remoteZstdReceived`, and `remoteZstdBytesSaved`. The savings counter measures payload bytes avoided by successfully transmitted compressed packets.
+
+## Per-player rate limit
+
+Set `RateLimit` on the server to cap how often each player can call this remote, in calls per second:
+
+```lua
+local remote = game:GetService("ReplicatedStorage").Attack
+remote.RateLimit = 10
+
+game:GetService("ReplicatorService").RemoteRateLimited:Connect(function(player, limited)
+    warn(player.Name, "is sending", limited.Name, "too fast")
+end)
+```
+
+Each player can make a short burst of up to `RateLimit` calls, then is held to that average rate. Extra events are dropped before `OnServerEvent` runs; the sending client isn't told. `ReplicatorService.RemoteRateLimited` fires with the player and the remote at most once per second for each pair. `GetStats().remoteCallsLimited` counts every rejected call.
+
+`RateLimit` defaults to 0, meaning no per-remote limit; the connection-wide limits still apply. Values range from 0 to 10000. It's a server-side setting, and clients always read 0.
 
 ## Notes
 

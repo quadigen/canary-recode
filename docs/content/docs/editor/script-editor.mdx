@@ -1,0 +1,102 @@
+---
+title: Script editor
+description: Edit Luau with type checking, autocomplete, and navigation, and keep scripts in sync with files on disk.
+---
+
+Double-click a script in the [Explorer](/docs/editor/explorer) to open it. Scripts open as tabs over the viewport, and closing the last tab brings the viewport back.
+
+![The script editor](/getting-started/script-editor.png)
+
+## Creating scripts
+
+**Script → New Script** opens a small dialog:
+
+1. Pick **Server**, **Client**, or **Module**. The dialog says what each kind is for and where it'll go.
+2. Type a name and press `Enter`.
+
+| Kind | Creates | In | Saved as |
+| --- | --- | --- | --- |
+| Server | `Script` | `ServerScriptService` | `scripts/server/Name.server.luau` |
+| Client | `LocalScript` | `StarterPlayer.StarterPlayerScripts` | `scripts/client/Name.client.luau` |
+| Module | `ModuleScript` | `ReplicatedStorage` | `scripts/shared/Name.luau` |
+
+If a folder inside one of those services is selected, the script goes into that folder instead. The new script opens straight away. You can also create a script from the Explorer's **Add New Class…** menu, or by adding a file to the project folder. See [Scripts live in files](#scripts-live-in-files).
+
+## What it does for you
+
+- **Type checking.** The editor checks your code against the engine's API as you type. Problems are underlined, and the status bar shows how many there are, or **No problems**. If the status bar shows **Syntax only · type checking unavailable** in yellow, the editor couldn't load the engine's type definitions and is only checking for syntax errors. The Console explains why.
+- **Autocomplete.** Suggestions appear as you type, including members of engine classes and your own variables.
+- **Parameter hints.** When you open a call's parentheses, the editor shows the function's parameters.
+- **Hover documentation.** Hover a name to see its type and description.
+- **Minimap.** The strip on the right is an overview of the whole file.
+
+Each of these can be turned off in [Settings → Editor](/docs/editor/settings#editor), along with tab size, word wrap, line numbers, bracket and quote auto-closing, and format on save.
+
+The status bar at the bottom shows the cursor's line and column, the problem count, and how many lines the file has.
+
+## Keyboard shortcuts
+
+On macOS, use `Cmd` where this table says `Ctrl`.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+S` | Save the script. |
+| `Ctrl+W` | Close the tab. |
+| `Ctrl+Shift+T` | Reopen the last closed tab. |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab. |
+| `Ctrl+P` | Quick Open: jump to any script by name. |
+| `Ctrl+Shift+P` | Command palette. |
+| `Ctrl+F` | Find in this file. |
+| `Ctrl+H` | Find and replace. |
+| `Ctrl+G` | Go to line. |
+| `Ctrl+Shift+O` | Go to a symbol in this file. |
+| `F12` | Go to definition. |
+| `Shift+F12` | Find references. |
+| `Ctrl+Space` | Show suggestions. |
+| `Ctrl+Shift+Space` | Show parameter hints. |
+| `Ctrl+/` | Toggle line comment. |
+| `Shift+Alt+A` | Toggle block comment. |
+| `Shift+Alt+F` | Format the file. |
+| `Ctrl+]` / `Ctrl+[` | Indent / outdent. |
+| `Alt+Up` / `Alt+Down` | Move lines up or down. |
+| `Shift+Alt+Up` / `Shift+Alt+Down` | Copy lines up or down. |
+| `Ctrl+Shift+K` | Delete lines. |
+| `Ctrl+Enter` / `Ctrl+Shift+Enter` | Insert a line below / above. |
+| `Ctrl+Shift+\` | Jump to the matching bracket. |
+| `Shift+Alt+Right` / `Shift+Alt+Left` | Expand / shrink the selection. |
+| `F9` | Toggle a breakpoint on the current line. See [Debugger](/docs/editor/script-tools#debugger). |
+
+Inside the find bar, `Enter` goes to the next match, `Shift+Enter` to the previous one, and `Escape` closes it.
+
+**Vim Mode** is available in [Settings → Shortcuts](/docs/editor/settings#shortcuts).
+
+## Scripts live in files
+
+Every script in a project is also a file on disk. The project's `default.project.json` maps folders to places in the game tree. A new project maps three folders:
+
+| Folder | Becomes |
+| --- | --- |
+| `scripts/server` | `ServerScriptService` |
+| `scripts/client` | `StarterPlayer.StarterPlayerScripts` |
+| `scripts/shared` | `ReplicatedStorage` |
+
+The file name decides what kind of script you get:
+
+| File name | Script type |
+| --- | --- |
+| `Name.server.luau` | `Script` |
+| `Name.client.luau` | `LocalScript` |
+| `Name.luau` | `ModuleScript` |
+
+Sync works both ways. Create or edit a file in one of those folders with any text editor and the script in the tree updates to match. Edit the script in the editor and the file is rewritten.
+
+The File menu controls syncing:
+
+| Item | What it does |
+| --- | --- |
+| Sync Now | Syncs right away instead of waiting for the next check. |
+| Manage Sync Mappings | Changes which folders map to which services. |
+| Pause / Resume Source Sync | Stops or restarts syncing. |
+| Sync Conflicts | Lists scripts that changed both on disk and in the editor, so you can pick which version to keep. |
+
+Because scripts are plain files, you can also edit them in another editor, and keep them in git alongside the rest of the project.

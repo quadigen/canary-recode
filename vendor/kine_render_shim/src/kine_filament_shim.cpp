@@ -34,6 +34,7 @@
 #include <filament/Engine.h>
 #include <filament/Fence.h>
 #include <filament/IndexBuffer.h>
+#include <filament/Exposure.h>
 #include <filament/IndirectLight.h>
 #include <filament/InstanceBuffer.h>
 #include <filament/LightManager.h>
@@ -638,6 +639,8 @@ struct KineFilamentShader {
 
 struct KineViewportPool;
 struct KineReflectionProbeState;
+struct KineLocalProbe;
+struct KineAreaLight;
 struct KineSsgiState;
 struct KineDdgiState;
 struct KineWaterContactDepth {
@@ -667,6 +670,7 @@ struct KineFilamentContext {
 	bool xrAttempted = false;
 	std::vector<KineFilamentAnimator *> animationAnimators;
 	bool animationAutoStep = true;
+	math::float3 authoredSunColor{1.0f, 0.98f, 0.95f};
 	KineAdvancedEffectState advancedEffects[24];
 
 	float autoExposureEv = 0.0f;
@@ -677,6 +681,18 @@ struct KineFilamentContext {
 	math::float3 skyIrradiance = {};
 	KineFilamentPassStats passStats{};
 	KineReflectionProbeState *reflectionProbe = nullptr;
+	std::vector<KineLocalProbe *> localProbes;
+	std::unique_ptr<IBLPrefilterContext> localProbeFilterContext;
+	std::unique_ptr<IBLPrefilterContext::SpecularFilter> localProbeSpecularFilter;
+	std::unique_ptr<IBLPrefilterContext::IrradianceFilter> localProbeIrradianceFilter;
+	int activeLocalProbe = 0;
+	int nextLocalProbeId = 1;
+	std::vector<KineAreaLight *> areaLights;
+	Texture *areaLightTexture = nullptr;
+	std::vector<float> areaLightData;
+	std::vector<float> areaLightUploaded;
+	math::float4 materialGlobal3{0.0f, 0.0f, 0.0f, 1.0f};
+	int nextAreaLightId = 1;
 	KineSsgiState *ssgi = nullptr;
 	KineDdgiState *ddgi = nullptr;
 	KineWaterContactDepth waterContact;
@@ -2261,10 +2277,10 @@ static KineMesh *buildPyramid() {
 static KineMesh *buildDecalQuad() {
 	auto *m = new KineMesh();
 	m->vertices = {
-		{-0.5f, 0.0f, -0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
-		{0.5f, 0.0f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f},
-		{0.5f, 0.0f, 0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f},
-		{-0.5f, 0.0f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+		{-0.5f, 0.0f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f},
+		{0.5f, 0.0f, -0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+		{0.5f, 0.0f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f},
+		{-0.5f, 0.0f, 0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f},
 	};
 
 	m->indices = {0, 2, 1, 0, 3, 2};
@@ -3585,7 +3601,40 @@ bool rebuildRenderTarget(KineFilamentContext *ctx, unsigned int textureId, int w
 	return true;
 }
 
+static constexpr uint32_t KINE_AREA_LIGHT_CAPACITY = 32;
+static constexpr uint32_t KINE_AREA_LIGHT_TEXELS = 4;
+
+static Texture *kine_area_light_texture(KineFilamentContext *ctx) {
+	if (!ctx || !ctx->engine)
+		return nullptr;
+	if (!ctx->areaLightTexture) {
+		ctx->areaLightTexture = Texture::Builder()
+										.width(KINE_AREA_LIGHT_TEXELS)
+										.height(KINE_AREA_LIGHT_CAPACITY)
+										.levels(1)
+										.sampler(Texture::Sampler::SAMPLER_2D)
+										.format(Texture::InternalFormat::RGBA32F)
+										.usage(Texture::Usage::DEFAULT)
+										.build(*ctx->engine);
+		ctx->areaLightData.assign(KINE_AREA_LIGHT_TEXELS * KINE_AREA_LIGHT_CAPACITY * 4, 0.0f);
+		ctx->areaLightUploaded.clear();
+	}
+	return ctx->areaLightTexture;
+}
+
+static void kine_bind_area_lights(KineFilamentContext *ctx, MaterialInstance *mi) {
+	if (!mi || !mi->getMaterial()->hasParameter("kineAreaLights"))
+		return;
+	Texture *texture = kine_area_light_texture(ctx);
+	if (!texture)
+		return;
+	TextureSampler sampler(TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST,
+						   TextureSampler::WrapMode::CLAMP_TO_EDGE);
+	mi->setParameter("kineAreaLights", texture, sampler);
+}
+
 static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key, bool inheritGlobalShader = true) {
+	kine_bind_area_lights(ctx, mi);
 	const bool fade = key.materialKind == KINE_MAT_FADE || key.materialKind == KINE_MAT_NEON_FADE;
 	const bool outlineMask = key.materialKind == KINE_MAT_OUTLINE_MASK;
 	KineFilamentShader *runtimeShader = outlineMask ? nullptr : (key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
@@ -6489,6 +6538,13 @@ KINE_API void Kine_Filament_SetAmbientOcclusion(
 	ctx->view->setAmbientOcclusionOptions(options);
 }
 
+static void kine_sync_motion_vectors(KineFilamentContext *ctx) {
+	MotionVectorsOptions options;
+	options.enabled = ctx->view->getTemporalAntiAliasingOptions().enabled;
+	if (ctx->view->getMotionVectorsOptions().enabled != options.enabled)
+		ctx->view->setMotionVectorsOptions(options);
+}
+
 KINE_API void Kine_Filament_SetAntiAliasing(
 	KineFilamentContext *ctx,
 	bool fxaa,
@@ -6503,10 +6559,12 @@ KINE_API void Kine_Filament_SetAntiAliasing(
 	TemporalAntiAliasingOptions taaOptions = ctx->view->getTemporalAntiAliasingOptions();
 	taaOptions.enabled = taa;
 	ctx->view->setTemporalAntiAliasingOptions(taaOptions);
+	kine_sync_motion_vectors(ctx);
 
 	MultiSampleAntiAliasingOptions msaaOptions = ctx->view->getMultiSampleAntiAliasingOptions();
 	msaaOptions.enabled = msaa;
 	msaaOptions.sampleCount = kine_clamp_u8(sampleCount, 1, 8);
+	msaaOptions.customResolve = msaa;
 	ctx->view->setMultiSampleAntiAliasingOptions(msaaOptions);
 }
 
@@ -7361,8 +7419,25 @@ KINE_API void Kine_Filament_SetSun(
 	}
 }
 
+KINE_API void Kine_Filament_SetSunColor(KineFilamentContext *ctx, float r, float g, float b) {
+	if (!ctx || !ctx->engine || ctx->sunLight.isNull())
+		return;
+	const math::float3 color{std::max(r, 0.0f), std::max(g, 0.0f), std::max(b, 0.0f)};
+	if (color == ctx->authoredSunColor)
+		return;
+	ctx->authoredSunColor = color;
+	if (ctx->advancedEffects[13].enabled)
+		return;
+	auto &lm = ctx->engine->getLightManager();
+	auto inst = lm.getInstance(ctx->sunLight);
+	if (inst.isValid())
+		lm.setColor(inst, Color::toLinear<ACCURATE>(color));
+}
+
 #include "kine_ddgi.inc"
 #include "kine_advanced_lighting.inc"
+#include "kine_local_probes.inc"
+#include "kine_area_lights.inc"
 #include "kine_openxr.inc"
 
 KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
@@ -7384,6 +7459,8 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 		kine_destroy_ssgi(ctx);
 		kine_destroy_ddgi(ctx);
 		kine_destroy_reflection_probe(ctx);
+		kine_destroy_local_probes(ctx);
+		kine_destroy_area_lights(ctx);
 		kine_destroy_post_process_pipeline(ctx);
 		ctx->postProcessShader = nullptr;
 		kine_destroy_outline_pipeline(ctx);
@@ -7828,7 +7905,9 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	}
 	{
 		KineFrameProfileScope profile(ctx, "Filament Reflection Probe");
-		kine_capture_reflection_probe(ctx);
+		if (!kine_update_local_probes(ctx))
+			kine_capture_reflection_probe(ctx);
+		kine_update_area_lights(ctx);
 	}
 	{
 		KineFrameProfileScope profile(ctx, "Filament Update DDGI Probes");
@@ -8367,9 +8446,9 @@ KINE_API int Kine_Filament_CreateLightEx(
 		.falloff(std::max(0.001f, falloff));
 	if (type != LightManager::Type::POINT) {
 		builder.direction({dx, dy, dz})
-			.spotLightCone(innerConeRadians, outerConeRadians)
-			.castShadows(castShadows);
+			.spotLightCone(innerConeRadians, outerConeRadians);
 	}
+	builder.castShadows(castShadows);
 	if (builder.build(*ctx->engine, entity) != LightManager::Builder::Success) {
 		EntityManager::get().destroy(entity);
 		return -1;
@@ -8720,7 +8799,7 @@ KINE_API void Kine_Filament_SetShadowLight(KineFilamentContext *ctx, int light, 
 		return;
 	auto &lm = ctx->engine->getLightManager();
 	auto instance = lm.getInstance(Entity::import(light));
-	if (!instance.isValid() || lm.getType(instance) == LightManager::Type::POINT)
+	if (!instance.isValid() || lm.isShadowCaster(instance) == castShadows)
 		return;
 	lm.setShadowCaster(instance, castShadows);
 }

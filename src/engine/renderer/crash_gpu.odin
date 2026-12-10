@@ -30,6 +30,29 @@ report_vulkan_gpu :: proc(compositor: ^kineffi.KineVulkanCompositor) {
 	name := strings.truncate_to_byte(string(properties.deviceName[:]), 0)
 	if name == "" {return}
 	crash.set_gpu(name, crash.gpu_vendor_name(properties.vendorID), "Vulkan")
+
+	driver: vk.PhysicalDeviceDriverProperties
+	driver.sType = .PHYSICAL_DEVICE_DRIVER_PROPERTIES
+	if properties.apiVersion >= vk.API_VERSION_1_2 {
+		get_properties2 := cast(vk.ProcGetPhysicalDeviceProperties2)get_instance_proc(
+			cast(vk.Instance)info.instance,
+			"vkGetPhysicalDeviceProperties2",
+		)
+		if get_properties2 != nil {
+			properties2 := vk.PhysicalDeviceProperties2 {
+				sType = .PHYSICAL_DEVICE_PROPERTIES_2,
+				pNext = &driver,
+			}
+			get_properties2(cast(vk.PhysicalDevice)info.physicalDevice, &properties2)
+		}
+	}
+	crash.set_vulkan_details(
+		properties.apiVersion,
+		properties.vendorID,
+		properties.driverVersion,
+		strings.truncate_to_byte(string(driver.driverName[:]), 0),
+		strings.truncate_to_byte(string(driver.driverInfo[:]), 0),
+	)
 }
 
 

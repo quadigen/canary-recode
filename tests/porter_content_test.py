@@ -275,5 +275,14 @@ class ContentTests(unittest.TestCase):
         references = set(porter.iter_script_image_references(inst, porter.Options()))
         self.assertEqual(references, {("4004", porter.ASSET_AUDIO)})
 
+    def test_builtin_icons_cover_porter_classes_and_services(self):
+        icon_dir = pathlib.Path(__file__).resolve().parents[1] / "src/engine/assets/images/icons"
+        available = {path.stem for path in icon_dir.glob("*.svg")}
+        expected = set(porter.DEFAULT_CLASSES) | porter.MAP_CONTENT_SERVICES
+        self.assertEqual(expected - available, set())
+        opts = porter.Options()
+        for service in porter.MAP_CONTENT_SERVICES:
+            self.assertTrue(porter.keep(porter.Inst(service, -1, True), opts), service)
+
 if __name__ == "__main__":
     unittest.main()

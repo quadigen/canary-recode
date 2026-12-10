@@ -823,12 +823,54 @@
       } catch (e) { console.error("[net] could not open WebSocket to", url, e); return -1; }
     },
     host_net_state: id => { const c = sockets.get(id); return c ? c.state : 2; },
-    host_net_send: (id, ptr, len, disposable = 0) => {
+    host_net_send: (id, ptr, len, disposable = 0, unreliable = 0) => {
       const c = sockets.get(id);
       if (!c || c.state !== 1) return 0;
+      const bytes = heap8().subarray(ptr, ptr + len).slice();
+      if (unreliable && c.dc && c.dc.readyState === "open" && c.dc.bufferedAmount <= 256 * 1024) {
+        try { c.dc.send(bytes); return 1; } catch { }
+      }
       if (disposable && c.ws.bufferedAmount > 16 * 1024) return 0;
-      try { c.ws.send(heap8().subarray(ptr, ptr + len).slice()); return 1; } catch { return 0; }
+      try { c.ws.send(bytes); return 1; } catch { return 0; }
     },
+    host_net_rtc_begin: (id, icePtr) => {
+      const c = sockets.get(id);
+      if (!c || c.pc || typeof RTCPeerConnection === "undefined") return 0;
+      const iceServers = cstr(icePtr).split(/[,;\n]/).map(entry => entry.trim()).filter(Boolean).map(entry => {
+        const match = /^(turns?):([^:@]*)(?::([^@]*))?@(.+)$/i.exec(entry);
+        return match ? { urls: match[1] + ":" + match[4], username: match[2], credential: match[3] || "" } : { urls: entry };
+      });
+      try {
+        const pc = new RTCPeerConnection({ iceServers });
+        const dc = pc.createDataChannel("kinemium-unreliable", { ordered: false, maxRetransmits: 0 });
+        dc.binaryType = "arraybuffer";
+        dc.onmessage = ev => { if (ev.data instanceof ArrayBuffer) c.queue.push(new Uint8Array(ev.data)); };
+        c.pc = pc;
+        c.dc = dc;
+        const publish = () => { if (!c.offer && pc.localDescription) c.offer = encoder.encode(pc.localDescription.sdp); };
+        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") publish(); };
+        pc.createOffer().then(offer => pc.setLocalDescription(offer)).then(() => {
+          if (pc.iceGatheringState === "complete") publish();
+          setTimeout(publish, 2500);
+        }).catch(e => console.warn("[net] WebRTC offer failed", e));
+        return 1;
+      } catch (e) { console.warn("[net] WebRTC is unavailable", e); return 0; }
+    },
+    host_net_rtc_offer: (id, outPtr, cap) => {
+      const c = sockets.get(id);
+      if (!c || !c.offer || c.offerTaken) return 0;
+      if (!outPtr || cap < c.offer.length) return c.offer.length;
+      heap8().set(c.offer, outPtr);
+      c.offerTaken = true;
+      return c.offer.length;
+    },
+    host_net_rtc_answer: (id, sdpPtr) => {
+      const c = sockets.get(id);
+      if (!c || !c.pc) return 0;
+      c.pc.setRemoteDescription({ type: "answer", sdp: cstr(sdpPtr) }).catch(e => console.warn("[net] WebRTC answer rejected", e));
+      return 1;
+    },
+    host_net_rtc_open: id => { const c = sockets.get(id); return c && c.dc && c.dc.readyState === "open" ? 1 : 0; },
     host_net_message_size: id => { const c = sockets.get(id); return (c && c.queue.length) ? c.queue[0].length : 0; },
     host_net_receive: (id, outPtr, cap) => {
       const c = sockets.get(id);
@@ -839,7 +881,7 @@
       c.queue.shift();
       return msg.length;
     },
-    host_net_close: id => { const c = sockets.get(id); if (c) { try { c.ws.close(); } catch { } sockets.delete(id); } },
+    host_net_close: id => { const c = sockets.get(id); if (c) { try { c.ws.close(); } catch { } try { if (c.pc) c.pc.close(); } catch { } sockets.delete(id); } },
     host_net_now_ms: () => performance.now(),
     host_net_param: (namePtr, outPtr, cap) => {
       try {

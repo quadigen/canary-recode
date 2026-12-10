@@ -1,6 +1,7 @@
 package compositor
 
 import kineffi "../../bindings"
+import crash "../../crash"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -192,6 +193,20 @@ unregister_swapchain :: proc(window_id: u32) {
 	_ = kineffi.Kine_VulkanCompositor_RegisterSwapchainBackend(window_id, nil)
 }
 
+present_mode_name :: proc(mode: vk.PresentModeKHR) -> string {
+	#partial switch mode {
+	case .IMMEDIATE:
+		return "IMMEDIATE"
+	case .MAILBOX:
+		return "MAILBOX"
+	case .FIFO:
+		return "FIFO"
+	case .FIFO_RELAXED:
+		return "FIFO_RELAXED"
+	}
+	return fmt.tprintf("%d", i32(mode))
+}
+
 Register_Swapchain :: proc(window_id: u32, offscreen := false) -> bool {
 	return register_swapchain(window_id, offscreen)
 }
@@ -270,6 +285,7 @@ create_swapchain_callback :: proc "c" (
 	swapchain: vk.SwapchainKHR
 	status = create(device, &info, nil, &swapchain)
 	if status != .SUCCESS {return i32(status)}
+	crash.set_swapchain(present_mode_name(config.mode), config.images)
 	output^ = {
 		swapchain        = u64(swapchain),
 		width            = config.extent.width,

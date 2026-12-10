@@ -37,6 +37,7 @@ remote:FireServer(1, 0.5)
 | FireAllClients(...) | Sends to all connected clients that know the remote. |
 | OnServerEvent | Receives the sending Player followed by arguments. |
 | OnClientEvent | Receives the transmitted arguments. |
+| RateLimit | Server-side calls per second allowed from each player; 0 means unlimited. Extra events are dropped. Works like [RemoteEvent.RateLimit](/docs/RemoteEvent#per-player-rate-limit). |
 
 ## Delivery
 

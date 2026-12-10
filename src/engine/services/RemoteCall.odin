@@ -614,6 +614,10 @@ remote_receive_fire :: proc(
 			reader.offset = len(reader.data)
 			return
 		}
+		if !replication_remote_rate_allow(service, L, connection, entity_id, entity.object) {
+			reader.offset = len(reader.data)
+			return
+		}
 	}
 	top := vm.StackTop(L)
 	defer vm.SetStackTop(L, top)
@@ -678,6 +682,17 @@ remote_run_invoke :: proc(
 		   connection.known[entity_id] == 0 ||
 		   !replication_visible(service, connection, entity.object) {
 			reader.offset = len(reader.data)
+			return
+		}
+		if !replication_remote_rate_allow(service, L, connection, entity_id, entity.object) {
+			reader.offset = len(reader.data)
+			_ = remote_send_invoke_error(
+				service,
+				request_peer,
+				entity_id,
+				invoke_id,
+				"RemoteFunction rate limit exceeded",
+			)
 			return
 		}
 	}

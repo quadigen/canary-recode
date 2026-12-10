@@ -1,0 +1,183 @@
+---
+title: Custom Classes
+description: Define your own instance classes in Luau with typed properties, events, and methods, and replicate them to clients.
+---
+
+`Classes.define` adds a new instance class at run time. A custom class extends a built-in class, adds typed properties and events, and can carry Luau methods. After you define it, `Instance.new` creates it like any other class, and its properties save with the place and replicate to clients.
+
+```lua
+Classes.define("Door", {
+    Extends = "Model",
+    Properties = {
+        Open = { Type = "boolean", Default = false },
+        Speed = { Type = "number", Default = 4 },
+        Hinge = { Type = "Instance", Class = "BasePart" },
+        LockCode = { Type = "string", Default = "", Replicate = false },
+    },
+    Events = { "Opened" },
+    Methods = {
+        Toggle = function(self, player)
+            self.Open = not self.Open
+            if self.Open then
+                Classes.fire(self, "Opened", player)
+            end
+            return self.Open
+        end,
+    },
+})
+
+local door = Instance.new("Door")
+door.Speed = 6
+door.Opened:Connect(function(player) print(player, "opened", door.Name) end)
+door:Toggle(somePlayer)
+print(door.ClassName, door:IsA("Model")) --> Door true
+```
+
+## The definition is data
+
+The table you pass is a schema. The engine copies the property types, defaults, and event names, and keeps the methods as ordinary Luau functions. Nothing in the schema runs when an instance is created, loaded from a place file, replicated, or shown in the editor. Your methods run only when a script calls them.
+
+| Field | Meaning |
+| --- | --- |
+| `Extends` | The class to build on. Defaults to `Folder`. |
+| `Properties` | A table of property name to `{ Type, Default, Class, Replicate }`. |
+| `Events` | A list of event names. |
+| `Methods` | A table of method name to function. Optional. |
+| `Hooks` | A table of hook name to function. Optional. See [Hooks](#hooks). |
+
+Class, property, method, and event names must start with an uppercase letter and use only letters, digits, and underscores, up to 64 characters. A class can declare at most 64 properties and 32 events. A name can't reuse a member the base class already has, so you can't declare a `Name` property or a `Destroy` method.
+
+## Base classes
+
+You can extend `Folder`, `Model`, `Configuration`, `Part`, `Frame`, or another custom class. A custom class inherits everything its base does: a class that extends `Part` renders and simulates as a part, and a class that extends `Model` supports pivots and `PrimaryPart`. `IsA` is true for the custom class and every class it extends.
+
+Scripts, services, and other engine-sensitive classes can't be extended.
+
+## Property types
+
+| `Type` | Values |
+| --- | --- |
+| `"boolean"`, `"number"`, `"string"` | The Luau types. |
+| `"Vector3"`, `"Vector2"`, `"CFrame"`, `"Color3"`, `"UDim"`, `"UDim2"`, `"Rect"` | The matching datatypes. |
+| `"NumberSequence"`, `"ColorSequence"`, `"Font"`, `"Spline"` | The matching datatypes. |
+| `"Enum.<Name>"` | An item of that enum, such as `"Enum.Material"`. |
+| `"Instance"` | An instance or `nil`. Add `Class = "BasePart"` to accept only instances that are that class. |
+
+Every type except `Instance` needs a `Default` of the same type. An `Instance` property starts as `nil`.
+
+Assigning a value of the wrong type raises an error. A successful assignment fires `Changed` and `GetPropertyChangedSignal`, like a built-in property.
+
+## Events
+
+Each name in `Events` becomes an event on every instance, which you connect to like a built-in event. Fire it with `Classes.fire`:
+
+```lua
+Classes.fire(door, "Opened", player)
+```
+
+Only scripts running with at least the trust of the script that defined the class can fire its events. Events don't replicate; fire them on the side that should hear them.
+
+## Methods
+
+Call methods with `:`, like built-in methods. A method runs with the permissions of the script that defined the class, not the caller's. If you let [mods](/docs/guides/modding) use instances of your classes, a mod calling one of your methods runs your code with your game's permissions, so check the arguments the way you'd check a `RemoteEvent`. Methods of a class a mod defines run in that mod's sandbox. A method can't yield: calling `task.wait` or another yielding function inside one raises an error. Use `task.spawn` inside the method for work that needs to wait.
+
+## Hooks
+
+Hooks are functions the engine calls when something happens to an instance of the class. They go in the `Hooks` table:
+
+```lua
+Classes.define("Crate", {
+    Properties = {
+        Health = { Type = "number", Default = 100 },
+    },
+    Hooks = {
+        Init = function(self)
+            self:SetAttribute("SpawnedAt", os.clock())
+        end,
+        Set = function(self, key, value)
+            if key == "Health" then
+                self.Health = math.clamp(value, 0, 100)
+                return false
+            end
+        end,
+        Get = function(self, key)
+            if key == "Percent" then
+                return self.Health / 100
+            end
+        end,
+    },
+})
+```
+
+| Hook | Arguments | Runs |
+| --- | --- | --- |
+| `Init` | `self` | When an instance is created. See below for which ways count. |
+| `Get` | `self, key` | Before a script reads a member. Return a value to use it as the result, including `nil`. Return nothing to read the member normally. A `Get` hook can add members that aren't in `Properties`, like `Percent` above. |
+| `Set` | `self, key, value` | Before a script assigns a member. Return `false` to cancel the assignment. Return anything else, or nothing, to let it happen. Raise an error to reject it with a message. |
+| `Changed` | `self, key` | After a script assigns a member and the assignment succeeds. It runs on every assignment, even when the value is the same. |
+| `Namecall` | `self, method, ...` | Before a script calls a method with `:`. Return one or more values to use them as the call's results instead of calling the method. Return nothing to call it normally. |
+| `Destroying` | `self` | When the instance is destroyed, before its `Destroying` event fires. |
+
+`Get`, `Set`, `Changed` and `Namecall` see every member: your own properties and methods, inherited ones like `Name`, `Parent` and `GetChildren`, and names the class doesn't have.
+
+`Init` runs when an instance is created with `Instance.new`, copied with `Clone`, or loaded with `DeserializeInstancesAsync` or from a place file. It also runs for instances that were loaded before `Classes.define` and become this class when it runs. On copied and loaded instances, `Init` runs after their saved property values are in place. If `Init` raises an error, `Instance.new` raises it too and the instance is destroyed. For copies and loaded instances, the error is printed and the instance stays.
+
+While a hook is running for an instance, reads, writes and calls on that same instance skip its hooks. That's why the `Set` hook above can assign `self.Health` without calling itself. Other instances still run theirs.
+
+Hooks follow the same rules as methods. They run with the permissions of the script that defined the class, they can't yield, and a subclass inherits them. A subclass that defines a hook with the same name replaces the parent's hook; its other hooks still come from the parent. Replacing a class's hooks with a second `Classes.define` call needs the same trust as replacing its methods.
+
+Hooks run only for access from Luau on the machine where they're defined. They don't run in the parallel phase, for the engine's own reads and writes, or when replication changes a property. On a client, a replicated copy of an instance doesn't run `Init`; the instance already ran it on the server. Hooks slow down every access to the class's instances, so keep them short.
+
+## Defining a class on the server and the client
+
+Define classes from a `ModuleScript` that both the server and clients require, for example one in `ReplicatedStorage`:
+
+```lua
+-- ReplicatedStorage.Classes
+Classes.define("Door", { ... })
+return true
+```
+
+```lua
+-- Any Script or LocalScript
+require(game:GetService("ReplicatedStorage").Classes)
+```
+
+When the server sends a client its first instance of a custom class, it sends the schema first. The schema carries property types, defaults, and event names. It doesn't carry methods or hooks, because the server never sends code. Instances work on the client straight away, and their methods appear once the client's own `Classes.define` call runs.
+
+Defining a class again with the same schema is allowed. It replaces the methods, which is how the client attaches its methods to a class the server already described. A definition whose schema differs raises an error. A script can replace methods only if it has at least the trust of the script that defined them.
+
+## Replication
+
+Custom properties replicate like built-in properties. Set `Replicate = false` to keep a property on the server: clients see its default and never receive changes. Use this for values such as door codes or loot tables that players shouldn't read.
+
+## Saving and loading
+
+Custom properties save with the place. A saved instance records its class and the built-in class at the root of its chain, such as `Door` and `Model`. If you load a place before the script that defines `Door` has run, which is always the case in edit mode, the instance loads as a `Model` that keeps its custom values. When `Classes.define("Door", ...)` runs, those instances become `Door` instances. Values that no longer match the property's type are dropped at that point.
+
+Saving such an instance before its class is defined keeps its custom values. Edit mode doesn't lose data.
+
+## Removing a class
+
+`Classes.undefine(name)` removes a custom class:
+
+```lua
+Classes.undefine("Crate")
+```
+
+Existing instances of the class become instances of the class it extended. They keep their name, parent, children, attributes, built-in properties and connections to built-in events. They lose the class's own properties, methods, hooks and events, and scripts connected to those events stop hearing them. `Instance.new` can't create the class anymore, and the name is free for a new `Classes.define` call with any schema.
+
+Undefining a class needs the same trust as replacing its methods. It fails while another class extends it, so undefine subclasses first. Undefining a class on the server also undefines it on every client that received it, and clients receive the converted instances again as the base class. A client can undefine its own classes, but the server's copy stays.
+
+## Inspecting classes
+
+| Function | Returns |
+| --- | --- |
+| `Classes.get(name)` | The schema of a custom class as a table (`Name`, `Extends`, `Properties`, `Events`, `Methods`, `Hooks`), or `nil` for a built-in or unknown class. `Methods` and `Hooks` list names only. |
+| `Classes.list()` | The names of all custom classes, sorted. |
+
+## Limits
+
+- A class can't be removed or changed after it is defined, apart from replacing its methods.
+- `Classes.define` can't run in parallel code. Call `task.synchronize()` first.
+- Custom events can't be connected across the network. Use a `RemoteEvent` to tell another machine.

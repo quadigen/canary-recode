@@ -204,6 +204,29 @@ assert(variant.AlbedoMap == variant.ColorMap)
 	run(&script_vm, `variant.NormalMap = "build/material-normal.tga"`)
 	bump := capture(&env, &script_vm)
 	assert(changed_pixels(bump, dielectric) > 8, "normal map did not affect lighting")
+	run(
+		&script_vm,
+		`
+variant.ClearCoat = 1
+variant.ClearCoatRoughness = 0.125
+variant.SheenColor = Color3.new(1, 0.5, 0.25)
+variant.Anisotropy = 0.75
+`,
+	)
+	layered := capture(&env, &script_vm)
+	run(&script_vm, `assert(variant.Compiled and variant.LastError == "", variant.LastError)`)
+	assert(changed_pixels(layered, bump) > 8, "clear coat, sheen and anisotropy did not affect shading")
+	run(
+		&script_vm,
+		`
+variant.ClearCoat = 0
+variant.SheenColor = Color3.new(0, 0, 0)
+variant.Anisotropy = 0
+`,
+	)
+	unlayered := capture(&env, &script_vm)
+	run(&script_vm, `assert(variant.Compiled and variant.LastError == "", variant.LastError)`)
+	assert(changed_pixels(unlayered, bump) <= 8, "disabling the layered features did not restore shading")
 
 	run(
 		&script_vm,

@@ -270,6 +270,7 @@ typedef struct JPH_ContactManifoldData {
 	float penetrationDepth;
 	uint32_t numContactPoints;
 	JPH_RVec3 contactPoints[4];
+	JPH_Vec3 relativeVelocity;
 } JPH_ContactManifoldData;
 
 typedef void (*JPH_ContactAddedCallback)(

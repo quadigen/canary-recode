@@ -15,6 +15,7 @@ texture_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Ob
 	texture^ = Decal_Init()
 	texture.object.class = &Texture_Class
 	texture.name = "Texture"
+	texture.stretch = false
 	return &texture.object
 }
 
@@ -36,6 +37,7 @@ Register_Texture :: proc(registry: ^Registry) {
 			"Face",
 			"StudsPerTileU",
 			"StudsPerTileV",
+			"Stretch",
 			"OffsetStudsU",
 			"OffsetStudsV",
 			"ZOffset",

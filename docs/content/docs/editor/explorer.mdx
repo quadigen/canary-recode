@@ -1,0 +1,86 @@
+---
+title: Explorer and Files
+description: Browse and edit the game's object tree in the Explorer, and the project folder on disk in the Files tab.
+---
+
+The panel in the top right corner has two tabs. **Explorer** shows the objects in your game. **Files** shows the files in your project folder.
+
+## Explorer
+
+![The Explorer](/getting-started/explorer.png)
+
+The Explorer is the tree of everything in your game. The top level is the services: `Workspace`, `Players`, `Lighting`, `ReplicatedStorage`, `ServerScriptService`, `StarterGui`, `StarterPlayer`, and the rest. Click the arrow next to a row to expand it.
+
+### Selecting
+
+- Click a row to select it.
+- Hold `Shift` and click to select a range, or hold `Ctrl` and click to add rows one at a time.
+- `Ctrl+A` selects every visible row.
+
+The selection is shared with the viewport and the Inspector.
+
+### Searching
+
+Type into **Search Explorer** to filter the tree. By default, the Explorer hides engine services you rarely touch. Click **All** to show them too, and click it again (it now reads **Core**) to hide them.
+
+### Editing
+
+Double-click a script to open it in the [script editor](/docs/editor/script-editor). Press `F2` to rename the selected object.
+
+Right-click a row for its context menu:
+
+| Item | What it does |
+| --- | --- |
+| Add New Class… | Creates a new object of any class inside this one. |
+| Rename | Renames the object. |
+| Duplicate | Copies the object in place. |
+| Group as Model | Puts the selection into a new `Model`. Shortcut: `Ctrl+G`. |
+| Ungroup | Moves a `Model`'s children up to its parent. Shortcut: `Ctrl+Shift+G`. |
+| Delete | Removes the selection. |
+| Copy / Paste | The clipboard. Paste puts the copy inside the row you right-clicked. |
+| More… → New Folder | Creates an empty `Folder`. It goes inside the row if that's a folder, model, or service, and next to it otherwise. Shortcut: `Ctrl+Shift+N`. |
+| More… → Import / Export Object | Loads an object from a file, or saves one to a file. |
+| More… → Upload as Package | Publishes the object as a reusable package. |
+
+The keyboard shortcuts work while the Explorer has focus:
+
+| Key | Effect |
+| --- | --- |
+| `Ctrl+C` / `Ctrl+V` | Copy the selection, and paste it into the selected object. |
+| `Delete` or `Backspace` | Delete the selection. `Ctrl+Z` brings it back. To be asked first, turn on **Confirm Before Deleting Objects** in [Settings → Projects](/docs/editor/settings#projects). |
+| `Ctrl+A` | Select every visible row. |
+| `F2` | Rename the selected object. |
+
+Deleting can be undone with `Ctrl+Z`.
+
+### During a playtest
+
+While a [playtest](/docs/editor/playtesting) runs, the Test ribbon tab can switch the Explorer to show the client's or the server's tree. In that view, the right-click menu has **Copy to Editor**, which copies the object back so you can paste it into the scene.
+
+## Files
+
+![The Files tab](/editor/files.png)
+
+The Files tab is a file browser for the project folder. It shows everything, including folders the Explorer doesn't, like `assets` and `.kinemium-backups`.
+
+The buttons next to the search box:
+
+| Button | What it does |
+| --- | --- |
+| Refresh | **Sync Now**: syncs script files with the game right away. |
+| Gear | **Source Sync Settings**: which folders map to which services. |
+| `+` | Creates a new folder or file: a Luau script, a Lua script, or a text, JSON, Markdown, or SVG file. |
+
+Right-click a file or folder to open, rename, duplicate, delete, or copy its path. What else appears depends on the file type:
+
+| File type | Extra items |
+| --- | --- |
+| Images | Open in Image Viewer, Import as ImageLabel, Import as Decal |
+| Sounds | Import as Sound |
+| Models | Import as Model |
+| Text files | Edit as Text |
+| Archives | Extract Here, Extract to Folder |
+
+The menu also has **Import File…** and **Import Package…** for bringing outside files and packages into the project.
+
+See [Scripts live in files](/docs/editor/script-editor#scripts-live-in-files) for how script files become scripts in the game.

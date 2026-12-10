@@ -858,7 +858,7 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
         if(enabled){o.enabled=true;o.ssct.intensity=values[0];o.ssct.shadowDistance=values[1];o.ssct.contactDistanceMax=values[2];o.ssct.lightConeRad=values[3];
             o.ssct.sampleCount=uint8_t(std::clamp(int(values[4]),1,255));o.ssct.rayCount=uint8_t(std::clamp(int(values[5]),1,32));
             o.ssct.depthBias=values[6];o.ssct.depthSlopeBias=values[6];o.ssct.lightDirection=-ctx->sunDirection;}ctx->view->setAmbientOcclusionOptions(o);break;}
-    case 4: if(enabled){auto o=ctx->view->getTemporalAntiAliasingOptions();o.enabled=true;o.feedback=values[0];o.filterWidth=values[1];o.sharpness=values[2];o.lodBias=values[3];ctx->view->setTemporalAntiAliasingOptions(o);}break;
+    case 4: if(enabled){auto o=ctx->view->getTemporalAntiAliasingOptions();o.enabled=true;o.feedback=values[0];o.filterWidth=values[1];o.sharpness=values[2];o.lodBias=values[3];ctx->view->setTemporalAntiAliasingOptions(o);kine_sync_motion_vectors(ctx);}break;
     case 5: if(enabled){auto o=ctx->view->getDynamicResolutionOptions();o.enabled=true;o.minScale={values[0],values[0]};o.maxScale={std::max(values[1],values[0]),std::max(values[1],values[0])};
         o.sharpness=values[2];o.quality=kine_quality_from_int(int(values[3]));ctx->view->setDynamicResolutionOptions(o);}break;
     case 6: {
@@ -913,7 +913,7 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
         if (!sun.isValid()) break;
         const math::float3 color = enabled
             ? math::float3{values[2], values[3], values[4]}
-            : math::float3{1.0f, 0.98f, 0.95f};
+            : ctx->authoredSunColor;
         lights.setColor(sun, Color::toLinear<ACCURATE>(color));
         break;
     }

@@ -7,6 +7,7 @@
     "colors",
     "ui",
     "sequences",
+    "spline",
     "spatial",
     "sharedtable",
     "misc"

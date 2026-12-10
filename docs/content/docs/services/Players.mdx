@@ -90,7 +90,8 @@ Setting `WalkSpeed` or `JumpPower` outside the allowed range raises an error. Th
 | --- | --- |
 | `LoadCharacter(): Model?` | Creates and parents a character for the player. Returns the character, or `nil` if none could be created. |
 | `GetMouse(): Mouse?` | Returns the mouse for the local player, or `nil` for anyone else. |
-| `GetNetworkPing(): number` | Returns the player's recorded network ping. |
+| `GetNetworkPing(): number` | Returns the player's round-trip time to the server in seconds. Updates about once a second; `0` until measured and in singleplayer. |
+| `Kick(message: string?): ()` | On the server, removes the player and shows them the message. On a client, the local player leaves the session. See [removing a player](/docs/guides/sessions-and-hosting#removing-a-player). |
 | `DistanceFromCharacter(point: Vector3): number` | Distance from the character's root to a point, in studs. Returns `0` when no character is loaded. |
 | `Teleport(cframe: CFrame): boolean` | Moves the character to a position. Raises an error if there's no character or root part. |
 | `ApplyImpulse(impulse: Vector3): ()` | Applies an impulse to the character. Raises an error if no character is loaded. |

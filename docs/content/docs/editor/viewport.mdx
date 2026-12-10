@@ -1,0 +1,69 @@
+---
+title: Viewport
+description: Move the camera, select and transform parts, and read the overlays in the editor's 3D view.
+---
+
+The viewport is the live 3D view of `Workspace`. It's where you place, move, and shape parts, and where the playtest controls live.
+
+![The editor viewport](/getting-started/editor-overview.png)
+
+## Moving the camera
+
+The viewport camera flies freely. It isn't attached to any object.
+
+| Input | Effect |
+| --- | --- |
+| Hold right mouse button and drag | Look around. |
+| `W` `A` `S` `D` | Fly forward, left, back, and right. |
+| `E` / `Q` | Fly up / down. |
+| Hold `Shift` | Fly at half speed, for careful positioning. |
+| Mouse wheel while holding right mouse | Dolly forward and back. |
+| `F` | Frame the selected object. |
+
+The movement keys only work while the viewport has focus, and they're ignored while you're typing in a text field or holding `Ctrl`.
+
+## Selecting
+
+Click a part to select it. Shift-click adds parts to the selection. The selected object is also highlighted in the [Explorer](/docs/editor/explorer), and its properties appear in the [Inspector](/docs/editor/inspector).
+
+The breadcrumb in the bottom left corner (for example `game → Workspace → Coin`) shows where the selected object sits in the tree. The counter in the bottom right corner shows frames per second and frame time.
+
+## The tool strip
+
+![The viewport tool strip](/getting-started/viewport-tools.png)
+
+The top group is the transform tools. They match the buttons on the Home ribbon, and each has a number key:
+
+| Key | Tool | What dragging does |
+| --- | --- | --- |
+| `1` | Select | Click to select. Drag a selected part to slide it across other surfaces. |
+| `2` | Move | Drag an arrow handle to move along that axis. |
+| `3` | Resize | Drag a face handle to grow or shrink the part on that side. |
+| `4` | Rotate | Drag a ring to rotate around that axis. |
+
+The bottom group opens a **Material** list and a **Color** picker. Whatever you pick is applied to every selected part, and each change can be undone.
+
+### Snapping
+
+Snapping settings live on the Home ribbon, and two keys change them while you work:
+
+| Key | Effect |
+| --- | --- |
+| `G` | Cycles the move grid size: 0.25, 0.5, 1, 2, 4, and 8 studs. |
+| `N` | Turns move snapping on and off. |
+
+More snapping options, such as magnetic part snapping and its distance, are in [Settings → Workspace](/docs/editor/settings).
+
+## The axis widget
+
+![The axis widget](/getting-started/axis-widget.png)
+
+The widget in the top right corner shows which way the camera faces. Red is X, green is Y, and blue is Z. The darker cubes are the negative directions. Click a cube to snap the camera so it looks along that axis.
+
+## The header
+
+![The viewport header](/getting-started/viewport-header.png)
+
+The strip above the viewport holds **Play** (`F5`), **Stop**, and **Playtest settings**. They're covered on the [Playtesting](/docs/editor/playtesting) page.
+
+The viewport tab is also where the [script editor](/docs/editor/script-editor) opens its tabs, and where the [building tools](/docs/editor/building-tools) float.

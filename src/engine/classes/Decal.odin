@@ -24,6 +24,7 @@ Decal :: struct {
 	face:                    enums.NormalId,
 	studs_per_tile_u:        f32,
 	studs_per_tile_v:        f32,
+	stretch:                 bool,
 	offset_studs_u:          f32,
 	offset_studs_v:          f32,
 	z_offset:                f32,
@@ -52,6 +53,7 @@ Decal_Init :: proc() -> Decal {
 		face = .Front,
 		studs_per_tile_u = 1,
 		studs_per_tile_v = 1,
+		stretch = true,
 		offset_studs_u = 0,
 		offset_studs_v = 0,
 		z_offset = 0.002,
@@ -110,18 +112,25 @@ decal_reload_texture :: proc(decal: ^Decal, renderer: ^Renderer_Object) -> bool 
 
 	decal.texture_dirty = false
 
-	if len(decal.texture) == 0 {
-		return false
+	decal.native_texture = Decal_Load_Native_Texture(decal.texture, renderer, "Decal texture")
+	return decal.native_texture != nil
+}
+
+Decal_Load_Native_Texture :: proc(
+	texture: string,
+	renderer: ^Renderer_Object,
+	subject: string,
+) -> ^kineffi.KineFilamentTex {
+	if len(texture) == 0 || renderer == nil || renderer.Filament == nil {
+		return nil
 	}
 
 	when ODIN_OS == .JS {
-		return false
+		return nil
 	} else {
-
-
 		width, height, channels: c.int
 		pixels: [^]u8
-		if data, found := Texture_Resolve_Bytes(decal.texture); found && len(data) > 0 {
+		if data, found := Texture_Resolve_Bytes(texture); found && len(data) > 0 {
 			pixels = image.load_from_memory(
 				raw_data(data),
 				c.int(len(data)),
@@ -131,34 +140,32 @@ decal_reload_texture :: proc(decal: ^Decal, renderer: ^Renderer_Object) -> bool 
 				4,
 			)
 		} else {
-			path := assetstore.Resolve_C_Path(decal.texture)
+			path := assetstore.Resolve_C_Path(texture)
 			defer delete(path)
 			if path == nil {
-				assetstore.Report_Missing_Asset(decal.texture, "Decal texture")
-				return false
+				assetstore.Report_Missing_Asset(texture, subject)
+				return nil
 			}
 			pixels = image.load(path, &width, &height, &channels, 4)
 		}
 
 		if pixels == nil {
-			return false
+			return nil
 		}
 
 		defer image.image_free(pixels)
 
 		if width <= 0 || height <= 0 {
-			return false
+			return nil
 		}
 
-		decal.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(
+		return kineffi.Kine_Filament_CreateTexFromPixels(
 			renderer.Filament,
 			i32(width),
 			i32(height),
 			i32(width) * 4,
 			pixels,
 		)
-
-		return decal.native_texture != nil
 	}
 }
 
@@ -344,10 +351,10 @@ decal_ensure_native :: proc(
 		info.width,
 		info.height,
 		decal.native_texture,
-		decal.offset_studs_u,
-		decal.offset_studs_v,
-		decal.studs_per_tile_u,
-		decal.studs_per_tile_v,
+		decal_offset_u(decal),
+		decal_offset_v(decal),
+		decal_tile_u(decal),
+		decal_tile_v(decal),
 		decal.culling,
 		decal.cast_shadows,
 		decal.receive_shadows,
@@ -438,10 +445,10 @@ decal_apply_style :: proc(
 		decal.native_decal,
 		width,
 		height,
-		decal.offset_studs_u,
-		decal.offset_studs_v,
-		decal.studs_per_tile_u,
-		decal.studs_per_tile_v,
+		decal_offset_u(decal),
+		decal_offset_v(decal),
+		decal_tile_u(decal),
+		decal_tile_v(decal),
 	)
 
 	if decal.color_dirty {
@@ -485,6 +492,7 @@ Decal_clone :: proc(source: ^Object, destination: ^Object) {
 
 	dst.studs_per_tile_u = src.studs_per_tile_u
 	dst.studs_per_tile_v = src.studs_per_tile_v
+	dst.stretch = src.stretch
 	dst.offset_studs_u = src.offset_studs_u
 	dst.offset_studs_v = src.offset_studs_v
 
@@ -537,6 +545,9 @@ Decal_Get :: proc(
 
 	case "StudsPerTileV":
 		vm.PushNumber(L, f64(decal.studs_per_tile_v))
+
+	case "Stretch":
+		vm.PushBoolean(L, decal.stretch)
 
 	case "OffsetStudsU":
 		vm.PushNumber(L, f64(decal.offset_studs_u))
@@ -615,6 +626,9 @@ Decal_Set :: proc(
 	case "StudsPerTileV":
 		decal.studs_per_tile_v = max(f32(vm.ArgNumber(L, value_index)), 0.001)
 
+	case "Stretch":
+		decal.stretch = vm.ArgBoolean(L, value_index)
+
 	case "OffsetStudsU":
 		decal.offset_studs_u = f32(vm.ArgNumber(L, value_index))
 
@@ -658,6 +672,7 @@ Register_Decal :: proc(registry: ^Registry) {
 			"Face",
 			"StudsPerTileU",
 			"StudsPerTileV",
+			"Stretch",
 			"OffsetStudsU",
 			"OffsetStudsV",
 			"ZOffset",
@@ -670,6 +685,22 @@ Register_Decal :: proc(registry: ^Registry) {
 		_step = Decal_Step,
 		_step_phase = .Render_3D,
 	)
+}
+
+decal_tile_u :: proc(decal: ^Decal) -> f32 {
+	return 0 if decal.stretch else decal.studs_per_tile_u
+}
+
+decal_tile_v :: proc(decal: ^Decal) -> f32 {
+	return 0 if decal.stretch else decal.studs_per_tile_v
+}
+
+decal_offset_u :: proc(decal: ^Decal) -> f32 {
+	return 0 if decal.stretch else decal.offset_studs_u
+}
+
+decal_offset_v :: proc(decal: ^Decal) -> f32 {
+	return 0 if decal.stretch else decal.offset_studs_v
 }
 
 Part_Surface_Transform :: proc(part: ^Part, face: enums.NormalId) -> [16]f64 {

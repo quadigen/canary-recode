@@ -64,6 +64,12 @@ Replication_Capability_Compact_Values :: u32(1 << 22)
 Replication_Capability_Compact_Physics :: u32(1 << 23)
 Replication_Capability_Character_Pose :: u32(1 << 24)
 Replication_Capability_Remote_Zstd :: u32(1 << 25)
+Replication_Capability_Disconnect_Reason :: u32(1 << 26)
+Replication_Capability_Session_Resume :: u32(1 << 27)
+Replication_Capability_Quantized_Physics :: u32(1 << 28)
+Replication_Capability_Join_Zstd :: u32(1 << 29)
+Replication_Capability_Webrtc :: u32(1 << 30)
+Replication_Capability_Mods :: u32(1 << 31)
 REPLICATION_SNAPSHOT_CLOCK_RATE :: 120
 
 
@@ -82,6 +88,7 @@ Replication_Local_Capabilities: u32 =
 	Replication_Capability_Owned_Correction |
 	Replication_Capability_Player_Gui |
 	Replication_Capability_Script_Source |
+	Replication_Capability_Mods |
 	Replication_Capability_Metadata |
 	Replication_Capability_Player_Reference |
 	Replication_Capability_Buffer |
@@ -93,7 +100,12 @@ Replication_Local_Capabilities: u32 =
 	Replication_Capability_Compact_Values |
 	Replication_Capability_Compact_Physics |
 	Replication_Capability_Character_Pose |
-	Replication_Capability_Remote_Zstd
+	Replication_Capability_Remote_Zstd |
+	Replication_Capability_Disconnect_Reason |
+	Replication_Capability_Session_Resume |
+	Replication_Capability_Quantized_Physics |
+	Replication_Capability_Join_Zstd |
+	Replication_Capability_Webrtc
 
 Replication_Handshake_Ok: u8 = 0
 Replication_Handshake_Version_Mismatch: u8 = 1
@@ -125,6 +137,10 @@ Replication_Kind_Unreliable_Remote :: u8(33)
 Replication_Kind_Ownership_Policy :: u8(34)
 Replication_Kind_Character_Pose :: u8(35)
 Replication_Kind_Remote_Zstd :: u8(36)
+Replication_Kind_Disconnect :: u8(38)
+Replication_Kind_Join_Batch_Zstd :: u8(39)
+Replication_Kind_Webrtc_Signal :: u8(40)
+REPLICATION_DIAG_KINDS :: 48
 
 Replication_Deformable_Cloth :: u8(0)
 Replication_Deformable_SoftBody :: u8(1)
@@ -175,6 +191,7 @@ replication_schema_hash :: proc(service: ^ReplicatorService) -> u64 {
 	for descriptor in registry.classes {
 		if descriptor == nil || descriptor.info == nil {continue}
 		if replication_builtin_class(descriptor.info.name) {continue}
+		if classes.Custom_Class_Of_Info(descriptor.info) != nil {continue}
 		properties := classes.Class_Property_List(
 			registry,
 			descriptor.info.name,
@@ -264,6 +281,11 @@ replication_send_hello :: proc(service: ^ReplicatorService) {
 	replication_put_u64(&bytes, replication_schema_hash(service))
 	replication_put_string(&bytes, service.join_token)
 	replication_put_string(&bytes, service.username)
+	if service.reconnecting &&
+	   (service.server_capabilities & Replication_Capability_Session_Resume) != 0 &&
+	   len(service.session_token) > 0 {
+		replication_put_resume(service, &bytes)
+	}
 	_ = replication_send(service, service.remote, 1, bytes[:], true)
 }
 
@@ -276,6 +298,8 @@ replication_send_welcome :: proc(
 	capabilities: u32,
 	nonce: u32,
 	schema_hash: u64,
+	session_token: string = "",
+	resumed: bool = false,
 ) {
 	bytes: [dynamic]u8
 	defer delete(bytes)
@@ -293,6 +317,12 @@ replication_send_welcome :: proc(
 		replication_put_f32(&bytes, service.snapshot_rate)
 	} else {
 		replication_put_u32(&bytes, u32(service.snapshot_rate))
+	}
+	if status == Replication_Handshake_Ok &&
+	   (capabilities & Replication_Capability_Session_Resume) != 0 &&
+	   len(session_token) > 0 {
+		replication_put_string(&bytes, session_token)
+		append(&bytes, u8(1) if resumed else u8(0))
 	}
 	_ = replication_send(service, peer, 3, bytes[:], true)
 }
@@ -329,6 +359,23 @@ replication_receive_hello :: proc(
 		for ch in transmute([]u8)username {
 			if ch < 32 || ch == 127 {reader.valid = false; return}
 		}
+	}
+	resume_token := ""
+	resume_ids: [dynamic]u32
+	defer delete(resume_ids)
+	if reader.offset < len(reader.data) &&
+	   (capabilities & service.server_capabilities & Replication_Capability_Session_Resume) != 0 {
+		resume_token = replication_read_string(reader)
+		count := replication_read_u32(reader)
+		if !reader.valid ||
+		   len(resume_token) > 128 ||
+		   count > REPLICATION_MAX_RESUME_ENTITIES ||
+		   int(count) * 4 != len(reader.data) - reader.offset {
+			reader.valid = false
+			return
+		}
+		reserve(&resume_ids, int(count))
+		for _ in 0 ..< int(count) {append(&resume_ids, replication_read_u32(reader))}
 	}
 	connection: ^Replication_Peer
 	for &candidate in service.peers {if candidate.peer == peer {connection = &candidate; break}}
@@ -415,10 +462,60 @@ replication_receive_hello :: proc(
 		return
 	}
 
-	id := service.next_user_id
-	service.next_user_id += 1
-	name := username
+	welcome_capabilities := service.server_capabilities
+	if (capabilities & Replication_Capability_Snapshot_Clock) == 0 {
+		welcome_capabilities &= ~Replication_Capability_Snapshot_Clock
+	}
+	stale_ids: [dynamic]u32
+	defer delete(stale_ids)
+	if len(resume_token) > 0 &&
+	   replication_server_resume(
+		   service,
+		   L,
+		   connection,
+		   resume_token,
+		   resume_ids[:],
+		   capabilities,
+		   &stale_ids,
+	   ) {
+		connection = replication_peer_of(service, peer)
+		connection.snapshot_clock_rate = f32(u32(service.snapshot_rate))
+		if (welcome_capabilities & Replication_Capability_Snapshot_Clock) != 0 {
+			connection.snapshot_clock_rate = REPLICATION_SNAPSHOT_CLOCK_RATE
+		}
+		connection.handshake_complete = true
+		connection.server_nonce = replication_make_nonce(service)
+		replication_send_welcome(
+			service,
+			peer,
+			Replication_Handshake_Ok,
+			connection.player.user_id,
+			connection.player.name,
+			welcome_capabilities,
+			connection.server_nonce,
+			local_schema,
+			connection.session_token,
+			true,
+		)
+		for id in stale_ids {
+			bytes: [dynamic]u8
+			replication_put_u32(&bytes, id)
+			_ = replication_send(service, peer, 8, bytes[:])
+			delete(bytes)
+		}
+		service.connected = true
+		fmt.printf(
+			"[Replication] %s resumed their session (user %d)\n",
+			connection.player.name,
+			connection.player.user_id,
+		)
+		return
+	}
+
 	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
+	id := replication_free_user_id(players, service.next_user_id)
+	service.next_user_id = id + 1
+	name := username
 
 
 	if name == "" {name = fmt.tprintf("Player%d", id)}
@@ -438,9 +535,8 @@ replication_receive_hello :: proc(
 	_ = CharacterService_Auto_Load(character_service, player)
 	connection.player = player
 	connection.client_capabilities = capabilities
-	welcome_capabilities := service.server_capabilities
-	if (capabilities & Replication_Capability_Snapshot_Clock) == 0 {
-		welcome_capabilities &= ~Replication_Capability_Snapshot_Clock
+	if (capabilities & Replication_Capability_Session_Resume) != 0 {
+		replication_set_owned_string(&connection.session_token, replication_make_session_token())
 	}
 	connection.snapshot_clock_rate = f32(u32(service.snapshot_rate))
 	if (welcome_capabilities & Replication_Capability_Snapshot_Clock) != 0 {
@@ -457,6 +553,8 @@ replication_receive_hello :: proc(
 		welcome_capabilities,
 		connection.server_nonce,
 		local_schema,
+		connection.session_token,
+		false,
 	)
 	service.connected = true
 	fmt.printf("Network server accepted %s (user %d)\n", name, id)
@@ -483,11 +581,23 @@ replication_receive_welcome :: proc(
 	name := replication_read_string(reader)
 	nonce := replication_read_u32(reader)
 	snapshot_rate_bits := replication_read_u32(reader)
+	session_token := ""
+	resumed := false
+	if reader.valid &&
+	   status == Replication_Handshake_Ok &&
+	   reader.offset < len(reader.data) &&
+	   (capabilities & service.client_capabilities & Replication_Capability_Session_Resume) != 0 {
+		session_token = replication_read_string(reader)
+		flag := replication_read_u8(reader)
+		if !reader.valid || flag > 1 || len(session_token) > 128 {reader.valid = false; return}
+		resumed = flag == 1
+	}
 	if !reader.valid || reader.offset != len(reader.data) {reader.valid = false; return}
 	service.server_capabilities = capabilities
 	if status != Replication_Handshake_Ok {
 		service.handshake_status = status
 		service.handshake_rejections += 1
+		if service.reconnecting {replication_client_session_over(service, L, .Rejected, "")}
 		switch status {
 		case Replication_Handshake_Version_Mismatch:
 			fmt.eprintf(
@@ -535,10 +645,28 @@ replication_receive_welcome :: proc(
 	if user_id == 0 ||
 	   len(name) == 0 ||
 	   len(name) > 64 {service.handshake_status = Replication_Handshake_Malformed; return}
+	was_reconnecting := service.reconnecting
+	if was_reconnecting {
+		service.reconnecting = false
+		if !resumed {
+			fmt.println("[Replication] the server started a new session; rebuilding the world")
+			replication_client_reset_world(service, L)
+		}
+	}
+	replication_set_owned_string(&service.session_token, session_token)
 	service.server_nonce = nonce
 	service.handshake_status = Replication_Handshake_Ok
 	service.handshake_complete = true
 	service.connected = true
+	if was_reconnecting && resumed {
+		service.ack_full_elapsed = 1
+		service.ack_elapsed = 1
+		for entity in service.entity_list {
+			entity.reported_state_token = 0
+			entity.reported_property_token = 0
+			entity.reported_extra_token = 0
+		}
+	}
 
 
 	snapshot_rate := f32(snapshot_rate_bits)
@@ -554,6 +682,11 @@ replication_receive_welcome :: proc(
 	if players != nil &&
 	   players.local_player == nil {players.local_player = Players_Add(players, L, user_id, name)}
 	fmt.printf("Network client connected as %s (user %d)\n", name, user_id)
+	if was_reconnecting && resumed {
+		fmt.println("[Replication] resumed the previous session")
+		if service.reconnected_signal != nil && L != nil {signals.Fire(L, service.reconnected_signal)}
+	}
+	replication_webrtc_client_begin(service)
 }
 
 replication_send_time_sync :: proc(service: ^ReplicatorService) {
@@ -627,6 +760,7 @@ replication_receive_time_sync_reply :: proc(
 	elapsed: u32 = 0
 	if now_ms > client_ms {elapsed = now_ms - client_ms}
 	if elapsed > 2000 {return}
+	replication_note_rtt(service, f32(elapsed))
 	if rate >= 1 && rate <= 120 {service.snapshot_rate = rate}
 	local_midpoint := f64(client_ms) + f64(elapsed) / 2
 	offset := (f64(server_ms) - local_midpoint) / 1000
@@ -689,8 +823,21 @@ replication_start :: proc(
 		return false
 	}
 	service.transport_initialized = true
+	replication_set_owned_string(&service.join_address, address)
+	service.join_port = port
+	service.connect_kind = .Ip
+	service.session_ended = false
+	service.disconnect_code = .None
+	replication_set_owned_string(&service.disconnect_reason, "")
 	if mode == .Server {
 		service.host = transport_host_create_server(address, port, 32, 2)
+		if service.host != nil &&
+		   !transport_host_configure_tls(service.host, service.tls_certificate, service.tls_private_key) {
+			fmt.eprintln("Could not load the WebSocket TLS certificate or private key")
+			replication_stop(service)
+			return false
+		}
+		if service.host != nil {transport_host_set_ice_servers(service.host, service.ice_servers)}
 	} else {
 		service.host = transport_host_create_client()
 	}
@@ -718,13 +865,7 @@ replication_start :: proc(
 		return false
 	}
 	service.mode = mode
-	if service.data_model != nil &&
-	   service.data_model.registry != nil &&
-	   service.data_model.registry.vm_state != nil &&
-	   service.data_model.registry.vm_state.L != nil {
-		vm.AddGlobal_Boolean(service.data_model.registry.vm_state, "IsServer", mode == .Server)
-		vm.AddGlobal_Boolean(service.data_model.registry.vm_state, "IsClient", mode == .Client)
-	}
+	replication_publish_mode(service, mode)
 	return true
 }
 
@@ -748,7 +889,10 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != Replication_Kind_Group_Ownership &&
 		kind != Replication_Kind_World_Gravity &&
 		kind != Replication_Kind_Ownership_Policy &&
-		kind != Replication_Kind_Scene_Ready \
+		kind != Replication_Kind_Scene_Ready &&
+		kind != Replication_Kind_Class_Schema &&
+		kind != Replication_Kind_Class_Undefine &&
+		kind != Replication_Kind_Mod_Unload \
 	)
 }
 
@@ -1752,6 +1896,20 @@ replication_receive :: proc(
 		replication_receive_join_batch(service, L, peer, &reader)
 	case Replication_Kind_Model_Pivot:
 		replication_receive_model_pivot(service, peer, &reader)
+	case Replication_Kind_Disconnect:
+		replication_receive_disconnect(service, L, peer, &reader)
+	case Replication_Kind_Join_Batch_Zstd:
+		replication_receive_join_batch_zstd(service, L, peer, &reader)
+	case Replication_Kind_Webrtc_Signal:
+		replication_receive_webrtc_signal(service, peer, &reader)
+	case Replication_Kind_Class_Schema:
+		replication_receive_class_schema(service, L, peer, &reader)
+	case Replication_Kind_Class_Undefine:
+		replication_receive_class_undefine(service, L, peer, &reader)
+	case Replication_Kind_Mod_Pack:
+		replication_receive_mod_pack(service, L, peer, &reader)
+	case Replication_Kind_Mod_Unload:
+		replication_receive_mod_unload(service, L, peer, &reader)
 	case 1:
 		replication_receive_hello(service, L, peer, &reader)
 	case 3:
@@ -1863,6 +2021,7 @@ replication_receive :: proc(
 			extra_token := replication_read_u32(&reader)
 			if !reader.valid {break}
 			if connection.known[id] == 0 {continue}
+			replication_confirm_appearance(connection, id, state_token)
 			connection.acked_state[id] = state_token
 			connection.acked_property[id] = property_token
 			connection.acked_extra[id] = extra_token
@@ -1876,7 +2035,8 @@ replication_receive :: proc(
 		reader.offset += 1
 		id := replication_read_u32(&reader)
 		tick := replication_read_u32(&reader)
-		name := replication_read_string(&reader)
+		name := ""
+		if subtype != REPLICATION_QUANT_SUBTYPE {name = replication_read_string(&reader)}
 		entity := replication_entity_by_id(service, id)
 		if entity == nil {return}
 		object := entity.object
@@ -1962,7 +2122,10 @@ replication_receive :: proc(
 		if entity.last_state_tick != 0 &&
 		   transmute(i32)(tick - entity.last_state_tick) < 0 {return}
 		compact := subtype == 3
-		if (subtype != 1 && !compact) ||
+		quantized := subtype == REPLICATION_QUANT_SUBTYPE
+		if (subtype != 1 && !compact && !quantized) ||
+		   (quantized &&
+				   (reader.capabilities & Replication_Capability_Quantized_Physics) == 0) ||
 		   !classes.Is_A(object, "Part") ||
 		   (compact &&
 				   (reader.capabilities & Replication_Capability_Compact_Physics) ==
@@ -1970,74 +2133,95 @@ replication_receive :: proc(
 		part := cast(^classes.Part)object
 		frame: datatypes.CFrame
 		size: datatypes.Vector3
-		if compact {
-			values: [15]f64
-			replication_read_compact_f64s(&reader, values[:])
-			frame = replication_frame_from_values(values[:12])
-			size = {values[12], values[13], values[14]}
+		color: datatypes.Color3
+		transparency: f32
+		anchored, can_collide: bool
+		material: enums.Material
+		shape: enums.PartType
+		sample: Replication_Sample
+		if quantized {
+			decoded, decoded_ok := replication_read_quantized_state(&reader, part, tick)
+			if !decoded_ok {reader.valid = false; break}
+			frame = decoded.frame
+			size = decoded.size
+			color = decoded.color
+			transparency = decoded.transparency
+			anchored = decoded.anchored
+			can_collide = decoded.can_collide
+			material = decoded.material
+			shape = decoded.shape
+			sample = decoded.sample
+			name = decoded.name
 		} else {
-			frame = replication_read_cframe(&reader)
-			size = {
-				replication_read_f64(&reader),
-				replication_read_f64(&reader),
-				replication_read_f64(&reader),
+			if compact {
+				values: [15]f64
+				replication_read_compact_f64s(&reader, values[:])
+				frame = replication_frame_from_values(values[:12])
+				size = {values[12], values[13], values[14]}
+			} else {
+				frame = replication_read_cframe(&reader)
+				size = {
+					replication_read_f64(&reader),
+					replication_read_f64(&reader),
+					replication_read_f64(&reader),
+				}
 			}
-		}
-		color := datatypes.Color3 {
-			R = replication_read_f32(&reader),
-			G = replication_read_f32(&reader),
-			B = replication_read_f32(&reader),
-		}
-		transparency := replication_read_f32(&reader)
-		if reader.offset + 8 > len(reader.data) {reader.valid = false; break}
-		anchored := reader.data[reader.offset] != 0
-		can_collide := reader.data[reader.offset + 1] != 0
-		material := enums.Material(reader.data[reader.offset + 2])
-		shape := enums.PartType(reader.data[reader.offset + 3])
-		reader.offset += 4
-		sample := Replication_Sample {
-			tick  = tick,
-			frame = frame,
-		}
-		remaining := len(reader.data) - reader.offset
-		if compact {
-			flag := replication_read_u8(&reader)
-			if flag > 1 {reader.valid = false; break}
-			if flag == 1 {
-				if (reader.capabilities & Replication_Capability_Body_Velocity) ==
-				   0 {reader.valid = false; break}
-				velocity: [6]f64
-				replication_read_compact_f64s(&reader, velocity[:])
-				sample.linear_velocity = {velocity[0], velocity[1], velocity[2]}
-				sample.angular_velocity = {velocity[3], velocity[4], velocity[5]}
+			color = datatypes.Color3 {
+				R = replication_read_f32(&reader),
+				G = replication_read_f32(&reader),
+				B = replication_read_f32(&reader),
+			}
+			transparency = replication_read_f32(&reader)
+			if reader.offset + 8 > len(reader.data) {reader.valid = false; break}
+			anchored = reader.data[reader.offset] != 0
+			can_collide = reader.data[reader.offset + 1] != 0
+			material = enums.Material(reader.data[reader.offset + 2])
+			shape = enums.PartType(reader.data[reader.offset + 3])
+			reader.offset += 4
+			sample = Replication_Sample {
+				tick  = tick,
+				frame = frame,
+			}
+			remaining := len(reader.data) - reader.offset
+			if compact {
+				flag := replication_read_u8(&reader)
+				if flag > 1 {reader.valid = false; break}
+				if flag == 1 {
+					if (reader.capabilities & Replication_Capability_Body_Velocity) ==
+					   0 {reader.valid = false; break}
+					velocity: [6]f64
+					replication_read_compact_f64s(&reader, velocity[:])
+					sample.linear_velocity = {velocity[0], velocity[1], velocity[2]}
+					sample.angular_velocity = {velocity[3], velocity[4], velocity[5]}
+					sample.has_velocity =
+						replication_vector3_finite(sample.linear_velocity) &&
+						replication_vector3_finite(sample.angular_velocity)
+					if !sample.has_velocity {reader.valid = false; break}
+				}
+				if !reader.valid || len(reader.data) - reader.offset != 4 {reader.valid = false; break}
+			} else if remaining == 52 &&
+			   (service.client_capabilities &
+					   service.server_capabilities &
+					   Replication_Capability_Body_Velocity) !=
+				   0 {
+				sample.linear_velocity = {
+					replication_read_f64(&reader),
+					replication_read_f64(&reader),
+					replication_read_f64(&reader),
+				}
+				sample.angular_velocity = {
+					replication_read_f64(&reader),
+					replication_read_f64(&reader),
+					replication_read_f64(&reader),
+				}
 				sample.has_velocity =
 					replication_vector3_finite(sample.linear_velocity) &&
 					replication_vector3_finite(sample.angular_velocity)
 				if !sample.has_velocity {reader.valid = false; break}
+			} else if remaining != 4 {
+				reader.valid = false
+				break
 			}
-			if !reader.valid || len(reader.data) - reader.offset != 4 {reader.valid = false; break}
-		} else if remaining == 52 &&
-		   (service.client_capabilities &
-				   service.server_capabilities &
-				   Replication_Capability_Body_Velocity) !=
-			   0 {
-			sample.linear_velocity = {
-				replication_read_f64(&reader),
-				replication_read_f64(&reader),
-				replication_read_f64(&reader),
-			}
-			sample.angular_velocity = {
-				replication_read_f64(&reader),
-				replication_read_f64(&reader),
-				replication_read_f64(&reader),
-			}
-			sample.has_velocity =
-				replication_vector3_finite(sample.linear_velocity) &&
-				replication_vector3_finite(sample.angular_velocity)
-			if !sample.has_velocity {reader.valid = false; break}
-		} else if remaining != 4 {
-			reader.valid = false
-			break
 		}
 		if !reader.valid ||
 		   !replication_frame_finite(frame) ||
@@ -2176,8 +2360,7 @@ replication_receive :: proc(
 		   id == 0 ||
 		   replication_entity_object(service, id) != nil ||
 		   service.data_model == nil {break}
-		if !replication_builtin_class(class_name) &&
-		   replication_schema(service, class_name) == nil {break}
+		if !replication_class_known(service, class_name) {break}
 		parent: ^classes.Object
 		if (root_name == "PlayerGui" || root_name == "Backpack" || root_name == "StarterGear") &&
 		   parent_id == 0 {
@@ -2626,7 +2809,9 @@ replication_send_acks :: proc(service: ^ReplicatorService) {
 }
 
 Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: f32) {
-	if service == nil || service.host == nil {return}
+	if service == nil {return}
+	replication_p2p_signaling_server_step(service)
+	if service.host == nil {return}
 	tracy.ZoneN("Replication Step")
 	remote_invoke_timeouts(service, L)
 	for {
@@ -2664,25 +2849,19 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 			if service.mode == .Server {
 				for &item, index in service.peers {
 					if item.peer == event.peer {
-						players := cast(^Players)DataModel_Get_Service(
-							service.data_model,
-							"Players",
-						)
-						owner_id: u32
-						if item.player != nil {
-							owner_id = item.player.user_id
-							Players_Remove(players, L, item.player)
+						if !replication_server_detach(service, &item) {
+							replication_end_peer(service, L, index, false)
 						}
-						Replication_Peer_Dispose(&item)
-						ordered_remove(&service.peers, index)
-						replication_reclaim_disconnected_owner(service, owner_id)
 						break
 					}
 				}
 				service.connected = false
-				for item in service.peers {if item.handshake_complete {service.connected = true; break}}
+				for item in service.peers {
+					if item.handshake_complete && !item.detached {service.connected = true; break}
+				}
 				fmt.println("Network server lost a client")
 			} else if event.peer == service.remote {
+				was_session := service.handshake_complete
 				fmt.eprintln(
 					service.connected ? "Network client disconnected from the server" : "Network client could not connect to the server",
 				)
@@ -2690,6 +2869,13 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 				service.handshake_complete = false
 				service.remote = nil
 				service.remote_allow_client_ownership_requests = false
+				if was_session && !service.reconnecting {
+					if replication_client_can_resume(service) {
+						replication_client_begin_reconnect(service, L)
+					} else {
+						replication_client_session_over(service, L, .Connection_Lost, "")
+					}
+				}
 			}
 		case .RECEIVE:
 			service.packets_received += 1
@@ -2701,9 +2887,14 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 		case .NONE:
 		}
 	}
+	replication_server_expire_sessions(service, L)
+	replication_reconnect_step(service, L, delta_time)
+	replication_update_connection_quality(service)
+	replication_p2p_step(service)
 	if service.mode == .Server {
 		now_ms := transport_time_get()
 		for &connection in service.peers {
+			if connection.detached || connection.peer == nil {continue}
 			if !connection.handshake_complete &&
 			   transmute(i32)(now_ms - connection.accepted_at_ms) >=
 				   REPLICATION_HANDSHAKE_TIMEOUT_MS {
@@ -2736,7 +2927,7 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 
 			fmt.eprintf(
 				"[Replication] connected to %s but the handshake never completed; the server may be an incompatible build or may require a join token\n",
-				service.join_address,
+				service.p2p_identity if service.connect_kind == .P2p else service.join_address,
 			)
 		} else {
 			fmt.eprintln("Network client connection timed out")

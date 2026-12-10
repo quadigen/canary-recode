@@ -161,6 +161,61 @@ DataModel_RunClose :: proc(L: ^vm.State, object: ^classes.Object) {
 	data_model_runclose(L, object)
 }
 
+DataModel_Begin_Close :: proc(L: ^vm.State, object: ^classes.Object) -> [dynamic]i32 {
+	model := cast(^DataModel)object
+	threads: [dynamic]i32
+	if model == nil || L == nil {return threads}
+	scheduler: ^TaskScheduler
+	if model.registry != nil {
+		if descriptor := Find_Service(model.registry, "TaskScheduler");
+		   descriptor != nil && descriptor.object != nil {
+			scheduler = cast(^TaskScheduler)descriptor.object
+		}
+	}
+	for callback in model.bind_to_close_callbacks {
+		top := vm.StackTop(L)
+		previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+		vm.SetThreadSecurityCapabilities(L, callback.capabilities)
+		vm.PushRegistryReference(L, callback.reference)
+		if scheduler != nil {
+			callback_index := vm.StackTop(L)
+			if queue_function(scheduler, L, callback_index, callback_index + 1, 0, false, "BindToClose", immediate = true) == 1 &&
+			   vm.IsThread(L, -1) {
+				vm.PushValue(L, -1)
+				append(&threads, vm.RetainValue(L))
+			}
+		} else {
+			ok, err := vm.ProtectedCall(L, 0, 0)
+			if !ok {fmt.println("BindToClose callback failed:", err)}
+		}
+		vm.SetThreadSecurityCapabilities(L, previous_capabilities)
+		vm.SetStackTop(L, top)
+		vm.ReleaseValue(L, callback.reference)
+	}
+	clear(&model.bind_to_close_callbacks)
+	return threads
+}
+
+DataModel_Close_Pending :: proc(L: ^vm.State, threads: ^[dynamic]i32) -> bool {
+	for index := len(threads^) - 1; index >= 0; index -= 1 {
+		top := vm.StackTop(L)
+		vm.PushRegistryReference(L, threads^[index])
+		thread := vm.ThreadFromArgument(L, -1)
+		status := vm.ThreadStatus(L, thread)
+		vm.SetStackTop(L, top)
+		if thread != nil && status == .Suspended {continue}
+		vm.ReleaseValue(L, threads^[index])
+		ordered_remove(threads, index)
+	}
+	return len(threads^) > 0
+}
+
+DataModel_Close_Release :: proc(L: ^vm.State, threads: ^[dynamic]i32) {
+	for reference in threads^ {vm.ReleaseValue(L, reference)}
+	delete(threads^)
+	threads^ = nil
+}
+
 data_model_namecall :: proc(
 	L: ^vm.State,
 	object: ^classes.Object,

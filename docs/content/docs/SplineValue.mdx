@@ -1,0 +1,36 @@
+---
+title: SplineValue
+description: Store a Spline in the object tree.
+---
+
+`SplineValue` holds a `Spline` as an instance, so you can keep paths next to the things that use them.
+
+```lua
+local route = Instance.new("SplineValue")
+route.Name = "PatrolRoute"
+route.Value = Spline.new({
+    vector.create(0, 0, 0),
+    vector.create(20, 0, 10),
+    vector.create(40, 0, 0),
+}, false)
+route.Parent = workspace.Guard
+```
+
+## Properties
+
+| Property | Type | Access | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Value` | `Spline` | Read/write | A one-stud straight line along -Z | The stored spline. |
+
+## Events
+
+`Changed` fires with the new spline when `Value` changes. Assigning an equal spline doesn't fire it.
+
+## Notes
+
+- Inherits from `ValueBase`.
+- Cloning copies the stored spline.
+
+## See also
+
+- [Spline](/docs/datatypes/spline)

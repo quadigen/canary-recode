@@ -5,6 +5,8 @@ description: Light an area outward from one face of a part.
 
 `SurfaceLight` emits from the surface of a part face rather than from a point. It's useful for glowing panels, screens, and ceiling fixtures.
 
+Without shadows, the light is a true rectangular area light the size of the chosen face. Diffuse light falls off softly across nearby surfaces, and glossy or metallic surfaces show a reflection shaped like the panel. With `Shadows` on, it falls back to a shadow-casting spot light at the face center.
+
 ## Getting started
 
 ```lua
@@ -23,7 +25,7 @@ light.Parent = ceilingPanel
 | `Brightness` | `number` | Read/write | `1` | Light strength, clamped to `0` or above. |
 | `Color` | `Color3` | Read/write | White | Light color. |
 | `Enabled` | `boolean` | Read/write | `true` | Whether the light is emitted. |
-| `Shadows` | `boolean` | Read/write | `false` | Whether the light casts shadows. |
+| `Shadows` | `boolean` | Read/write | `false` | Whether the light casts shadows. Shadowed surface lights render as a spot light instead of an area light. |
 | `Angle` | `number` | Read/write | `90` | Spread angle in degrees, clamped to `0` through `180`. |
 | `Face` | `Enum.NormalId` | Read/write | `Front` | Face of the part the light emits from. |
 | `Range` | `number` | Read/write | `16` | Falloff distance in studs, clamped to `0` or above. |
@@ -31,6 +33,10 @@ light.Parent = ceilingPanel
 ## Notes
 
 - The light origin sits on the chosen face, at the face's center offset by half the part size.
+- As an area light, the face size sets the emitter size. The same `Brightness` spread over a bigger face gives a dimmer but softer panel.
+- `Angle` limits the emission cone measured from the face normal. Surfaces behind the face are never lit.
+- Up to 32 area lights are shaded at once. When there are more, the ones closest to the camera win.
+- Area lights apply to parts, terrain and `MaterialVariant` surfaces. Imported glTF materials only receive the other light types.
 - Unlike `SpotLight`, the emitter is placed on the surface, which suits panels and signs.
 - The parent must be a `Part` inside the workspace.
 - Cloning copies the angle, face, range, and shared light settings.

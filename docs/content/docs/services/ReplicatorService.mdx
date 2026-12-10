@@ -27,6 +27,13 @@ print(stats.connected, stats.replicatedEntities, stats.bytesSent)
 | `RelevancyDistance` | 1024 | Read/write; 0–1000000 world units. |
 | `LODNearFraction` | 0.5 | Read/write; 0–1 fraction of squared relevancy distance. |
 | `LODFarInterval` | 4 | Read/write; 1–64 snapshot ticks, converted to an integer. |
+| `ReconnectGracePeriod` | 30 | Read/write; 0–600 seconds. How long a server holds a dropped player and a client keeps trying to resume. |
+| `AutoReconnect` | true | Read/write boolean; whether a client resumes after its connection drops. |
+| `IsReconnecting` | false | Read-only; the client is trying to resume its session. |
+| `DisconnectCode` | `"None"` | Read-only; why the last session ended, such as `Kicked` or `ServerShutdown`. |
+| `DisconnectReason` | `""` | Read-only; the message that came with the last disconnect. |
+| `IceServers` | `""` | Read/write; comma-separated STUN and TURN servers for P2P and browser WebRTC, at most 2048 characters. |
+| `P2PIdentity` | `""` | Read-only; the P2P session name being hosted or joined. |
 
 Out-of-range assignments raise errors. See [networking](/docs/guides/networking) for how the settings interact.
 
@@ -34,11 +41,25 @@ Out-of-range assignments raise errors. See [networking](/docs/guides/networking)
 
 | Signature | Behavior |
 | --- | --- |
-| `StartServer(address: string?, port: number?): ReplicatorService?` | Starts server replication, returning the service or nil on failure. |
+| `StartServer(address: string?, port: number?, options: table?): ReplicatorService?` | Starts server replication, returning the service or nil on failure. Options: `tlsCertificate` and `tlsPrivateKey` (PEM file paths, for `wss://`) and `iceServers`. |
 | `ConnectClient(address: string?, port: number?): ReplicatorService?` | Starts a client connection, returning the service or nil on failure. |
-| `Stop(): ()` | Stops the current replication session. |
+| `Stop(): ()` | Stops the current replication session. A client tells the server it left. |
+| `Shutdown(reason: string?): ()` | Server-only; disconnects every player with `ServerShutdown` and the reason. |
+| `GetConnectionStats(player: Player?): table?` | Live statistics for one connection: ping, quality, traffic and transport. Pass a player on the server; no argument on a client. |
+| `StartSignalingServer(address: string?, port: number?): ReplicatorService?` | Starts a P2P signaling server, by default on `0.0.0.0` port 10000. |
+| `StartP2PHost(name: string, signalingAddress: string?, signalingPort: number?): ReplicatorService?` | Hosts a P2P session under a name of 1–30 letters, digits, `-`, `_` or `.`. Desktop only. |
+| `ConnectP2P(name: string, signalingAddress: string?, signalingPort: number?): ReplicatorService?` | Joins a P2P session by name. Desktop only. |
 | `GetActiveReplicator(): ReplicatorService?` | Returns the service unless stopped. |
 | `SetJoinToken(token: string): boolean` | Stores a token of at most 256 bytes; empty clears it. Returns true. |
+
+See [Sessions, hosting and P2P](/docs/guides/sessions-and-hosting) for kicks, reconnects, shutdown, secure WebSocket and P2P.
+
+| Event | Arguments | Fires when |
+| --- | --- | --- |
+| `Disconnected` | `code: string, reason: string` | A client's session ended for good. |
+| `Reconnecting` | `attempt: number` | A client starts another attempt to resume its session. |
+| `Reconnected` | none | A client resumed its session. |
+| `RemoteRateLimited` | `player: Player, remote: Instance` | Server: a player went over a remote's `RateLimit`. Fires at most once per second for each player and remote. |
 
 Address and port default to 127.0.0.1 and 1234. Port must be an integer from 1 to 65535. Starting a connection replaces the existing replication session, so don't call these methods just to obtain the service in a running game.
 
@@ -100,5 +121,9 @@ OnEvent callbacks receive payload, followed by the sending Player on the server.
 | assetsSent, assetsReceived, assetRejections, assetTableComplete | Asset transfer progress. |
 | terrainHeaderSeen, terrainBatchesReceived, terrainCellsReceived, terrainCellsDeclared, terrainRejections, terrainTableComplete | Terrain transfer progress. |
 | statesApplied, acksSent, acksReceived, charAcksReceived, ownedStatesAccepted, ownedStatesRejected | State synchronization counters. |
+| quantizedStatesSent, quantizedBytesSent, joinZstdBatches, joinZstdBytesSaved | Compact encoding counters. |
+| sessionsResumed, playersKicked, heldSessions, reconnecting, disconnectCode, disconnectReason | Session counters and state. |
+| remoteCallsLimited | Remote calls rejected by a per-remote `RateLimit`. |
+| connections | A list with one `GetConnectionStats` table per connection, on the server. |
 
 `CreateNetworkEmulator(options: table?): NetworkEmulator?` constructs a local test queue. Options are latency and jitter in seconds, and loss and reorder probabilities. Defaults are zero. See [NetworkEmulator](/docs/NetworkEmulator) for its methods and limitations.

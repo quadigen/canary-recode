@@ -100,7 +100,7 @@ static Manifold make_solid(const CsgInput& input, vec3 origin) {
     switch (input.shape) {
     case 0: solid = Manifold::Sphere(1, 64); break;
     case 1: solid = Manifold::Cube(vec3(2), true); break;
-    case 2: solid = Manifold::Cylinder(2, 1, -1, 64, true).Rotate(90, 0, 0); break;
+    case 2: solid = Manifold::Cylinder(2, 1, -1, 64, true).Rotate(0, 90, 0); break;
     default: solid = import_mesh(input); break;
     }
     const float* f = input.transform;

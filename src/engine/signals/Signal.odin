@@ -246,6 +246,7 @@ fire_callback :: proc(
 	parallel, deferred: bool,
 	plugin_context_id: string,
 ) {
+	if vm.CapabilitiesRevoked(capabilities) {return}
 	top := vm.StackTop(L)
 	if !vm.CheckStack(L, 8) {return}
 	defer vm.SetStackTop(L, top)
@@ -358,6 +359,11 @@ signal_fire_arguments :: proc(
 		for offset := 0; offset < argument_count; offset += 1 {
 			vm.CopyValueToThread(L, waiter.thread, argument_start + offset)
 		}
+		if vm.CapabilitiesRevoked(waiter.capabilities) {
+			delete(waiter.plugin_context_id)
+			vm.ReleaseValue(registry.L, waiter.thread_ref)
+			continue
+		}
 		vm.SetThreadSecurityCapabilities(waiter.thread, waiter.capabilities)
 		vm.SetThreadActorPhase(waiter.thread, waiter.actor_id, waiter.parallel)
 		vm.SetThreadPluginContext(waiter.thread, waiter.plugin_context_id)
@@ -449,6 +455,7 @@ Fire_Handler :: proc(
 	argument_count: int,
 ) {
 	if vm.Is_Closing() || registry == nil || registry.L == nil {return}
+	if vm.CapabilitiesRevoked(capabilities) {return}
 	L := registry.L
 	vm.PushRegistryReference(L, callback_ref)
 	callback_index := vm.StackTop(L)

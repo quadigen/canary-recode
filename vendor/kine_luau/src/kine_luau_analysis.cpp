@@ -74,6 +74,76 @@ struct KinemiumClassLookup final : Luau::MagicFunction
     }
 };
 
+struct KinemiumSelfType final : Luau::MagicFunction
+{
+    std::optional<Luau::WithPredicate<Luau::TypePackId>> handleOldSolver(
+        Luau::TypeChecker&, const Luau::ScopePtr&, const Luau::AstExprCall&, Luau::WithPredicate<Luau::TypePackId>) override
+    {
+        return std::nullopt;
+    }
+
+    bool infer(const Luau::MagicFunctionCallContext& context) override
+    {
+        if (!context.callSite->self)
+            return false;
+        auto self = Luau::first(context.arguments);
+        if (!self)
+            return false;
+        auto ty = Luau::follow(*self);
+        if (!Luau::get<Luau::ExternType>(ty))
+            return false;
+        asMutable(context.result)->ty.emplace<Luau::BoundTypePack>(context.solver->arena->addTypePack({ty}));
+        return true;
+    }
+};
+
+struct KinemiumIsA final : Luau::MagicFunction
+{
+    std::optional<Luau::WithPredicate<Luau::TypePackId>> handleOldSolver(
+        Luau::TypeChecker&, const Luau::ScopePtr&, const Luau::AstExprCall&, Luau::WithPredicate<Luau::TypePackId>) override
+    {
+        return std::nullopt;
+    }
+
+    bool infer(const Luau::MagicFunctionCallContext&) override
+    {
+        return false;
+    }
+
+    void refine(const Luau::MagicRefinementContext& context) override
+    {
+        if (!context.callSite || !context.callSite->self || context.callSite->args.size == 0 || context.discriminantTypes.empty())
+            return;
+        const auto* literal = context.callSite->args.data[0]->as<Luau::AstExprConstantString>();
+        auto discriminant = context.discriminantTypes[0];
+        if (!literal || !discriminant)
+            return;
+        auto type = context.scope->lookupType(std::string(literal->value.data, literal->value.size));
+        if (!type || !type->typeParams.empty() || !type->typePackParams.empty())
+            return;
+        auto ty = Luau::follow(type->type);
+        if (!Luau::get<Luau::ExternType>(ty))
+            return;
+        auto target = Luau::follow(*discriminant);
+        if (!Luau::get<Luau::BlockedType>(target))
+            return;
+        asMutable(target)->ty.emplace<Luau::BoundType>(ty);
+    }
+};
+
+void attachMagic(Luau::GlobalTypes& globals, const char* className, const char* member, std::shared_ptr<Luau::MagicFunction> magic)
+{
+    auto type = globals.globalScope->lookupType(className);
+    if (!type)
+        return;
+    if (auto* external = Luau::getMutable<Luau::ExternType>(type->type))
+    {
+        auto property = external->props.find(member);
+        if (property != external->props.end() && property->second.readTy && Luau::get<Luau::FunctionType>(*property->second.readTy))
+            Luau::attachMagicFunction(*property->second.readTy, std::move(magic));
+    }
+}
+
 void attachClassLookup(Luau::GlobalTypes& globals, const char* className, const char* member,
     std::span<const std::string_view> names, bool optional = false)
 {
@@ -119,6 +189,8 @@ bool loadKinemiumApi(Luau::Frontend& frontend)
     attachClassLookup(frontend.globals, "DataModel", "FindService", SERVICES, true);
     for (const char* method : {"FindFirstChildOfClass", "FindFirstChildWhichIsA", "FindFirstAncestorOfClass", "FindFirstAncestorWhichIsA", "WaitForChildOfClass"})
         attachClassLookup(frontend.globals, "Instance", method, {}, true);
+    attachMagic(frontend.globals, "Instance", "Clone", std::make_shared<KinemiumSelfType>());
+    attachMagic(frontend.globals, "Instance", "IsA", std::make_shared<KinemiumIsA>());
     return true;
 }
 

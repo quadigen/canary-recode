@@ -358,6 +358,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_MatrixService_Class(registry.classes) }
 	Register_MemoryStoreService_Class(registry.classes)
 	Register_MessagingService_Class(registry.classes)
+	Register_ModService_Class(registry.classes)
 	Register_Mouse_Class(registry.classes)
 	when ODIN_OS != .JS { Register_NativePluginLoader_Class(registry.classes) }
 	Register_NetworkEmulator_Class(registry.classes)
@@ -458,6 +459,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Service(registry, "MatrixService", "MatrixService") }
 	Register_Service(registry, "MemoryStoreService", "MemoryStoreService", "memoryStoreService")
 	Register_Service(registry, "MessagingService", "MessagingService", "messagingService")
+	Register_Service(registry, "ModService", "ModService")
 	when ODIN_OS != .JS { Register_Service(registry, "NativePluginLoader", "NativePluginLoader") }
 	when ODIN_OS != .JS { Register_Service(registry, "Packages", "Packages") }
 	Register_Service(registry, "PathfindingService", "PathfindingService")
@@ -729,6 +731,16 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 			Run_Service_Post_Simulation(cast(^RunService)run_service.object, L, delta_time)
 		}
 	}
+	if script_context := Find_Service(registry, "ScriptContext");
+	   script_context != nil && script_context.object != nil {
+		step_context := classes.Class_Step_Context {
+			L          = L,
+			delta_time = delta_time,
+			renderer   = registry.classes.renderer,
+			data_model = registry.data_model,
+		}
+		ScriptContext_step(script_context.object, &step_context)
+	}
 	{
 		tracy.ZoneNC("TaskScheduler Step", 0xD19A66)
 		z := profiling.Begin("TaskScheduler Step", 0xD19A66)
@@ -876,6 +888,12 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	registry.vm_state = vm_state
 	registry.classes.destroy_hook = services_destroy_hook
 	registry.classes.destroy_hook_ctx = registry
+	registry.classes.mesh_triangles = services_mesh_triangles
+	registry.classes.mesh_triangles_ctx = registry
+	registry.classes.custom_class_adopted = replication_custom_class_adopted
+	registry.classes.custom_class_adopted_ctx = registry
+	registry.classes.custom_class_undefined = replication_custom_class_undefined
+	registry.classes.custom_class_undefined_ctx = registry
 	registry.classes.screen_gui_can_display = PlayerGui_Can_Display
 	registry.classes.localize_text = localization_render_text
 	model_object, model_ok := classes.Push_New(registry.classes, vm_state, "DataModel", false)
@@ -965,6 +983,29 @@ Registry_Destroy :: proc(registry: ^Registry) {
 	registry.vm_state = nil
 }
 
+
+services_mesh_triangles :: proc(
+	ctx: rawptr,
+	mesh_part: ^classes.MeshPart,
+) -> (
+	vertices: []datatypes.Vector3,
+	indices: []u32,
+	ok: bool,
+) {
+	if mesh_part == nil {return}
+	raw: []kineffi.JPH_Vec3
+	index_list: [dynamic]u32
+	if mesh_part.editable_mesh_id != 0 {
+		raw, index_list, ok = physics_editable_mesh_triangles(mesh_part)
+	} else {
+		raw, index_list, ok = physics_load_mesh_data(mesh_part)
+	}
+	if !ok {return nil, nil, false}
+	defer delete(raw)
+	vertices = make([]datatypes.Vector3, len(raw))
+	for vertex, i in raw {vertices[i] = {f64(vertex.x), f64(vertex.y), f64(vertex.z)}}
+	return vertices, index_list[:], true
+}
 
 services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 	if object == nil || ctx == nil {

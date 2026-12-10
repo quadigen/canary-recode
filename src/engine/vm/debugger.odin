@@ -312,6 +312,7 @@ Debugger_RequestPause :: proc(L: ^State) -> bool {
 }
 
 Debugger_ForgetThread :: proc(L: ^State) {
+	if closing {return}
 	dbg := debugger_for(L)
 	if dbg == nil {return}
 	for i := len(dbg.closures) - 1; i >= 0; i -= 1 {

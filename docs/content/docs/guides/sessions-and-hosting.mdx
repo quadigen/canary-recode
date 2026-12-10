@@ -1,0 +1,250 @@
+---
+title: Sessions, hosting and P2P
+description: Kick players, survive dropped connections, shut servers down cleanly, measure connection quality, serve browsers securely, and host games without a dedicated server.
+---
+
+This guide covers what happens around a multiplayer session: how players leave, how dropped connections recover, how a server shuts down, and the different ways to host a game. Read the [networking guide](/docs/guides/networking) first for how replication itself works.
+
+## Removing a player
+
+Call `Kick` on a server to remove a player with a message:
+
+```lua
+local players = game:GetService("Players")
+
+players.PlayerAdded:Connect(function(player)
+    if isBanned(player.UserId) then
+        player:Kick("You are banned from this server")
+    end
+end)
+```
+
+The player leaves `Players` immediately, objects they owned return to the server, and their client receives the message. A kicked client doesn't try to reconnect. On a client, calling `Kick` on the local player leaves the session.
+
+## Why a session ended
+
+Every client can find out why its session ended. `ReplicatorService.Disconnected` fires with a code and a message:
+
+```lua
+local replicator = game:GetService("ReplicatorService")
+
+replicator.Disconnected:Connect(function(code, reason)
+    if code == "Kicked" then
+        showMessage("Removed from the server: " .. reason)
+    elseif code == "ServerShutdown" then
+        showMessage("The server closed")
+    else
+        showMessage("Disconnected (" .. code .. ")")
+    end
+end)
+```
+
+`DisconnectCode` and `DisconnectReason` keep the last values after the event fires.
+
+| Code | Meaning |
+| --- | --- |
+| `Kicked` | The server called `Kick`. |
+| `ServerShutdown` | The server stopped or called `Shutdown`. |
+| `ConnectionLost` | The connection dropped and couldn't be resumed. |
+| `SessionExpired` | The server gave up waiting for the player to return. |
+| `Rejected` | The server refused the join, for example after a version mismatch. |
+| `ClientLeft` | The client left on its own. |
+
+## Dropped connections
+
+A connection can drop for a moment, for example when a laptop switches Wi-Fi networks. Kinemium keeps the player's session alive for a short time so they can continue where they left off.
+
+When a client loses its connection, the server holds the player for `ReconnectGracePeriod` seconds (30 by default). During that time:
+
+- The player stays in `Players`, and `PlayerRemoving` doesn't fire.
+- The client reconnects by itself, retrying with growing delays of up to 5 seconds.
+- Once it's back, it keeps its world, its `LocalPlayer` and its `UserId`. The server sends only what changed while it was away.
+
+If the player doesn't return in time, the server removes them as if they had left. If the server restarted in the meantime, the client joins as a new player and rebuilds its world.
+
+```lua
+local replicator = game:GetService("ReplicatorService")
+
+replicator.Reconnecting:Connect(function(attempt)
+    showBanner("Reconnecting (attempt " .. attempt .. ")")
+end)
+
+replicator.Reconnected:Connect(function()
+    hideBanner()
+end)
+```
+
+| Property | Default | Purpose |
+| --- | --- | --- |
+| `ReconnectGracePeriod` | 30 | Seconds the server holds a dropped player, and the client keeps retrying. 0 to 600; 0 turns session holding off. |
+| `AutoReconnect` | true | Whether the client tries to resume after a drop. |
+| `IsReconnecting` | false | Read-only; true while the client is trying to resume. |
+
+Set the grace period on the server for how long it holds players. Set it on the client for how long it keeps trying.
+
+## Shutting a server down
+
+Use `game:BindToClose` to save data before a server closes:
+
+```lua
+game:BindToClose(function()
+    for _, player in game:GetService("Players"):GetPlayers() do
+        saveProgress(player)
+    end
+end)
+```
+
+When a headless server receives Ctrl+C or a `SIGTERM` (for example from a hosting provider stopping it), it:
+
+1. Runs every `BindToClose` callback. Callbacks can yield, for example with `task.wait` or while a save request completes. The server waits up to 30 seconds for them to finish.
+2. Disconnects every player with the `ServerShutdown` code.
+3. Exits.
+
+To close a running server from a script, call `ReplicatorService:Shutdown(reason)`. It disconnects every player with the `ServerShutdown` code and the given reason. It doesn't run `BindToClose` callbacks, so save any data first.
+
+## Connection quality
+
+`ReplicatorService:GetConnectionStats(player)` returns live statistics for one connection. On the server, pass the player. On a client, call it without arguments to read the connection to the server. It returns nil when there's no connection.
+
+```lua
+local replicator = game:GetService("ReplicatorService")
+
+for _, player in game:GetService("Players"):GetPlayers() do
+    local stats = replicator:GetConnectionStats(player)
+    if stats and stats.measured then
+        print(player.Name, stats.pingMs, "ms over", stats.transport)
+    end
+end
+```
+
+| Field | Meaning |
+| --- | --- |
+| `measured` | Whether the numbers are available yet. Ping takes about a second to measure after joining. |
+| `transport` | `SteamNetworkingSockets`, `P2P`, `WebSocket` or `WebSocketTls`. |
+| `ping`, `pingMs` | Round-trip time in seconds and in milliseconds. |
+| `quality`, `remoteQuality` | Share of packets delivered, from 0 to 1, as seen locally and by the other side. Desktop connections only. |
+| `inBytesPerSecond`, `outBytesPerSecond`, `inPacketsPerSecond`, `outPacketsPerSecond` | Current traffic. Desktop connections only. |
+| `pendingReliable`, `pendingUnreliable`, `unackedReliable`, `queueTime` | Data waiting to be sent, and how long it would wait. Desktop connections only. |
+| `encrypted`, `relayed`, `webrtc` | Whether traffic is encrypted, goes through a relay, or uses a browser WebRTC channel. |
+| `held` | The server is holding this player's session after a drop. |
+| `userId`, `name` | The player the statistics belong to. |
+
+`Player:GetNetworkPing()` returns the same round-trip time in seconds. `GetStats().connections` lists the statistics of every connection on a server.
+
+## Browser players
+
+Browser clients connect over WebSocket to the same port as desktop players.
+
+### Secure WebSocket (wss)
+
+A web page served over `https://` can only open secure WebSocket connections. Pass a certificate and private key when starting the server:
+
+```lua
+game:GetService("ReplicatorService"):StartServer("0.0.0.0", 7777, {
+    tlsCertificate = "/etc/letsencrypt/live/game.example.com/fullchain.pem",
+    tlsPrivateKey = "/etc/letsencrypt/live/game.example.com/privkey.pem",
+})
+```
+
+Both files are PEM files, and the certificate must be valid for the address players connect to. If either file can't be loaded, `StartServer` fails instead of starting an insecure server. TLS needs OpenSSL on the server machine: `libssl` on Linux and macOS, or the OpenSSL DLLs on Windows. Desktop clients are unaffected; their connections are always encrypted.
+
+### Faster unreliable messages
+
+A plain WebSocket delivers every message in order, even ones that are useless by the time they arrive, such as old positions. After joining, browser clients open a WebRTC data channel alongside the WebSocket. Unreliable traffic then uses that channel, including `UnreliableRemoteEvent` and physics updates, and old messages are dropped instead of delaying new ones. Reliable messages stay on the WebSocket.
+
+This happens automatically when both sides support it. The server needs `libdatachannel`; without it, browser clients keep using the WebSocket alone. The `webrtc` field of `GetConnectionStats` shows whether the channel is open. For players behind strict networks, set `iceServers` in the `StartServer` options (see below).
+
+## Hosting without a dedicated server
+
+For games played with friends, one player can host instead of renting a server.
+
+### Host also plays
+
+A singleplayer game can open itself to other players. Export the game as Singleplayer, then start a server from a script when the player chooses to host:
+
+```lua
+local replicator = game:GetService("ReplicatorService")
+
+local function hostGame()
+    return replicator:StartServer("0.0.0.0", 7777) ~= nil
+end
+```
+
+The host keeps their own player, character and `UserId` of 1. Joining players receive the host's world, see the host's character, and get the next free user IDs. Server scripts keep running on the host, so remote events from other players reach them as usual. Stopping the server disconnects the other players. The host keeps playing alone.
+
+Other players join with `ConnectClient` or `ConnectP2P`, as described below. Direct connections with `StartServer` need the host's port to be reachable, which usually means forwarding it on their router. P2P avoids that.
+
+### Peer-to-peer connections
+
+P2P lets players connect to a host through home routers without port forwarding. Players find each other through a signaling server, a small relay that only passes connection setup messages between players. Game traffic then goes directly between players.
+
+Run a signaling server somewhere every player can reach, such as a small virtual server:
+
+```lua
+game:GetService("ReplicatorService"):StartSignalingServer("0.0.0.0", 10000)
+```
+
+The host picks a name for the session, and players connect to that name:
+
+```lua
+local replicator = game:GetService("ReplicatorService")
+replicator.IceServers = "stun:stun.l.google.com:19302"
+
+replicator:StartP2PHost("friday-lobby", "signal.example.com", 10000)
+```
+
+```lua
+local replicator = game:GetService("ReplicatorService")
+replicator.IceServers = "stun:stun.l.google.com:19302"
+
+replicator:ConnectP2P("friday-lobby", "signal.example.com", 10000)
+```
+
+Session names are 1 to 30 characters of letters, digits, `-`, `_` and `.`. Share the name with players yourself, for example through your own lobby list or an invite code. After connecting, everything works as it does with `StartServer` and `ConnectClient`. `GetConnectionStats` reports `P2P` as the transport.
+
+`IceServers` is a comma-separated list of STUN and TURN servers:
+
+| Entry | Use |
+| --- | --- |
+| `stun:host:port` | Lets each player discover their public address. Enough for most home networks. |
+| `turn:user:password@host:port` | Relays traffic when a direct connection is impossible, such as on some mobile and corporate networks. You need to run or rent a TURN server. |
+
+Without any STUN server, only players on the same network can connect. Without a TURN server, some players on strict networks can't connect at all.
+
+P2P works in desktop builds only. The browser build raises an error when these methods are called.
+
+### Choosing how to host
+
+| Approach | Port forwarding | Extra servers | Browser players |
+| --- | --- | --- | --- |
+| Dedicated server (`--server`) | On the server | The game server | Yes |
+| Host also plays, direct (`StartServer`) | On the host's router | None | Yes |
+| Host also plays, P2P (`StartP2PHost`) | None | Signaling server, optional TURN | No |
+
+The host's machine runs the whole game, so its connection and performance limit everyone. A player who hosts can also see and change everything, so don't rely on a player-hosted session for anything that must be cheat-proof.
+
+## Method and property reference
+
+| Signature | Behavior |
+| --- | --- |
+| `Player:Kick(message: string?): ()` | Server: removes the player with a message. Client: leaves the session. |
+| `ReplicatorService:Shutdown(reason: string?): ()` | Server-only. Disconnects every player with `ServerShutdown`. |
+| `ReplicatorService:GetConnectionStats(player: Player?): table?` | Statistics for one connection, or nil. |
+| `ReplicatorService:StartServer(address: string?, port: number?, options: table?): ReplicatorService?` | Options: `tlsCertificate`, `tlsPrivateKey`, `iceServers`. |
+| `ReplicatorService:StartSignalingServer(address: string?, port: number?): ReplicatorService?` | Starts a P2P signaling server. Defaults to `0.0.0.0` and port 10000. |
+| `ReplicatorService:StartP2PHost(name: string, signalingAddress: string?, signalingPort: number?): ReplicatorService?` | Hosts a P2P session under a name. The signaling server defaults to `127.0.0.1` port 10000. |
+| `ReplicatorService:ConnectP2P(name: string, signalingAddress: string?, signalingPort: number?): ReplicatorService?` | Joins a P2P session by name, with the same defaults. |
+
+| Event | Arguments |
+| --- | --- |
+| `Disconnected` | `code: string, reason: string` |
+| `Reconnecting` | `attempt: number` |
+| `Reconnected` | none |
+
+## See also
+
+- [Networking](/docs/guides/networking)
+- [ReplicatorService](/docs/services/ReplicatorService)
+- [Players](/docs/services/Players)
+- [Saving player data](/docs/guides/saving-player-data)
+- [Exporting games](/docs/guides/exporting-games)

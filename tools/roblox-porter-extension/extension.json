@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "quadigen.kinemium.roblox-porter",
+  "name": "Kinemium Roblox Porter",
+  "version": "0.1.0",
+  "description": "Import Roblox place and model files into Kinemium using the built-in porter.",
+  "author": "Quadigen",
+  "type": "native-plugin",
+  "execution": "trusted-in-process",
+  "libraries": {
+    "windows": "native/kinemium_roblox_porter.dll",
+    "macos": "native/libkinemium_roblox_porter.dylib",
+    "linux": "native/libkinemium_roblox_porter.so"
+  },
+  "capabilities": ["native-plugin", "luau-ui-integration", "process-launch"]
+}
