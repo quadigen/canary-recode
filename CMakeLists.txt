@@ -81,8 +81,11 @@ set(KINEMIUM_ODIN_LIBRARY_TARGETS
     kine_skia
     kine_vulkan_compositor
     JoltWrapper
-    rocksdb
 )
+get_target_property(_kine_rocksdb_imported rocksdb IMPORTED)
+if(NOT _kine_rocksdb_imported)
+    list(APPEND KINEMIUM_ODIN_LIBRARY_TARGETS rocksdb)
+endif()
 # Bindings for compression and YAML import the consolidated archive on every
 # desktop platform, while renderer bindings may still use component aliases.
 list(APPEND KINEMIUM_ODIN_LIBRARY_TARGETS KinemiumLibs)

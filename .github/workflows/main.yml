@@ -77,7 +77,10 @@ jobs:
           set -euo pipefail
           native_hash=$(
             {
-              git ls-tree HEAD -- CMakeLists.txt cmake vendor tools .gitmodules .github/workflows/main.yml
+              git ls-tree HEAD -- CMakeLists.txt cmake vendor .gitmodules .github/workflows/main.yml \
+                tools/native_plugin_worker.c tools/vscode-kinemium tools/filament-runtime \
+                tools/fetch_skia.py tools/isolate_skia_symbols.py tools/isolate_skia_vma.sh \
+                tools/check_msvc_debug_information.py
               printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
             } | git hash-object --stdin
           )
@@ -247,6 +250,23 @@ jobs:
           key: sccache-desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.skia.outputs.cache-key }}
           restore-keys: |
             sccache-desktop-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Resolve vcpkg version (Windows)
+        if: runner.os == 'Windows'
+        id: vcpkg-version
+        shell: pwsh
+        run: |
+          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkgRoot) { $vcpkgRoot = 'C:/vcpkg' }
+          $commit = git -C $vcpkgRoot rev-parse HEAD 2>$null
+          if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = "image-$env:ImageVersion" }
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+      - name: Cache SteamNetworkingSockets vcpkg install (Windows)
+        if: runner.os == 'Windows'
+        id: gns-cache
+        uses: actions/cache@v5
+        with:
+          path: build/vcpkg-gns-installed
+          key: vcpkg-gns-v1-${{ runner.os }}-${{ runner.arch }}-x64-windows-${{ steps.vcpkg-version.outputs.commit }}
       - name: Prepare standalone SteamNetworkingSockets (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -258,14 +278,54 @@ jobs:
             throw "vcpkg executable not found at $vcpkg"
           }
           $installed = Join-Path $PWD 'build/vcpkg-gns-installed'
-          & $vcpkg install 'gamenetworkingsockets:x64-windows' "--x-install-root=$installed"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ steps.gns-cache.outputs.cache-hit }}' -ne 'true') {
+            & $vcpkg install 'gamenetworkingsockets:x64-windows' "--x-install-root=$installed"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           New-Item -ItemType Directory -Force 'vendor/build/lib' | Out-Null
           $gnsImport = Join-Path $installed 'x64-windows/lib/GameNetworkingSockets.lib'
           if (!(Test-Path -LiteralPath $gnsImport)) { throw "Missing GameNetworkingSockets.lib" }
           Copy-Item -LiteralPath $gnsImport -Destination 'vendor/build/lib/GameNetworkingSockets.lib'
           "KINE_GNS_VCPKG_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
           "KINE_GNS_INSTALLED=$installed" >> $env:GITHUB_ENV
+      - name: Resolve RocksDB cache key (Windows)
+        if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
+        id: rocksdb-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$(
+            {
+              git rev-parse HEAD:vendor/rocksdb
+              git ls-tree HEAD -- cmake/rocksdb.cmake cmake/rocksdb-standalone cmake/msvc_debug_information.cmake
+              printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            } | git hash-object --stdin
+          )
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Cache prebuilt RocksDB (Windows)
+        if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
+        id: rocksdb-cache
+        uses: actions/cache@v5
+        with:
+          path: build/rocksdb-prebuilt
+          key: rocksdb-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rocksdb-key.outputs.key }}
+      - name: Build RocksDB (Windows)
+        if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true' && steps.rocksdb-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Visual Studio C++ toolchain was not found" }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cmake -S cmake/rocksdb-standalone -B build/rocksdb-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/check_msvc_debug_information.py build/rocksdb-standalone/compile_commands.json --no-compiler-cache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/rocksdb-standalone --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build/rocksdb-standalone --config Release --prefix build/rocksdb-prebuilt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure and build native dependencies (Windows)
         if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -275,7 +335,10 @@ jobs:
           if (!$vs) { throw "Visual Studio C++ toolchain was not found" }
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          cmake -S . -B vendor/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON -DKINE_MSVC_DISABLE_COMPILER_CACHE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:KINE_GNS_VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_INSTALLED_DIR=$env:KINE_GNS_INSTALLED" -C '${{ steps.skia.outputs.cmake }}'
+          $rocksdbLibs = @(Get-ChildItem -Path (Join-Path $PWD 'build/rocksdb-prebuilt/lib') -Filter 'rocksdb*.lib' -File -ErrorAction SilentlyContinue)
+          if ($rocksdbLibs.Count -ne 1) { throw "Expected one prebuilt RocksDB library, found $($rocksdbLibs.Count)" }
+          $rocksdb = $rocksdbLibs[0].FullName -replace '\\', '/'
+          cmake -S . -B vendor/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON -DKINE_MSVC_DISABLE_COMPILER_CACHE=ON "-DKINE_ROCKSDB_PREBUILT=$rocksdb" "-DCMAKE_TOOLCHAIN_FILE=$env:KINE_GNS_VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_INSTALLED_DIR=$env:KINE_GNS_INSTALLED" -C '${{ steps.skia.outputs.cmake }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/check_msvc_debug_information.py vendor/build/compile_commands.json --no-compiler-cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
