@@ -29,6 +29,7 @@ ScreenGui :: struct {
 	ignore_cursor_inset:      bool,
 	render_offset:            datatypes.Vector2,
 	size:                     datatypes.Vector2,
+	draw_order:               Gui_Draw_Order_Cache,
 }
 
 ScreenGui_Init :: proc() -> ScreenGui {
@@ -53,6 +54,7 @@ ScreenGui_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^
 }
 
 ScreenGui_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
+	gui_draw_order_cache_release(&(cast(^ScreenGui)object).draw_order)
 	Object_Destroy(object)
 	free(cast(^ScreenGui)object)
 }
@@ -128,7 +130,12 @@ ScreenGui_get :: proc(
 }
 
 ScreenGui_RenderChild :: proc(child: ^Object, ctx: ^Class_Step_Context) {
-	if !Is_A_Class(child, &GuiObject_Class) || child.destroyed {return}
+	if child == nil || child.destroyed {return}
+	if child.class == &Path2D_Class {
+		Path2D_render(child, ctx)
+		return
+	}
+	if !Is_A_Class(child, &GuiObject_Class) {return}
 	if !ctx.cache_gui || ctx.gui_recording {
 		screen_gui_draw_child(child, ctx)
 		return
@@ -278,7 +285,7 @@ screen_gui_render_world_child :: proc(child: ^Object, ctx: ^Class_Step_Context) 
 	if child == nil || child.destroyed {return}
 	if Is_A_Class(child, &World2D_Class) && !(cast(^World2D)child).enabled {return}
 	if Is_A_Class(child, &ScreenGui_Class) || Is_A_Class(child, &SurfaceGui_Class) {return}
-	if Is_A_Class(child, &GuiObject_Class) {
+	if Is_A_Class(child, &GuiObject_Class) || child.class == &Path2D_Class {
 		ScreenGui_RenderChild(child, ctx)
 		return
 	}
@@ -299,6 +306,10 @@ ScreenGui_RenderChildren_Visible :: proc(
 	children, allocated := gui_children_in_draw_order(object)
 	defer if allocated {delete(children)}
 	for child in children {
+		if child.class == &Path2D_Class {
+			Path2D_render(child, ctx)
+			continue
+		}
 		if !Is_A_Class(child, &GuiObject_Class) {
 			continue
 		}

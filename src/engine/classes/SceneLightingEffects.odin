@@ -127,7 +127,7 @@ Scene_Lighting_Effects := [?]Scene_Lighting_Effect_Definition {
 			"MaxDistance",
 		},
 		{1, 24, 5, 3, 5, 48, 6, 0.85, 100},
-		{5, 100, 9, 7, 9, 128, 24, 0.99, 500},
+		{8, 100, 32, 16, 32, 256, 1024, 0.99, 1000},
 	},
 	{
 		&EmissiveGIEffect_Class,

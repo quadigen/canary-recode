@@ -1,0 +1,62 @@
+---
+title: Path2D
+description: Draw a cubic Bezier spline inside a GUI object, compatible with Roblox's Path2D.
+---
+
+Path2D draws a smooth line through a list of control points. Parent it to a GuiObject or ScreenGui; the curve is laid out in the parent's space and sorts among the parent's children by `ZIndex`. It follows the Roblox Path2D API, so Roblox code that uses Path2D runs unchanged.
+
+```lua
+local frame = Instance.new("Frame", screenGui)
+frame.Size = UDim2.fromOffset(200, 100)
+
+local path = Instance.new("Path2D", frame)
+path.Color3 = Color3.fromRGB(255, 180, 40)
+path.Thickness = 3
+path:SetControlPoints({
+    Path2DControlPoint.new(UDim2.fromScale(0, 1), UDim2.new(), UDim2.fromOffset(60, 0)),
+    Path2DControlPoint.new(UDim2.fromScale(1, 0), UDim2.fromOffset(-60, 0), UDim2.new()),
+})
+```
+
+Each control point has a `Position` and two tangents. Tangents are offsets from the point, and the segment between point `i` and point `i + 1` is a cubic curve whose handles are `points[i].Position + points[i].RightTangent` and `points[i + 1].Position + points[i + 1].LeftTangent`. Every `UDim2` resolves against the parent's absolute size, so scale components follow the parent as it resizes. `Closed` adds a segment from the last point back to the first.
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Closed` | boolean | false | Connect the last control point to the first. |
+| `Color3` | Color3 | White | Stroke color. |
+| `Thickness` | number | 1 | Stroke width in pixels. `0` hides the path. |
+| `Transparency` | number | 0 | Stroke transparency. Kinemium extension; Roblox's Path2D has no transparency. |
+| `Visible` | boolean | true | Whether the path is drawn. |
+| `ZIndex` | number | 1 | Draw order among the parent's children. |
+| `SelectedControlPoint` | number | 0 | Index of the control point selected in an editor. Not saved. |
+| `SelectedControlPointData` | Path2DControlPoint | | The selected control point. Setting it replaces that point. Not saved. |
+
+## Methods
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `GetControlPoint(index)` | Path2DControlPoint | The point at a 1-based index. |
+| `GetControlPoints()` | `{Path2DControlPoint}` | A copy of every point. |
+| `SetControlPoints(points)` | | Replaces every point. |
+| `InsertControlPoint(index, point)` | | Inserts at `index`, from `1` to `#points + 1`. |
+| `RemoveControlPoint(index)` | | Removes the point at `index`. |
+| `UpdateControlPoint(index, point)` | | Replaces the point at `index`. |
+| `GetMaxControlPoints()` | number | The point limit, `100`. |
+| `GetPositionOnCurve(t)` | UDim2 | The position at `t` from `0` to `1`. Each segment covers an equal share of `t`. |
+| `GetPositionOnCurveArcLength(t)` | UDim2 | The position at `t` of the path's length. |
+| `GetTangentOnCurve(t)` | Vector2 | The unit direction at `t`. |
+| `GetTangentOnCurveArcLength(t)` | Vector2 | The unit direction at `t` of the path's length. |
+| `GetLength()` | number | The path's length in pixels. |
+| `GetBoundingRect()` | Rect | The curve's bounds in the parent's pixels, widened by half the thickness. |
+
+Index and `t` arguments are checked: an index outside the list, a `t` outside `0` to `1`, or a query on a path with fewer than two points raises an error.
+
+## Events
+
+| Event | Description |
+| --- | --- |
+| `ControlPointChanged()` | Fires after any method or property changes the control points. |
+
+Control points are saved in the scene. A Path2D does not receive input.

@@ -3136,11 +3136,14 @@ native_plugin_loader_load :: proc(
 	service.active_plugin_id = ""
 	service.active_plugin_settings = nil
 	if !started {
+		// plugin_name points into the plugin library, so build the error
+		// message before unloading it.
+		message := fmt.aprintf("native plugin %q failed to start", plugin_name)
 		if service.data_model != nil {
 			_ = Native_Physics_Backend_Clear_Owner(service.data_model.registry, manifest.id)
 		}
 		native_plugin_cleanup_failed_load(library, library_path, library_is_temporary)
-		return false, fmt.aprintf("native plugin %q failed to start", plugin_name)
+		return false, message
 	}
 
 	plugin := Native_Plugin {

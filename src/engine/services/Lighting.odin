@@ -61,6 +61,7 @@ Lighting :: struct {
 	shadow_contact_steps:           i64,
 	shadow_contact_distance:        f64,
 	shadow_bias:                    f64,
+	shadow_strength:                f64,
 	shadow_normal_bias:             f64,
 	shadow_polygon_offset_constant: f64,
 	shadow_polygon_offset_slope:    f64,
@@ -317,6 +318,7 @@ lighting_effects_fingerprint :: proc(service: ^Lighting, effects: Lighting_Effec
 	hash = lighting_hash_mix(hash, u64(service.shadow_contact_steps))
 	hash = lighting_hash_f64(hash, service.shadow_contact_distance)
 	hash = lighting_hash_f64(hash, service.shadow_bias)
+	hash = lighting_hash_f64(hash, service.shadow_strength)
 	hash = lighting_hash_f64(hash, service.shadow_normal_bias)
 	hash = lighting_hash_f64(hash, service.shadow_polygon_offset_constant)
 	hash = lighting_hash_f64(hash, service.shadow_polygon_offset_slope)
@@ -516,6 +518,7 @@ Lighting_construct :: proc(
 	service.shadow_contact_steps = 16
 	service.shadow_contact_distance = 0.75
 	service.shadow_bias = 0.004
+	service.shadow_strength = 0.4
 	service.shadow_normal_bias = 1.25
 	service.shadow_polygon_offset_constant = 0.75
 	service.shadow_polygon_offset_slope = 2.5
@@ -787,6 +790,7 @@ Lighting_Apply :: proc(
 		service.global_shadows && !fast_viewport && service.quality_preset != .Low,
 		preset.shadow_filter,
 	)
+	kineffi.Kine_Filament_SetShadowStrength(filament, f32(service.shadow_strength))
 	kineffi.Kine_Filament_SetShadowViewQuality(
 		filament,
 		f32(service.shadow_penumbra_scale),
@@ -1125,6 +1129,8 @@ lighting_get :: proc(
 
 	case "ShadowBias":
 		vm.PushNumber(L, service.shadow_bias)
+	case "ShadowStrength":
+		vm.PushNumber(L, service.shadow_strength)
 
 	case "ShadowNormalBias":
 		vm.PushNumber(L, service.shadow_normal_bias)
@@ -1337,6 +1343,8 @@ lighting_set :: proc(
 
 	case "ShadowBias":
 		service.shadow_bias = clamp(vm.ArgNumber(L, value_index), 0.0, 1.0)
+	case "ShadowStrength":
+		service.shadow_strength = clamp(vm.ArgNumber(L, value_index), 0.0, 1.0)
 
 	case "ShadowNormalBias":
 		service.shadow_normal_bias = clamp(vm.ArgNumber(L, value_index), 0.0, 16.0)
@@ -1488,6 +1496,7 @@ Register_Lighting_Class :: proc(registry: ^classes.Registry) {
 			"ShadowContactSteps",
 			"ShadowContactDistance",
 			"ShadowBias",
+			"ShadowStrength",
 			"ShadowNormalBias",
 			"ShadowPolygonOffsetConstant",
 			"ShadowPolygonOffsetSlope",

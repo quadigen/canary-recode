@@ -663,6 +663,8 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 	if new_parent != nil {
 		append(&new_parent.children, self)
 	}
+	Gui_Object_Children_Changed(previous)
+	Gui_Object_Children_Changed(new_parent)
 
 	if self.class == &LocalizationTable_Class {Invalidate_Localized_Text(self.signal_registry)}
 	gui_invalidate_draw(self)
@@ -670,7 +672,9 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 		gui_invalidate_draw(previous)
 	}
 
-	if Is_A(self, "GuiObject") || Is_A(previous, "GuiObject") || Is_A(new_parent, "GuiObject") {
+	if Is_A_Class(self, &GuiObject_Class) ||
+	   Is_A_Class(previous, &GuiObject_Class) ||
+	   Is_A_Class(new_parent, &GuiObject_Class) {
 		Gui_Layout_Mark_Dirty()
 	}
 
@@ -713,13 +717,14 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 		return
 	}
 
-	if Is_A(self, "GuiObject") || Is_A(self.parent, "GuiObject") {
+	if Is_A_Class(self, &GuiObject_Class) || Is_A_Class(self.parent, &GuiObject_Class) {
 		Gui_Layout_Mark_Dirty()
 	}
 
 	surfacegui_mark_dirty_for(self)
 
 	self.destroyed = true
+	Gui_Object_Children_Changed(self.parent)
 	if Is_A_Class(self, &Attachment_Class) {
 		Beam_Forget_Attachment(self)
 		Trail_Forget_Attachment(self)

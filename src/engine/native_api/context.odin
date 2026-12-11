@@ -128,7 +128,14 @@ Kinemium_RunLuau :: proc "c" (ctx: ^Context, source: cstring) -> bool {
 	if ctx == nil || !ctx.active || source == nil {return false}
 	delete(ctx.last_error)
 	ctx.last_error = ""
-	ok, err := vm.Run(ctx.script_vm, string(source))
+	// Native contexts are trusted in-process code, so script they ask the
+	// engine to run is not sandboxed. This also lets extension UI reach
+	// editor-only services such as CoreGui.
+	ok, err := vm.RunWithSecurityCapabilities(
+		ctx.script_vm,
+		string(source),
+		vm.THREAD_SECURITY_ALL,
+	)
 	if !ok {ctx.last_error = err}
 	return ok
 }

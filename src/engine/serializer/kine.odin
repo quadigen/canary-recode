@@ -444,6 +444,39 @@ read_f32 :: proc(r: ^Reader) -> (f32, bool) {
 	return transmute(f32)value, ok
 }
 
+PATH2D_POINT_BYTES :: 3 * 4 * 4
+
+// Control points are three UDim2s (scale, offset per axis) of f32 each.
+read_path2d_control_points :: proc(r: ^Reader, object: ^classes.Object) -> bool {
+	tag, tag_ok := read_u8(r)
+	length, length_ok := read_var_u32(r)
+	if !tag_ok ||
+	   !length_ok ||
+	   tag != u8(Value_Tag.String) ||
+	   length % PATH2D_POINT_BYTES != 0 ||
+	   length > classes.PATH2D_MAX_CONTROL_POINTS * PATH2D_POINT_BYTES ||
+	   int(length) > len(r.data) - r.pos {
+		return false
+	}
+	count := int(length / PATH2D_POINT_BYTES)
+	points := make([]datatypes.Path2DControlPoint, count, context.temp_allocator)
+	for i in 0 ..< count {
+		values: [12]f32
+		for j in 0 ..< 12 {
+			value, ok := read_f32(r)
+			if !ok || math.is_nan(value) || math.is_inf(value) {return false}
+			values[j] = value
+		}
+		points[i] = datatypes.Path2DControlPoint {
+			Position     = {values[0], values[1], values[2], values[3]},
+			LeftTangent  = {values[4], values[5], values[6], values[7]},
+			RightTangent = {values[8], values[9], values[10], values[11]},
+		}
+	}
+	classes.Path2D_Set_Control_Points(object, points)
+	return true
+}
+
 read_f64 :: proc(r: ^Reader) -> (f64, bool) {
 	value, ok := read_u64(r)
 	return transmute(f64)value, ok
@@ -2130,6 +2163,11 @@ write_instance :: proc(
 		   (property == "BodyCount" || property == "ViewportSize") {continue}
 
 
+		if object.class == &classes.Path2D_Class &&
+		   (property == "SelectedControlPoint" || property == "SelectedControlPointData") {
+			continue
+		}
+
 		if property == "Points" && (object.class == &classes.Shape2D_Class) {
 			shape := cast(^classes.Shape2D)object
 			write_symbol(w, property)
@@ -2180,6 +2218,23 @@ write_instance :: proc(
 		}
 		writer_skip_context(w, "%s", instance_label(object))
 		report_skip(w, object, "property")
+	}
+	if object.class == &classes.Path2D_Class {
+		points := classes.Path2D_Control_Points(object)
+		if len(points) > 0 {
+			write_symbol(w, "ControlPoints")
+			write_u8(w, u8(Value_Tag.String))
+			write_var_u32(w, u32(len(points) * PATH2D_POINT_BYTES))
+			for point in points {
+				for udim in ([3]datatypes.UDim2{point.Position, point.LeftTangent, point.RightTangent}) {
+					write_f32(w, udim.X_Scale)
+					write_f32(w, udim.X_Offset)
+					write_f32(w, udim.Y_Scale)
+					write_f32(w, udim.Y_Offset)
+				}
+			}
+			property_count += 1
+		}
 	}
 	if object.class == &classes.Cloth_Class {
 		cloth := cast(^classes.Cloth)object
@@ -2640,6 +2695,19 @@ read_instance :: proc(
 				&r.instance_references,
 				Pending_Instance_Reference{object, descriptor, strings.clone(key), index},
 			)
+			continue
+		}
+		if key == "ControlPoints" && (object.class == &classes.Path2D_Class) {
+			if !read_path2d_control_points(r, object) {
+				classes.Destroy_Hierarchy(object)
+				return nil, reader_fail(
+					r,
+					.Malformed_Record,
+					"invalid Path2D control points in %s %q",
+					class_name,
+					object.name,
+				)
+			}
 			continue
 		}
 		if key == "Points" && (object.class == &classes.Shape2D_Class) {

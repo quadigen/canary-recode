@@ -93,27 +93,8 @@ Project_Get_By_Path :: proc(service: ^ProjectService, path: string) -> ^Kinemium
 }
 
 Project_Name_Is_Valid :: proc(name: string) -> bool {
-	if len(name) == 0 || name == "." || name == ".." {
-		return false
-	}
-	has_non_whitespace := false
-	for c in name {
-		switch c {
-		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
-			return false
-		}
-		if c != ' ' && c != '\t' {
-			has_non_whitespace = true
-		}
-	}
-	if !has_non_whitespace {
-		return false
-	}
-	last := name[len(name) - 1]
-	if last == ' ' || last == '.' {
-		return false
-	}
-	return true
+	_, ok := Project_Name_Validation_Error(name)
+	return ok
 }
 
 Project_Game_Settings :: struct {
@@ -445,7 +426,7 @@ Project_Create :: proc(
 	enable_git: bool = true,
 	dimension: f64 = 1,
 ) -> bool {
-	return project_create_impl(
+	ok, _ := project_create_impl(
 		service,
 		Project_Resolve_State(service),
 		name,
@@ -455,6 +436,7 @@ Project_Create :: proc(
 		enable_git,
 		dimension,
 	)
+	return ok
 }
 
 project_create_impl :: proc(
@@ -466,14 +448,22 @@ project_create_impl :: proc(
 	icon: string,
 	enable_git: bool,
 	dimension: f64,
-) -> bool {
-	if service == nil || !Project_Name_Is_Valid(name) || (dimension != 1 && dimension != 2) {
-		fmt.eprintf("[Project] create failed: invalid name or dimension\n")
-		return false
+) -> (bool, string) {
+	fail :: proc(message: string) -> (bool, string) {
+		fmt.eprintf("[Project] create failed: %s\n", message)
+		return false, message
+	}
+	if service == nil {
+		return fail("The project service is unavailable.")
+	}
+	if message, valid := Project_Name_Validation_Error(name); !valid {
+		return fail(message)
+	}
+	if dimension != 1 && dimension != 2 {
+		return fail("The project dimension must be 2D or 3D.")
 	}
 	if Project_Get_Active(service) != nil && L == nil {
-		fmt.eprintf("[Project] create failed: a live editor VM is required to clear the scene\n")
-		return false
+		return fail("A live editor VM is required to clear the current scene.")
 	}
 	base_path: string
 	base_ok := false
@@ -482,21 +472,39 @@ project_create_impl :: proc(
 	}
 	if !base_ok {
 		base_path, base_ok = Project_Default_Projects_Dir(context.allocator)
-		if !base_ok {return false}
+		if !base_ok {
+			return fail("Could not resolve the default projects folder.")
+		}
 	}
 	defer delete(base_path)
 	if err := fsutil.Make_Directory_All(base_path); err != nil {
-		fmt.eprintf("[Project] create failed: mkdir %q: %v\n", base_path, err)
-		return false
+		return fail(fmt.tprintf("Could not create the folder %q: %v", base_path, err))
 	}
 	project_path, join_err := os.join_path({base_path, name}, context.allocator)
-	if join_err != nil {return false}
-	defer delete(project_path)
-	if os.exists(project_path) {
-		fmt.eprintf("[Project] create failed: %q already exists\n", project_path)
-		return false
+	if join_err != nil {
+		return fail("Could not build the project path.")
 	}
-	if err := fsutil.Make_Directory_All(project_path); err != nil {return false}
+	defer delete(project_path)
+	if _, registered := Project_Find_By_Path(service, project_path); registered {
+		return fail(
+			fmt.tprintf(
+				"A project at %q is already in your project list. Remove it from the list or choose another name.",
+				project_path,
+			),
+		)
+	}
+	if os.exists(project_path) {
+		return fail(
+			fmt.tprintf(
+				"A folder named %q already exists in %q. Choose another name or folder.",
+				name,
+				base_path,
+			),
+		)
+	}
+	if err := fsutil.Make_Directory_All(project_path); err != nil {
+		return fail(fmt.tprintf("Could not create the folder %q: %v", project_path, err))
+	}
 	project := KinemiumProject {
 		name           = name,
 		engine_version = PROJECT_ENGINE_VERSION,
@@ -508,20 +516,22 @@ project_create_impl :: proc(
 	if dimension == 2 {project.dimension = "2"}
 	if !Project_CreateFolders(project) {
 		_ = os.remove_all(project_path)
-		return false
+		return fail(fmt.tprintf("Could not create the project folders inside %q.", project_path))
 	}
 	if enable_git {
 		git.init(project_path, initial_branch = "main")
 	}
 	if !Project_Add(service, project) {
-		fmt.eprintf("[Project] create failed: could not register %q\n", project_path)
 		_ = os.remove_all(project_path)
-		return false
+		return fail("Could not save the project list.")
 	}
 	if Project_Get_Active(service) != nil {
 		project_clear_map_impl(service, L)
 	}
-	return Project_Activate(service, len(service.projects) - 1)
+	if !Project_Activate(service, len(service.projects) - 1) {
+		return fail("The project was created but could not be opened.")
+	}
+	return true, ""
 }
 
 Project_push_project :: proc(L: ^vm.State, project: ^KinemiumProject) {
@@ -1405,11 +1415,7 @@ Project_namecall :: proc(
 		icon := vm.ArgOptionalString(L, 5, "")
 		enable_git := vm.ArgOptionalBoolean(L, 6, true)
 		dimension := vm.ArgNumber(L, 7)
-		if dimension != 1 && dimension != 2 {
-			vm.PushBoolean(L, false)
-			return 1, true
-		}
-		if !project_create_impl(
+		created, reason := project_create_impl(
 			service,
 			L,
 			name,
@@ -1418,11 +1424,12 @@ Project_namecall :: proc(
 			icon,
 			enable_git,
 			dimension,
-		) {
-			vm.PushBoolean(L, false)
-			return 1, true
+		)
+		vm.PushBoolean(L, created)
+		if !created {
+			vm.PushString(L, reason)
+			return 2, true
 		}
-		vm.PushBoolean(L, true)
 		return 1, true
 	case "SetActiveProject":
 		path := vm.ArgString(L, 2)

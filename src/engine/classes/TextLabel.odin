@@ -112,24 +112,54 @@ TextLabel_Resolve_Font_Memory :: proc(family: string) -> (data: []u8, ok: bool) 
 	return TextLabel_Find_Builtin_Font(name)
 }
 
+TEXT_LABEL_FALLBACK_FONTS :: [?]string {
+	"NotoNaskhArabicUI-Regular.ttf",
+	"NotoSansSC-VF.ttf",
+	"NotoSansDevanagariUI-Regular.ttf",
+	"NotoSansBengaliUI-Regular.ttf",
+	"NotoSansThaiUI-Regular.ttf",
+	"NotoSansKhmerUI-Regular.ttf",
+	"NotoSansMyanmarUI-Regular.ttf",
+	"NotoSansSinhalaUI-Regular.ttf",
+	"NotoSansGeorgian-Regular.ttf",
+}
+
 when ODIN_OS != .JS {
 	text_label_fallback_once: sync.Once
 
 	text_label_register_fallback :: proc() {
-		data, ok := TextLabel_Find_Builtin_Font("NotoNaskhArabicUI-Regular.ttf")
-		if !ok || len(data) == 0 {
-			return
+		for name in TEXT_LABEL_FALLBACK_FONTS {
+			data, ok := TextLabel_Find_Builtin_Font(name)
+			if !ok || len(data) == 0 {continue}
+			face := kineffi.Kine_Skia_Typeface_LoadFromMemory(raw_data(data), uintptr(len(data)))
+			if face != nil {
+				kineffi.Kine_Skia_Typeface_AddFallback(face)
+				kineffi.Kine_Skia_Typeface_Destroy(face)
+			}
 		}
-		face := kineffi.Kine_Skia_Typeface_LoadFromMemory(raw_data(data), uintptr(len(data)))
-		if face != nil {
-			kineffi.Kine_Skia_Typeface_SetFallback(face)
-			kineffi.Kine_Skia_Typeface_Destroy(face)
+	}
+}
+
+when ODIN_OS == .JS {
+	text_label_fallback_once: sync.Once
+
+	text_label_register_fallback :: proc() {
+		for name in TEXT_LABEL_FALLBACK_FONTS {
+			path := strings.concatenate({"builtin://fonts/", name})
+			cpath := strings.clone_to_cstring(path)
+			face := kineffi.Kine_Skia_Typeface_LoadFromFile(cpath)
+			delete(cpath)
+			delete(path)
+			if face != nil {
+				kineffi.Kine_Skia_Typeface_AddFallback(face)
+				kineffi.Kine_Skia_Typeface_Destroy(face)
+			}
 		}
 	}
 }
 
 TextLabel_Load_Typeface_From_Family :: proc(family: string) -> ^kineffi.KineSkiaTypeface {
-	when ODIN_OS != .JS {sync.once_do(&text_label_fallback_once, text_label_register_fallback)}
+	sync.once_do(&text_label_fallback_once, text_label_register_fallback)
 	resolved_family := family
 
 	if len(resolved_family) == 0 {
@@ -174,7 +204,7 @@ TextLabel_Load_Typeface_From_Family :: proc(family: string) -> ^kineffi.KineSkia
 }
 
 TextLabel_Load_Typeface_From_Font :: proc(font: datatypes.Font) -> ^kineffi.KineSkiaTypeface {
-	when ODIN_OS != .JS {sync.once_do(&text_label_fallback_once, text_label_register_fallback)}
+	sync.once_do(&text_label_fallback_once, text_label_register_fallback)
 	face: ^kineffi.KineSkiaTypeface
 	if datatypes.Font_Has_Memory(font) {
 		face = kineffi.Kine_Skia_Typeface_LoadFromMemory(&font.Data[0], uintptr(len(font.Data)))

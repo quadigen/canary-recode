@@ -225,16 +225,16 @@ web_project_load :: proc(service: ^Web_Project_Service) {
 web_project_create :: proc(
 	service: ^Web_Project_Service,
 	name, folder_path, description, icon: string,
-) -> bool {
-	if len(name) == 0 {
-		return false
+) -> (bool, string) {
+	if message, valid := Project_Name_Validation_Error(name); !valid {
+		return false, message
 	}
 
 	project_path := strings.concatenate({WEB_PROJECTS_PREFIX, "/", name})
 
 	if _, exists := web_project_find(service, project_path); exists {
 		delete(project_path)
-		return false
+		return false, fmt.tprintf("A project named %q already exists. Choose another name.", name)
 	}
 
 	append(
@@ -264,7 +264,7 @@ web_project_create :: proc(
 
 	web_project_save(service)
 
-	return true
+	return true, ""
 }
 
 web_project_path_is_safe :: proc(path: string) -> bool {
@@ -701,7 +701,12 @@ web_project_namecall :: proc(
 		description := vm.ArgOptionalString(L, 4, "")
 		icon := vm.ArgOptionalString(L, 5, "")
 
-		vm.PushBoolean(L, web_project_create(service, name, folder_path, description, icon))
+		created, reason := web_project_create(service, name, folder_path, description, icon)
+		vm.PushBoolean(L, created)
+		if !created {
+			vm.PushString(L, reason)
+			return 2, true
+		}
 		return 1, true
 
 	case "GetProjectEntries":

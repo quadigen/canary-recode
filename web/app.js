@@ -905,6 +905,7 @@
   let nextHandle = 1;
   const handle = (map, value) => { const id = nextHandle++; map.set(id, value); return id; };
   const builtinFontHandles = new Map(), pinnedFaces = new Set();
+  const fallbackTypefaces = [];
   const pendingFontNotifications = new Set();
   const clearFontCaches = id => {
     const prefix = id + "|";
@@ -935,6 +936,59 @@
   const fontCache = new Map(), widthCache = new Map();
   const fontFor = (face, id, size) => { const k = id + "|" + size; let f = fontCache.get(k); if (!f) { f = new CanvasKit.Font(face, size); fontCache.set(k, f); } return f; };
   const measureCached = (face, id, size, str) => { const k = id + "|" + size + "|" + str; let w = widthCache.get(k); if (w === undefined) { w = measure(fontFor(face, id, size), str); if (widthCache.size > 20000) widthCache.clear(); widthCache.set(k, w); } return w; };
+  const faceHasGlyph = (face, id, size, glyph) => {
+    const ids = fontFor(face, id, size).getGlyphIDs(glyph);
+    if (!ids || !ids.length) return false;
+    for (let i = 0; i < ids.length; i++) if (ids[i] === 0) return false;
+    return true;
+  };
+  const selectTextFace = (glyph, primary, primaryId, size) => {
+    if (faceHasGlyph(primary, primaryId, size, glyph)) return { face: primary, id: primaryId };
+    for (const fallbackId of fallbackTypefaces) {
+      const face = typefaces.get(fallbackId);
+      if (!face || face === primary || face === defaultTypeface) continue;
+      if (faceHasGlyph(face, fallbackId, size, glyph)) return { face, id: fallbackId };
+    }
+    return { face: primary, id: primaryId };
+  };
+  const measureWithFallback = (primary, primaryId, size, text) => {
+    let width = 0, active = null, run = "";
+    const flush = () => {
+      if (!run || !active) return;
+      width += measureCached(active.face, active.id, size, run);
+      run = "";
+    };
+    for (const glyph of Array.from(text)) {
+      const selected = selectTextFace(glyph, primary, primaryId, size);
+      if (!active || selected.face !== active.face || selected.id !== active.id) {
+        flush();
+        active = selected;
+      }
+      run += glyph;
+    }
+    flush();
+    return width;
+  };
+  const drawWithFallback = (canvas, text, x, y, paint, primary, primaryId, size) => {
+    let penX = x, active = null, run = "";
+    const flush = () => {
+      if (!run || !active) return;
+      const font = fontFor(active.face, active.id, size);
+      canvas.drawText(run, penX, y, paint, font);
+      penX += measureCached(active.face, active.id, size, run);
+      run = "";
+    };
+    for (const glyph of Array.from(text)) {
+      const selected = selectTextFace(glyph, primary, primaryId, size);
+      if (!active || selected.face !== active.face || selected.id !== active.id) {
+        flush();
+        active = selected;
+      }
+      run += glyph;
+    }
+    flush();
+    return penX - x;
+  };
   const paint = (r, g, b, a, stroke = 0) => { const p = new CanvasKit.Paint(); p.setAntiAlias(true); p.setColor(CanvasKit.Color(r, g, b, a)); if (stroke > 0) { p.setStyle(CanvasKit.PaintStyle.Stroke); p.setStrokeWidth(stroke); } return p; };
                                                                              
                                                                             
@@ -1239,37 +1293,39 @@
         if (ownedSnapshot) snapshot.delete();
       } catch (error) { console.warn("Magnifier", error); }
     },
-    Kine_Skia_Surface_DrawText: (id, text, x, y, size, font, r, g, b, a) => { const c = surf(id)?.canvas; if (!c || !defaultTypeface) return; const f = fontFor(defaultTypeface, 0, size); withPaint(color(r, g, b, a), 0, p => c.drawText(cstr(text), x, y, p, f)); },
+    Kine_Skia_Surface_DrawText: (id, text, x, y, size, font, r, g, b, a) => { const c = surf(id)?.canvas; if (!c || !defaultTypeface) return; withPaint(color(r, g, b, a), 0, p => drawWithFallback(c, cstr(text), x, y, p, defaultTypeface, 0, size)); },
     Kine_Skia_Surface_DrawTextShadow: (id, text, x, y, size, font, ox, oy, blur, spread, r, g, b, a) => {
       const c = surf(id)?.canvas;
       if (!c || !defaultTypeface) return;
-      const f = fontFor(defaultTypeface, 0, size), p = paint(r, g, b, a);
+      const p = paint(r, g, b, a);
       if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
-      c.drawText(cstr(text), x + ox, y + oy, p, f); p.delete();
+      drawWithFallback(c, cstr(text), x + ox, y + oy, p, defaultTypeface, 0, size); p.delete();
     },
     Kine_Skia_Surface_DrawTextBlurred: (id, text, x, y, size, font, blur, r, g, b, a) => {
       const c = surf(id)?.canvas;
       if (!c || !defaultTypeface) return;
-      const f = fontFor(defaultTypeface, 0, size), p = paint(r, g, b, a);
+      const p = paint(r, g, b, a);
       if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
-      c.drawText(cstr(text), x, y, p, f); p.delete();
+      drawWithFallback(c, cstr(text), x, y, p, defaultTypeface, 0, size); p.delete();
     },
-    Kine_Skia_Surface_MeasureText: (text, size) => measureCached(defaultTypeface, 0, size, cstr(text)),
+    Kine_Skia_Surface_MeasureText: (text, size) => measureWithFallback(defaultTypeface, 0, size, cstr(text)),
     Kine_Skia_Surface_GetFontAscent: size => -size * .8, Kine_Skia_Surface_GetFontLineHeight: size => size * 1.2,
     Kine_Skia_Typeface_LoadFromMemory: (ptr, size) => { const bytes = heap8().slice(ptr, ptr + size); const tf = CanvasKit.Typeface.MakeFreeTypeFaceFromData(bytes.buffer); return tf ? handle(typefaces, tf) : 0; },
+    Kine_Skia_Typeface_SetFallback: id => { fallbackTypefaces.length = 0; if (id) fallbackTypefaces.push(id); },
+    Kine_Skia_Typeface_AddFallback: id => { if (id && !fallbackTypefaces.includes(id)) fallbackTypefaces.push(id); },
     Kine_Skia_Typeface_LoadFromFile: ptr => {const path=cstr(ptr);return path.startsWith("builtin://fonts/")?getBuiltinFont(path.slice(16)):0;},
     Kine_Skia_Typeface_Destroy: id => { if(pinnedFaces.has(id))return;clearFontCaches(id);typefaces.get(id)?.delete();typefaces.delete(id); },
-    Kine_Skia_Typeface_MeasureText: (tf, text, size) => { const face = typefaces.get(tf) || defaultTypeface; if (!face) return 0; return measureCached(face, tf, size, cstr(text)); },
+    Kine_Skia_Typeface_MeasureText: (tf, text, size) => { const face = typefaces.get(tf) || defaultTypeface; if (!face) return 0; return measureWithFallback(face, tf, size, cstr(text)); },
     Kine_Skia_Typeface_GetLineHeight: (tf, size) => size * 1.2, Kine_Skia_Typeface_GetAscent: (tf, size) => -size * .8,
-    Kine_Skia_Surface_DrawTextTypeface: (id, text, x, y, size, tf, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; const f = fontFor(face, tf, size); stats.draws2d++; withPaint(color(r, g, b, a), 0, p => c.drawText(cstr(text), x, y, p, f)); },
+    Kine_Skia_Surface_DrawTextTypeface: (id, text, x, y, size, tf, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; stats.draws2d++; withPaint(color(r, g, b, a), 0, p => drawWithFallback(c, cstr(text), x, y, p, face, tf, size)); },
     Kine_Skia_Surface_DrawTextShadowTypeface: (id, text, x, y, size, tf, ox, oy, blur, spread, r, g, b, a) => {
       const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface;
       if (!c || !face) return;
-      const f = fontFor(face, tf, size), p = paint(r, g, b, a);
+      const p = paint(r, g, b, a);
       if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
-      c.drawText(cstr(text), x + ox, y + oy, p, f); p.delete();
+      drawWithFallback(c, cstr(text), x + ox, y + oy, p, face, tf, size); p.delete();
     },
-    Kine_Skia_Surface_DrawTextBlurredTypeface: (id, text, x, y, size, tf, blur, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; const f = fontFor(face, tf, size), p = paint(r, g, b, a); if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); c.drawText(cstr(text), x, y, p, f); p.delete(); },
+    Kine_Skia_Surface_DrawTextBlurredTypeface: (id, text, x, y, size, tf, blur, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; const p = paint(r, g, b, a); if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); drawWithFallback(c, cstr(text), x, y, p, face, tf, size); p.delete(); },
     Kine_Skia_Image_LoadFromFile: loadImageFromFile,
     Kine_Skia_Image_LoadFromMemory: loadImageFromMemory,
     Kine_Skia_Image_Destroy: id => { images.get(id)?.delete(); images.delete(id); }, Kine_Skia_Image_GetWidth: id => images.get(id)?.width() || 0, Kine_Skia_Image_GetHeight: id => images.get(id)?.height() || 0,

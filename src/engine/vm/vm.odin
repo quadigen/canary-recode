@@ -18,11 +18,97 @@ Compile_Options :: struct {
 	type_info_level:    i32,
 	coverage_level:     i32,
 	vector_precision:   i32,
+	// Compile loaded chunks to machine code when the platform supports it.
+	native_code:        bool,
 }
 
 VM :: struct {
 	L:               ^State,
 	compile_options: Compile_Options,
+	// The Luau native code generator was created for this state.
+	native_code_available: bool,
+	// Thread used to load script chunks against stable globals; see
+	// prepare_import_environment.
+	loader:                ^State,
+	loader_ref:            i32,
+}
+
+// Vector3 values are native Luau vectors, so Vector3.new can compile to the
+// vector constructor builtin and Vector3 annotations count as vector types.
+VECTOR_LIBRARY :: cstring("Vector3")
+VECTOR_CONSTRUCTOR :: cstring("new")
+VECTOR_TYPE :: cstring("Vector3")
+
+// Globals that per-script environments add after loading, or whose members
+// change. Reads like script.Parent must not be cached as import chains.
+ALWAYS_MUTABLE_GLOBALS := [?]cstring{"script", "plugin", "shared", "game", "workspace", "Game", "Workspace"}
+
+// In a safe environment Luau resolves a chunk's global reads (imports) once,
+// at load, from the loading thread's globals, and reuses those values. Script
+// chunks are therefore loaded on a dedicated thread whose globals hold only
+// values that stay fixed: functions, read-only library tables and engine
+// objects such as game. Anything else (numbers, strings, writable tables)
+// resolves to nil at load, which makes the VM look it up live every time, so
+// values a plugin or the engine updates later are never stale.
+//
+// Import chains (workspace.Gravity) are only valid when every link is
+// immutable, so globals whose members can change are passed to the compiler
+// as mutable, which disables chains through them.
+//
+// Leaves the loader thread's globals set to the filtered table and returns the
+// null-terminated mutable global list (temp allocated).
+prepare_import_environment :: proc(vm: ^VM) -> [^]cstring {
+	loader := vm.loader
+	names := make([dynamic]cstring, 0, 64, context.temp_allocator)
+	for name in ALWAYS_MUTABLE_GLOBALS {append(&names, name)}
+
+	luauh.lua_settop(loader, 0)
+	luauh.lua_pushthread(loader) // 1: loader thread
+	luauh.lua_createtable(loader, 0, 128) // 2: filtered globals
+	luauh.lua_xpush(vm.L, loader, luauh.LUA_GLOBALSINDEX) // 3: host globals
+	luauh.lua_pushnil(loader)
+	for luauh.lua_next(loader, 3) != 0 {
+		if Value_Type(luauh.lua_type(loader, -2)) == .String {
+			stable, mutable_members: bool
+			#partial switch Value_Type(luauh.lua_type(loader, -1)) {
+			case .Function:
+				stable = true
+			case .Table:
+				readonly := luauh.lua_getreadonly(loader, -1) != 0
+				stable = readonly
+				mutable_members = !readonly
+			case .Userdata, .LightUserdata:
+				stable = true
+				mutable_members = true
+			case .Nil, .Boolean, .Number, .Integer, .Vector, .String:
+			case:
+				mutable_members = true
+			}
+			if mutable_members {
+				length: uintptr
+				key := luauh.lua_tolstring(loader, -2, &length)
+				append(&names, strings.clone_to_cstring(string(key), context.temp_allocator))
+			}
+			if stable {
+				luauh.lua_pushvalue(loader, -2)
+				luauh.lua_pushvalue(loader, -2)
+				luauh.lua_rawset(loader, 2)
+			}
+		}
+		luauh.lua_settop(loader, -2)
+	}
+	luauh.lua_settop(loader, 2)
+	luauh.lua_setsafeenv(loader, 2, 1)
+	_ = luauh.lua_setfenv(loader, 1) // loader globals = filtered table
+	luauh.lua_settop(loader, 0)
+	append(&names, nil)
+	return raw_data(names)
+}
+
+// Marks the table at `index` as an environment whose globals are the
+// engine's originals, enabling builtin fastcalls and cached imports.
+SetSafeEnvironment :: proc(L: ^State, index: int, enabled: bool) {
+	luauh.lua_setsafeenv(L, i32(index), enabled ? 1 : 0)
 }
 
 Value_Type :: enum i32 {
@@ -163,13 +249,30 @@ New :: proc(open_libraries := true) -> VM {
 	install_shared_script_globals(L)
 	Debugger_Init(L)
 
+	loader := luauh.lua_newthread(L)
+	loader_ref := luauh.lua_ref(L, -1)
+	luauh.lua_settop(L, -2)
+
+	native_code_available := false
+	when ODIN_OS != .JS {
+		if luauh.luau_codegen_supported() != 0 && !native_code_disabled_by_env() {
+			luauh.luau_codegen_create(L)
+			native_code_available = true
+		}
+	}
+
 	return VM {
 		L = L,
 		compile_options = Compile_Options {
-			optimization_level = 1,
+			optimization_level = 2,
 			debug_level = 1,
+			type_info_level = 1,
 			vector_precision = 1,
+			native_code = true,
 		},
+		native_code_available = native_code_available,
+		loader = loader,
+		loader_ref = loader_ref,
 	}
 }
 
@@ -500,6 +603,10 @@ SetCompileOptions :: proc(vm: ^VM, options: Compile_Options) {
 	vm.compile_options = options
 }
 
+SetNativeCode :: proc(vm: ^VM, enabled: bool) {
+	vm.compile_options.native_code = enabled
+}
+
 SetOptimizationLevel :: proc(vm: ^VM, level: i32) {
 	assert(level >= 0 && level <= 2)
 	vm.compile_options.optimization_level = level
@@ -607,7 +714,10 @@ Remove :: proc(L: ^State, index: int) {
 
 RebindUserdata :: proc(L: ^State, index: int, binding: ^Userdata_Binding) -> bool {
 	header := userdata_header(L, index)
-	if header == nil || binding == nil || header.binding == nil || header.binding.name != binding.name {
+	if header == nil ||
+	   binding == nil ||
+	   header.binding == nil ||
+	   header.binding.name != binding.name {
 		return false
 	}
 	header.binding = binding
@@ -693,6 +803,12 @@ NewThread :: proc(L: ^State) -> ^State {
 		luauh.lua_setfield(L, -2, "__metatable")
 		luauh.lua_setreadonly(L, -1, 1)
 		_ = luauh.lua_setmetatable(L, -2)
+		// Script environments are safe: builtin fastcalls and cached imports
+		// such as math.floor. Globals a script writes are assigned in its own
+		// code, so the compiler never caches them; getfenv/setfenv clear the
+		// flag. The shared host table stays unsafe because engine code and
+		// callbacks mutate it while chunks run.
+		luauh.lua_setsafeenv(L, -1, 1)
 		_ = luauh.lua_setfenv(L, -2)
 	}
 	return thread
@@ -1542,16 +1658,25 @@ LoadSource :: proc(
 
 	bytecode_size: uintptr
 
+	// Script threads load through the loader thread so imports only cache
+	// stable values. The main state and custom environments keep loading in
+	// place; their environments are not marked safe, so nothing is cached.
+	use_loader := environment == 0 && L != vm.L && vm.loader != nil
+	mutable_globals: [^]cstring = nil
+	if use_loader {
+		mutable_globals = prepare_import_environment(vm)
+	}
+
 	options := luauh.lua_CompileOptions {
 		optimizationLevel         = vm.compile_options.optimization_level,
 		debugLevel                = vm.compile_options.debug_level,
 		typeInfoLevel             = vm.compile_options.type_info_level,
 		coverageLevel             = vm.compile_options.coverage_level,
 		vectorPrecision           = vm.compile_options.vector_precision,
-		vectorLib                 = nil,
-		vectorCtor                = nil,
-		vectorType                = nil,
-		mutableGlobals            = nil,
+		vectorLib                 = VECTOR_LIBRARY,
+		vectorCtor                = VECTOR_CONSTRUCTOR,
+		vectorType                = VECTOR_TYPE,
+		mutableGlobals            = mutable_globals,
 		userdataTypes             = nil,
 		librariesWithKnownMembers = nil,
 		libraryMemberTypeCb       = nil,
@@ -1567,12 +1692,33 @@ LoadSource :: proc(
 
 	defer luauh.luau_free(cast(rawptr)bytecode)
 
-	status := luauh.luau_load(L, c_chunk, bytecode, bytecode_size, i32(environment))
-
-	if status != 0 {
-		err = get_stack_error(L)
-		luauh.lua_settop(L, -2)
-		return false, err
+	if use_loader {
+		loader := vm.loader
+		if luauh.luau_load(loader, c_chunk, bytecode, bytecode_size, 0) != 0 {
+			err = get_stack_error(loader)
+			luauh.lua_settop(loader, 0)
+			return false, err
+		}
+		// Hand the function to the script thread and give it that thread's
+		// environment in place of the filtered import table.
+		luauh.lua_xpush(loader, L, -1)
+		luauh.lua_settop(loader, 0)
+		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
+		_ = luauh.lua_setfenv(L, -2)
+	} else {
+		status := luauh.luau_load(L, c_chunk, bytecode, bytecode_size, i32(environment))
+		if status != 0 {
+			err = get_stack_error(L)
+			luauh.lua_settop(L, -2)
+			return false, err
+		}
+	}
+	when ODIN_OS != .JS {
+		// Native code does not run the single-step hook, so code loaded while
+		// debugging stays interpreted.
+		if vm.native_code_available && vm.compile_options.native_code && !Debugger_Enabled(L) {
+			luauh.luau_codegen_compile(L, -1)
+		}
 	}
 	Debugger_ApplyBreakpoints(L, chunk_name)
 	return true, ""

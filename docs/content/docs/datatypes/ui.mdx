@@ -1,6 +1,6 @@
 ---
 title: Interface and timing
-description: UDim, UDim2, Rect, TweenInfo, Font, and DockWidgetPluginGuiInfo.
+description: UDim, UDim2, Rect, Path2DControlPoint, TweenInfo, Font, and DockWidgetPluginGuiInfo.
 ---
 
 ## UDim
@@ -69,6 +69,18 @@ Supports `+`, `-`, and `==`.
 | `Max` | `Vector2` | Maximum corner. |
 | `Width` | `number` | Width, computed from `Min` and `Max`. |
 | `Height` | `number` | Height, computed from `Min` and `Max`. |
+
+## Path2DControlPoint
+
+`Path2DControlPoint.new(position?, leftTangent?, rightTangent?)` is one point of a [Path2D](/docs/Path2D). Every argument is a `UDim2` and defaults to zero. Values are immutable.
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `Position` | `UDim2` | Point position in the Path2D parent's space. |
+| `LeftTangent` | `UDim2` | Handle toward the previous point, as an offset from `Position`. |
+| `RightTangent` | `UDim2` | Handle toward the next point, as an offset from `Position`. |
+
+Supports `==`.
 
 ## TweenInfo
 

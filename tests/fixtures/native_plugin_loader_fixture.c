@@ -26,7 +26,7 @@ static bool fixture_setting_is(const char *expected) {
 }
 
 static bool fixture_start(Kinemium_Context *context) {
-    if (!context || Kinemium_GetABIMajor() != KINEMIUM_PLUGIN_ABI_MAJOR) {
+    if (!context || Kinemium_GetABIMajor() != KINEMIUM_ABI_MAJOR) {
         return false;
     }
 

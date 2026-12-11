@@ -125,6 +125,7 @@ GuiObject_Constrain_Size :: proc(gui: ^GuiObject, width, height: f32) -> (f32, f
 		return width, height
 	}
 
+	if !gui_object_modifiers(gui).has_size_constraint {return width, height}
 	w, h := width, height
 	aspect: ^UIAspectRatioConstraint
 	for child in gui.object.children {

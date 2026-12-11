@@ -98,6 +98,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_BeginEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32) ---
 	Kine_Skia_Surface_EndEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, fadeTop: f32, fadeBottom: f32, fadeLeft: f32, fadeRight: f32) ---
 	Kine_Skia_Typeface_LoadFromMemory :: proc(data: ^u8, size: uintptr) -> ^KineSkiaTypeface ---
+	Kine_Skia_Typeface_AddFallback :: proc(typeface: ^KineSkiaTypeface) ---
 
 	Kine_Skia_Surface_DrawImageBlurredSized :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, x, y: f32, width, height: f32, blurSigma: f32, alpha: u8) ---
 

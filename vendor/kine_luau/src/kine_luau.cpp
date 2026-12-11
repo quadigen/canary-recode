@@ -217,6 +217,9 @@ int kine_lua_isstring(lua_State* L, int index) { return lua_isstring(L, index); 
 double kine_lua_tonumberx(lua_State* L, int index, int* isNumber) { return lua_tonumberx(L, index, isNumber); }
 void kine_lua_createtable(lua_State* L, int arraySize, int hashSize) { lua_createtable(L, arraySize, hashSize); }
 void kine_lua_setreadonly(lua_State* L, int index, int enabled) { lua_setreadonly(L, index, enabled); }
+void kine_lua_setsafeenv(lua_State* L, int index, int enabled) { lua_setsafeenv(L, index, enabled); }
+int kine_lua_getreadonly(lua_State* L, int index) { return lua_getreadonly(L, index); }
+int kine_lua_next(lua_State* L, int index) { return lua_next(L, index); }
 int kine_lua_getfield(lua_State* L, int index, const char* key) { return lua_getfield(L, index, key); }
 void kine_lua_rawset(lua_State* L, int index) { lua_rawset(L, index); }
 void kine_lua_rawseti(lua_State* L, int index, int arrayIndex) { lua_rawseti(L, index, arrayIndex); }

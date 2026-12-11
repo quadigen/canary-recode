@@ -31,6 +31,15 @@ static bool copy_string_argument(const Kinemium_Value *value, char *output, size
     return true;
 }
 
+static void log_luau_failure(Kinemium_Context *context, const char *fallback) {
+    char error[512];
+    if (context && Kinemium_CopyLastError(context, error, sizeof(error)) > 0) {
+        (void)Kinemium_Log(context, KINEMIUM_LOG_ERROR, error);
+    } else if (context) {
+        (void)Kinemium_Log(context, KINEMIUM_LOG_ERROR, fallback);
+    }
+}
+
 static bool launch_porter(const char *script, const char *input, const char *destination,
                           bool download_assets, bool embed_script_images) {
     char *arguments[10];
@@ -121,8 +130,9 @@ static void update_process_status(void) {
 }
 
 static const char *porter_ui =
-"local old = game.CoreGui:FindFirstChild('KinemiumRobloxPorter') if old then old:Destroy() end\n"
-"local screen = Instance.new('ScreenGui') screen.Name = 'KinemiumRobloxPorter' screen.ResetOnSpawn = false screen.DisplayOrder = 100 screen.Parent = game.CoreGui\n"
+"local host = game:GetService('CoreGui')\n"
+"local old = host:FindFirstChild('KinemiumRobloxPorter') if old then old:Destroy() end\n"
+"local screen = Instance.new('ScreenGui') screen.Name = 'KinemiumRobloxPorter' screen.ResetOnSpawn = false screen.DisplayOrder = 100 screen.Parent = host\n"
 "local panel = Instance.new('Frame') panel.Name = 'Panel' panel.AnchorPoint = Vector2.new(0.5,0.5) panel.Position = UDim2.fromScale(0.5,0.5) panel.Size = UDim2.fromOffset(520,420) panel.BackgroundColor3 = Color3.fromRGB(24,28,38) panel.BorderSizePixel = 0 panel.Parent = screen\n"
 "local corner = Instance.new('UICorner',panel) corner.CornerRadius = UDim.new(0,12)\n"
 "local title = Instance.new('TextLabel',panel) title.Position = UDim2.fromOffset(24,18) title.Size = UDim2.new(1,-48,0,30) title.BackgroundTransparency = 1 title.Text = 'ROBLOX GAME PORTER' title.Font = Enum.Font.GothamBold title.TextSize = 19 title.TextColor3 = Color3.fromRGB(240,244,250) title.TextXAlignment = Enum.TextXAlignment.Left\n"
@@ -143,9 +153,16 @@ static bool plugin_start(Kinemium_Context *context) {
     if (!context || Kinemium_GetABIMajor() != KINEMIUM_ABI_MAJOR) return false;
     plugin_context = context; porter_process = -1; porter_running = false;
     if (!Kinemium_RegisterNativeFunction(context, "robloxPorterStart", porter_start_callback, NULL)) {
+        (void)Kinemium_Log(context, KINEMIUM_LOG_ERROR,
+                           "Roblox Porter could not register robloxPorterStart.");
         plugin_context = NULL; return false;
     }
     if (!Kinemium_RunLuau(context, porter_ui)) {
+        log_luau_failure(context, "Roblox Porter UI script failed to run.");
+        (void)Kinemium_RunLuau(plugin_context,
+            "local host = game:GetService('CoreGui') "
+            "local gui = host:FindFirstChild('KinemiumRobloxPorter') "
+            "if gui then gui:Destroy() end");
         (void)Kinemium_UnregisterNativeFunction(context, "robloxPorterStart");
         plugin_context = NULL; return false;
     }
@@ -156,7 +173,7 @@ static bool plugin_start(Kinemium_Context *context) {
 static void plugin_update(double delta_seconds) { (void)delta_seconds; update_process_status(); }
 static void plugin_stop(void) {
     if (!plugin_context) return;
-    (void)Kinemium_RunLuau(plugin_context, "local gui=game.CoreGui:FindFirstChild('KinemiumRobloxPorter') if gui then gui:Destroy() end");
+    (void)Kinemium_RunLuau(plugin_context, "local host=game:GetService('CoreGui') local gui=host:FindFirstChild('KinemiumRobloxPorter') if gui then gui:Destroy() end");
     (void)Kinemium_UnregisterNativeFunction(plugin_context, "robloxPorterStart");
     if (porter_running && porter_process >= 0) {
 #if PORTER_WINDOWS

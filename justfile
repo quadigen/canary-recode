@@ -189,6 +189,7 @@ tests_services := '''
 
 tests_gui := '''
     particle_emitter2d_smoke
+    path2d_smoke
     gif_image_smoke
     gui_component_smoke
     text_box_multi_cursor_smoke
@@ -200,6 +201,7 @@ tests_gui := '''
     gui_hit_test_smoke
     gui_rotation_smoke
     gui_layout_smoke
+    gui_modifier_cache_smoke
     screen_gui_clip_smoke
     vr_gui_smoke
     surface_gui_input_smoke

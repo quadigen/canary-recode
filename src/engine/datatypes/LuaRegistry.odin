@@ -56,6 +56,7 @@ Registry :: struct {
 	number_sequence: vm.Userdata_Binding,
 	number_sequence_keypoint: vm.Userdata_Binding,
 	overlap_params: vm.Userdata_Binding,
+	path2_d_control_point: vm.Userdata_Binding,
 	path_waypoint: vm.Userdata_Binding,
 	physical_properties: vm.Userdata_Binding,
 	quaternion: vm.Userdata_Binding,
@@ -101,6 +102,7 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.number_sequence = NumberSequence_Luau_Binding()
 	registry.number_sequence_keypoint = NumberSequenceKeypoint_Luau_Binding()
 	registry.overlap_params = OverlapParams_Luau_Binding()
+	registry.path2_d_control_point = Path2DControlPoint_Luau_Binding()
 	registry.path_waypoint = PathWaypoint_Luau_Binding()
 	registry.physical_properties = PhysicalProperties_Luau_Binding()
 	registry.quaternion = Quaternion_Luau_Binding()
@@ -141,29 +143,30 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.number_sequence.tag = DATATYPE_TAG_BASE + 12
 	registry.number_sequence_keypoint.tag = DATATYPE_TAG_BASE + 13
 	registry.overlap_params.tag = DATATYPE_TAG_BASE + 14
-	registry.path_waypoint.tag = DATATYPE_TAG_BASE + 15
-	registry.physical_properties.tag = DATATYPE_TAG_BASE + 16
-	registry.quaternion.tag = DATATYPE_TAG_BASE + 17
-	registry.random.tag = DATATYPE_TAG_BASE + 18
-	registry.ray.tag = DATATYPE_TAG_BASE + 19
-	registry.raycast_params.tag = DATATYPE_TAG_BASE + 20
-	registry.raycast_result.tag = DATATYPE_TAG_BASE + 21
-	registry.rect.tag = DATATYPE_TAG_BASE + 22
-	registry.region3.tag = DATATYPE_TAG_BASE + 23
-	registry.region3int16.tag = DATATYPE_TAG_BASE + 24
-	registry.security_capabilities.tag = DATATYPE_TAG_BASE + 25
-	registry.shared_table.tag = DATATYPE_TAG_BASE + 26
-	registry.spline.tag = DATATYPE_TAG_BASE + 27
-	registry.terrain_region.tag = DATATYPE_TAG_BASE + 28
-	registry.tween_info.tag = DATATYPE_TAG_BASE + 29
-	registry.u_dim.tag = DATATYPE_TAG_BASE + 30
-	registry.u_dim2.tag = DATATYPE_TAG_BASE + 31
-	registry.unique_id.tag = DATATYPE_TAG_BASE + 32
-	registry.vector2.tag = DATATYPE_TAG_BASE + 33
-	registry.vector2int16.tag = DATATYPE_TAG_BASE + 34
-	registry.vector3.tag = DATATYPE_TAG_BASE + 35
-	registry.vector3int16.tag = DATATYPE_TAG_BASE + 36
-	registry.animated.tag = DATATYPE_TAG_BASE + 37
+	registry.path2_d_control_point.tag = DATATYPE_TAG_BASE + 15
+	registry.path_waypoint.tag = DATATYPE_TAG_BASE + 16
+	registry.physical_properties.tag = DATATYPE_TAG_BASE + 17
+	registry.quaternion.tag = DATATYPE_TAG_BASE + 18
+	registry.random.tag = DATATYPE_TAG_BASE + 19
+	registry.ray.tag = DATATYPE_TAG_BASE + 20
+	registry.raycast_params.tag = DATATYPE_TAG_BASE + 21
+	registry.raycast_result.tag = DATATYPE_TAG_BASE + 22
+	registry.rect.tag = DATATYPE_TAG_BASE + 23
+	registry.region3.tag = DATATYPE_TAG_BASE + 24
+	registry.region3int16.tag = DATATYPE_TAG_BASE + 25
+	registry.security_capabilities.tag = DATATYPE_TAG_BASE + 26
+	registry.shared_table.tag = DATATYPE_TAG_BASE + 27
+	registry.spline.tag = DATATYPE_TAG_BASE + 28
+	registry.terrain_region.tag = DATATYPE_TAG_BASE + 29
+	registry.tween_info.tag = DATATYPE_TAG_BASE + 30
+	registry.u_dim.tag = DATATYPE_TAG_BASE + 31
+	registry.u_dim2.tag = DATATYPE_TAG_BASE + 32
+	registry.unique_id.tag = DATATYPE_TAG_BASE + 33
+	registry.vector2.tag = DATATYPE_TAG_BASE + 34
+	registry.vector2int16.tag = DATATYPE_TAG_BASE + 35
+	registry.vector3.tag = DATATYPE_TAG_BASE + 36
+	registry.vector3int16.tag = DATATYPE_TAG_BASE + 37
+	registry.animated.tag = DATATYPE_TAG_BASE + 38
 	// wire:end datatype-tags
 	// wire:begin datatype-contexts
 	registry.axes.ctx = &registry.axes
@@ -196,6 +199,8 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.number_sequence_keypoint.owner = registry
 	registry.overlap_params.ctx = &registry.overlap_params
 	registry.overlap_params.owner = registry
+	registry.path2_d_control_point.ctx = &registry.path2_d_control_point
+	registry.path2_d_control_point.owner = registry
 	registry.path_waypoint.ctx = &registry.path_waypoint
 	registry.path_waypoint.owner = registry
 	registry.physical_properties.ctx = &registry.physical_properties
@@ -414,6 +419,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	install_library(vm_state, "NumberSequence", &registry.number_sequence, NumberSequence_Install_Fields)
 	install_library(vm_state, "NumberSequenceKeypoint", &registry.number_sequence_keypoint, NumberSequenceKeypoint_Install_Fields)
 	install_library(vm_state, "OverlapParams", &registry.overlap_params, OverlapParams_Install_Fields)
+	install_library(vm_state, "Path2DControlPoint", &registry.path2_d_control_point, Path2DControlPoint_Install_Fields)
 	install_library(vm_state, "PathWaypoint", &registry.path_waypoint, PathWaypoint_Install_Fields)
 	install_library(vm_state, "PhysicalProperties", &registry.physical_properties, PhysicalProperties_Install_Fields)
 	install_library(vm_state, "Quaternion", &registry.quaternion, Quaternion_Install_Fields)

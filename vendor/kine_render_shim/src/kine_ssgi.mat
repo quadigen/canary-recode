@@ -63,14 +63,6 @@ material {
         { type : float, name : emissiveGiFalloff },
         { type : float, name : emissiveGiMaxDistance },
         { type : int, name : emissiveGiSamples },
-        { type : sampler3d, name : ddgiL0 },
-        { type : sampler3d, name : ddgiL1X },
-        { type : sampler3d, name : ddgiL1Y },
-        { type : sampler3d, name : ddgiL1Z },
-        { type : float3, name : ddgiOrigin },
-        { type : float3, name : ddgiGridDimensions },
-        { type : float, name : ddgiSpacing },
-        { type : float, name : ddgiIntensity },
         { type : sampler3d, name : cloudShadowNoise },
         { type : float, name : cloudShadowIntensity },
         { type : float, name : cloudShadowScale },
@@ -478,7 +470,6 @@ fragment {
                 materialParams.rayIntensity > 0.0 || materialParams.cavityIntensity > 0.0 ||
                 materialParams.outlineIntensity > 0.0 ||
                 materialParams.emissiveGiIntensity > 0.0 ||
-                materialParams.ddgiIntensity > 0.0 ||
                 materialParams.cloudShadowIntensity > 0.0 ||
                 materialParams.vlIntensity > 0.0 || materialParams.wetness > 0.0 ||
                 materialParams.puddles > 0.0 || materialParams.rain > 0.0 ||
@@ -587,35 +578,6 @@ fragment {
             }
             color += radiance * (materialParams.emissiveGiIntensity * 3.0 /
                     float(max(samples, 1)));
-        }
-        if (materialParams.ddgiIntensity > 0.0 && -p.z > 0.0 &&
-                texture(materialParams_depthTexture, uv).r > 0.00001) {
-            vec3 worldPosition = materialParams.cameraPosition +
-                    materialParams.cameraRight * p.x +
-                    materialParams.cameraUp * p.y -
-                    materialParams.cameraForward * p.z;
-            vec3 worldNormal = normalize(
-                    materialParams.cameraRight * surfaceNormal(uv, p).x +
-                    materialParams.cameraUp * surfaceNormal(uv, p).y -
-                    materialParams.cameraForward * surfaceNormal(uv, p).z);
-            vec3 gridPoint = (worldPosition + worldNormal *
-                    materialParams.ddgiSpacing * 0.18 -
-                    materialParams.ddgiOrigin) / materialParams.ddgiSpacing;
-            vec3 size = max(materialParams.ddgiGridDimensions, vec3(1.0));
-            vec3 fade = min(gridPoint + vec3(0.5),
-                    size - (gridPoint + vec3(0.5)));
-            float boundary = clamp(min(fade.x, min(fade.y, fade.z)), 0.0, 1.0);
-            if (boundary > 0.0) {
-                vec3 texcoord = (gridPoint + vec3(0.5)) / size;
-                vec4 l0 = texture(materialParams_ddgiL0, texcoord);
-                vec3 lx = texture(materialParams_ddgiL1X, texcoord).rgb;
-                vec3 ly = texture(materialParams_ddgiL1Y, texcoord).rgb;
-                vec3 lz = texture(materialParams_ddgiL1Z, texcoord).rgb;
-                vec3 irradiance = max(l0.rgb + lx * worldNormal.x +
-                        ly * worldNormal.y + lz * worldNormal.z, vec3(0.0));
-                color += irradiance * materialParams.ddgiIntensity *
-                        clamp(l0.a, 0.0, 1.0) * boundary;
-            }
         }
         if (materialParams.cloudShadowIntensity > 0.0 &&
                 texture(materialParams_depthTexture, uv).r > 0.00001 &&

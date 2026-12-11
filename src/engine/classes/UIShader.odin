@@ -252,6 +252,10 @@ UIShader_clone :: proc(source, destination: ^Object) {
 	}
 }
 UIShader_Find :: proc(object: ^Object) -> ^UIShader {
+	if Is_A_Class(object, &GuiObject_Class) &&
+	   !gui_object_modifiers(cast(^GuiObject)object).has_shader {
+		return nil
+	}
 	for child in object.children {
 		if child != nil && !child.destroyed && child.class == &UIShader_Class {
 			shader := cast(^UIShader)child

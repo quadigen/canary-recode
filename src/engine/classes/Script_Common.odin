@@ -201,6 +201,10 @@ Script_Apply_Environment :: proc(L: ^vm.State, object: ^Object) -> bool {
 		vm.Pop(L)
 		return false
 	}
+	// Lets the script use builtin fastcalls. Imports were resolved against the
+	// thread environment this one falls back to; `script` is compiled as a
+	// mutable global, so script.Parent and friends are always looked up live.
+	vm.SetSafeEnvironment(L, -1, true)
 
 	// The script environment inherits the explicit shared user _G from
 	// its protected parent thread environment. It must not expose the thread

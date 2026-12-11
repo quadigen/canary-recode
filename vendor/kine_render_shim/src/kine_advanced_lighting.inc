@@ -35,7 +35,7 @@ struct KineSsgiState {
     Texture* sunDepth = nullptr;
     Texture* sunColorTarget = nullptr;
     RenderTarget* sunTarget = nullptr;
-    Texture* ddgiFallback = nullptr;
+    Texture* volumeFallback = nullptr;
 
     math::mat4 previousProjection, previousModel;
     bool hasPrevious = false;
@@ -49,27 +49,6 @@ struct KineSsgiState {
     RenderTarget* luminanceTarget = nullptr;
     bool luminancePending = false;
 };
-
-static void kine_bind_ddgi(KineFilamentContext* ctx, KineSsgiState* state) {
-    TextureSampler sampler(TextureSampler::MinFilter::LINEAR,
-            TextureSampler::MagFilter::LINEAR,
-            TextureSampler::WrapMode::CLAMP_TO_EDGE);
-    const char* names[4] = {"ddgiL0", "ddgiL1X", "ddgiL1Y", "ddgiL1Z"};
-    const auto* grid = ctx->ddgi;
-    for (size_t i = 0; i < 4; ++i)
-        state->mi->setParameter(names[i],
-                grid ? grid->volumes[i] : state->ddgiFallback, sampler);
-    if (grid) {
-        state->mi->setParameter("ddgiOrigin", grid->origin);
-        state->mi->setParameter("ddgiGridDimensions", math::float3{
-                float(grid->count[0]), float(grid->count[1]), float(grid->count[2])});
-        state->mi->setParameter("ddgiSpacing", grid->spacing);
-    } else {
-        state->mi->setParameter("ddgiOrigin", math::float3{});
-        state->mi->setParameter("ddgiGridDimensions", math::float3{1.0f});
-        state->mi->setParameter("ddgiSpacing", 1.0f);
-    }
-}
 
 static math::float3 kine_probe_position(KineFilamentContext *ctx) {
     const float *v=ctx->advancedEffects[0].values;
@@ -377,8 +356,7 @@ static void kine_prepare_luminance_pass(KineFilamentContext* ctx, KineSsgiState*
     s->luminanceMi->setParameter("inputTexture", s->color, linear);
     s->luminanceMi->setParameter("depthTexture", s->depth, nearest);
     s->luminanceMi->setParameter("sunOcclusion", s->depth, nearest);
-    for (const char* name : {"ddgiL0", "ddgiL1X", "ddgiL1Y", "ddgiL1Z", "cloudShadowNoise"})
-        s->luminanceMi->setParameter(name, s->ddgiFallback, linear);
+    s->luminanceMi->setParameter("cloudShadowNoise", s->volumeFallback, linear);
     s->luminanceMi->setParameter("luminancePass", true);
     s->luminanceScene = ctx->engine->createScene();
     s->luminanceEntity = EntityManager::get().create();
@@ -463,7 +441,7 @@ static void kine_destroy_ssgi(KineFilamentContext *ctx) {
     if(s->depthColor)ctx->engine->destroy(s->depthColor);
     if(s->color)ctx->engine->destroy(s->color);
     if(s->depth)ctx->engine->destroy(s->depth);
-    if(s->ddgiFallback)ctx->engine->destroy(s->ddgiFallback);
+    if(s->volumeFallback)ctx->engine->destroy(s->volumeFallback);
     delete s;ctx->ssgi=nullptr;
 }
 
@@ -477,7 +455,7 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             ctx->sunDirection.y > 0.08f;
     kine_update_auto_exposure(ctx);
     if (!active(1) && !active(7) && !active(8) && !active(9) && !active(15) &&
-            !active(16) && !active(17) && !active(18) && !active(19) &&
+            !active(16) && !active(17) && !active(18) &&
             !active(20) && !active(22) && !kine_weather_active(ctx) &&
             !ctx->advancedEffects[21].enabled &&
             !cloudShadowActive && !ctx->underwater) {
@@ -505,18 +483,18 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
         s->depthView=ctx->engine->createView();s->depthView->setScene(ctx->scene);s->depthView->setCamera(ctx->camera);
         s->depthView->setViewport({0,0,uint32_t(width),uint32_t(height)});s->depthView->setRenderTarget(s->depthTarget);
         s->depthView->setPostProcessingEnabled(false);s->depthView->setShadowingEnabled(false);
-        s->ddgiFallback = Texture::Builder().width(1).height(1).depth(1).levels(1)
+        s->volumeFallback = Texture::Builder().width(1).height(1).depth(1).levels(1)
                 .sampler(Texture::Sampler::SAMPLER_3D)
                 .format(Texture::InternalFormat::RGBA16F)
                 .usage(Texture::Usage::UPLOADABLE | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
-        if (s->ddgiFallback) {
+        if (s->volumeFallback) {
             auto* pixels = static_cast<math::half*>(std::malloc(4 * sizeof(math::half)));
             if (pixels) {
                 for (size_t i = 0; i < 4; ++i) pixels[i] = math::half(0.0f);
                 Texture::PixelBufferDescriptor descriptor(pixels, 4 * sizeof(math::half),
                         Texture::Format::RGBA, Texture::Type::HALF,
                         [](void* data, size_t, void*) { std::free(data); });
-                s->ddgiFallback->setImage(*ctx->engine, 0, 0, 0, 0, 1, 1, 1,
+                s->volumeFallback->setImage(*ctx->engine, 0, 0, 0, 0, 1, 1, 1,
                         std::move(descriptor));
             }
         }
@@ -590,12 +568,8 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     s->mi->setParameter("emissiveGiFalloff", std::clamp(emissiveGi.values[3], 0.0f, 8.0f));
     s->mi->setParameter("emissiveGiMaxDistance", std::max(emissiveGi.values[4], 1.0f));
     s->mi->setParameter("emissiveGiSamples", std::clamp(int(emissiveGi.values[5]), 4, 32));
-    const auto& ddgi = ctx->advancedEffects[19];
-    s->mi->setParameter("ddgiIntensity", ddgi.enabled && ctx->ddgi ?
-            std::clamp(ddgi.values[0], 0.0f, 5.0f) : 0.0f);
-    if (s->ddgiFallback) kine_bind_ddgi(ctx, s);
     float cloudShadowIntensity = 0.0f;
-    Texture* cloudShadowNoise = s->ddgiFallback;
+    Texture* cloudShadowNoise = s->volumeFallback;
     if (ctx->cloudCastShadows && ctx->cloudEnabled && ctx->cloudVolumeTextures[0] &&
             ctx->cloudCover > 0.0f && ctx->cloudDensity > 0.0f &&
             ctx->sunDirection.y > 0.08f && ctx->sunIntensity > 0.0f) {

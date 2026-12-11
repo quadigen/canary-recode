@@ -147,6 +147,22 @@ end
 
 For services without an alias, `game:GetService()` is the stable lookup. It raises on an unknown name, which catches typos early.
 
+## Performance
+
+Scripts are compiled with Luau's highest optimization level and, on desktop and Android, to native machine code. A `--!native` comment is not needed. The web build runs the same bytecode in the interpreter.
+
+Library calls such as `math.floor` and `Vector3.new` take a fast path while the script's environment holds the original libraries. Assigning to a library global (`math = ...`) or calling `getfenv`/`setfenv` keeps the script correct but turns that fast path off, so avoid both in hot code.
+
+Type annotations help the native compiler. A parameter annotated `number` or `Vector3` lets it skip type checks:
+
+```lua
+local function lerp(a: Vector3, b: Vector3, t: number): Vector3
+    return a + (b - a) * t
+end
+```
+
+While the debugger is attached, newly loaded scripts run in the interpreter so stepping works.
+
 ## See also
 
 - [Scripting with Luau](/docs/guides/scripting) for instances, events, and modules.

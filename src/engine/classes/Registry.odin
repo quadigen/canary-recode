@@ -1946,6 +1946,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_Part2D(registry)
 	Register_ParticleEmitter(registry)
 	Register_ParticleEmitter2D(registry)
+	Register_Path2D(registry)
 	Register_PhysicsModel(registry)
 	Register_PitchShiftSoundEffect(registry)
 	Register_PlaneConstraint(registry)

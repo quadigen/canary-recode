@@ -2515,11 +2515,23 @@ KINE_SKIA_API void Kine_Skia_Surface_ClipSquircleCorners(
 
 
 static std::mutex kine_skia_fallback_mutex;
-static sk_sp<SkTypeface> kine_skia_fallback_typeface;
+static std::vector<sk_sp<SkTypeface>> kine_skia_fallback_typefaces;
 
 KINE_SKIA_API void Kine_Skia_Typeface_SetFallback(KineSkiaTypeface *typeface) {
     std::lock_guard<std::mutex> lock(kine_skia_fallback_mutex);
-    kine_skia_fallback_typeface = typeface ? typeface->typeface : nullptr;
+    kine_skia_fallback_typefaces.clear();
+    if (typeface && typeface->typeface) {
+        kine_skia_fallback_typefaces.push_back(typeface->typeface);
+    }
+}
+
+KINE_SKIA_API void Kine_Skia_Typeface_AddFallback(KineSkiaTypeface *typeface) {
+    if (!typeface || !typeface->typeface) return;
+    std::lock_guard<std::mutex> lock(kine_skia_fallback_mutex);
+    for (const auto &existing : kine_skia_fallback_typefaces) {
+        if (existing.get() == typeface->typeface.get()) return;
+    }
+    kine_skia_fallback_typefaces.push_back(typeface->typeface);
 }
 
 static bool kine_skia_simple_text(const char *text) {
@@ -2614,7 +2626,7 @@ public:
         : begin(text), next(text), end(text + size), primary(font), current(font),
           unicode(unicode), manager(kine_skia_font_manager()) {
         std::lock_guard<std::mutex> lock(kine_skia_fallback_mutex);
-        bundled = kine_skia_fallback_typeface;
+        bundled = kine_skia_fallback_typefaces;
     }
 
     void consume() override {
@@ -2638,7 +2650,9 @@ private:
         if (cp < 0 || kine_skia_is_default_ignorable(cp)) return previous;
         auto original = primary.refTypeface();
         if (original->unicharToGlyph(cp)) return original;
-        if (bundled && bundled->unicharToGlyph(cp)) return bundled;
+        for (const auto &fallback : bundled) {
+            if (fallback && fallback->unicharToGlyph(cp)) return fallback;
+        }
         if (previous && previous->unicharToGlyph(cp)) return previous;
         if (manager) {
             auto candidate = manager->matchFamilyStyleCharacter(
@@ -2655,7 +2669,7 @@ private:
     SkFont current;
     SkUnicode &unicode;
     sk_sp<SkFontMgr> manager;
-    sk_sp<SkTypeface> bundled;
+    std::vector<sk_sp<SkTypeface>> bundled;
 };
 
 class KineSkiaTextRuns final : public SkShaper::RunHandler {

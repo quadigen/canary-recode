@@ -355,6 +355,7 @@ KINE_API void Kine_Filament_SetSunShadowOptions(
 	bool stable,
 	bool contactShadows);
 
+KINE_API void Kine_Filament_SetShadowStrength(KineFilamentContext *ctx, float strength);
 KINE_API void Kine_Filament_SetShadowViewQuality(
 	KineFilamentContext *ctx,
 	float penumbraScale,

@@ -567,6 +567,7 @@ foreign kine_filament {
 	Kine_Filament_SetSunShadowOptions :: proc(ctx: ^KineFilamentContext, mapSize: i32, cascades: i32, shadowFar: f32, shadowNearHint: f32, shadowFarHint: f32, stable: bool, contactShadows: bool) -> i32 ---
 
 
+	Kine_Filament_SetShadowStrength :: proc(ctx: ^KineFilamentContext, strength: f32) ---
 	Kine_Filament_SetShadowViewQuality :: proc(ctx: ^KineFilamentContext, penumbraScale: f32, penumbraRatioScale: f32, vsmHighPrecision: bool, vsmBleedReduction: f32) ---
 
 	Kine_Filament_SetShadowExtraOptions :: proc(ctx: ^KineFilamentContext, maxPenumbraRatio: f32, maxSearchRadius: f32, vsmAnisotropy: i32, vsmMipmapping: bool, vsmMSAASamples: i32, sunAngularRadius: f32, sunHaloSize: f32, sunHaloFalloff: f32) ---

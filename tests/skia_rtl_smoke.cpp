@@ -29,15 +29,22 @@ static std::vector<uint8_t> render(KineSkiaSurface *surface, KineSkiaTypeface *f
 int main() {
     const char *primaryPath = "src/engine/assets/fonts/SourceSans3-Regular.ttf";
     const char *arabicPath = "src/engine/assets/fonts/NotoNaskhArabicUI-Regular.ttf";
+    const char *cjkPath = "src/engine/assets/fonts/NotoSansSC-VF.ttf";
     auto *primary = Kine_Skia_Typeface_LoadFromFile(primaryPath);
     std::ifstream arabicFile(arabicPath, std::ios::binary);
     std::vector<uint8_t> arabicBytes((std::istreambuf_iterator<char>(arabicFile)),
                                      std::istreambuf_iterator<char>());
     assert(!arabicBytes.empty());
     auto *arabic = Kine_Skia_Typeface_LoadFromMemory(arabicBytes.data(), arabicBytes.size());
+    std::ifstream cjkFile(cjkPath, std::ios::binary);
+    std::vector<uint8_t> cjkBytes((std::istreambuf_iterator<char>(cjkFile)),
+                                  std::istreambuf_iterator<char>());
+    assert(!cjkBytes.empty());
+    auto *cjk = Kine_Skia_Typeface_LoadFromMemory(cjkBytes.data(), cjkBytes.size());
     auto *surface = Kine_Skia_Surface_Create(width, height);
-    assert(primary && arabic && surface);
+    assert(primary && arabic && cjk && surface);
     Kine_Skia_Typeface_SetFallback(arabic);
+    Kine_Skia_Typeface_AddFallback(cjk);
 
     const char *word = "سلام";
     auto fallbackPixels = render(surface, primary, word);
@@ -71,11 +78,22 @@ int main() {
                                              0, 255, 255, 255, 255);
     assert(pixels(surface) == fallbackPixels);
     assert(render(surface, primary, "abc") != render(surface, primary, "cba"));
+
+    const char *chinese = "简体中文";
+    auto cjkFallbackPixels = render(surface, primary, chinese);
+    auto cjkReferencePixels = render(surface, cjk, chinese);
+    assert(cjkFallbackPixels == cjkReferencePixels);
+    assert(std::any_of(cjkFallbackPixels.begin(), cjkFallbackPixels.end(), [](auto v) { return v != 0; }));
+    float cjkFallbackWidth = Kine_Skia_Typeface_MeasureText(primary, chinese, fontSize);
+    float cjkReferenceWidth = Kine_Skia_Typeface_MeasureText(cjk, chinese, fontSize);
+    assert(cjkFallbackWidth > 0 && std::abs(cjkFallbackWidth - cjkReferenceWidth) < 0.01f);
+
     Kine_Skia_Typeface_Destroy(arabic);
+    Kine_Skia_Typeface_Destroy(cjk);
     assert(render(surface, primary, word) == fallbackPixels);
     Kine_Skia_Surface_Destroy(surface);
     Kine_Skia_Typeface_Destroy(primary);
     Kine_Skia_Typeface_SetFallback(nullptr);
-    std::printf("RTL shaping, fallback, mixed text and measurement passed (%.2f vs %.2f isolated)\n",
-                joined, isolated);
+    std::printf("RTL shaping, Arabic/CJK fallback, mixed text and measurement passed "
+                "(%.2f Arabic, %.2f CJK)\n", joined, cjkFallbackWidth);
 }

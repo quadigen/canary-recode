@@ -10,6 +10,7 @@ import signals "../signals"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:math"
+import "core:slice"
 import "core:strings"
 
 GuiObject_Class := Class_Info {
@@ -91,6 +92,73 @@ GuiObject :: struct {
 	draw_observed:               bool,
 	draw_dynamic:                bool,
 	layout_dirty:                bool,
+	modifiers_valid:             bool,
+	modifiers:                   Gui_Modifiers,
+	draw_order:                  Gui_Draw_Order_Cache,
+}
+
+Gui_Modifiers :: struct {
+	decorators:          GuiObject_Decorators,
+	padding:             ^UIPadding,
+	has_size_constraint: bool,
+	has_shader:          bool,
+	has_detector:        bool,
+}
+
+Gui_Draw_Order_Cache :: struct {
+	objects: [dynamic]^Object,
+	indices: [dynamic]i32,
+}
+
+gui_scan_modifiers :: proc(object: ^Object) -> Gui_Modifiers {
+	result: Gui_Modifiers
+	if object == nil {return result}
+	for child in object.children {
+		if child == nil || child.destroyed {continue}
+		if Is_A_Class(child, &UIPadding_Class) {
+			if result.padding == nil {result.padding = cast(^UIPadding)child}
+			continue
+		}
+		if Is_A_Class(child, &UISizeConstraint_Class) ||
+		   Is_A_Class(child, &UIAspectRatioConstraint_Class) {
+			result.has_size_constraint = true
+			continue
+		}
+		if Is_A_Class(child, &UIShader_Class) {result.has_shader = true}
+		if Is_A_Class(child, &UIDragDetector_Class) || Is_A_Class(child, &UIScaleDetector_Class) {
+			result.has_detector = true
+		}
+		decorators := &result.decorators
+		if decorators.shadow == nil && Is_A_Class(child, &UIShadow_Class) {decorators.shadow = child}
+		if decorators.backdrop == nil && Is_A_Class(child, &UIBackdrop_Class) {decorators.backdrop = child}
+		if decorators.stroke == nil && Is_A_Class(child, &UIStroke_Class) {decorators.stroke = child}
+		if decorators.magnifier == nil && Is_A_Class(child, &UIMagnifier_Class) {decorators.magnifier = child}
+		if decorators.motion_blur == nil && Is_A_Class(child, &UIMotionBlur_Class) {
+			decorators.motion_blur = child
+		}
+		if decorators.squircle == nil && Is_A_Class(child, &UISquircle_Class) {decorators.squircle = child}
+		if decorators.corner == nil && Is_A_Class(child, &UICorner_Class) {decorators.corner = child}
+	}
+	return result
+}
+
+gui_object_modifiers :: #force_inline proc(gui: ^GuiObject) -> ^Gui_Modifiers {
+	if !gui.modifiers_valid {
+		gui.modifiers = gui_scan_modifiers(&gui.object)
+		gui.modifiers_valid = true
+	}
+	return &gui.modifiers
+}
+
+Gui_Object_Children_Changed :: proc(object: ^Object) {
+	if object == nil || !Is_A_Class(object, &GuiObject_Class) {return}
+	(cast(^GuiObject)object).modifiers_valid = false
+}
+
+gui_draw_order_cache_release :: proc(cache: ^Gui_Draw_Order_Cache) {
+	delete(cache.objects)
+	delete(cache.indices)
+	cache^ = {}
 }
 
 gui_native_input_focus: ^GuiObject
@@ -277,6 +345,8 @@ GuiObject_Free_Signals :: proc(gui: ^GuiObject) {
 	Gui_Layout_Mark_Dirty()
 	gui_object_untrack(gui)
 	gui_discard_picture(gui)
+	gui_draw_order_cache_release(&gui.draw_order)
+	gui.modifiers_valid = false
 	if gui.selection_gained !=
 	   nil {signals.Destroy(gui.selection_gained); gui.selection_gained = nil}
 	if gui.selection_lost != nil {signals.Destroy(gui.selection_lost); gui.selection_lost = nil}
@@ -542,28 +612,12 @@ GuiObject_effectively_visible :: proc(gui: ^GuiObject) -> bool {
 	current := gui.object.parent
 
 	for current != nil {
-		if Is_A(current, "GuiObject") {
-			parent_gui := cast(^GuiObject)current
-
-			if !parent_gui.visible {
-				return false
-			}
-		}
-
-		if Is_A(current, "ScreenGui") {
-			screen_gui := cast(^ScreenGui)current
-
-			if !ScreenGui_Is_Visible(screen_gui) {
-				return false
-			}
-		}
-
-		if Is_A(current, "SurfaceGui") {
-			surface_gui := cast(^SurfaceGui)current
-
-			if !surface_gui.enabled {
-				return false
-			}
+		if Is_A_Class(current, &GuiObject_Class) {
+			if !(cast(^GuiObject)current).visible {return false}
+		} else if Is_A_Class(current, &ScreenGui_Class) {
+			if !ScreenGui_Is_Visible(cast(^ScreenGui)current) {return false}
+		} else if Is_A_Class(current, &SurfaceGui_Class) {
+			if !(cast(^SurfaceGui)current).enabled {return false}
 		}
 
 		current = current.parent
@@ -732,6 +786,7 @@ GuiObject_accepts_pointer :: proc(gui: ^GuiObject) -> bool {
 	   (gui.object.class != nil && gui.object.class.gui_input != nil) ||
 	   Is_A_Class(&gui.object, &TextBox_Class) ||
 	   Is_A_Class(&gui.object, &GuiButton_Class) {return true}
+	if !gui_object_modifiers(gui).has_detector {return false}
 	for child in gui.object.children {
 		if child == nil || child.destroyed {continue}
 		if Is_A_Class(child, &UIDragDetector_Class) &&
@@ -761,16 +816,16 @@ GuiObject_paints :: proc(gui: ^GuiObject) -> bool {
 	case Is_A_Class(&gui.object, &ViewportFrame_Class):
 		frame := cast(^ViewportFrame)gui
 		return frame.current_camera != nil && frame.image_transparency < 1
-	case Is_A(&gui.object, "ImageLabel"):
+	case Is_A_Class(&gui.object, &ImageLabel_Class):
 		label := cast(^ImageLabel)gui
 		if label.stored_image != nil && label.image_transparency < 1 {return true}
-	case Is_A(&gui.object, "ImageButton"):
+	case Is_A_Class(&gui.object, &ImageButton_Class):
 		button := cast(^ImageButton)gui
 		if button.stored_image != nil && button.image_transparency < 1 {return true}
-	case Is_A(&gui.object, "TextLabel"):
+	case Is_A_Class(&gui.object, &TextLabel_Class):
 		label := cast(^TextLabel)gui
 		if label.text != "" && label.text_transparency < 1 {return true}
-	case Is_A(&gui.object, "TextButton"):
+	case Is_A_Class(&gui.object, &TextButton_Class):
 		button := cast(^TextButton)gui
 		if button.text != "" && button.text_transparency < 1 {return true}
 	}
@@ -791,7 +846,7 @@ GuiObject_contains_point :: proc(gui: ^GuiObject, x, y: f32) -> bool {
 	current := gui.object.parent
 
 	for current != nil {
-		if Is_A(current, "GuiObject") {
+		if Is_A_Class(current, &GuiObject_Class) {
 			parent_gui := cast(^GuiObject)current
 
 			if parent_gui.clips_descendants && !gui_object_point_in_child_area(parent_gui, x, y) {
@@ -813,22 +868,24 @@ GuiObject_screen_to_local :: proc(gui: ^GuiObject, x, y: f32) -> (f32, f32) {
 		px, py = GuiObject_screen_to_local(cast(^GuiObject)gui.object.parent, x, y)
 	}
 
-	if gui.rotation != 0 {
-		if !gui.rotation_cache_valid || gui.rotation_cache_angle != gui.rotation {
-			angle := math.to_radians(f32(-gui.rotation))
-			gui.rotation_cache_sin = math.sin(angle)
-			gui.rotation_cache_cos = math.cos(angle)
-			gui.rotation_cache_angle = gui.rotation
-			gui.rotation_cache_valid = true
-		}
-		center_x := gui.absolute_position.X + gui.absolute_size.X * 0.5
-		center_y := gui.absolute_position.Y + gui.absolute_size.Y * 0.5
-		dx := px - center_x
-		dy := py - center_y
-		px = center_x + dx * gui.rotation_cache_cos - dy * gui.rotation_cache_sin
-		py = center_y + dx * gui.rotation_cache_sin + dy * gui.rotation_cache_cos
+	return gui_object_unrotate(gui, px, py)
+}
+
+gui_object_unrotate :: #force_inline proc(gui: ^GuiObject, x, y: f32) -> (f32, f32) {
+	if gui.rotation == 0 {return x, y}
+	if !gui.rotation_cache_valid || gui.rotation_cache_angle != gui.rotation {
+		angle := math.to_radians(f32(-gui.rotation))
+		gui.rotation_cache_sin = math.sin(angle)
+		gui.rotation_cache_cos = math.cos(angle)
+		gui.rotation_cache_angle = gui.rotation
+		gui.rotation_cache_valid = true
 	}
-	return px, py
+	center_x := gui.absolute_position.X + gui.absolute_size.X * 0.5
+	center_y := gui.absolute_position.Y + gui.absolute_size.Y * 0.5
+	dx := x - center_x
+	dy := y - center_y
+	return center_x + dx * gui.rotation_cache_cos - dy * gui.rotation_cache_sin,
+		center_y + dx * gui.rotation_cache_sin + dy * gui.rotation_cache_cos
 }
 
 gui_object_containing_screen :: proc(gui: ^GuiObject) -> ^ScreenGui {
@@ -839,7 +896,7 @@ gui_object_containing_screen :: proc(gui: ^GuiObject) -> ^ScreenGui {
 	current := gui.object.parent
 
 	for current != nil {
-		if Is_A(current, "ScreenGui") {
+		if Is_A_Class(current, &ScreenGui_Class) {
 			return cast(^ScreenGui)current
 		}
 
@@ -857,7 +914,7 @@ gui_object_containing_surface :: proc(gui: ^GuiObject) -> ^SurfaceGui {
 	current := gui.object.parent
 
 	for current != nil {
-		if Is_A(current, "SurfaceGui") {
+		if Is_A_Class(current, &SurfaceGui_Class) {
 			return cast(^SurfaceGui)current
 		}
 
@@ -963,7 +1020,7 @@ gui_object_visit_painted_subtree :: proc(
 			continue
 		}
 
-		if Is_A(child, "GuiObject") &&
+		if Is_A_Class(child, &GuiObject_Class) &&
 		   gui_object_containing_screen(cast(^GuiObject)child) == screen {
 			gui := cast(^GuiObject)child
 
@@ -1003,7 +1060,7 @@ gui_object_visit_surface_subtree :: proc(
 			continue
 		}
 
-		if Is_A(child, "GuiObject") &&
+		if Is_A_Class(child, &GuiObject_Class) &&
 		   gui_object_containing_surface(cast(^GuiObject)child) == surface {
 			gui := cast(^GuiObject)child
 
@@ -1043,7 +1100,9 @@ gui_object_point_in_child_area :: proc(gui: ^GuiObject, x, y: f32) -> bool {
 }
 
 gui_child_zindex :: #force_inline proc(object: ^Object) -> i32 {
-	if object == nil || object.destroyed || !Is_A_Class(object, &GuiObject_Class) {return 0}
+	if object == nil || object.destroyed {return 0}
+	if object.class == &Path2D_Class {return (cast(^Path2D)object).zindex}
+	if !Is_A_Class(object, &GuiObject_Class) {return 0}
 	return (cast(^GuiObject)object).zindex
 }
 
@@ -1051,21 +1110,67 @@ gui_children_in_draw_order :: proc(object: ^Object) -> (children: []^Object, all
 	children = object.children[:]
 	for i in 1 ..< len(children) {
 		if gui_child_zindex(children[i - 1]) <= gui_child_zindex(children[i]) {continue}
-		ordered := make([]^Object, len(children))
-		copy(ordered, children)
-		for j in i ..< len(ordered) {
-			current := ordered[j]
-			z := gui_child_zindex(current)
-			k := j
-			for k > 0 && gui_child_zindex(ordered[k - 1]) > z {
-				ordered[k] = ordered[k - 1]
-				k -= 1
+		if cache := gui_draw_order_cache_for(object); cache != nil {
+			if !gui_draw_order_cache_matches(cache, children) {
+				gui_draw_order_cache_build(cache, children)
 			}
-			ordered[k] = current
+			return cache.objects[:], false
 		}
+		ordered := make([]^Object, len(children))
+		gui_draw_order_sort(ordered, nil, children)
 		return ordered, true
 	}
 	return
+}
+
+gui_draw_order_cache_for :: proc(object: ^Object) -> ^Gui_Draw_Order_Cache {
+	if len(object.children) == 0 || object.children[0] == nil || object.children[0].parent != object {
+		return nil
+	}
+	if Is_A_Class(object, &GuiObject_Class) {return &(cast(^GuiObject)object).draw_order}
+	if Is_A_Class(object, &ScreenGui_Class) {return &(cast(^ScreenGui)object).draw_order}
+	return nil
+}
+
+gui_draw_order_cache_matches :: proc(cache: ^Gui_Draw_Order_Cache, children: []^Object) -> bool {
+	if len(cache.objects) != len(children) || len(cache.indices) != len(children) {return false}
+	previous_z: i32
+	previous_index: i32 = -1
+	for object, i in cache.objects {
+		index := cache.indices[i]
+		if index < 0 || int(index) >= len(children) || children[index] != object {return false}
+		z := gui_child_zindex(object)
+		if i > 0 && (z < previous_z || (z == previous_z && index < previous_index)) {return false}
+		previous_z = z
+		previous_index = index
+	}
+	return true
+}
+
+Gui_Draw_Order_Key :: struct {
+	z:     i32,
+	index: i32,
+}
+
+gui_draw_order_sort :: proc(objects: []^Object, indices: []i32, children: []^Object) {
+	keys := make([]Gui_Draw_Order_Key, len(children))
+	defer delete(keys)
+	for child, i in children {
+		keys[i] = {gui_child_zindex(child), i32(i)}
+	}
+	slice.sort_by(keys, proc(a, b: Gui_Draw_Order_Key) -> bool {
+		return a.z < b.z || (a.z == b.z && a.index < b.index)
+	})
+	for key, i in keys {
+		objects[i] = children[key.index]
+		if indices != nil {indices[i] = key.index}
+	}
+}
+
+gui_draw_order_cache_build :: proc(cache: ^Gui_Draw_Order_Cache, children: []^Object) {
+	resize(&cache.objects, len(children))
+	resize(&cache.indices, len(children))
+	gui_draw_order_sort(cache.objects[:], cache.indices[:], children)
 }
 
 gui_object_hit_subtree_reverse :: proc(
@@ -1074,7 +1179,19 @@ gui_object_hit_subtree_reverse :: proc(
 	require_paint: bool,
 ) -> ^GuiObject {
 	if object == nil {return nil}
+	base_x, base_y := x, y
+	if Is_A_Class(object, &GuiObject_Class) {
+		base_x, base_y = GuiObject_screen_to_local(cast(^GuiObject)object, x, y)
+	}
+	return gui_object_hit_subtree_local(object, x, y, base_x, base_y, require_paint)
+}
 
+gui_object_hit_subtree_local :: proc(
+	object: ^Object,
+	x, y: f32,
+	base_x, base_y: f32,
+	require_paint: bool,
+) -> ^GuiObject {
 	children, allocated := gui_children_in_draw_order(object)
 	defer if allocated {delete(children)}
 	index := len(children)
@@ -1083,10 +1200,6 @@ gui_object_hit_subtree_reverse :: proc(
 		child := children[index]
 		if child == nil || child.destroyed {continue}
 
-		if Is_A_Class(child, &ScreenGui_Class) || Is_A_Class(child, &SurfaceGui_Class) {
-			continue
-		}
-
 		if Is_A_Class(child, &GuiObject_Class) {
 			gui := cast(^GuiObject)child
 			if !gui.visible || !gui.interactable {continue}
@@ -1094,23 +1207,45 @@ gui_object_hit_subtree_reverse :: proc(
 			   Is_A_Class(child, &CanvasGroup_Class) &&
 			   (cast(^CanvasGroup)child).group_transparency >= 1 {continue}
 
-			inside := gui_object_point_in_own_rect(gui, x, y) if gui.clips_descendants else false
+			local_x, local_y := gui_object_unrotate(gui, base_x, base_y)
+			has_area := gui.absolute_size.X > 0 && gui.absolute_size.Y > 0
+			inside :=
+				has_area &&
+				GuiObject_point_in_rect(local_x, local_y, gui.absolute_position, gui.absolute_size)
 			if gui.clips_descendants && !inside {continue}
-			if !gui.clips_descendants ||
-			   !Is_A_Class(child, &ScrollingFrame_Class) ||
-			   gui_object_point_in_child_area(gui, x, y) {
-				if descendant := gui_object_hit_subtree_reverse(child, x, y, require_paint);
-				   descendant != nil {
+			descend := true
+			if gui.clips_descendants && Is_A_Class(child, &ScrollingFrame_Class) {
+				width, height := scrolling_frame_content_size(
+					child,
+					gui.absolute_size.X,
+					gui.absolute_size.Y,
+				)
+				descend = GuiObject_point_in_rect(
+					local_x,
+					local_y,
+					gui.absolute_position,
+					{width, height},
+				)
+			}
+			if descend && len(child.children) > 0 {
+				if descendant := gui_object_hit_subtree_local(
+					child,
+					x,
+					y,
+					local_x,
+					local_y,
+					require_paint,
+				); descendant != nil {
 					return descendant
 				}
 			}
-			if GuiObject_accepts_pointer(gui) && (!require_paint || GuiObject_paints(gui)) {
-				if inside || gui_object_point_in_own_rect(gui, x, y) {
-					return gui
-				}
+			if inside && GuiObject_accepts_pointer(gui) && (!require_paint || GuiObject_paints(gui)) {
+				return gui
 			}
-		} else {
-			if descendant := gui_object_hit_subtree_reverse(child, x, y, require_paint);
+		} else if Is_A_Class(child, &ScreenGui_Class) || Is_A_Class(child, &SurfaceGui_Class) {
+			continue
+		} else if len(child.children) > 0 {
+			if descendant := gui_object_hit_subtree_local(child, x, y, x, y, require_paint);
 			   descendant != nil {
 				return descendant
 			}
@@ -1176,9 +1311,7 @@ GuiObject_find_topmost :: proc(
 			object := descriptor.instances[object_index]
 			if object == nil || object.destroyed {continue}
 			gui := cast(^GuiObject)object
-			if !gui.visible || !GuiObject_accepts_pointer(gui) {continue}
-			if gui_object_containing_screen(gui) != nil ||
-			   gui_object_containing_surface(gui) != nil {
+			if !gui.visible || gui_object_in_layer_collector(gui) || !GuiObject_accepts_pointer(gui) {
 				continue
 			}
 			if (!require_paint || GuiObject_paints(gui)) && GuiObject_contains_point(gui, x, y) {
@@ -1188,6 +1321,16 @@ GuiObject_find_topmost :: proc(
 	}
 
 	return nil
+}
+
+gui_object_in_layer_collector :: proc(gui: ^GuiObject) -> bool {
+	for current := gui.object.parent; current != nil; current = current.parent {
+		if Is_A_Class(current, &GuiObject_Class) {continue}
+		if Is_A_Class(current, &ScreenGui_Class) || Is_A_Class(current, &SurfaceGui_Class) {
+			return true
+		}
+	}
+	return false
 }
 
 GuiObject_Hit :: struct {
@@ -1244,7 +1387,7 @@ gui_object_hit_chain_from_hit :: proc(hit: GuiObject_Hit) -> GuiObject_Hit_Chain
 	current := hit.target.object.parent
 
 	for current != nil {
-		if Is_A(current, "GuiObject") {
+		if Is_A_Class(current, &GuiObject_Class) {
 			append(&result.chain, cast(^GuiObject)current)
 		}
 
@@ -1910,21 +2053,13 @@ gui_resolve_uipadding :: proc(
 		return
 	}
 
-	for child in gui.object.children {
-		if child == nil || child.destroyed || !Is_A(child, "UIPadding") {
-			continue
-		}
-
-		padding := cast(^UIPadding)child
-
+	if padding := gui_object_modifiers(gui).padding; padding != nil {
 		left = gui_resolve_udim(padding.padding_left, basis_width)
 		right = gui_resolve_udim(padding.padding_right, basis_width)
 		top = gui_resolve_udim(padding.padding_top, basis_height)
 		bottom = gui_resolve_udim(padding.padding_bottom, basis_height)
 
 		found = true
-
-		return
 	}
 
 	return
@@ -1986,9 +2121,9 @@ GuiObject_Measure_Content :: proc(gui: ^GuiObject, registry: ^Registry) -> datat
 	}
 
 	switch {
-	case Is_A(&gui.object, "TextLabel"):
+	case Is_A_Class(&gui.object, &TextLabel_Class):
 		text_content = TextLabel_Measure_Content(cast(^TextLabel)gui, text_basis_width)
-	case Is_A(&gui.object, "TextButton"):
+	case Is_A_Class(&gui.object, &TextButton_Class):
 		button := cast(^TextButton)gui
 		label := TextButton_to_text_label(button)
 		text_content = TextLabel_Measure_Content(
@@ -1996,7 +2131,7 @@ GuiObject_Measure_Content :: proc(gui: ^GuiObject, registry: ^Registry) -> datat
 			text_basis_width,
 			&button.render_layout.measure,
 		)
-	case Is_A(&gui.object, "TextBox"):
+	case Is_A_Class(&gui.object, &TextBox_Class):
 		text_content = TextBox_Measure_Content(cast(^TextBox)gui, text_basis_width)
 	}
 
@@ -2016,21 +2151,21 @@ GuiObject_Measure_Content :: proc(gui: ^GuiObject, registry: ^Registry) -> datat
 			continue
 		}
 
-		if Is_A(object, "UIListLayout") {
+		if Is_A_Class(object, &UIListLayout_Class) {
 			layout := cast(^UIListLayout)object
 			if layout.enabled {
 				layout_width = layout.absolute_content_size.X
 				layout_height = layout.absolute_content_size.Y
 				has_layout = true
 			}
-		} else if Is_A(object, "UIGridLayout") {
+		} else if Is_A_Class(object, &UIGridLayout_Class) {
 			layout := cast(^UIGridLayout)object
 			if layout.enabled {
 				layout_width = layout.absolute_content_size.X
 				layout_height = layout.absolute_content_size.Y
 				has_layout = true
 			}
-		} else if Is_A(object, "GuiObject") {
+		} else if Is_A_Class(object, &GuiObject_Class) {
 			child := cast(^GuiObject)object
 
 			if !child.visible {
@@ -2115,7 +2250,7 @@ surfacegui_mark_dirty_for :: proc(object: ^Object) {
 	current := object
 
 	for current != nil {
-		if Is_A(current, "SurfaceGui") {
+		if Is_A_Class(current, &SurfaceGui_Class) {
 			surface := cast(^SurfaceGui)current
 			surface.render_dirty = true
 			return
@@ -2691,19 +2826,11 @@ GuiObject_Decorators :: struct {
 }
 
 gui_object_decorators :: proc(object: ^Object) -> GuiObject_Decorators {
-	result: GuiObject_Decorators
-	if object == nil {return result}
-	for child in object.children {
-		if child == nil || child.destroyed {continue}
-		if result.shadow == nil && Is_A(child, "UIShadow") {result.shadow = child}
-		if result.backdrop == nil && Is_A(child, "UIBackdrop") {result.backdrop = child}
-		if result.stroke == nil && Is_A(child, "UIStroke") {result.stroke = child}
-		if result.magnifier == nil && Is_A(child, "UIMagnifier") {result.magnifier = child}
-		if result.motion_blur == nil && Is_A(child, "UIMotionBlur") {result.motion_blur = child}
-		if result.squircle == nil && Is_A(child, "UISquircle") {result.squircle = child}
-		if result.corner == nil && Is_A(child, "UICorner") {result.corner = child}
+	if object == nil {return {}}
+	if Is_A_Class(object, &GuiObject_Class) {
+		return gui_object_modifiers(cast(^GuiObject)object).decorators
 	}
-	return result
+	return gui_scan_modifiers(object).decorators
 }
 
 gui_corner_shape_with_decorators :: proc(
@@ -3262,6 +3389,7 @@ GuiObject_clone :: proc(source: ^Object, destination: ^Object) {
 
 	gui_object_untrack(dst)
 	gui_discard_picture(dst)
+	dst.modifiers_valid = false
 	gui_invalidate_draw(destination)
 	Gui_Layout_Mark_Dirty()
 

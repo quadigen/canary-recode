@@ -144,6 +144,7 @@
     "Camera2D",
     "Sprite2D",
     "Shape2D",
+    "Path2D",
     "Attachment2D",
     "Trigger2D",
     "CharacterController2D",

@@ -787,6 +787,7 @@ struct KineFilamentContext {
 
 	math::float3 sunDirection{0.0f, 1.0f, 0.0f};
 	float sunIntensity = 100000.0f;
+	float shadowStrength = 0.4f;
 
 	Entity cloudEntity;
 	MaterialInstance *cloudMI = nullptr;
@@ -3633,8 +3634,11 @@ static void kine_bind_area_lights(KineFilamentContext *ctx, MaterialInstance *mi
 	mi->setParameter("kineAreaLights", texture, sampler);
 }
 
+static void kine_bind_ddgi_material(KineFilamentContext *ctx, MaterialInstance *mi);
+
 static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key, bool inheritGlobalShader = true) {
 	kine_bind_area_lights(ctx, mi);
+	kine_bind_ddgi_material(ctx, mi);
 	const bool fade = key.materialKind == KINE_MAT_FADE || key.materialKind == KINE_MAT_NEON_FADE;
 	const bool outlineMask = key.materialKind == KINE_MAT_OUTLINE_MASK;
 	KineFilamentShader *runtimeShader = outlineMask ? nullptr : (key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
@@ -3860,7 +3864,7 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setCullingMode(key.mesh->doubleSided
 							   ? MaterialInstance::CullingMode::NONE
 							   : MaterialInstance::CullingMode::BACK);
-		mi->setParameter("shadowStrength", 0.4f);
+		mi->setParameter("shadowStrength", ctx->shadowStrength);
 
 		mi->setParameter("uvScale", math::float2{1.0f, 1.0f});
 
@@ -6852,6 +6856,32 @@ KINE_API void Kine_Filament_SetDithering(KineFilamentContext *ctx, bool enabled)
 	if (!ctx || !ctx->view)
 		return;
 	ctx->view->setDithering(enabled ? Dithering::TEMPORAL : Dithering::NONE);
+}
+
+static void kine_set_chunk_shadow_strength(std::vector<KineBuiltBatch> &chunks, float strength) {
+	auto apply = [strength](MaterialInstance *mi) {
+		if (mi && mi->getMaterial()->hasParameter("shadowStrength"))
+			mi->setParameter("shadowStrength", strength);
+	};
+	for (KineBuiltBatch &chunk : chunks) {
+		apply(chunk.materialInstance);
+		for (MaterialInstance *extra : chunk.extraMaterials)
+			apply(extra);
+	}
+}
+
+KINE_API void Kine_Filament_SetShadowStrength(KineFilamentContext *ctx, float strength) {
+	if (!ctx)
+		return;
+	strength = std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.0f) : 0.4f;
+	if (strength == ctx->shadowStrength)
+		return;
+	ctx->shadowStrength = strength;
+	for (auto &[key, batch] : ctx->builtBatches)
+		kine_set_chunk_shadow_strength(batch.chunks, strength);
+	for (KineFilamentInstanceBatch *batch : ctx->instanceBatches)
+		if (batch)
+			kine_set_chunk_shadow_strength(batch->chunks, strength);
 }
 
 KINE_API void Kine_Filament_SetShadowOptions(KineFilamentContext *ctx, bool enabled, int shadowType) {

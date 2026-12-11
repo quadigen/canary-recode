@@ -323,6 +323,7 @@ Kine_Skia_Typeface_LoadFromMemory(
 	size_t size);
 
 KINE_SKIA_API void Kine_Skia_Typeface_SetFallback(KineSkiaTypeface *typeface);
+KINE_SKIA_API void Kine_Skia_Typeface_AddFallback(KineSkiaTypeface *typeface);
 
 KINE_SKIA_API float Kine_Skia_Typeface_MeasureText(
 	KineSkiaTypeface *typeface,
