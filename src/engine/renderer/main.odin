@@ -114,7 +114,6 @@ when !KINE_RENDERER_GL {
 		ViewportRect:                 [4]i32,
 		ViewportRect_Host:            bool,
 		Cache2D:                      bool,
-		Render3DCheck:                proc(user_data: rawptr) -> bool,
 		BackgroundPlaytest:           proc(user_data: rawptr) -> bool,
 		UnfocusedFPS:                 proc(user_data: rawptr) -> int,
 		FocusRecoveryDelayMS:         proc(user_data: rawptr) -> int,
@@ -635,12 +634,6 @@ when !KINE_RENDERER_GL {
 
 			world_eligible := renderer.RenderFilament && renderer.HasViewportRect
 			world_3d := world_eligible
-			if world_3d &&
-			   !xr_active &&
-			   renderer.Render3DCheck != nil &&
-			   !renderer.Render3DCheck(renderer.UserData) {
-				world_3d = false
-			}
 
 
 			rendered_3d := world_3d || kineffi.Kine_Filament_Viewport_HasWork(filament)

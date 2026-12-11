@@ -132,11 +132,18 @@ project_files_equal :: proc(left, right: string) -> (equal, ok: bool) {
 
 
 project_sync_file :: proc(path: string) -> bool {
-	file, open_err := os.open(path)
-	if open_err != nil {return false}
+	file, open_err := os.open(path, {.Read, .Write})
+	if open_err != nil {
+		fmt.eprintf("[Project] could not open %q to sync: %v\n", path, open_err)
+		return false
+	}
 	sync_err := os.sync(file)
 	close_err := os.close(file)
-	return sync_err == nil && close_err == nil
+	if sync_err != nil || close_err != nil {
+		fmt.eprintf("[Project] could not sync %q: %v %v\n", path, sync_err, close_err)
+		return false
+	}
+	return true
 }
 
 project_sync_directory :: proc(path: string) -> bool {

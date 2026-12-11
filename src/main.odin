@@ -127,12 +127,6 @@ runtime_focus_recovery_delay_ms :: proc(user_data: rawptr) -> int {
 	return 0
 }
 
-runtime_render_3d_dirty :: proc(user_data: rawptr) -> bool {
-	ctx := cast(^Runtime_Render_Context)user_data
-	if ctx == nil {return true}
-	return engine_runtime.Environment_3D_Dirty(ctx.environment)
-}
-
 runtime_render_2d :: proc(
 	user_data: rawptr,
 	surface: ^renderer.Skia_Surface,
@@ -322,7 +316,6 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		renderer_object.Cache2D = true
 	}
 	when !renderer.KINE_RENDERER_GL {
-		renderer_object.Render3DCheck = runtime_render_3d_dirty
 		renderer_object.BackgroundPlaytest = runtime_background_playtest
 		renderer_object.UnfocusedFPS = runtime_unfocused_fps
 		renderer_object.FocusRecoveryDelayMS = runtime_focus_recovery_delay_ms

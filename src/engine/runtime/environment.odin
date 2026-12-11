@@ -29,9 +29,6 @@ Environment :: struct {
 	native_context:             native_api.Context,
 	game_library:               Game_Library,
 	mode:                       target.Mode,
-	render_3d_revision_drawn:   u64,
-	render_3d_drawn:            bool,
-	render_3d_viewport:         [4]i32,
 	vr_pointer_valid:           bool,
 	vr_pointer_down:            bool,
 	vr_pointer_latched:         bool,
@@ -42,31 +39,6 @@ Environment :: struct {
 	gui_cursor_x, gui_cursor_y: f32,
 }
 
-
-Environment_3D_Dirty :: proc(environment: ^Environment) -> bool {
-	if environment == nil {return true}
-	revision := classes.Render_3D_Revision()
-	viewport := [4]i32{}
-	if environment.renderer != nil {
-		viewport = environment.renderer.ViewportRect
-	}
-	changed :=
-		!environment.render_3d_drawn ||
-		revision != environment.render_3d_revision_drawn ||
-		viewport != environment.render_3d_viewport
-	if changed {
-		environment.render_3d_drawn = true
-		environment.render_3d_revision_drawn = revision
-		environment.render_3d_viewport = viewport
-	}
-	lighting := services.Find_Service(&environment.services, "Lighting")
-	if lighting != nil &&
-	   lighting.object != nil &&
-	   (cast(^services.Lighting)lighting.object).sun_rays_animated {
-		return true
-	}
-	return changed
-}
 
 install_classes :: proc(vm_state: ^vm.VM, ctx: rawptr) {
 	registry := cast(^classes.Registry)ctx

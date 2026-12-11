@@ -71,3 +71,20 @@ project_backup_streaming_preserves_versions :: proc(t: ^testing.T) {
 	identical, compared = project_files_equal(a, b)
 	testing.expect(t, compared && !identical, "size mismatch compares unequal")
 }
+
+@(test)
+project_write_atomic_replaces_file :: proc(t: ^testing.T) {
+	temp, err := os.make_directory_temp(".", ".project-write-test-*", context.allocator)
+	testing.expect(t, err == nil, "test folder should be creatable")
+	if err != nil {return}
+	defer delete(temp)
+	defer os.remove_all(temp)
+
+	path := fmt.tprintf("%s/projects.yaml", temp)
+	testing.expect(t, project_write_atomic(path, "first"), "first atomic write must succeed")
+	testing.expect(t, project_write_atomic(path, "second"), "replacing atomic write must succeed")
+	data, read_err := os.read_entire_file(path, context.allocator)
+	testing.expect(t, read_err == nil && string(data) == "second", "file must hold the latest data")
+	delete(data)
+	testing.expect(t, project_sync_file(path), "syncing a written file must succeed")
+}
