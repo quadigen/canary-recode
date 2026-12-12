@@ -169,7 +169,7 @@ update_service_namecall :: proc(
 	service := cast(^UpdateService)object
 	switch method {
 	case "IsUpdateAvailable":
-		update_service_push_available(L, service)
+		update_service_push_available(L, service, vm.ArgOptionalBoolean(L, 2, false))
 		return 1, true
 	case "ApplyUpdate":
 		if !vm.ThreadHasSecurityCapability(
@@ -1736,13 +1736,17 @@ update_push_staged_table :: proc(L: ^vm.State, report: UpdateReport) {
 	vm.SetReadOnly(L, -1)
 }
 
-update_service_push_available :: proc(L: ^vm.State, service: ^UpdateService) {
+update_service_push_available :: proc(
+	L: ^vm.State,
+	service: ^UpdateService,
+	force_recheck := false,
+) {
 	if service == nil || !update_service_enabled() {
 		vm.PushNil(L)
 		return
 	}
 
-	cached := update_service_cache_sync(service)
+	cached := update_service_cache_sync(service, force_recheck)
 	report := service.cached
 
 	if !cached || !service.cached_valid {

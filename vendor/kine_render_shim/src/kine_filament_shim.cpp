@@ -203,9 +203,94 @@ class KineRuntimeMaterialConfig final : public matp::Config {
 // Kine_Filament_CreateForSDLWindowGL).
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
-#include <GL/gl.h>
 #include <windows.h>
 static void *kine_get_current_gl_context() { return (void *)wglGetCurrentContext(); }
+#ifndef __gl_h_
+// Minimal GL declarations instead of including <GL/gl.h>: in this TU the
+// filament/SDL headers included above leave APIENTRY/WINAPI macros in a
+// state the system gl.h cannot parse (redefinition errors at its first
+// declarations). The few entry points used by the GL-engine paths are
+// declared directly; x64 calling conventions are unified.
+typedef unsigned int GLenum;
+typedef unsigned int GLuint;
+typedef int GLint;
+typedef int GLsizei;
+typedef unsigned char GLubyte;
+typedef unsigned char GLboolean;
+typedef float GLfloat;
+extern "C" {
+void glEnable(GLenum cap);
+void glDisable(GLenum cap);
+void glDepthMask(GLboolean flag);
+void glViewport(GLint x, GLint y, GLsizei width, GLsizei height);
+void glBlendFunc(GLenum sfactor, GLenum dfactor);
+void glGenTextures(GLsizei n, GLuint *textures);
+void glBindTexture(GLenum target, GLuint texture);
+void glDeleteTextures(GLsizei n, const GLuint *textures);
+void glTexParameteri(GLenum target, GLenum pname, GLint param);
+void glTexImage2D(GLenum target, GLint level, GLint internalFormat, GLsizei width, GLsizei height,
+				  GLint border, GLenum format, GLenum type, const void *pixels);
+void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
+				  void *pixels);
+}
+#ifndef GL_TRUE
+#define GL_TRUE 1
+#endif
+#ifndef GL_FALSE
+#define GL_FALSE 0
+#endif
+#ifndef GL_DEPTH_TEST
+#define GL_DEPTH_TEST 0x0B71
+#endif
+#ifndef GL_BLEND
+#define GL_BLEND 0x0BE2
+#endif
+#ifndef GL_SRC_ALPHA
+#define GL_SRC_ALPHA 0x0302
+#endif
+#ifndef GL_ONE_MINUS_SRC_ALPHA
+#define GL_ONE_MINUS_SRC_ALPHA 0x0303
+#endif
+#ifndef GL_CULL_FACE
+#define GL_CULL_FACE 0x0B44
+#endif
+#ifndef GL_SCISSOR_TEST
+#define GL_SCISSOR_TEST 0x0C11
+#endif
+#ifndef GL_TEXTURE_2D
+#define GL_TEXTURE_2D 0x0DE1
+#endif
+#ifndef GL_TEXTURE_MIN_FILTER
+#define GL_TEXTURE_MIN_FILTER 0x2801
+#endif
+#ifndef GL_TEXTURE_MAG_FILTER
+#define GL_TEXTURE_MAG_FILTER 0x2800
+#endif
+#ifndef GL_LINEAR
+#define GL_LINEAR 0x2601
+#endif
+#ifndef GL_RGBA8
+#define GL_RGBA8 0x8058
+#endif
+#ifndef GL_RGBA
+#define GL_RGBA 0x1908
+#endif
+#ifndef GL_UNSIGNED_BYTE
+#define GL_UNSIGNED_BYTE 0x1401
+#endif
+#ifndef GL_NEAREST
+#define GL_NEAREST 0x2600
+#endif
+#ifndef GL_COLOR_BUFFER_BIT
+#define GL_COLOR_BUFFER_BIT 0x4000
+#endif
+#ifndef GL_READ_FRAMEBUFFER
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#endif
+#ifndef GL_DRAW_FRAMEBUFFER
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#endif
+#endif // __gl_h_
 #elif defined(__APPLE__)
 
 #define GL_SILENCE_DEPRECATION
