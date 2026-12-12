@@ -212,6 +212,14 @@ class KineRuntimeMaterialConfig final : public matp::Config {
 #ifdef near
 #undef near
 #endif
+// wingdi.h raster-op macros collide with filament enum names used later
+// in this TU (View::BlendMode::OPAQUE / ::TRANSPARENT).
+#ifdef OPAQUE
+#undef OPAQUE
+#endif
+#ifdef TRANSPARENT
+#undef TRANSPARENT
+#endif
 static void *kine_get_current_gl_context() { return (void *)wglGetCurrentContext(); }
 #ifndef __gl_h_
 // Minimal GL declarations instead of including <GL/gl.h>: in this TU the

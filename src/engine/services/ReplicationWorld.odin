@@ -7,7 +7,6 @@ import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
 import "core:math"
-import "core:os"
 import "core:sort"
 import "core:strings"
 
