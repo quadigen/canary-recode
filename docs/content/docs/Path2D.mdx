@@ -1,9 +1,9 @@
 ---
 title: Path2D
-description: Draw a cubic Bezier spline inside a GUI object, compatible with Roblox's Path2D.
+description: Draw a cubic Bezier spline inside a GUI object.
 ---
 
-Path2D draws a smooth line through a list of control points. Parent it to a GuiObject or ScreenGui; the curve is laid out in the parent's space and sorts among the parent's children by `ZIndex`. It follows the Roblox Path2D API, so Roblox code that uses Path2D runs unchanged.
+Path2D draws a smooth line through a list of control points. Parent it to a GuiObject or ScreenGui; the curve is laid out in the parent's space and sorts among the parent's children by `ZIndex`.
 
 ```lua
 local frame = Instance.new("Frame", screenGui)
@@ -27,7 +27,7 @@ Each control point has a `Position` and two tangents. Tangents are offsets from 
 | `Closed` | boolean | false | Connect the last control point to the first. |
 | `Color3` | Color3 | White | Stroke color. |
 | `Thickness` | number | 1 | Stroke width in pixels. `0` hides the path. |
-| `Transparency` | number | 0 | Stroke transparency. Kinemium extension; Roblox's Path2D has no transparency. |
+| `Transparency` | number | 0 | Stroke transparency. |
 | `Visible` | boolean | true | Whether the path is drawn. |
 | `ZIndex` | number | 1 | Draw order among the parent's children. |
 | `SelectedControlPoint` | number | 0 | Index of the control point selected in an editor. Not saved. |

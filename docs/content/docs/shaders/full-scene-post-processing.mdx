@@ -1,13 +1,13 @@
 ---
 title: Full-scene post-processing
-description: Write Filament post-process shaders with scene uniforms, textures, and multi-pass chains.
+description: Write post-process shaders with scene uniforms, textures, and multi-pass chains.
 ---
 
 ## Building full-scene effects with PostProcess
 
 ### Understand the post-process pass
 
-`PostProcess` changes the rendered 3D scene after it has been drawn. Its `Source` is a Filament material containing an unlit fragment shader. It is different from `UIShader`: the post-process reads scene textures, not a GUI element's local drawing.
+`PostProcess` changes the rendered 3D scene after it has been drawn. Its `Source` is an unlit fragment shader. It is different from `UIShader`: the post-process reads scene textures, not a GUI element's local drawing.
 
 The most useful automatic scene inputs are:
 
@@ -126,6 +126,6 @@ end
 
 `Compiled` reports compilation state; `LastError` contains the most recent shader or binding issue. A compiled effect can still fail to become the active effect if another part of the chain is invalid. Check all selected passes, not only the one you were editing.
 
-The documented native Filament path supports `PostProcess`. The browser and raytracing paths are not verified for this feature. Test the target you intend to ship rather than assuming that a shader compiling on desktop proves parity everywhere.
+The documented desktop path supports `PostProcess`. The browser and raytracing paths are not verified for this feature. Test the target you intend to ship rather than assuming that a shader compiling on desktop proves parity everywhere.
 
 ---

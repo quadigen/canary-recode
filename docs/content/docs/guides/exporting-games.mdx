@@ -59,7 +59,7 @@ The exporter checks that a template can run the export and asks for an updated o
 
 ## Web
 
-A web export is a static site: `index.html`, the engine (`kinemium_engine.wasm`), the CanvasKit runtime and the WebGL 2 bridge for the Filament renderer, and the game in `game.kinepayload`. Upload the folder to any web host (GitHub Pages, itch.io, Netlify, your own server). It must be served over HTTP, because opening `index.html` from disk does not work. To try it locally:
+A web export is a static site: `index.html`, the engine (`kinemium_engine.wasm`), the CanvasKit runtime and the WebGL 2 renderer bridge, and the game in `game.kinepayload`. Upload the folder to any web host (GitHub Pages, itch.io, Netlify, your own server). It must be served over HTTP, because opening `index.html` from disk does not work. To try it locally:
 
 ```bash
 python3 -m http.server --directory /home/me/Exports/MyGame 8000

@@ -141,7 +141,7 @@ request :: proc(
 		if !load_system_roots(ctx) {
 			return {}, SSL_Error.Certificate_Verification_Failed
 		}
-		openssl.SSL_CTX_set_verify(ctx, openssl.SSL_VERIFY_PEER, nil)
+		openssl.SSL_CTX_set_verify(ctx, PEER_VERIFY_MODE, nil)
 		ssl = openssl.SSL_new(ctx)
 		if ssl == nil || openssl.SSL_set_fd(ssl, c.int(socket)) != 1 {
 			return {}, SSL_Error.Fatal_Shutdown
@@ -182,7 +182,13 @@ request :: proc(
 				time.sleep(10 * time.Millisecond)
 				continue
 			}
-			if openssl.SSL_get_verify_result(ssl) != 0 {
+			if verify_result := openssl.SSL_get_verify_result(ssl);
+			   verify_result != openssl.X509_V_OK {
+				fmt.eprintf(
+					"[odin-http] certificate verification failed for %s: %s\n",
+					hostname,
+					openssl.X509_verify_cert_error_string(verify_result),
+				)
 				return {}, SSL_Error.Certificate_Verification_Failed
 			}
 			fmt.eprintf(
@@ -197,8 +203,15 @@ request :: proc(
 			return {}, SSL_Error.Fatal_Shutdown
 		}
 
-		if openssl.SSL_get_verify_result(ssl) !=
-		   0 {return {}, SSL_Error.Certificate_Verification_Failed}
+		if verify_result := openssl.SSL_get_verify_result(ssl);
+		   verify_result != openssl.X509_V_OK && !verify_peer_with_platform(ssl, hostname) {
+			fmt.eprintf(
+				"[odin-http] certificate verification failed for %s: %s\n",
+				hostname,
+				openssl.X509_verify_cert_error_string(verify_result),
+			)
+			return {}, SSL_Error.Certificate_Verification_Failed
+		}
 		buf := bytes.buffer_to_bytes(&req_buf)
 		to_write := len(buf)
 		for to_write > 0 {

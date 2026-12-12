@@ -48,7 +48,7 @@ backdrop.Sample3DViewport = true
 backdrop.Parent = panel
 ```
 
-The sample is independent of the content directly underneath the GUI element. If the element is to the left of the viewport, its source rectangle is anchored to the nearest left edge; if it is to the right, it is anchored to the nearest right edge. The sampled source has the element's size (or the viewport's size when the element is larger) and is stretched into the element's normal bounds. The element stays in its existing GUI render layer. Sampling uses a snapshot from the last completed 3D frame, so it can be one frame behind while the scene is changing. It is currently supported by the native Vulkan compositor; other render backends keep their existing backdrop behavior.
+The sample is independent of the content directly underneath the GUI element. If the element is to the left of the viewport, its source rectangle is anchored to the nearest left edge; if it is to the right, it is anchored to the nearest right edge. The sampled source has the element's size (or the viewport's size when the element is larger) and is stretched into the element's normal bounds. The element stays in its existing GUI render layer. Sampling uses a snapshot from the last completed 3D frame, so it can be one frame behind while the scene is changing. It is currently supported on desktop; other backends keep their existing backdrop behavior.
 
 ## Notes
 

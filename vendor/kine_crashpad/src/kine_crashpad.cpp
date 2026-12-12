@@ -411,8 +411,14 @@ extern "C" bool kine_crashpad_capture_log(const char* log_path, const char* home
   if (!CreatePipe(&read_end, &write_end, &attributes, 64 * 1024)) {
     return false;
   }
-  HANDLE original = GetStdHandle(STD_ERROR_HANDLE);
-  if (original == INVALID_HANDLE_VALUE) {
+  // Keep a private duplicate of the console handle: _dup2 below closes the
+  // handle that backs fd 2, which is the same one GetStdHandle returns, so
+  // echoing to it would fail and the console would lose all stderr output.
+  HANDLE original = nullptr;
+  const HANDLE current = GetStdHandle(STD_ERROR_HANDLE);
+  if (current != nullptr && current != INVALID_HANDLE_VALUE &&
+      !DuplicateHandle(GetCurrentProcess(), current, GetCurrentProcess(), &original, 0, FALSE,
+                       DUPLICATE_SAME_ACCESS)) {
     original = nullptr;
   }
   auto* tee = new LogTee(read_end, original, log_path, home ? home : "");
@@ -420,6 +426,9 @@ extern "C" bool kine_crashpad_capture_log(const char* log_path, const char* home
     delete tee;
     CloseHandle(read_end);
     CloseHandle(write_end);
+    if (original) {
+      CloseHandle(original);
+    }
     return false;
   }
   if (_fileno(stderr) < 0) {
@@ -435,6 +444,9 @@ extern "C" bool kine_crashpad_capture_log(const char* log_path, const char* home
     }
     delete tee;
     CloseHandle(read_end);
+    if (original) {
+      CloseHandle(original);
+    }
     return false;
   }
   SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stderr))));

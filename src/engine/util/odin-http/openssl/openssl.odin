@@ -39,7 +39,10 @@ SSL :: struct {}
 X509_VERIFY_PARAM :: struct {}
 X509 :: struct {}
 X509_STORE :: struct {}
+OPENSSL_STACK :: struct {}
+SSL_VERIFY_NONE :: 0
 SSL_VERIFY_PEER :: 1
+X509_V_OK :: c.long(0)
 SSL_ERROR_SSL :: c.int(1)
 SSL_ERROR_WANT_READ :: c.int(2)
 SSL_ERROR_WANT_WRITE :: c.int(3)
@@ -60,6 +63,11 @@ foreign lib {
 	X509_STORE_add_cert :: proc(store: ^X509_STORE, cert: ^X509) -> c.int ---
 	d2i_X509 :: proc(out: ^^X509, input: ^[^]byte, length: c.long) -> ^X509 ---
 	X509_free :: proc(cert: ^X509) ---
+	i2d_X509 :: proc(cert: ^X509, out: ^[^]byte) -> c.int ---
+	X509_verify_cert_error_string :: proc(code: c.long) -> cstring ---
+	SSL_get_peer_cert_chain :: proc(ssl: ^SSL) -> ^OPENSSL_STACK ---
+	OPENSSL_sk_num :: proc(stack: ^OPENSSL_STACK) -> c.int ---
+	OPENSSL_sk_value :: proc(stack: ^OPENSSL_STACK, index: c.int) -> rawptr ---
 	ERR_clear_error :: proc() ---
 	SSL_set1_host :: proc(ssl: ^SSL, hostname: cstring) -> c.int ---
 	SSL_get0_param :: proc(ssl: ^SSL) -> ^X509_VERIFY_PARAM ---

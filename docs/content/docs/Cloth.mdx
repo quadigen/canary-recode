@@ -3,7 +3,7 @@ title: Cloth
 description: Simulate curtains, flags, capes, and other deformable fabric with configurable meshes and attachment points.
 ---
 
-`Cloth` is a Workspace instance that deforms under gravity, wind, and forces. Its simulation grid supports independent attachment constraints. Cloth uses a double-sided Filament mesh with smooth normals, shadows, material variants, and deforming front and back decals.
+`Cloth` is a Workspace instance that deforms under gravity, wind, and forces. Its simulation grid supports independent attachment constraints. Cloth uses a double-sided mesh with smooth normals, shadows, material variants, and deforming front and back decals.
 
 ## Make a folded curtain
 
@@ -140,4 +140,4 @@ The server runs the solver and reliably sends the configuration. Clients interpo
 
 Rigid collisions add work per particle and self-collision adds neighbour queries. Start with a 24×24 cloth and increase resolution where the silhouette or folds need it. The independent render grid can add tessellation while keeping the physics grid smaller. Cloth uses a CPU solver with preallocated constraint buffers, distance-based iteration limits for local noncolliding cloth, and sleeping for settled cloth without active rigid queries.
 
-The Vulkan GPUCompute service can batch kernels and read back buffers. Moving this solver to GPUCompute would also require a way to feed CPU-side rigid collisions and authoritative snapshots without adding a synchronous readback to each substep.
+The GPUCompute service can batch kernels and read back buffers. Moving this solver to GPUCompute would also require a way to feed CPU-side rigid collisions and authoritative snapshots without adding a synchronous readback to each substep.

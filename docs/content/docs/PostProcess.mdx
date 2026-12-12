@@ -23,7 +23,7 @@ end
 activateEffect(effect, shaderSource)
 ```
 
-The source uses a Filament material with an unlit fragment shader. Declare `sampler2d inputTexture` to read the rendered color. Declare `depthTexture` only if you need scene depth; this enables an extra scene capture when no compatible capture is already available.
+The source is an unlit fragment shader. Declare `sampler2d inputTexture` to read the rendered color. Declare `depthTexture` only if you need scene depth; this enables an extra scene capture when no compatible capture is already available.
 
 ## Built-in scene uniforms
 
@@ -233,4 +233,4 @@ Call the method again to upload a changed image. The shader owns a snapshot, so 
 - Use uniforms for changing parameters rather than assigning a new shader source every frame.
 - Check `LastError` if the effect doesn't appear, and check that all referenced pass indices exist and precede the current pass.
 - Screen-space effects change the rendered image, not the underlying geometry or physics of objects.
-- Depth is captured from depth-writing geometry; transparent surfaces may be absent. Native Filament support is provided; the web and raytracing paths are not verified.
+- Depth is captured from depth-writing geometry; transparent surfaces may be absent. Desktop support is provided; the web and raytracing paths are not verified.

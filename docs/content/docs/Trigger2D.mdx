@@ -3,7 +3,7 @@ title: Trigger2D
 description: Detect parts entering or leaving a 2D area.
 ---
 
-Trigger2D detects Part2D bodies passing through an area, without physically blocking them. It uses familiar Roblox-style touch events.
+Trigger2D detects Part2D bodies passing through an area, without physically blocking them. It reports contact through `Touched` and `TouchEnded`.
 
 ```lua
 local trigger = Instance.new("Trigger2D", workspace)
