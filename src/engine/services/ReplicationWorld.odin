@@ -7,6 +7,7 @@ import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
 import "core:math"
+import "core:os"
 import "core:sort"
 import "core:strings"
 
@@ -17,15 +18,27 @@ replication_entity_id :: proc(service: ^ReplicatorService, object: ^classes.Obje
 }
 
 replication_entity_object :: proc(service: ^ReplicatorService, id: u32) -> ^classes.Object {
-	if service == nil {return nil}
-	entity := service.entity_by_id[id]
+	entity := replication_entity_by_id(service, id)
 	if entity == nil {return nil}
 	return entity.object
 }
 
 replication_entity_by_id :: proc(service: ^ReplicatorService, id: u32) -> ^Replication_Entity {
 	if service == nil {return nil}
-	return service.entity_by_id[id]
+	entity := service.entity_by_id[id]
+	if entity != nil {return entity}
+	// Root services carry reserved ids (REPLICATION_ROOT_NAMES index + 1)
+	// and never receive a spawn packet, so clients bind them lazily here.
+	if service.mode == .Client &&
+	   service.data_model != nil &&
+	   id >= 1 &&
+	   int(id) <= len(REPLICATION_ROOT_NAMES) {
+		if object := DataModel_Get_Service(service.data_model, REPLICATION_ROOT_NAMES[id - 1]);
+		   object != nil {
+			return replication_entity_new(service, id, object)
+		}
+	}
+	return nil
 }
 
 replication_entity :: proc(
@@ -139,14 +152,28 @@ replication_forget_destroyed :: proc(service: ^ReplicatorService, object: ^class
 	_ = replication_entity_remove(service, id)
 }
 
+// Dynamic entity ids start here; ids 1..len(REPLICATION_ROOT_NAMES) are
+// reserved for the root services themselves (see replication_entity_by_id).
+REPLICATION_DYNAMIC_ID_BASE :: u32(1000)
+
 replication_register :: proc(service: ^ReplicatorService, object: ^classes.Object) -> u32 {
 	if object == nil || object.destroyed || service.mode != .Server {return 0}
 	delete_key(&service.suppressed, object)
 	delete_key(&service.atomic_relevance, object)
 	id := service.entity_ids[object]
 	if id != 0 {return id}
-	id = service.next_id
-	service.next_id += 1
+	if replication_root_service(service, object) && object.name == "Lighting" {
+		for name, index in REPLICATION_ROOT_NAMES {
+			if object.name == name {
+				id = u32(index + 1)
+				break
+			}
+		}
+	}
+	if id == 0 {
+		id = service.next_id
+		service.next_id += 1
+	}
 	entity := new(Replication_Entity)
 	entity.id = id
 	entity.object = object
@@ -261,8 +288,14 @@ replication_schema :: proc(
 
 		if class_name == "Camera" &&
 		   (property == "ViewportSize" || property == "DiagonalFieldOfView") {continue}
+		// CameraSubject is per-client local state (bound to the local
+		// character after replication); replicating the server's nil
+		// subject would clear it on every client.
+		if class_name == "Camera" && property == "CameraSubject" {continue}
 		if class_name == "PhysicsModel" &&
 		   (property == "Pivot" || property == "WorldPivot") {continue}
+		if class_name == "Workspace" &&
+		   (property == "Gravity" || property == "DistributedGameTime") {continue}
 
 
 		if (class_name == "Attachment" ||
@@ -338,6 +371,22 @@ replication_schema :: proc(
 		}
 	}
 	delete(properties)
+	if class_name == "Lighting" && descriptor != nil {
+		// Lighting also carries imported properties (FogColor/FogEnd);
+		// include them so they replicate like native ones.
+		// Enum-typed imported properties are excluded: their values do not
+		// round-trip through replication encoding as EnumItems.
+		for property, imported in descriptor.imported_properties {
+			if _, is_enum := imported.default_value.(classes.Imported_Enum); is_enum {continue}
+			duplicate := false
+			for existing in schema.properties {
+				if existing == property {duplicate = true; break}
+			}
+			if !duplicate {
+				append(&schema.properties, strings.clone(property))
+			}
+		}
+	}
 	if len(schema.properties) == 0 {
 		delete(schema.class_name)
 		return nil
@@ -1314,8 +1363,15 @@ replication_root_service :: proc(service: ^ReplicatorService, object: ^classes.O
 
 replication_sync_tree :: proc(service: ^ReplicatorService, object: ^classes.Object) {
 	if object == nil || object.destroyed || object == &service.object {return}
-	if !replication_root_service(service, object) &&
-	   replication_player_gui_owner(service, object) == nil &&
+	// The Lighting service registers as an entity (reserved id) so its own
+	// properties replicate; other root services keep their previous
+	// behaviour (their property sets include client-local state such as
+	// Workspace.CurrentCamera that must not be driven by the server).
+	if replication_root_service(service, object) {
+		if object.name == "Lighting" {
+			_ = replication_register(service, object)
+		}
+	} else if replication_player_gui_owner(service, object) == nil &&
 	   object != &service.data_model.object &&
 	   replication_class_known(service, classes.Get_Class_Name(object)) &&
 	   !service.suppressed[object] {
@@ -1388,6 +1444,13 @@ replication_spawn_entity :: proc(
 	}
 	item := replication_entity(service, object)
 	if item == nil {return false}
+	if replication_root_service(service, object) {
+		// Clients already own the root service singleton; bind it by its
+		// reserved id without sending a spawn packet.
+		if connection.known[item.id] == 1 {return false}
+		connection.known[item.id] = 1
+		return true
+	}
 	parent_key: u64
 	if replication_player_gui_owner(service, object.parent) != nil {
 		parent_key = u64(max(u32)) + 2
@@ -1490,7 +1553,9 @@ replication_initialise_entity :: proc(
 	   item.object.destroyed ||
 	   connection.known[item.id] == 0 {return false}
 	if connection.initialized[item.id] {return true}
-	if !replication_send_entity_metadata(service, connection, item, initial = true) {return false}
+	if !replication_send_entity_metadata(service, connection, item, initial = true) {
+		return false
+	}
 	script := replication_peer_script(service, connection, item.object)
 	if script != nil {
 		if connection.script_send.id == item.id {
@@ -1903,8 +1968,6 @@ replication_sync :: proc(service: ^ReplicatorService) {
 			delete(bytes)
 			replication_forget_peer_entity(&connection, item.id)
 		}
-
-
 		entity_total := len(service.entity_list)
 		init_start := 0
 		if entity_total > 0 {

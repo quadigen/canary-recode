@@ -2435,6 +2435,8 @@ replication_receive :: proc(
 	case 8:
 		if service.mode != .Client || peer != service.remote {return}
 		id := replication_read_u32(&reader)
+		// Reserved root-service ids must never despawn the local singleton.
+		if id >= 1 && int(id) <= len(REPLICATION_ROOT_NAMES) {break}
 		entity := replication_entity_by_id(service, id)
 		if entity != nil {
 			object := entity.object

@@ -204,6 +204,14 @@ class KineRuntimeMaterialConfig final : public matp::Config {
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+// Legacy compatibility macros from windef.h; later code in this TU uses
+// `far`/`near` as ordinary identifiers.
+#ifdef far
+#undef far
+#endif
+#ifdef near
+#undef near
+#endif
 static void *kine_get_current_gl_context() { return (void *)wglGetCurrentContext(); }
 #ifndef __gl_h_
 // Minimal GL declarations instead of including <GL/gl.h>: in this TU the

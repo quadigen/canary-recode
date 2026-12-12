@@ -171,7 +171,96 @@ def collect_classes(engine: Path) -> dict[str, dict]:
     for obj in infos.values():
         if not obj['registered']:
             obj['creatable'] = False
+    # Imported properties (classes/ImportedProperties.odin) are real,
+    # writable runtime properties stored generically per instance; emit them
+    # with types inferred from their default values so the type checker
+    # accepts assignments (e.g. Lighting.FogColor).
+    imported_text = next((text for path, text in src.items() if path.name == 'ImportedProperties.odin'), '')
+    if imported_text:
+        by_name = {info['name']: info for info in infos.values()}
+        for group in re.finditer(r'\{\s*\{\s*("[^"]+"(?:\s*,\s*"[^"]+")*)\s*\}\s*,\s*\{', imported_text):
+            class_names = QUOTED.findall(group.group(1))
+            props_body = balanced(imported_text, group.end() - 1)
+            for prop_name, prop_type in parse_imported_properties(props_body):
+                for class_name in class_names:
+                    record = by_name.get(class_name)
+                    if record is not None:
+                        record['props'].setdefault(prop_name, prop_type)
     return infos
+
+
+def parse_imported_properties(body: str):
+    """Yield (name, inferred type) for each {"Name", default} entry in a group body."""
+    results = []
+    pos = 0
+    while True:
+        start = body.find('{"', pos)
+        if start < 0:
+            break
+        name_match = QUOTED.match(body, start + 1)
+        if not name_match or not name_match.group(1):
+            pos = start + 2
+            continue
+        name = name_match.group(1)
+        # Default expression runs from after the comma to the matching close
+        # brace of this entry, tracking nested braces and quoted strings.
+        cursor = name_match.end()
+        depth = 1
+        expr_start = None
+        while cursor < len(body):
+            char = body[cursor]
+            if char == '"' or char == "'":
+                quote = char
+                cursor += 1
+                while cursor < len(body) and body[cursor] != quote:
+                    if body[cursor] == '\\':
+                        cursor += 1
+                    cursor += 1
+            elif char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            elif char == ',' and depth == 1 and expr_start is None:
+                expr_start = cursor + 1
+            cursor += 1
+        expr = body[expr_start:cursor].strip() if expr_start is not None else ''
+        results.append((name, imported_value_type(expr)))
+        pos = cursor + 1
+    return results
+
+
+def imported_value_type(expr: str) -> str:
+    if 'Imported_Enum' in expr:
+        match = re.search(r'Imported_Enum\s*\{\s*"(\w+)"', expr)
+        return f'Enum{match.group(1)}' if match else 'any'
+    if 'Imported_Instance' in expr:
+        return 'Instance'
+    if 'Color3' in expr:
+        return 'Color3'
+    if 'Vector3' in expr:
+        return 'Vector3'
+    if 'Vector2' in expr:
+        return 'Vector2'
+    if 'UDim2' in expr:
+        return 'UDim2'
+    if 'UDim' in expr:
+        return 'UDim'
+    if 'CFrame' in expr:
+        return 'CFrame'
+    text = expr.strip()
+    # Unwrap numeric casts like f64(100_000) / int(3).
+    cast = re.fullmatch(r'(?:f64|f32|int|i64|i32|u64|u32)\((.*)\)', text, re.DOTALL)
+    if cast:
+        text = cast.group(1).strip()
+    if text in ('true', 'false'):
+        return 'boolean'
+    if text.startswith('"'):
+        return 'string'
+    if re.fullmatch(r'-?[\d_]+(\.[\d_]+)?', text):
+        return 'number'
+    return 'any'
 
 
 def collect_enums(engine: Path) -> dict[str, list[str]]:

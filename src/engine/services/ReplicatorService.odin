@@ -445,7 +445,7 @@ replication_construct :: proc(
 	service.auto_ownership_acquire_radius = 50
 	service.auto_ownership_release_radius = 80
 	service.base_bandwidth_budget = 48 * 1024
-	service.next_id = 1
+	service.next_id = REPLICATION_DYNAMIC_ID_BASE
 	service.next_user_id = 1
 	service.reconnect_grace_period = REPLICATION_DEFAULT_GRACE_PERIOD
 	service.auto_reconnect = true
@@ -595,7 +595,7 @@ replication_stop :: proc(service: ^ReplicatorService) {
 
 
 	service.clock = 0
-	service.next_id = 1
+	service.next_id = REPLICATION_DYNAMIC_ID_BASE
 	service.next_user_id = 1
 	if was_client &&
 	   L != nil &&

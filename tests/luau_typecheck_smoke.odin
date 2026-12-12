@@ -58,6 +58,9 @@ assert(check("local function broken(", 1)[1].Kind == "Syntax error")
 check('local folder = script.Parent\nlocal m = require(folder:WaitForChild("Inner (test)"))\nprint(m.value + false)', 1)
 check('local folder = script.Parent\nlocal function f(folder: any) return require(folder.Numbers) end', 0)
 check('local m = require(script.Parent.Unknown)\nprint(m + true)', 0)
+-- Lighting imported properties (FogColor etc.) are writable typed props.
+check("local lighting = game:GetService(\"Lighting\")\nlighting.FogColor = Color3.new(1, 1, 1)\nlighting.FogEnd = 1000\nlighting.Brightness = 2", 0)
+check("local lighting = game:GetService(\"Lighting\")\nlighting.FogColor = 5", 1)
 
 sourceOfModule = 'return require(script.Parent["Inner (test)"]).value'
 check(import .. "print(m + true)", 1)
