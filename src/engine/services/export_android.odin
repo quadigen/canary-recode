@@ -765,6 +765,14 @@ apk_inflate :: proc(entry: Zip_Entry, data: []u8) -> (raw: []u8, ok: bool) {
 	return output[:], true
 }
 
+// android_launcher_icon_entry reports whether an APK entry is a launcher
+// icon bitmap that the project icon should replace at every density.
+android_launcher_icon_entry :: proc(name: string) -> bool {
+	if !strings.has_suffix(name, ".png") {return false}
+	base := filepath.base(name)
+	return strings.has_prefix(base, "ic_launcher")
+}
+
 Export_Android :: proc(
 	destination: string,
 	mode: target.Mode,
@@ -775,6 +783,7 @@ Export_Android :: proc(
 	icon_path: string,
 	native_extensions: []Payload_Native_Extension,
 	package_name: string,
+	render: Render_Settings = {},
 ) -> (
 	ok: bool,
 	message: string,
@@ -789,9 +798,20 @@ Export_Android :: proc(
 	if len(native_extensions) > 0 {
 		return false, "Native extensions aren't supported in Android exports yet"
 	}
+	icon_bytes: []u8
 	if icon_path != "" {
-		return false, "Executable icons require a Windows target"
+		if strings.equal_fold(filepath.ext(icon_path), ".png") {
+			if data, read_err := os.read_entire_file_from_path(icon_path, context.allocator);
+			   read_err == nil {
+				icon_bytes = data
+			} else {
+				fmt.eprintf("[Export] could not read project icon %s\n", icon_path)
+			}
+		} else {
+			fmt.eprintln("[Export] project icon is not .png; keeping the template Android icon")
+		}
 	}
+	if icon_bytes != nil {defer delete(icon_bytes)}
 	title := game_name
 	if strings.has_suffix(
 		strings.to_lower(title, context.temp_allocator),
@@ -829,7 +849,18 @@ Export_Android :: proc(
 	defer ecdsa.private_key_clear(&signing.key)
 
 	region, region_ok := Payload_Region(
-		Payload{mode = mode, address = address, port = port, name = title, map_bytes = map_bytes},
+		Payload{
+			mode = mode,
+			address = address,
+			port = port,
+			name = title,
+			map_bytes = map_bytes,
+			vsync = render.vsync,
+			max_fps = render.max_fps,
+			backend = render.backend,
+			potato = render.potato,
+			render_given = true,
+		},
 	)
 	if !region_ok {return false, "Failed to build export payload"}
 	defer delete(region)
@@ -842,6 +873,7 @@ Export_Android :: proc(
 		delete(owned)
 	}
 	manifest_done := false
+	icon_replaced := false
 	for entry in directory.entries {
 		if apk_signature_file(entry.name) || entry.name == ANDROID_PAYLOAD_ASSET {continue}
 		data, data_ok := zip_entry_data(template, entry)
@@ -865,9 +897,21 @@ Export_Android :: proc(
 			output.crc32 = crc32_hash.crc32(patched)
 			manifest_done = true
 		}
+		if icon_bytes != nil && android_launcher_icon_entry(entry.name) {
+			output.data = icon_bytes
+			output.method = ZIP_METHOD_STORED
+			output.flags &= ~u16(0x0008)
+			output.compressed_size = u32(len(icon_bytes))
+			output.uncompressed_size = u32(len(icon_bytes))
+			output.crc32 = crc32_hash.crc32(icon_bytes)
+			icon_replaced = true
+		}
 		append(&entries, output)
 	}
 	if !manifest_done {return false, "The Android template has no AndroidManifest.xml"}
+	if icon_bytes != nil && !icon_replaced {
+		fmt.eprintln("[Export] Android template has no launcher icon entries; keeping template icon")
+	}
 	asset := Apk_Output_Entry {
 		entry = Zip_Entry {
 			name = ANDROID_PAYLOAD_ASSET,

@@ -34,6 +34,7 @@
     "PlaytestService",
     "ProfilerService",
     "ReflectionService",
+    "RenderSettings",
     "ReplicatedFirst",
     "ReplicatedStorage",
     "ReplicatorService",

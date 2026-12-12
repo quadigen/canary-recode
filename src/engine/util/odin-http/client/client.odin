@@ -22,6 +22,7 @@ Request :: struct {
 	cookies:     [dynamic]http.Cookie,
 	body:        bytes.Buffer,
 	public_only: bool,
+	timeout:     time.Duration,
 }
 
 
@@ -119,8 +120,10 @@ request :: proc(
 	defer bytes.buffer_destroy(&req_buf)
 
 	socket := net.dial_tcp(endpoint) or_return
-	if net.set_option(socket, .Receive_Timeout, time.Duration(15 * time.Second)) != nil ||
-	   net.set_option(socket, .Send_Timeout, time.Duration(15 * time.Second)) != nil {
+	timeout := request.timeout
+	if timeout <= 0 {timeout = 15 * time.Second}
+	if net.set_option(socket, .Receive_Timeout, timeout) != nil ||
+	   net.set_option(socket, .Send_Timeout, timeout) != nil {
 		net.close(socket)
 		return {}, Request_Error.Socket_Configuration_Failed
 	}

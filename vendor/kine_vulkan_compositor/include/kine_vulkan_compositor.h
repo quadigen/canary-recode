@@ -222,6 +222,14 @@ Kine_VulkanCompositor_Resize(
     int width,
     int height);
 
+/* Swaps the swapchain present policy (KineVulkanSwapchainDispatch.modePolicy)
+   and recreates the swapchain on the next frame. Lets a running process turn
+   VSync on or off without restarting. */
+KINE_VULKAN_COMPOSITOR_API int
+Kine_VulkanCompositor_SetPresentPolicy(
+    KineVulkanCompositor* compositor,
+    uint32_t modePolicy);
+
 KINE_VULKAN_COMPOSITOR_API int
 Kine_VulkanCompositor_IsReady(const KineVulkanCompositor* compositor);
 

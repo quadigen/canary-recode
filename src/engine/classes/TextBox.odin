@@ -4378,6 +4378,7 @@ TextBox_get :: proc(
 	     "IsFocused",
 	     "SelectAll",
 	     "ClearSelection",
+	     "SetSelection",
 	     "CopySelection",
 	     "Undo",
 	     "Redo":
@@ -4934,6 +4935,19 @@ TextBox_namecall :: proc(
 
 	case "ClearSelection":
 		text_box_clear_selection(box)
+		return 0, true
+
+	case "SetSelection":
+		// Mirrors setting the SelectionStart/SelectionEnd properties:
+		// both arguments are 1-based character positions.
+		if vm.StackTop(L) >= 2 {
+			box.selection_anchor = text_box_character_offset(box, vm.ArgNumber(L, 2))
+		}
+		if vm.StackTop(L) >= 3 {
+			text_box_set_cursor(box, text_box_character_offset(box, vm.ArgNumber(L, 3)), true)
+		} else {
+			text_box_restart_caret(box)
+		}
 		return 0, true
 
 	case "CopySelection":
@@ -6330,6 +6344,7 @@ Register_TextBox :: proc(registry: ^Registry) {
 			"IsFocused",
 			"SelectAll",
 			"ClearSelection",
+			"SetSelection",
 			"CopySelection",
 			"Undo",
 			"Redo",

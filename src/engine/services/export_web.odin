@@ -72,7 +72,56 @@ export_html_escape :: proc(text: string, allocator := context.allocator) -> stri
 }
 
 
+// export_web_icon_link points the page's favicon at the exported project
+// icon: it rewrites an existing icon link's href, or appends a new link
+// tag at the end of the head fragment.
+export_web_icon_link :: proc(head: string, icon_href: string) -> string {
+	icon_at := strings.index(head, "rel=\"icon\"")
+	quote: u8 = '"'
+	if icon_at < 0 {
+		icon_at = strings.index(head, "rel='icon'")
+		quote = '\''
+	}
+	if icon_at >= 0 {
+		tag_start := strings.last_index(head[:icon_at], "<")
+		if tag_start >= 0 {
+			tag_end := strings.index(head[tag_start:], ">")
+			if tag_end >= 0 {
+				tag := head[tag_start:tag_start + tag_end]
+				href_at := strings.index(tag, "href=\"")
+				href_quote: u8 = '"'
+				if href_at < 0 {
+					href_at = strings.index(tag, "href='")
+					href_quote = '\''
+				}
+				if href_at >= 0 {
+					value_start := href_at + len("href=") + 1
+					value_end := strings.index_byte(tag[value_start:], href_quote)
+					if value_end >= 0 {
+						builder := strings.builder_make(context.temp_allocator)
+						strings.write_string(&builder, head[:tag_start + value_start])
+						strings.write_string(&builder, icon_href)
+						strings.write_string(&builder, head[tag_start + value_start + value_end:])
+						return strings.to_string(builder)
+					}
+				}
+			}
+		}
+	}
+	builder := strings.builder_make(context.temp_allocator)
+	strings.write_string(&builder, head)
+	fmt.sbprintf(&builder, "  <link rel=\"icon\" href=\"%s\">\n", icon_href)
+	return strings.to_string(builder)
+}
+
 export_web_page :: proc(html, title: string, allocator := context.allocator) -> string {
+	return export_web_page_icon(html, title, "", allocator)
+}
+
+export_web_page_icon :: proc(
+	html, title, icon_href: string,
+	allocator := context.allocator,
+) -> string {
 	head_end := strings.index(html, "</head>")
 	if head_end < 0 || !strings.contains(html, "app.js") {return ""}
 	builder := strings.builder_make(allocator)
@@ -84,6 +133,9 @@ export_web_page :: proc(html, title: string, allocator := context.allocator) -> 
 			strings.write_string(&builder, export_html_escape(title, context.temp_allocator))
 			rest = rest[open + close:]
 		}
+	}
+	if icon_href != "" {
+		rest = export_web_icon_link(rest, icon_href)
 	}
 	strings.write_string(&builder, rest)
 	fmt.sbprintf(&builder, "  <meta name=\"kinemium-game\" content=\"%s\">\n", WEB_GAME_PAYLOAD)
@@ -119,6 +171,7 @@ Export_Web :: proc(
 	map_bytes: []u8,
 	icon_path: string,
 	native_extensions: []Payload_Native_Extension,
+	render: Render_Settings = {},
 ) -> (
 	ok: bool,
 	message: string,
@@ -132,9 +185,6 @@ Export_Web :: proc(
 	}
 	if len(native_extensions) > 0 {
 		return false, "Native extensions can't run in a browser; remove them from the web export"
-	}
-	if icon_path != "" {
-		return false, "Executable icons require a Windows target"
 	}
 	web, _ := Template_Platform_From(WEB_PLATFORM_OS, WEB_PLATFORM_ARCH)
 	template_dir, problem := Template_Resolve(.Client, web)
@@ -181,15 +231,50 @@ Export_Web :: proc(
 		strings.to_lower(title, context.temp_allocator),
 		".kine",
 	) {title = title[:len(title) - 5]}
-	patched := export_web_page(string(page), title)
+	icon_href := ""
+	icon_bytes: []u8
+	if icon_path != "" {
+		ext := filepath.ext(icon_path)
+		if strings.equal_fold(ext, ".png") || strings.equal_fold(ext, ".ico") {
+			if data, read_ok := os.read_entire_file_from_path(icon_path, context.allocator);
+			   read_ok == nil {
+				icon_bytes = data
+				icon_href = fmt.tprintf("favicon%s", strings.to_lower(ext, context.temp_allocator))
+			} else {
+				fmt.eprintf("[Export] could not read project icon %s\n", icon_path)
+			}
+		} else {
+			fmt.eprintln("[Export] project icon is not .png/.ico; skipping web favicon")
+		}
+	}
+	if icon_bytes != nil {defer delete(icon_bytes)}
+	patched := export_web_page_icon(string(page), title, icon_href)
 	delete(page)
 	if patched == "" {return false, "The web template's index.html is not a Kinemium page"}
 	defer delete(patched)
 	if os.write_entire_file(page_path, transmute([]u8)patched) != nil {
 		return false, fmt.tprintf("Could not write %s", page_path)
 	}
+	if icon_bytes != nil {
+		icon_path_out :=
+			filepath.join([]string{destination, icon_href}, context.temp_allocator) or_else ""
+		if icon_path_out == "" || os.write_entire_file(icon_path_out, icon_bytes) != nil {
+			return false, "Could not write the web export favicon"
+		}
+	}
 	region, region_ok := Payload_Region(
-		Payload{mode = mode, address = address, port = port, name = title, map_bytes = map_bytes},
+		Payload{
+			mode = mode,
+			address = address,
+			port = port,
+			name = title,
+			map_bytes = map_bytes,
+			vsync = render.vsync,
+			max_fps = render.max_fps,
+			backend = render.backend,
+			potato = render.potato,
+			render_given = true,
+		},
 	)
 	if !region_ok {return false, "Failed to build export payload"}
 	defer delete(region)

@@ -28,6 +28,7 @@ Context_Action :: struct {
 	callback_ref:   i32,
 	priority:       f64,
 	capabilities:   vm.Thread_Security_Capabilities,
+	session:        u32,
 }
 
 ContextActionService :: struct {
@@ -389,6 +390,7 @@ context_action_namecall :: proc(
 				callback_ref = vm.RetainValue(L, 3),
 				priority = priority,
 				capabilities = vm.GetThreadSecurityCapabilities(L),
+				session = Scene_Thread_Session(service.data_model, L),
 			},
 		)
 		for i := len(service.actions) - 1;

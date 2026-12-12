@@ -156,6 +156,22 @@ web_payload_commit :: proc() -> bool {
 boot_web_singleplayer :: proc(payload: services.Payload) -> bool {
 	vm.AddGlobal_Boolean(&script_vm, "IsServer", true)
 	vm.AddGlobal_Boolean(&script_vm, "IsClient", true)
+	if payload.render_given {
+		if service := services.Render_Settings_Service(&environment.services); service != nil {
+			service.vsync = payload.vsync
+			service.vsync_set = true
+			service.max_fps = payload.max_fps
+			service.max_fps_set = true
+			service.potato = payload.potato
+			service.potato_set = true
+			if payload.backend != .Default {
+				// Web export payloads name a backend, but the web
+				// renderer always runs on OpenGL (WebGL2).
+				service.backend = services.Render_Backend_Name(payload.backend)
+				service.backend_set = true
+			}
+		}
+	}
 	if !engine_runtime.Load_Map_From_Data(
 		&environment,
 		&script_vm,
@@ -163,6 +179,14 @@ boot_web_singleplayer :: proc(payload: services.Payload) -> bool {
 		payload.name,
 	) {
 		fmt.eprintln("[Export] could not load the exported game")
+		return false
+	}
+	if !services.Scene_Start_In(
+		&environment.services,
+		script_vm.L,
+		services.Scene_Start_Name(&environment.services),
+	) {
+		fmt.eprintln("[Export] could not load the game's start scene")
 		return false
 	}
 	if players_object := services.Ensure_Service(&environment.services, "Players");

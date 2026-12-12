@@ -24,6 +24,22 @@ Runtime_Render_Context :: struct {
 	environment:       ^engine_runtime.Environment,
 	vm_state:          ^vm.VM,
 	playtest_tree_dir: string,
+	// CLI render flags (--vsync/--no-vsync/--max-fps) and export payload
+	// defaults. Scripts override both through RenderSettings.
+	cli_vsync:         bool,
+	cli_vsync_given:   bool,
+	cli_max_fps:       int,
+	cli_max_fps_given: bool,
+	default_vsync:     bool,
+	default_max_fps:   int,
+	cli_backend:       string,
+	cli_backend_given: bool,
+	cli_potato:        bool,
+	cli_potato_given:  bool,
+	default_backend:   string,
+	default_backend_given: bool,
+	default_potato:    bool,
+	defaults_given:    bool,
 }
 
 runtime_update_step :: proc(user_data: rawptr, delta_time: f32) {
@@ -100,6 +116,152 @@ runtime_unfocused_fps :: proc(user_data: rawptr) -> int {
 		}
 	}
 	return 10
+}
+
+runtime_render_settings :: proc(ctx: ^Runtime_Render_Context) -> ^services.RenderSettings {
+	if ctx == nil || ctx.environment == nil {return nil}
+	return services.Render_Settings_Service(&ctx.environment.services)
+}
+
+// Effective VSync priority: script (RenderSettings) > CLI flag > editor
+// setting > export payload default > KINE_VULKAN_PRESENT env > off.
+runtime_vsync_enabled :: proc(user_data: rawptr) -> bool {
+	ctx := cast(^Runtime_Render_Context)user_data
+	if ctx == nil {return false}
+	if service := runtime_render_settings(ctx); service != nil && service.vsync_set {
+		return service.vsync
+	}
+	if ctx.cli_vsync_given {return ctx.cli_vsync}
+	if target.is_editor() && ctx.environment != nil {
+		if desc := services.Find_Service(&ctx.environment.services, "Studio");
+		   desc != nil && desc.object != nil {
+			studio := cast(^services.Studio)desc.object
+			if setting, ok := studio.settings["vsync"]; ok {
+				if setting.kind == .Boolean {return setting.boolean}
+				if setting.kind == .String {
+					switch setting.string_val {
+					case "On", "on", "true", "True":
+						return true
+					case "Off", "off", "false", "False":
+						return false
+					}
+				}
+			}
+		}
+		// Matches the editor preferences default (vsync on) for users
+		// who have never toggled the setting.
+		return true
+	}
+	if ctx.defaults_given {return ctx.default_vsync}
+	switch os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator) {
+	case "vsync", "fifo", "on":
+		return true
+	}
+	return false
+}
+
+// Effective potato mode priority: script (RenderSettings.Potato) > CLI
+// flag > editor setting > export payload default > KINE_POTATO env.
+runtime_potato_enabled :: proc(user_data: rawptr) -> bool {
+	ctx := cast(^Runtime_Render_Context)user_data
+	if ctx == nil {return false}
+	if service := runtime_render_settings(ctx); service != nil && service.potato_set {
+		return service.potato
+	}
+	if ctx.cli_potato_given {return ctx.cli_potato}
+	if target.is_editor() && ctx.environment != nil {
+		if desc := services.Find_Service(&ctx.environment.services, "Studio");
+		   desc != nil && desc.object != nil {
+			studio := cast(^services.Studio)desc.object
+			if setting, ok := studio.settings["potato"]; ok {
+				if setting.kind == .Boolean {return setting.boolean}
+				if setting.kind == .String {
+					switch setting.string_val {
+					case "On", "on", "true", "True":
+						return true
+					case "Off", "off", "false", "False":
+						return false
+					}
+				}
+			}
+		}
+		// Editor default is off; fall through to payload/env below.
+	}
+	if ctx.defaults_given {return ctx.default_potato}
+	return os.get_env("KINE_POTATO", context.temp_allocator) == "1"
+}
+
+// Effective frame-rate cap priority: script (RenderSettings.MaxFPS) > CLI
+// flag > editor setting > export payload default > unlimited (0). Potato
+// mode ceilings the result at 30 FPS (unless a script set MaxFPS, which
+// always wins).
+runtime_frame_limit_fps :: proc(user_data: rawptr) -> int {
+	ctx := cast(^Runtime_Render_Context)user_data
+	if ctx == nil {return 0}
+	if service := runtime_render_settings(ctx); service != nil && service.max_fps_set {
+		return service.max_fps
+	}
+	cap_fps := -1
+	if ctx.cli_max_fps_given {
+		cap_fps = ctx.cli_max_fps
+	} else if target.is_editor() && ctx.environment != nil {
+		if desc := services.Find_Service(&ctx.environment.services, "Studio");
+		   desc != nil && desc.object != nil {
+			studio := cast(^services.Studio)desc.object
+			if setting, ok := studio.settings["maxFPS"]; ok {
+				if setting.kind == .Number {
+					cap_fps = clamp(int(setting.number), 0, 1000)
+				} else if setting.kind == .String {
+					switch setting.string_val {
+					case "Unlimited":
+						cap_fps = 0
+					case "30 FPS":
+						cap_fps = 30
+					case "60 FPS":
+						cap_fps = 60
+					case "120 FPS":
+						cap_fps = 120
+					case "240 FPS":
+						cap_fps = 240
+					}
+				}
+			}
+		}
+	}
+	if cap_fps < 0 && ctx.defaults_given {cap_fps = ctx.default_max_fps}
+	if runtime_potato_enabled(user_data) {
+		if cap_fps <= 0 || cap_fps > 30 {return 30}
+	}
+	return cap_fps > 0 ? cap_fps : 0
+}
+
+// Desired renderer backend priority: CLI flag > export payload > editor
+// setting > Vulkan. The backend is fixed once the renderer starts.
+runtime_desired_backend :: proc(ctx: ^Runtime_Render_Context) -> renderer.Backend {
+	if ctx == nil {return .Vulkan}
+	if ctx.cli_backend_given {
+		if backend, ok := services.Render_Backend_From_String(ctx.cli_backend); ok {
+			return backend == .OpenGL ? .OpenGL : .Vulkan
+		}
+	}
+	if ctx.default_backend_given {
+		if backend, ok := services.Render_Backend_From_String(ctx.default_backend); ok {
+			return backend == .OpenGL ? .OpenGL : .Vulkan
+		}
+	}
+	if target.is_editor() && ctx.environment != nil {
+		if desc := services.Find_Service(&ctx.environment.services, "Studio");
+		   desc != nil && desc.object != nil {
+			studio := cast(^services.Studio)desc.object
+			if setting, ok := studio.settings["rendererBackend"]; ok && setting.kind == .String {
+				if backend, backend_ok := services.Render_Backend_From_String(setting.string_val);
+				   backend_ok {
+					return backend == .OpenGL ? .OpenGL : .Vulkan
+				}
+			}
+		}
+	}
+	return .Vulkan
 }
 
 runtime_focus_recovery_delay_ms :: proc(user_data: rawptr) -> int {
@@ -274,6 +436,20 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		environment       = &environment,
 		vm_state          = &script_vm,
 		playtest_tree_dir = options.playtest_tree_dir,
+		cli_vsync         = options.vsync,
+		cli_vsync_given   = options.vsync_given,
+		cli_max_fps       = options.max_fps,
+		cli_max_fps_given = options.max_fps_given,
+		default_vsync     = options.render_vsync,
+		default_max_fps   = options.render_max_fps,
+		cli_backend       = options.backend,
+		cli_backend_given = options.backend_given,
+		cli_potato        = options.potato,
+		cli_potato_given  = options.potato_given,
+		default_backend   = options.render_backend,
+		default_backend_given = options.render_backend_given,
+		default_potato    = options.render_potato,
+		defaults_given    = options.render_given,
 	}
 
 	renderer_object := renderer.RendererObject {
@@ -319,11 +495,18 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		renderer_object.BackgroundPlaytest = runtime_background_playtest
 		renderer_object.UnfocusedFPS = runtime_unfocused_fps
 		renderer_object.FocusRecoveryDelayMS = runtime_focus_recovery_delay_ms
+		renderer_object.FrameLimitFPS = runtime_frame_limit_fps
+		renderer_object.VSyncEnabled = runtime_vsync_enabled
 		renderer_object.OverlayNeedsBackdrop = runtime_overlay_needs_backdrop
 		renderer_object.ViewportBackdropNeedsCapture = runtime_viewport_backdrop_needs_capture
 		if !target.is_editor() && os.get_env("KINE_GC_PACING", context.temp_allocator) == "1" {
 			renderer_object.FrameMaintenance = runtime_frame_maintenance
 		}
+	}
+	when renderer.KINE_RENDERER_GL {
+		// GL path: frame cap only (no live VSync swap).
+		renderer_object.FrameLimitFPS = runtime_frame_limit_fps
+		renderer_object.VSyncEnabled = runtime_vsync_enabled
 	}
 
 	target.set_playtest(options.playtest)
@@ -506,6 +689,45 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		if project == nil || !services.Project_Open(project, options.project) {
 			fmt.eprintf("Could not open project %q\n", options.project)
 			return false
+		}
+	}
+	// Seed RenderSettings from CLI flags, falling back to the export
+	// payload defaults, so scripts read back the values actually applied.
+	// (In the editor these stay unset unless flags were passed, leaving
+	// the editor settings in charge.)
+	if service := runtime_render_settings(&render_context); service != nil {
+		if render_context.cli_vsync_given {
+			service.vsync = render_context.cli_vsync
+			service.vsync_set = true
+		} else if render_context.defaults_given {
+			service.vsync = render_context.default_vsync
+			service.vsync_set = true
+		}
+		if render_context.cli_max_fps_given {
+			service.max_fps = render_context.cli_max_fps
+			service.max_fps_set = true
+		} else if render_context.defaults_given {
+			service.max_fps = render_context.default_max_fps
+			service.max_fps_set = true
+		}
+		if render_context.cli_potato_given {
+			service.potato = render_context.cli_potato
+			service.potato_set = true
+		} else if render_context.defaults_given {
+			service.potato = render_context.default_potato
+			service.potato_set = true
+		} else if os.get_env("KINE_POTATO", context.temp_allocator) == "1" {
+			service.potato = true
+			service.potato_set = true
+		}
+	}
+	// The backend is resolved once, before the renderer starts.
+	{
+		desired := runtime_desired_backend(&render_context)
+		renderer_object.Requested_Backend = desired
+		if service := runtime_render_settings(&render_context); service != nil {
+			service.backend = renderer.backend_name(desired)
+			service.backend_set = true
 		}
 	}
 	fmt.eprintf(

@@ -2212,6 +2212,25 @@ Kine_VulkanCompositor_Resize(
 }
 
 KINE_VULKAN_COMPOSITOR_API int
+Kine_VulkanCompositor_SetPresentPolicy(
+    KineVulkanCompositor* compositor,
+    uint32_t modePolicy)
+{
+    if (!compositor || !compositor->device || compositor->device_lost) {
+        return 0;
+    }
+    if (compositor->swapchainBackend.modePolicy == modePolicy) {
+        return 1;
+    }
+    compositor->swapchainBackend.modePolicy = modePolicy;
+    // The swapchain is rebuilt at the new policy by the next
+    // Kine_VulkanCompositor_Resize call, which the renderer already performs
+    // whenever needsResize is set.
+    compositor->needsResize = true;
+    return 1;
+}
+
+KINE_VULKAN_COMPOSITOR_API int
 Kine_VulkanCompositor_IsReady(const KineVulkanCompositor* compositor)
 {
     return compositor && !compositor->device_lost && compositor->instance && compositor->surface &&

@@ -65,6 +65,17 @@ Kine_GL_Compositor_BeginFrame(KineGLCompositor* compositor);
 KINE_GL_COMPOSITOR_API void*
 Kine_GL_Compositor_BeginOverlay(KineGLCompositor* compositor);
 
+/* Composites base + scene into the retained backdrop layer and returns
+   its Skia surface (for UI backdrop snapshots). Valid until the next
+   resize. */
+KINE_GL_COMPOSITOR_API void*
+Kine_GL_Compositor_BeginBackdrop(KineGLCompositor* compositor);
+
+/* Returns the retained backdrop surface from the last BeginBackdrop
+   call, or NULL if none has been composited at the current size. */
+KINE_GL_COMPOSITOR_API void*
+Kine_GL_Compositor_GetBackdropSurface(KineGLCompositor* compositor);
+
 
 KINE_GL_COMPOSITOR_API int
 Kine_GL_Compositor_EndFrame(KineGLCompositor* compositor);

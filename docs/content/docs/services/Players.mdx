@@ -72,6 +72,7 @@ A `Player` is an `Instance` and a child of the `Players` service. You don't crea
 | `UserId` | `number` | Read-only | Assigned on creation | The player's user ID. |
 | `DisplayName` | `string` | Read-only | The player's `Name` | Currently returns `Name`, not a separate display name. |
 | `Character` | `Model?` | Read-only | `nil` | The player's current character, or `nil` when none is loaded. |
+| `CurrentScene` | `string` | Read-only | `"main"` | The scene this player is currently in. |
 | `WalkSpeed` | `number` | Read/write | `16` | Movement speed. Must be between `0` and `100`. |
 | `JumpPower` | `number` | Read/write | `22` | Jump strength. Must be between `0` and `100`. |
 | `ReplicationFocus` | `BasePart?` | Read/write | `nil` | Streams content around this part instead of the character. |
@@ -94,6 +95,7 @@ Setting `WalkSpeed` or `JumpPower` outside the allowed range raises an error. Th
 | `Kick(message: string?): ()` | On the server, removes the player and shows them the message. On a client, the local player leaves the session. See [removing a player](/docs/guides/sessions-and-hosting#removing-a-player). |
 | `DistanceFromCharacter(point: Vector3): number` | Distance from the character's root to a point, in studs. Returns `0` when no character is loaded. |
 | `Teleport(cframe: CFrame): boolean` | Moves the character to a position. Raises an error if there's no character or root part. |
+| `Teleport(scene: string, data: any?): boolean` | Sends the player to another scene and respawns their character there. Server-side only; see below. |
 | `ApplyImpulse(impulse: Vector3): ()` | Applies an impulse to the character. Raises an error if no character is loaded. |
 | `RequestStreamAroundAsync(position: Vector3, timeout: number?): ()` | Streams the area around a position to this player and keeps it for `timeout` seconds (default 30). Call it on the server before teleporting. |
 
@@ -106,9 +108,11 @@ end
 
 `Teleport()` moves the root part and the rest of the character with it, and returns `true` on success. Unlike setting a part's position directly, it also keeps the character controller's vertical state and rotation in sync, so it's the better choice for respawn points and checkpoints.
 
+Pass a scene name instead and `Teleport()` sends the player to that scene: their character respawns there, and your optional second argument reaches them through `TeleportService:GetLocalPlayerTeleportData()`. This form is server-side only and raises an error on clients, whether or not the player has a character loaded. A server only runs one scene at a time, so teleporting one player on a multiplayer server switches the scene for everyone connected. Plan your lobbies accordingly. See [TeleportService](/docs/services/TeleportService) for moving several players at once.
+
 `LoadCharacter()` can return `nil`, for example on web builds, where character loading isn't implemented. Check the result before using it.
 
-`ApplyImpulse()` and `Teleport()` raise errors rather than failing silently when there's no character to act on. Wrap them in a character check:
+`Teleport(CFrame)` and `ApplyImpulse()` raise errors rather than failing silently when there's no character to act on. Wrap them in a character check:
 
 ```lua
 local function knockBack(player, impulse)

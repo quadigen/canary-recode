@@ -30,6 +30,9 @@ endif()
 string(TOUPPER "${KINE_SKIA_BACKEND}" KINE_GL_SKIA_BACKEND_UPPER)
 if(KINE_GL_SKIA_BACKEND_UPPER STREQUAL "OPENGL")
     target_compile_definitions(kine_gl_compositor PRIVATE KINE_GL_COMPOSITOR_ENABLED=1)
+elseif(KINE_GL_SKIA_BACKEND_UPPER STREQUAL "VULKAN" AND KINE_SKIA_DUAL_BACKEND)
+    # Dual-backend Skia builds carry Ganesh GL alongside Vulkan.
+    target_compile_definitions(kine_gl_compositor PRIVATE KINE_GL_COMPOSITOR_ENABLED=1)
 endif()
 
 target_link_libraries(kine_gl_compositor

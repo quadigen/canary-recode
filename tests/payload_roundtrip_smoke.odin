@@ -97,5 +97,55 @@ main :: proc() {
 	plain, p_ok := services.Payload_Read_Back(template)
 	assert(!p_ok && len(template) > 0)
 
+	// v5 carries VSync / max-FPS / backend / potato render defaults.
+	render_region, render_ok := services.Payload_Region(
+		services.Payload {
+			mode = target.Mode.Singleplayer,
+			name = "Render Defaults",
+			map_bytes = map_bytes,
+			vsync = true,
+			max_fps = 60,
+			backend = .OpenGL,
+			potato = true,
+			render_given = true,
+		},
+	)
+	assert(render_ok)
+	render_parsed, render_parsed_ok := services.Payload_Parse_Region(render_region)
+	assert(render_parsed_ok && render_parsed.render_given)
+	assert(render_parsed.vsync && render_parsed.max_fps == 60)
+	assert(render_parsed.backend == .OpenGL)
+	assert(render_parsed.potato)
+
+	// The same bytes as a v4 region (no potato byte) still parse, with
+	// potato reported off.
+	v4_region := make([]u8, len(render_region) - 1)
+	copy(v4_region, render_region[:len(render_region) - 1])
+	v4_region[8] = 4
+	v4_parsed, v4_ok := services.Payload_Parse_Region(v4_region)
+	assert(v4_ok && v4_parsed.render_given && !v4_parsed.potato)
+	assert(v4_parsed.backend == .OpenGL)
+	delete(v4_region)
+
+	// The same bytes as a v3 region (no backend/potato bytes) still parse,
+	// with the backend reported as the default.
+	v3_region := make([]u8, len(render_region) - 2)
+	copy(v3_region, render_region[:len(render_region) - 2])
+	v3_region[8] = 3
+	v3_parsed, v3_ok := services.Payload_Parse_Region(v3_region)
+	assert(v3_ok && v3_parsed.render_given && v3_parsed.backend == .Default)
+	assert(v3_parsed.vsync && v3_parsed.max_fps == 60)
+	delete(v3_region)
+
+	// The same bytes as a v2 region (no render trailer) still parse, with
+	// render defaults reported as not given.
+	v2_region := make([]u8, len(render_region) - 5)
+	copy(v2_region, render_region[:len(render_region) - 5])
+	v2_region[8] = 2
+	v2_parsed, v2_ok := services.Payload_Parse_Region(v2_region)
+	assert(v2_ok && !v2_parsed.render_given && v2_parsed.name == "Render Defaults")
+	delete(v2_region)
+	delete(render_region)
+
 	fmt.println("PAYLOAD_ROUNDTRIP_SMOKE_PASSED")
 }

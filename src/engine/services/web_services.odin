@@ -1224,6 +1224,56 @@ web_export_content_service_filter :: proc(
 	return !Map_Content_Service(object.name)
 }
 
+web_datamodel_stream :: proc(
+	model: ^DataModel,
+	L: ^vm.State,
+	name: string,
+	scenes: []serializer.Kine_Scene,
+	start_scene: string,
+) -> (
+	[]u8,
+	serializer.Error,
+) {
+	terrain_table: serializer.Kine_Terrain
+	defer serializer.Kine_Terrain_Destroy(&terrain_table)
+	if terrain_object := DataModel_Get_Service(model, "Terrain"); terrain_object != nil {
+		Terrain_Write_Kine_Table(cast(^Terrain)terrain_object, &terrain_table)
+	}
+	project_path := ""
+	if project_object := DataModel_Get_Service(model, "Project"); project_object != nil {
+		if project := cast(^Web_Project_Service)project_object; project != nil {
+			project_path = project.active
+		}
+	}
+	return serializer.Serialize(
+		model.registry.classes,
+		L,
+		&model.object,
+		web_export_content_service_filter,
+		&terrain_table,
+		project_path,
+		name,
+		"",
+		scenes = scenes,
+		start_scene = start_scene,
+	)
+}
+
+web_datamodel_snapshot :: proc(model: ^DataModel, L: ^vm.State, name: string) -> ([]u8, serializer.Error) {
+	scenes := Scene_Service_Of(model.registry)
+	if scenes == nil || scenes.active == "" {
+		return web_datamodel_stream(model, L, name, Scene_Entries(scenes), Scene_Start(scenes))
+	}
+	current, err := web_datamodel_stream(model, L, name, nil, "")
+	if !serializer.Error_Is_None(err) {return nil, err}
+	defer delete(current)
+	return Scene_Compose(scenes, current)
+}
+
+scene_snapshot_current :: proc(registry: ^Registry, L: ^vm.State) -> ([]u8, serializer.Error) {
+	return web_datamodel_stream(registry.data_model, L, "", nil, "")
+}
+
 web_export_get :: proc(
 	L: ^vm.State,
 	object: ^classes.Object,
@@ -1267,27 +1317,7 @@ web_export_namecall :: proc(
 	   strings.contains(name, "\\x00") {
 		return vm.RaiseError(L, "ExportService:ExportToDownload expects a file name"), true
 	}
-	terrain_table: serializer.Kine_Terrain
-	defer serializer.Kine_Terrain_Destroy(&terrain_table)
-	if terrain_object := DataModel_Get_Service(model, "Terrain"); terrain_object != nil {
-		Terrain_Write_Kine_Table(cast(^Terrain)terrain_object, &terrain_table)
-	}
-	project_path := ""
-	if project_object := DataModel_Get_Service(model, "Project"); project_object != nil {
-		if project := cast(^Web_Project_Service)project_object; project != nil {
-			project_path = project.active
-		}
-	}
-	data, err := serializer.Serialize(
-		model.registry.classes,
-		L,
-		&model.object,
-		web_export_content_service_filter,
-		&terrain_table,
-		project_path,
-		name,
-		"",
-	)
+	data, err := web_datamodel_snapshot(model, L, name)
 	if !serializer.Error_Is_None(err) {
 		message := serializer.Error_String(err)
 		serializer.Error_Delete(&err)

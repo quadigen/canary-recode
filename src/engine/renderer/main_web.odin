@@ -10,6 +10,22 @@ import sdl3 "../platform"
 Filament_Context :: kineffi.KineFilamentContext
 Skia_Surface :: kineffi.KineSkiaSurface
 
+// Mirrors renderer.Backend in main.odin (excluded on JS).
+Backend :: enum {
+	Vulkan,
+	OpenGL,
+}
+
+backend_name :: proc(backend: Backend) -> string {
+	switch backend {
+	case .Vulkan:
+		return "Vulkan"
+	case .OpenGL:
+		return "OpenGL"
+	}
+	return "Vulkan"
+}
+
 RendererObject :: struct {
 	KeyDown:           proc(scancode: sdl3.Scancode),
 	KeyUp:             proc(scancode: sdl3.Scancode),
@@ -47,6 +63,10 @@ RendererObject :: struct {
 	CameraProjection:  [3]f64,
 	ViewportRect:      [4]i32,
 	ViewportRect_Host: bool,
+	FrameLimitFPS:     proc(user_data: rawptr) -> int,
+	VSyncEnabled:      proc(user_data: rawptr) -> bool,
+	Requested_Backend: Backend,
+	Active_Backend:    Backend,
 	Window:            ^sdl3.Window,
 	MouseScale:        [2]f32,
 	Compositor:        ^kineffi.KineVulkanCompositor,
@@ -135,6 +155,7 @@ init :: proc(window_name: string, width, height: i32, renderer: ^RendererObject)
 	if filament == nil {panic("Failed to create the Filament WebGL 2 renderer")}
 
 	renderer.Filament = filament
+	renderer.Active_Backend = .OpenGL
 	renderer.Ready = true
 	renderer.RenderFilament = !target.is_editor()
 	renderer.Window = window

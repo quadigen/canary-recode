@@ -596,6 +596,7 @@ ExportToExecutable :: proc(
 	icon_path: string = "",
 	native_extensions: []Payload_Native_Extension = nil,
 	android_package: string = "",
+	render: Render_Settings = {},
 ) -> (
 	ok: bool,
 	message: string,
@@ -613,6 +614,7 @@ ExportToExecutable :: proc(
 			map_bytes,
 			icon_path,
 			native_extensions,
+			render,
 		)
 	}
 	if p.format == .APK {
@@ -626,6 +628,7 @@ ExportToExecutable :: proc(
 			icon_path,
 			native_extensions,
 			android_package,
+			render,
 		)
 	}
 	template_path, problem := Template_Resolve(kind, p)
@@ -667,10 +670,12 @@ ExportToExecutable :: proc(
 		}
 		return false, fmt.tprintf("Could not read template %s", template_path)
 	}
-	if icon_path != "" {
-		if p.format != .PE {
-			return false, "Executable icons require a Windows target"
-		}
+	icon_is_ico := icon_path != "" && strings.equal_fold(filepath.ext(icon_path), ".ico")
+	icon_is_png := icon_path != "" && strings.equal_fold(filepath.ext(icon_path), ".png")
+	if icon_path != "" && p.format == .PE && !icon_is_ico {
+		fmt.eprintln("[Export] project icon is not .ico; skipping Windows executable icon")
+	}
+	if icon_path != "" && p.format == .PE && icon_is_ico {
 		when ODIN_OS == .Windows {
 			stage, err := os.make_directory_temp(
 				filepath.dir(destination),
@@ -697,7 +702,7 @@ ExportToExecutable :: proc(
 				return false, "Could not read the executable after applying the icon"
 			}
 		} else {
-			return false, "Applying an executable icon requires running the Windows editor"
+			fmt.eprintln("[Export] Windows executable icons require the Windows editor; skipping icon")
 		}
 	}
 	if p.format == .PE && console != .Template && !export_set_windows_console(template, console) {
@@ -712,6 +717,11 @@ ExportToExecutable :: proc(
 			name = game_name,
 			map_bytes = map_bytes,
 			native_extensions = native_extensions,
+			vsync = render.vsync,
+			max_fps = render.max_fps,
+			backend = render.backend,
+			potato = render.potato,
+			render_given = true,
 		},
 	)
 	if !append_ok {
@@ -724,6 +734,25 @@ ExportToExecutable :: proc(
 	when ODIN_OS == .Linux || ODIN_OS == .Darwin {
 		if p.format != .PE && os.chmod(destination, transmute(os.Permissions)u32(0o755)) != nil {
 			return false, fmt.tprintf("Could not make %s executable", destination)
+		}
+	}
+	if icon_is_png && p.format != .PE {
+		// Bare Linux/macOS executables have nowhere to embed an icon;
+		// ship the PNG next to the executable (<game>.png).
+		icon_bytes, icon_read_err := os.read_entire_file_from_path(icon_path, context.allocator)
+		if icon_read_err == nil {
+			base := filepath.base(destination)
+			stem := strings.trim_suffix(base, filepath.ext(base))
+			sidecar := filepath.join(
+				[]string{filepath.dir(destination), fmt.tprintf("%s.png", stem)},
+				context.temp_allocator,
+			) or_else ""
+			if sidecar != "" && os.write_entire_file(sidecar, icon_bytes) != nil {
+				fmt.eprintf("[Export] could not write desktop icon sidecar %s\n", sidecar)
+			}
+			delete(icon_bytes)
+		} else {
+			fmt.eprintf("[Export] could not read project icon %s\n", icon_path)
 		}
 	}
 	template_dir := filepath.dir(template_path)
@@ -739,7 +768,12 @@ ExportToExecutable :: proc(
 	return true, ""
 }
 
-template_service_export_luau :: proc(L: ^vm.State, tempKind: Template_Kind, mode: target.Mode) {
+template_service_export_luau :: proc(
+	L: ^vm.State,
+	tempKind: Template_Kind,
+	mode: target.Mode,
+	registry: ^Registry = nil,
+) {
 	path := vm.ArgString(L, 2)
 	address := vm.ArgString(L, 3)
 	port := u16(vm.ArgNumber(L, 4))
@@ -759,7 +793,25 @@ template_service_export_luau :: proc(L: ^vm.State, tempKind: Template_Kind, mode
 		platform = p
 	}
 
-	ExportToExecutable(tempKind, platform, path, mode, address, port, game_name, data)
+	render: Render_Settings
+	if render_ok_settings, settings_ok := Project_Render_Settings(registry); settings_ok {
+		render = render_ok_settings
+	}
+	ExportToExecutable(
+		tempKind,
+		platform,
+		path,
+		mode,
+		address,
+		port,
+		game_name,
+		data,
+		.Template,
+		"",
+		nil,
+		"",
+		render,
+	)
 }
 
 template_service_get :: proc(
@@ -798,7 +850,7 @@ template_service_namecall :: proc(
 		) {
 			return vm.RaiseError(L, "Executable export requires Studio capability"), true
 		}
-		template_service_export_luau(L, Template_Kind.Server, target.Mode.Server)
+		template_service_export_luau(L, Template_Kind.Server, target.Mode.Server, service.data_model.registry)
 
 		return 1, true
 	case "ExportClientExe":
@@ -808,7 +860,7 @@ template_service_namecall :: proc(
 		) {
 			return vm.RaiseError(L, "Executable export requires Studio capability"), true
 		}
-		template_service_export_luau(L, Template_Kind.Client, target.Mode.Client)
+		template_service_export_luau(L, Template_Kind.Client, target.Mode.Client, service.data_model.registry)
 
 		return 1, true
 	case "ExportSinglePlayerExe":
@@ -818,7 +870,7 @@ template_service_namecall :: proc(
 		) {
 			return vm.RaiseError(L, "Executable export requires Studio capability"), true
 		}
-		template_service_export_luau(L, Template_Kind.Client, target.Mode.Singleplayer)
+		template_service_export_luau(L, Template_Kind.Client, target.Mode.Singleplayer, service.data_model.registry)
 
 		return 1, true
 	}

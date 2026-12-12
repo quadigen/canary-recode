@@ -56,8 +56,16 @@ Restore_Map :: proc(
 	data: []u8,
 	name: string,
 	clear_assets := true,
+	keep_scenes := false,
 ) -> bool {
 	if clear_assets {assetstore.Clear()}
+
+	file_scenes: [dynamic]serializer.Kine_Scene
+	defer serializer.Kine_Scenes_Destroy(&file_scenes)
+	file_start: string
+	defer delete(file_start)
+	scenes_out: ^[dynamic]serializer.Kine_Scene = nil if keep_scenes else &file_scenes
+	start_out: ^string = nil if keep_scenes else &file_start
 
 	terrain_table: serializer.Kine_Terrain
 	defer serializer.Kine_Terrain_Destroy(&terrain_table)
@@ -71,6 +79,8 @@ Restore_Map :: proc(
 		data,
 		&terrain_table,
 		&service_properties,
+		scenes_out,
+		start_out,
 	)
 	if root == nil || !serializer.Error_Is_None(err) {
 		if clear_assets {assetstore.Clear()}
@@ -169,6 +179,34 @@ Restore_Map :: proc(
 		instance_count,
 		cell_count,
 	)
+	if !keep_scenes {scene_library_adopt(registry, &file_scenes, &file_start, data)}
 	DataModel_Mark_Loaded(registry.data_model)
 	return true
+}
+
+Clear_Map_Content :: proc(registry: ^Registry, L: ^vm.State) {
+	clear_editor_selection(registry, L)
+	for name in MAP_CONTENT_SERVICES {
+		target := Ensure_Service(registry, name)
+		if target == nil {continue}
+		for i := len(target.children) - 1; i >= 0; i -= 1 {
+			if i >= len(target.children) {continue}
+			child := target.children[i]
+			if map_keep_child(target, child) {continue}
+			if name == "StarterPlayer" &&
+			   (child.name == "StarterPlayerScripts" || child.name == "StarterCharacterScripts") {
+				for len(child.children) > 0 {
+					classes.Destroy_Hierarchy(child.children[len(child.children) - 1])
+				}
+				continue
+			}
+			classes.Destroy_Hierarchy(child)
+		}
+	}
+	if object := Ensure_Service(registry, "Terrain"); object != nil {
+		terrain := cast(^Terrain)object
+		empty: serializer.Kine_Terrain
+		Terrain_Read_Kine_Table(terrain, terrain.renderer, &empty)
+	}
+	DataModel_Mark_Loaded(registry.data_model)
 }

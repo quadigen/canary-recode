@@ -157,6 +157,7 @@ Exporter_Options :: struct {
 	clean:             bool,
 	native_extensions: [dynamic]string,
 	android_package:   string,
+	render:            Render_Settings,
 }
 
 exporter_output_name :: proc(
@@ -734,6 +735,7 @@ Exporter_Bake :: proc(
 			options.icon_path,
 			native_payload_extensions[:],
 			options.android_package,
+			options.render,
 		)
 		delete(destination)
 		if !exe_ok {
@@ -961,6 +963,34 @@ exporter_service_namecall :: proc(
 			case "Best":
 				compression = .Best
 			}
+		}
+		// Bake the active project's render defaults into the payload;
+		// explicit vsync/maxFPS options win over the project values.
+		if registry := service.data_model.registry; registry != nil {
+			if render, render_ok := Project_Render_Settings(registry); render_ok {
+				options.render = render
+			}
+		}
+		if vm.IsTable(L, 9) {
+			if vm.GetField(L, 9, "vsync") == .Boolean {
+				options.render.vsync = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "maxFPS") == .Number {
+				options.render.max_fps = clamp(int(vm.ArgNumber(L, -1)), 0, 1000)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "backend") == .String {
+				if backend, backend_ok := Render_Backend_From_String(vm.ArgString(L, -1));
+				   backend_ok && backend != .Default {
+					options.render.backend = backend
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "potato") == .Boolean {
+				options.render.potato = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
 		}
 		exporter_service_collect(service)
 		if service.worker != nil {

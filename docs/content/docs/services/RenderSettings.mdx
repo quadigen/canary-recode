@@ -1,0 +1,47 @@
+---
+title: RenderSettings
+description: Turn VSync on or off and cap the frame rate at runtime.
+---
+
+`RenderSettings` controls how frames are presented: whether VSync is on, the maximum frame rate, which graphics backend renders the game, and Potato Mode for very weak devices. VSync, frame-rate, and Potato changes apply on the next frame, without restarting the game, so a game's own settings menu can offer them directly. The backend is chosen when the renderer starts, so changing it takes effect on the next launch.
+
+## Getting started
+
+```lua
+local RenderSettings = game:GetService("RenderSettings")
+
+print(RenderSettings.VSync, RenderSettings.MaxFPS) -- true, 0
+```
+
+## Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `VSync` | `boolean` | When `true`, frames are presented on the display refresh rate (FIFO). When `false`, a low-latency presentation mode is used and the frame rate is not tied to the refresh rate. |
+| `MaxFPS` | `number` | The maximum frame rate, or `0` for unlimited. Values are clamped to between `0` and `1000`. |
+| `Backend` | `string` | `"Vulkan"` or `"OpenGL"`. Readable at any time; assigning to it stores the backend for the next launch. If the requested backend can't start, the engine logs a warning and falls back to the other backend. |
+| `Potato` | `boolean` | Extremely low quality mode for very weak devices: the 3D view renders at quarter resolution with post-processing, shadows, clouds, and effects disabled, and the frame rate is capped at 30 FPS unless a script-set `MaxFPS` or a lower cap already applies. Launch the engine with `--potato` (or set `KINE_POTATO=1`) to start in this mode. |
+
+```lua
+local RenderSettings = game:GetService("RenderSettings")
+
+-- 60 FPS cap with VSync on: steady pacing, no tearing.
+RenderSettings.VSync = true
+RenderSettings.MaxFPS = 60
+```
+
+## Where the starting values come from
+
+Until a script changes them, the values come from (in order of preference):
+
+1. Command-line flags: `--vsync` / `--no-vsync`, `--max-fps <number>`, `--backend <vulkan|opengl>`, and `--potato` / `--no-potato`.
+2. The export payload, for exported games.
+3. The project's **Game Settings** in the editor (**VSync**, **Max Frame Rate**, **Renderer Backend**, and **Potato Mode**), which playtests and exports pick up.
+4. The editor's own **VSync**, **Max Frame Rate**, **Renderer Backend**, and **Potato Mode** settings, while editing.
+
+In the editor, the graphics settings in **Settings → General → Behavior** control the editor window itself. Project game settings apply to playtests and exported builds.
+
+## Notes
+
+- On a headless server there is no display to present to; the values are stored and readable but have no visible effect.
+- The unfocused-editor frame-rate cap (**Unfocused Frame Rate**) still applies in the editor on top of `MaxFPS` while the window is unfocused.

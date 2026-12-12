@@ -557,8 +557,7 @@ jobs:
             $versionDefine = @("-define:RUNTIME_VERSION_DISPLAY=1.19.5-dev+$($env:GITHUB_SHA.Substring(0, 12))")
           }
           & odin build src `
-            -o:speed `
-            -debug `
+            -o:aggressive -no-bounds-check -source-code-locations:none `
             "-define:KINEMIUM_SENTRY_RELEASE=$env:KINEMIUM_SENTRY_RELEASE" `
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" `
             @versionDefine `
@@ -574,11 +573,16 @@ jobs:
           }
           Copy-Item -LiteralPath $sdl3Dll -Destination "dist/${{ matrix.folder }}/SDL3.dll"
           Copy-Item -Path (Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin/*.dll') -Destination "dist/${{ matrix.folder }}/" -Force
+          $icuData = 'vendor/build/vendor/kine_skia/skia-src/third_party/externals/icu/common/icudtl.dat'
+          if (Test-Path -LiteralPath $icuData) {
+            Copy-Item -LiteralPath $icuData -Destination "dist/${{ matrix.folder }}/icudtl.dat"
+          } else {
+            Write-Warning "icudtl.dat not found at $icuData; Skia text shaping will be unavailable"
+          }
           $flavor_ext = "${{ matrix.template_ext }}"
           foreach ($flavor in @('server', 'client')) {
             & odin build src `
-              -o:speed `
-              -debug `
+              -o:aggressive -no-bounds-check -source-code-locations:none `
               "-define:KINEMIUM_SENTRY_RELEASE=$env:KINEMIUM_SENTRY_RELEASE" `
               -out:"dist/${{ matrix.folder }}/kinemium-$flavor-${{ matrix.template_os }}-${{ matrix.template_arch }}$flavor_ext" `
               @versionDefine `
@@ -588,6 +592,7 @@ jobs:
               -define:RUNTIME_GIT_BRANCH=$env:GITHUB_REF_NAME
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          Get-ChildItem -LiteralPath "dist/${{ matrix.folder }}" -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force
       - name: Build Kinemium debug (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -617,6 +622,9 @@ jobs:
             -define:RUNTIME_GIT_BRANCH=$env:GITHUB_REF_NAME
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Path "dist/${{ matrix.folder }}/*.dll" -Destination "dist-debug/${{ matrix.folder }}/" -Force
+          if (Test-Path -LiteralPath "dist/${{ matrix.folder }}/icudtl.dat") {
+            Copy-Item -LiteralPath "dist/${{ matrix.folder }}/icudtl.dat" -Destination "dist-debug/${{ matrix.folder }}/icudtl.dat"
+          }
           Get-ChildItem -LiteralPath "dist-debug/${{ matrix.folder }}"
       - name: Build Kinemium (Linux)
         if: runner.os == 'Linux'
@@ -631,8 +639,7 @@ jobs:
             version_define=("-define:RUNTIME_VERSION_DISPLAY=1.19.5-dev+${GITHUB_SHA:0:12}")
           fi
           odin build src \
-            -o:speed \
-            -debug \
+            -o:aggressive -no-bounds-check -source-code-locations:none \
             -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" \
             "${version_define[@]}" \
@@ -640,7 +647,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $webview_link_flags"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
           cp -a vendor/build/_deps/sdl3-build/libSDL3.so* "dist/${{ matrix.folder }}/"
           cp -a vendor/build/lib/libGameNetworkingSockets.so* "dist/${{ matrix.folder }}/"
           for soname in libc++.so.1 libc++abi.so.1; do
@@ -658,8 +665,7 @@ jobs:
           ext="${{ matrix.template_ext }}"
           for flavor in server client; do
             odin build src \
-              -o:speed \
-              -debug \
+              -o:aggressive -no-bounds-check -source-code-locations:none \
               -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
               -out:"dist/${{ matrix.folder }}/kinemium-${flavor}-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
               "${version_define[@]}" \
@@ -667,7 +673,7 @@ jobs:
               -define:RUNTIME_GIT_ENABLED=true \
               -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
               -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $webview_link_flags"
+              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
           chmod +x "dist/${{ matrix.folder }}/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
@@ -711,8 +717,7 @@ jobs:
             version_define=("-define:RUNTIME_VERSION_DISPLAY=1.19.5-dev+${GITHUB_SHA:0:12}")
           fi
           odin build src \
-            -o:speed \
-            -debug \
+            -o:aggressive -no-bounds-check -source-code-locations:none \
             -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" \
             "${version_define[@]}" \
@@ -727,8 +732,7 @@ jobs:
           ext="${{ matrix.template_ext }}"
           for flavor in server client; do
             odin build src \
-              -o:speed \
-              -debug \
+              -o:aggressive -no-bounds-check -source-code-locations:none \
               -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
               -out:"dist/${{ matrix.folder }}/kinemium-${flavor}-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
               "${version_define[@]}" \
@@ -739,6 +743,9 @@ jobs:
               -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
+          strip -x "dist/${{ matrix.folder }}/${{ matrix.executable }}"
+          strip -x "dist/${{ matrix.folder }}/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"
+          strip -x "dist/${{ matrix.folder }}/kinemium-client-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"
       - name: Export and launch a game (macOS)
         if: runner.os == 'macOS'
         shell: bash

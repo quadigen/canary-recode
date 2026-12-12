@@ -25,6 +25,8 @@ foreign kine_gl {
 	Kine_GL_Compositor_SetViewportRect :: proc(compositor: ^KineGLCompositor, x, y, width, height: i32) ---
 	Kine_GL_Compositor_BeginFrame :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 	Kine_GL_Compositor_BeginOverlay :: proc(compositor: ^KineGLCompositor) -> rawptr ---
+	Kine_GL_Compositor_BeginBackdrop :: proc(compositor: ^KineGLCompositor) -> rawptr ---
+	Kine_GL_Compositor_GetBackdropSurface :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 	Kine_GL_Compositor_EndFrame :: proc(compositor: ^KineGLCompositor) -> i32 ---
 	Kine_GL_Compositor_GetSkiaContext :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 }

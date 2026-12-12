@@ -112,7 +112,9 @@ if(KINE_WITH_FILAMENT)
         message(FATAL_ERROR "KINE_FILAMENT_BACKEND must be VULKAN or OPENGL")
     endif()
     if(KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
-        set(KINE_MATC_BACKEND "vulkan")
+        # Dual-API packages so OpenGL-engine contexts created at runtime
+        # (Kine_Filament_CreateForSDLWindowGL) can load the same materials.
+        set(KINE_MATC_BACKEND "vulkan,opengl")
         find_package(Vulkan REQUIRED)
     else()
         set(KINE_MATC_BACKEND "opengl")
@@ -257,9 +259,16 @@ if(KINE_WITH_FILAMENT)
         set(_cpp "${MAT_GEN_DIR}/${NAME}_package.c")
         set(_h   "${MAT_GEN_DIR}/${NAME}_package.h")
 
+        # KINE_MATC_BACKEND may list several APIs ("vulkan,opengl");
+        # matc takes one -a flag per API.
+        set(_matc_apis "")
+        string(REPLACE "," ";" _matc_backend_list "${KINE_MATC_BACKEND}")
+        foreach(_api IN LISTS _matc_backend_list)
+            list(APPEND _matc_apis -a ${_api})
+        endforeach()
         add_custom_command(
             OUTPUT  ${_bin}
-            COMMAND ${MATC_EXE} -a ${KINE_MATC_BACKEND} -p ${KINE_MATC_PLATFORM} -o ${_bin} ${_src}
+            COMMAND ${MATC_EXE} ${_matc_apis} -p ${KINE_MATC_PLATFORM} -o ${_bin} ${_src}
             DEPENDS ${_src} ${ARGN} "${MATC_EXE}"
             COMMENT "Compiling Filament material: ${NAME}.mat"
         )
@@ -303,6 +312,7 @@ if(KINE_WITH_FILAMENT)
     kine_add_material(kine_outline)
     kine_add_material(kine_gizmo)
     kine_add_material(kine_particle)
+    kine_add_material(kine_particle_fx)
     kine_add_material(kine_terrain)
     kine_add_material(kine_terrain_raymarch)
                                                                               
@@ -399,6 +409,7 @@ if(KINE_WITH_FILAMENT)
         ${kine_outline_GEN_CPP}
         ${kine_gizmo_GEN_CPP}
         ${kine_particle_GEN_CPP}
+        ${kine_particle_fx_GEN_CPP}
         ${kine_terrain_GEN_CPP}
         ${kine_terrain_raymarch_GEN_CPP}
         ${kine_hl_outline_GEN_CPP}

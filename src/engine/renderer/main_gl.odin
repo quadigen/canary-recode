@@ -9,12 +9,34 @@ import kineffi "../bindings"
 import sdl3 "../platform"
 import profiling "../profiling"
 import tracy "../util/odin-tracy"
+import native_compositor "compositor"
 
-when KINE_RENDERER_GL {
+when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 
-	Filament_Context :: kineffi.KineFilamentContext
-	Skia_Surface :: kineffi.KineSkiaSurface
+	when #config(KINE_ANDROID, false) {
+		Filament_Context :: kineffi.KineFilamentContext
+		Skia_Surface :: kineffi.KineSkiaSurface
+	}
 
+	// Shared with the Vulkan loop in main.odin (which is excluded on
+	// Android, where only this file's loop is compiled).
+	Overlay_Backdrop_Preparation :: struct {
+		renderer: ^RendererObject,
+		required: bool,
+	}
+
+	prepare_overlay_backdrop :: proc "c" (user: rawptr) {
+		context = tracy.DefaultContext()
+		state := cast(^Overlay_Backdrop_Preparation)user
+		tracy.ZoneNC("Overlay Backdrop Preparation", 0x56B6C2)
+		state.required =
+			state.renderer.DrawOverlay != nil &&
+			(state.renderer.OverlayNeedsBackdrop == nil ||
+					state.renderer.OverlayNeedsBackdrop(state.renderer.UserData))
+
+	}
+
+	when #config(KINE_ANDROID, false) {
 	RendererObject :: struct {
 		KeyDown:           proc(scancode: sdl3.Scancode),
 		KeyUp:             proc(scancode: sdl3.Scancode),
@@ -59,14 +81,21 @@ when KINE_RENDERER_GL {
 		ViewportRect:      [4]i32,
 		ViewportRect_Host: bool,
 		Cache2D:           bool,
+		FrameLimitFPS:     proc(user_data: rawptr) -> int,
+		VSyncEnabled:      proc(user_data: rawptr) -> bool,
+		OverlayNeedsBackdrop:         proc(user_data: rawptr) -> bool,
+		ViewportBackdropNeedsCapture: proc(user_data: rawptr) -> bool,
+		Requested_Backend: Backend,
+		Active_Backend:    Backend,
 		MouseScale:        [2]f32,
 		CurrentEvent:      ^sdl3.Event,
 		Window:            ^sdl3.Window,
 		Compositor:        ^kineffi.KineVulkanCompositor,
 	}
+	}
 
 
-	viewport_size :: proc(renderer: ^RendererObject) -> (width, height: i32) {
+	viewport_size_gl :: proc(renderer: ^RendererObject) -> (width, height: i32) {
 		if renderer == nil {return 0, 0}
 		if renderer.HasViewportRect {
 			return renderer.ViewportRect[2], renderer.ViewportRect[3]
@@ -80,7 +109,7 @@ when KINE_RENDERER_GL {
 	}
 
 
-	set_viewport_rect :: proc(
+	set_viewport_rect_gl :: proc(
 		renderer: ^RendererObject,
 		x, y, width, height: i32,
 		from_host: bool,
@@ -120,7 +149,7 @@ when KINE_RENDERER_GL {
 		return true
 	}
 
-	update_mouse_scale :: proc(renderer: ^RendererObject, window: ^sdl3.Window) {
+	update_mouse_scale_gl :: proc(renderer: ^RendererObject, window: ^sdl3.Window) {
 		if renderer == nil || window == nil {return}
 
 		pixel_width, pixel_height: i32
@@ -154,7 +183,7 @@ when KINE_RENDERER_GL {
 		)
 	}
 
-	apply_viewport_rect :: proc(renderer: ^RendererObject) {
+	apply_viewport_rect_gl :: proc(renderer: ^RendererObject) {
 		if renderer.HasViewportRect && renderer.Filament != nil {
 			rect := renderer.ViewportRect
 			kineffi.Kine_Filament_SetViewport(
@@ -167,7 +196,7 @@ when KINE_RENDERER_GL {
 		}
 	}
 
-	show_fatal_error :: proc(message: string, window: ^sdl3.Window = nil) {
+	show_fatal_error_gl :: proc(message: string, window: ^sdl3.Window = nil) {
 		fmt.eprintln("Kinemium: ", message, ": ", sdl3.GetError())
 		title := strings.clone_to_cstring("Kinemium could not start")
 		text := strings.clone_to_cstring(message)
@@ -176,13 +205,17 @@ when KINE_RENDERER_GL {
 		_ = sdl3.ShowSimpleMessageBox(sdl3.MessageBoxFlags{.ERROR}, title, text, window)
 	}
 
-	init :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject) {
+	init_gl :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject, quiet := false) -> bool {
 		width, height := width, height
 		startup_started := time.tick_now()
 		first_frame := true
 		if !sdl3.Init(sdl3.INIT_VIDEO | sdl3.INIT_EVENTS | sdl3.INIT_GAMEPAD) {
-			show_fatal_error("Failed to initialize SDL")
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to initialize SDL")
+			} else {
+				show_fatal_error_gl("Failed to initialize SDL")
+			}
+			return false
 		}
 		sdl3.Reset_UI_Scale()
 		fmt.eprintln("Kinemium: UI scale ", sdl3.UI_Scale)
@@ -198,8 +231,12 @@ when KINE_RENDERER_GL {
 			sdl3.WINDOW_OPENGL | sdl3.WINDOW_RESIZABLE,
 		)
 		if window == nil {
-			show_fatal_error("Failed to create the OpenGL window")
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to create the OpenGL window")
+			} else {
+				show_fatal_error_gl("Failed to create the OpenGL window")
+			}
+			return false
 		}
 		renderer.Window = window
 		defer sdl3.DestroyWindow(window)
@@ -212,19 +249,32 @@ when KINE_RENDERER_GL {
 
 		compositor := kineffi.Kine_GL_Compositor_CreateForSDLWindow(window, width, height)
 		if compositor == nil || kineffi.Kine_GL_Compositor_IsReady(compositor) == 0 {
-			show_fatal_error("Failed to create the OpenGL compositor", window)
+			if quiet {
+				detail := ""
+				if compositor != nil {
+					detail = string(kineffi.Kine_GL_Compositor_GetLastError(compositor))
+				}
+				fmt.eprintln("Kinemium: Failed to create the OpenGL compositor:", detail)
+			} else {
+				show_fatal_error_gl("Failed to create the OpenGL compositor", window)
+			}
 			if compositor != nil {kineffi.Kine_GL_Compositor_Destroy(compositor)}
-			return
+			return false
 		}
 		defer kineffi.Kine_GL_Compositor_Destroy(compositor)
 		report_gl_gpu()
 
 
-		filament := kineffi.Kine_Filament_CreateForSDLWindow(window, width, height)
+		filament := kineffi.Kine_Filament_CreateForSDLWindowGL(window, width, height)
 		if filament == nil {
-			show_fatal_error("Failed to create the Filament OpenGL renderer", window)
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to create the Filament OpenGL renderer")
+			} else {
+				show_fatal_error_gl("Failed to create the Filament OpenGL renderer", window)
+			}
+			return false
 		}
+		renderer.Active_Backend = .OpenGL
 		renderer.Filament = filament
 		defer {
 
@@ -237,6 +287,7 @@ when KINE_RENDERER_GL {
 		previous_ticks := sdl3.GetTicksNS()
 		running := true
 		drawable := true
+		frame_deadline: u64
 
 		tracy.SetThreadName("Main/Render")
 
@@ -306,10 +357,42 @@ when KINE_RENDERER_GL {
 				previous_ticks = sdl3.GetTicksNS()
 			}
 
-			if !renderer.ViewportRect_Host {
-				set_viewport_rect(renderer, 0, 0, frame_width, frame_height, false)
+			pending_deadline: u64
+			frame_interval: u64
+			{
+				// Frame-rate cap only; VSync (swap interval) is not
+				// changed live on the GL path.
+				fps := 0
+				if renderer.FrameLimitFPS != nil {
+					fps = renderer.FrameLimitFPS(renderer.UserData)
+				}
+				frame_interval = native_compositor.frame_interval_ns(fps)
+				if frame_interval > 0 {
+					wait_ns := native_compositor.frame_wait_ns(
+						sdl3.GetTicksNS(),
+						frame_deadline,
+					)
+					if wait_ns > 0 {
+						if wait_ns > 1_000_000 {
+							sdl3.DelayPrecise(wait_ns - 500_000)
+						} else {
+							sdl3.DelayPrecise(wait_ns)
+						}
+					}
+					pending_deadline = native_compositor.next_frame_deadline(
+						frame_deadline,
+						sdl3.GetTicksNS(),
+						frame_interval,
+					)
+				} else {
+					frame_deadline = 0
+				}
 			}
-			update_mouse_scale(renderer, window)
+
+			if !renderer.ViewportRect_Host {
+				set_viewport_rect_gl(renderer, 0, 0, frame_width, frame_height, false)
+			}
+			update_mouse_scale_gl(renderer, window)
 			sdl3.update_ui_safe_area(window)
 
 			now := sdl3.GetTicksNS()
@@ -343,6 +426,18 @@ when KINE_RENDERER_GL {
 			)
 
 			renderer.SkiaSurface = cast(^kineffi.KineSkiaSurface)base_surface
+			if renderer.ViewportBackdropNeedsCapture != nil &&
+			   renderer.ViewportBackdropNeedsCapture(renderer.UserData) {
+				if backdrop := kineffi.Kine_GL_Compositor_GetBackdropSurface(compositor);
+				   backdrop != nil {
+					kineffi.Kine_Skia_Surface_SetBackdropFromSurface(
+						renderer.SkiaSurface,
+						cast(^kineffi.KineSkiaSurface)backdrop,
+					)
+				}
+			} else {
+				kineffi.Kine_Skia_Surface_ClearBackdrop(renderer.SkiaSurface)
+			}
 
 			if renderer.Draw2D != nil {
 				renderer.Draw2D(
@@ -353,6 +448,7 @@ when KINE_RENDERER_GL {
 					delta_time,
 				)
 			}
+			kineffi.Kine_Skia_Surface_ClearBackdrop(renderer.SkiaSurface)
 
 			if renderer.Draw3D != nil {
 				renderer.Draw3D(renderer.UserData, filament, delta_time)
@@ -360,11 +456,20 @@ when KINE_RENDERER_GL {
 
 			kineffi.Kine_Skia_Surface_Flush(renderer.SkiaSurface)
 			renderer.SkiaSurface = nil
-			apply_viewport_rect(renderer)
+			apply_viewport_rect_gl(renderer)
 
 			rendered_3d := renderer.RenderFilament && renderer.HasViewportRect
+			backdrop_preparation := Overlay_Backdrop_Preparation {
+				renderer = renderer,
+			}
 			if rendered_3d || kineffi.Kine_Filament_Viewport_HasWork(filament) {
-				kineffi.Kine_Filament_Viewport_RenderFrame(filament, delta_time, rendered_3d)
+				kineffi.Kine_Filament_Viewport_RenderFrameWithCpuWork(
+					filament,
+					delta_time,
+					rendered_3d,
+					prepare_overlay_backdrop,
+					&backdrop_preparation,
+				)
 			}
 			if rendered_3d {
 				rect := renderer.ViewportRect
@@ -393,7 +498,28 @@ when KINE_RENDERER_GL {
 			if renderer.DrawOverlay != nil {
 				overlay_surface := kineffi.Kine_GL_Compositor_BeginOverlay(compositor)
 				if overlay_surface != nil {
-					renderer.SkiaSurface = cast(^kineffi.KineSkiaSurface)overlay_surface
+					skia_overlay := cast(^kineffi.KineSkiaSurface)overlay_surface
+					needs_backdrop :=
+						backdrop_preparation.required if rendered_3d else (renderer.OverlayNeedsBackdrop == nil || renderer.OverlayNeedsBackdrop(renderer.UserData))
+					if needs_backdrop {
+						backdrop_source: ^kineffi.KineSkiaSurface
+						if rendered_3d {
+							backdrop_source =
+								cast(^kineffi.KineSkiaSurface)kineffi.Kine_GL_Compositor_BeginBackdrop(
+									compositor,
+								)
+						} else {
+							backdrop_source = cast(^kineffi.KineSkiaSurface)base_surface
+						}
+						if backdrop_source != nil {
+							kineffi.Kine_Skia_Surface_SetBackdropFromSurface(
+								skia_overlay,
+								backdrop_source,
+							)
+						}
+					}
+
+					renderer.SkiaSurface = skia_overlay
 
 					renderer.DrawOverlay(
 						renderer.UserData,
@@ -403,6 +529,7 @@ when KINE_RENDERER_GL {
 						delta_time,
 					)
 
+					if needs_backdrop {kineffi.Kine_Skia_Surface_ClearBackdrop(skia_overlay)}
 					kineffi.Kine_Skia_Surface_Flush(renderer.SkiaSurface)
 					renderer.SkiaSurface = nil
 				}
@@ -414,6 +541,9 @@ when KINE_RENDERER_GL {
 					kineffi.Kine_GL_Compositor_GetLastError(compositor),
 				)
 				break
+			}
+			if frame_interval > 0 && pending_deadline != 0 {
+				frame_deadline = pending_deadline
 			}
 			if first_frame {
 				first_frame = false
@@ -431,11 +561,25 @@ when KINE_RENDERER_GL {
 		if renderer.OnClose != nil {
 			renderer.OnClose(renderer.UserData)
 		}
+		return true
 	}
 
-	close :: proc(renderer: RendererObject, running: ^bool) {
+	close_gl :: proc(renderer: RendererObject, running: ^bool) {
 		renderer.OnClose(renderer.UserData)
 		running^ = false
+	}
+
+
+	when #config(KINE_ANDROID, false) {
+		init :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject) {
+			_ = init_gl(windowName, width, height, renderer, false)
+		}
+		close :: close_gl
+		viewport_size :: viewport_size_gl
+		set_viewport_rect :: set_viewport_rect_gl
+		update_mouse_scale :: update_mouse_scale_gl
+		apply_viewport_rect :: apply_viewport_rect_gl
+		show_fatal_error :: show_fatal_error_gl
 	}
 
 }

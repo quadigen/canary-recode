@@ -4,11 +4,13 @@
 package services
 
 
+import "core:bytes"
 import "core:encoding/base64"
 import "core:encoding/endian"
 import "core:encoding/json"
 import "core:fmt"
 import "core:math"
+import "core:net"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -19,6 +21,8 @@ import "core:time"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
+import http "../util/odin-http"
+import http_client "../util/odin-http/client"
 import rocksdb "../rocksdb"
 import target "../target"
 import vm "../vm"
@@ -32,12 +36,59 @@ DATASTORE_TAG :: 51
 DATASTORE_KEY_INFO_TAG :: 52
 DATASTORE_PAGES_TAG :: 53
 
+DataStore_Backend_Kind :: enum {
+	RocksDB,
+	Http,
+}
+
+DataStore_Backend_Op :: enum {
+	Get,
+	GetVersion,
+	Write,
+	Delete,
+	ListVersions,
+	DeleteVersion,
+	ListSorted,
+	Clear,
+}
+
+DATASTORE_BACKEND_OP_COUNT :: 8
+
+DataStore_Backend_Schematic :: struct {
+	base_url:        string,
+	headers_ref:     i32,
+	request_ref:     i32,
+	encode_key_ref:  i32,
+	table_ref:       i32,
+	op_refs:         [DATASTORE_BACKEND_OP_COUNT]i32,
+	parse_refs:      [DATASTORE_BACKEND_OP_COUNT]i32,
+	timeout_seconds: f64,
+	retries:         int,
+	not_found_status: int,
+}
+
+DataStore_Backend_Params :: struct {
+	name:               string,
+	scope:              string,
+	key:                string,
+	version:            i64,
+	has_version:        bool,
+	record:             ^DataStore_Record,
+	old:                ^DataStore_Record,
+	include_version:    bool,
+	datatypes_registry: ^datatypes.Registry,
+	enums_registry:     ^enums.Registry,
+}
+
 DataStoreService :: struct {
-	using service: Service,
-	db:            ^rocksdb.rocksdb_t,
-	path:          string,
-	mutex:         sync.Mutex,
-	limit_reached: bool,
+	using service:  Service,
+	db:             ^rocksdb.rocksdb_t,
+	path:           string,
+	mutex:          sync.Mutex,
+	limit_reached:  bool,
+	backend_kind:   DataStore_Backend_Kind,
+	backend_resolved: bool,
+	schematic:      DataStore_Backend_Schematic,
 }
 
 DataStore_Handle :: struct {
@@ -126,7 +177,20 @@ data_store_service_construct :: proc(
 ) -> ^classes.Object {
 	service := new(DataStoreService)
 	service.service = Service_Init(&DataStoreService_Class, "DataStoreService", data_model)
+	data_store_schematic_init(&service.schematic)
 	return &service.object
+}
+
+data_store_schematic_init :: proc(schematic: ^DataStore_Backend_Schematic) {
+	schematic.headers_ref = -1
+	schematic.request_ref = -1
+	schematic.encode_key_ref = -1
+	schematic.table_ref = -1
+	for &op_ref in schematic.op_refs {op_ref = -1}
+	for &parse_ref in schematic.parse_refs {parse_ref = -1}
+	schematic.timeout_seconds = 0
+	schematic.retries = 0
+	schematic.not_found_status = 404
 }
 
 data_store_mode_allowed :: proc(service: ^DataStoreService) -> bool {
@@ -157,6 +221,9 @@ data_store_service_get :: proc(
 	switch key {
 	case "LimitReached":
 		vm.PushBoolean(L, service.limit_reached)
+		return true
+	case "Backend":
+		vm.PushString(L, service.backend_kind == .Http ? "http" : "rocksdb")
 		return true
 	case "GetDataStore",
 	     "GetGlobalDataStore",
@@ -191,7 +258,9 @@ data_store_service_namecall :: proc(
 		method == "GetOrderedDataStore" ||
 		method == "CreateOrderedDataStore" ||
 		method == "RemoveDataStore" ||
-		method == "GetRequestBudgetForRequestType"
+		method == "GetRequestBudgetForRequestType" ||
+		method == "SetBackend" ||
+		method == "GetBackend"
 	if is_data_store_method && !data_store_mode_allowed(service) {
 		return data_store_raise(
 			L,
@@ -235,13 +304,44 @@ data_store_service_namecall :: proc(
 		if name == "" {
 			return data_store_raise(L, "DataStoreService:RemoveDataStore requires a name")
 		}
-		if err := data_store_remove_all(service, name, scope); err != "" {
+		if err := data_store_remove_all(service, L, name, scope); err != "" {
 			return data_store_raise_owned(L, err)
 		}
 		return 0, true
 
 	case "GetRequestBudgetForRequestType":
 		vm.PushNumber(L, DATASTORE_REQUEST_BUDGET)
+		return 1, true
+
+	case "SetBackend":
+		kind_name := vm.ArgString(L, 2)
+		if strings.equal_fold(kind_name, "rocksdb") {
+			data_store_backend_set_rocksdb(L, service)
+			return 0, true
+		}
+		if !strings.equal_fold(kind_name, "http") {
+			return data_store_raise(
+				L,
+				"DataStoreService:SetBackend expects \"rocksdb\" or \"http\"",
+			)
+		}
+		has_schematic := service.schematic.table_ref >= 0 || service.schematic.base_url != ""
+		if vm.StackTop(L) >= 3 && vm.IsTable(L, 3) {
+			if err := data_store_backend_configure_http(L, service, 3); err != "" {
+				return data_store_raise_owned(L, err)
+			}
+		} else if !has_schematic {
+			return data_store_raise(
+				L,
+				"DataStoreService:SetBackend(\"http\", schematic) requires a schematic table",
+			)
+		}
+		service.backend_kind = .Http
+		service.backend_resolved = true
+		return 0, true
+
+	case "GetBackend":
+		vm.PushString(L, service.backend_kind == .Http ? "http" : "rocksdb")
 		return 1, true
 	}
 	return 0, false
@@ -252,6 +352,13 @@ data_store_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.R
 	if service.db != nil {
 		rocksdb.rocksdb_close(service.db)
 		service.db = nil
+	}
+	if !vm.Is_Closing() &&
+	   service.data_model != nil &&
+	   service.data_model.registry != nil &&
+	   service.data_model.registry.vm_state != nil &&
+	   service.data_model.registry.vm_state.L != nil {
+		data_store_schematic_release(service.data_model.registry.vm_state.L, &service.schematic)
 	}
 	delete(service.path)
 	classes.Object_Destroy(object)
@@ -267,11 +374,14 @@ Register_DataStoreService_Class :: proc(registry: ^classes.Registry) {
 		creatable = false,
 		get = data_store_service_get,
 		namecall = data_store_service_namecall,
+		properties = []string{"Backend"},
 		methods = []string {
 			"GetDataStore",
 			"GetGlobalDataStore",
 			"GetOrderedDataStore",
 			"GetRequestBudgetForRequestType",
+			"SetBackend",
+			"GetBackend",
 		},
 	)
 }
@@ -1764,6 +1874,20 @@ data_store_error :: proc(err: ^cstring, fallback: string) -> string {
 	return strings.clone(fallback)
 }
 
+data_store_resolve_backend :: proc(service: ^DataStoreService) {
+	if service.backend_resolved {return}
+	service.backend_resolved = true
+	want := os.get_env("KINEMIUM_DATASTORE_BACKEND", context.temp_allocator)
+	if strings.equal_fold(want, "http") {
+		service.backend_kind = .Http
+		url := os.get_env("KINEMIUM_DATASTORE_BACKEND_URL", context.temp_allocator)
+		if url != "" {
+			delete(service.schematic.base_url)
+			service.schematic.base_url = strings.clone(url)
+		}
+	}
+}
+
 data_store_ensure_db :: proc(service: ^DataStoreService) -> string {
 	if service == nil || service.destroyed {
 		return strings.clone("DataStoreService is unavailable")
@@ -1772,6 +1896,17 @@ data_store_ensure_db :: proc(service: ^DataStoreService) -> string {
 		return strings.clone(
 			"DataStoreService: DataStores are only available to the server runtime",
 		)
+	}
+	data_store_resolve_backend(service)
+	if service.backend_kind == .Http {
+		if service.schematic.base_url == "" &&
+		   service.schematic.request_ref < 0 &&
+		   service.schematic.table_ref < 0 {
+			return strings.clone(
+				"DataStoreService: the HTTP backend is not configured; call SetBackend(\"http\", schematic) or set KINEMIUM_DATASTORE_BACKEND_URL",
+			)
+		}
+		return ""
 	}
 	if service.db != nil {
 		return ""
@@ -1914,6 +2049,22 @@ data_store_free_record :: proc(record: ^DataStore_Record) {
 
 data_store_read_current :: proc(
 	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope, key: string,
+) -> (
+	record: DataStore_Record,
+	found: bool,
+	err: string,
+) {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params{name = name, scope = scope, key = key}
+		return data_store_http_read_record(L, service, .Get, &params)
+	}
+	return data_store_rocksdb_read_current(service, name, scope, key)
+}
+
+data_store_rocksdb_read_current :: proc(
+	service: ^DataStoreService,
 	name, scope, key: string,
 ) -> (
 	record: DataStore_Record,
@@ -1940,6 +2091,25 @@ data_store_read_current :: proc(
 }
 
 data_store_read_version :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope, key: string,
+	version: i64,
+) -> (
+	record: DataStore_Record,
+	found: bool,
+	err: string,
+) {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params {
+			name = name, scope = scope, key = key, version = version, has_version = true,
+		}
+		return data_store_http_read_record(L, service, .GetVersion, &params)
+	}
+	return data_store_rocksdb_read_version(service, name, scope, key, version)
+}
+
+data_store_rocksdb_read_version :: proc(
 	service: ^DataStoreService,
 	name, scope, key: string,
 	version: i64,
@@ -1988,6 +2158,26 @@ data_store_value_sort_value :: proc(value_json: string) -> (value: f64, ok: bool
 }
 
 data_store_write_record :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope: string,
+	record: ^DataStore_Record,
+	old: ^DataStore_Record,
+	has_old: bool,
+	include_version: bool,
+) -> string {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params {
+			name = name, scope = scope, key = record.key,
+			record = record, old = has_old ? old : nil,
+			include_version = include_version,
+		}
+		return data_store_http_write(L, service, &params)
+	}
+	return data_store_rocksdb_write_record(service, name, scope, record, old, has_old, include_version)
+}
+
+data_store_rocksdb_write_record :: proc(
 	service: ^DataStoreService,
 	name, scope: string,
 	record: ^DataStore_Record,
@@ -2066,7 +2256,7 @@ data_store_get_async :: proc(L: ^vm.State, handle: ^DataStore_Handle, key: strin
 		return data_store_raise_owned(L, err)
 	}
 
-	record, found, err := data_store_read_current(handle.service, handle.name, handle.scope, key)
+	record, found, err := data_store_read_current(handle.service, L, handle.name, handle.scope, key)
 	if err != "" {
 		return data_store_raise_owned(L, err)
 	}
@@ -2119,7 +2309,7 @@ data_store_set_async :: proc(L: ^vm.State, handle: ^DataStore_Handle, key: strin
 		return data_store_raise_owned(L, err)
 	}
 
-	old, found, read_err := data_store_read_current(handle.service, handle.name, handle.scope, key)
+	old, found, read_err := data_store_read_current(handle.service, L, handle.name, handle.scope, key)
 	if read_err != "" {
 		return data_store_raise_owned(L, read_err)
 	}
@@ -2141,6 +2331,7 @@ data_store_set_async :: proc(L: ^vm.State, handle: ^DataStore_Handle, key: strin
 
 	if err := data_store_write_record(
 		handle.service,
+		L,
 		handle.name,
 		handle.scope,
 		&record,
@@ -2176,7 +2367,7 @@ data_store_update_async :: proc(
 		return data_store_raise_owned(L, err)
 	}
 
-	old, found, read_err := data_store_read_current(handle.service, handle.name, handle.scope, key)
+	old, found, read_err := data_store_read_current(handle.service, L, handle.name, handle.scope, key)
 	if read_err != "" {
 		return data_store_raise_owned(L, read_err)
 	}
@@ -2224,6 +2415,7 @@ data_store_update_async :: proc(
 
 	if err := data_store_write_record(
 		handle.service,
+		L,
 		handle.name,
 		handle.scope,
 		&record,
@@ -2244,6 +2436,37 @@ data_store_update_async :: proc(
 		record.user_ids,
 	)
 	return 2, true
+}
+
+data_store_delete_current_record :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope, key: string,
+	record: ^DataStore_Record,
+) -> string {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params {
+			name = name, scope = scope, key = key, record = record,
+		}
+		return data_store_http_op_only(L, service, .Delete, &params)
+	}
+	batch := rocksdb.rocksdb_writebatch_create()
+	if batch == nil {
+		return strings.clone("DataStoreService: could not create a RocksDB write batch")
+	}
+	defer rocksdb.rocksdb_writebatch_destroy(batch)
+
+	current_key := data_store_key_record(name, scope, key)
+	defer delete(current_key)
+	rocksdb.rocksdb_writebatch_delete(batch, raw_data(current_key), uint(len(current_key)))
+
+	if record != nil && record.has_sort {
+		sorted_key := data_store_key_sorted(name, scope, record.sort_value, key)
+		defer delete(sorted_key)
+		rocksdb.rocksdb_writebatch_delete(batch, raw_data(sorted_key), uint(len(sorted_key)))
+	}
+
+	return data_store_write_batch(service, batch)
 }
 
 data_store_remove_async :: proc(
@@ -2267,6 +2490,7 @@ data_store_remove_async :: proc(
 
 	record, found, read_err := data_store_read_current(
 		handle.service,
+		L,
 		handle.name,
 		handle.scope,
 		key,
@@ -2280,23 +2504,14 @@ data_store_remove_async :: proc(
 	}
 	defer data_store_free_record(&record)
 
-	batch := rocksdb.rocksdb_writebatch_create()
-	if batch == nil {
-		return data_store_raise(L, "DataStoreService: could not create a RocksDB write batch")
-	}
-	defer rocksdb.rocksdb_writebatch_destroy(batch)
-
-	current_key := data_store_key_record(handle.name, handle.scope, key)
-	defer delete(current_key)
-	rocksdb.rocksdb_writebatch_delete(batch, raw_data(current_key), uint(len(current_key)))
-
-	if record.has_sort {
-		sorted_key := data_store_key_sorted(handle.name, handle.scope, record.sort_value, key)
-		defer delete(sorted_key)
-		rocksdb.rocksdb_writebatch_delete(batch, raw_data(sorted_key), uint(len(sorted_key)))
-	}
-
-	if err := data_store_write_batch(handle.service, batch); err != "" {
+	if err := data_store_delete_current_record(
+		handle.service,
+		L,
+		handle.name,
+		handle.scope,
+		key,
+		&record,
+	); err != "" {
 		return data_store_raise_owned(L, err)
 	}
 
@@ -2336,7 +2551,7 @@ data_store_increment_async :: proc(
 		return data_store_raise_owned(L, err)
 	}
 
-	old, found, read_err := data_store_read_current(handle.service, handle.name, handle.scope, key)
+	old, found, read_err := data_store_read_current(handle.service, L, handle.name, handle.scope, key)
 	if read_err != "" {
 		return data_store_raise_owned(L, read_err)
 	}
@@ -2364,6 +2579,7 @@ data_store_increment_async :: proc(
 
 	if err := data_store_write_record(
 		handle.service,
+		L,
 		handle.name,
 		handle.scope,
 		&record,
@@ -2413,6 +2629,7 @@ data_store_get_version_async :: proc(
 
 	record, found, read_err := data_store_read_version(
 		handle.service,
+		L,
 		handle.name,
 		handle.scope,
 		key,
@@ -2453,6 +2670,102 @@ data_store_page_entry_from_record :: proc(record: ^DataStore_Record) -> DataStor
 	}
 }
 
+data_store_move_record_to_entry :: proc(record: ^DataStore_Record) -> DataStore_Page_Entry {
+	entry := data_store_page_entry_from_record(record)
+	record.key = ""
+	record.value = ""
+	record.metadata = ""
+	record.user_ids = ""
+	return entry
+}
+
+data_store_rocksdb_scan_prefix :: proc(
+	service: ^DataStoreService,
+	prefix: string,
+) -> (
+	records: [dynamic]DataStore_Record,
+	err: string,
+) {
+	read_options := rocksdb.rocksdb_readoptions_create()
+	if read_options == nil {
+		return nil, strings.clone("DataStoreService: could not create RocksDB read options")
+	}
+	defer rocksdb.rocksdb_readoptions_destroy(read_options)
+
+	iter := rocksdb.rocksdb_create_iterator(service.db, read_options)
+	if iter == nil {
+		return nil, strings.clone("DataStoreService: could not create a RocksDB iterator")
+	}
+	defer rocksdb.rocksdb_iter_destroy(iter)
+
+	records = make([dynamic]DataStore_Record, 0, 16)
+	rocksdb.rocksdb_iter_seek(iter, raw_data(prefix), uint(len(prefix)))
+	for rocksdb.rocksdb_iter_valid(iter) != 0 {
+		key_len: uint
+		key_ptr := rocksdb.rocksdb_iter_key(iter, &key_len)
+		current_key := string(key_ptr[:int(key_len)])
+		if !strings.has_prefix(current_key, prefix) {
+			break
+		}
+
+		value_len: uint
+		value_ptr := rocksdb.rocksdb_iter_value(iter, &value_len)
+		raw := strings.clone(string(value_ptr[:int(value_len)]))
+		decoded, ok := data_store_decode_record(raw)
+		delete(raw)
+		if ok {
+			append(&records, decoded)
+		}
+
+		rocksdb.rocksdb_iter_next(iter)
+	}
+	return records, ""
+}
+
+data_store_list_version_records :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope, key: string,
+) -> (
+	records: [dynamic]DataStore_Record,
+	err: string,
+) {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params{name = name, scope = scope, key = key}
+		return data_store_http_list_records(L, service, .ListVersions, &params)
+	}
+	prefix_builder := data_store_prefix_builder('v', name, scope)
+	data_store_append_component(&prefix_builder, key)
+	prefix := strings.to_string(prefix_builder)
+	defer delete(prefix)
+	return data_store_rocksdb_scan_prefix(service, prefix)
+}
+
+data_store_list_sorted_records :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope: string,
+) -> (
+	records: [dynamic]DataStore_Record,
+	err: string,
+) {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params{name = name, scope = scope}
+		return data_store_http_list_records(L, service, .ListSorted, &params)
+	}
+	prefix := strings.to_string(data_store_prefix_builder('s', name, scope))
+	defer delete(prefix)
+	return data_store_rocksdb_scan_prefix(service, prefix)
+}
+
+data_store_free_records :: proc(records: ^[dynamic]DataStore_Record) {
+	for &record in records {
+		data_store_free_record(&record)
+	}
+	delete(records^)
+	records^ = nil
+}
+
 data_store_list_versions_async :: proc(
 	L: ^vm.State,
 	handle: ^DataStore_Handle,
@@ -2488,55 +2801,32 @@ data_store_list_versions_async :: proc(
 	has_max_date := !vm.IsNoneOrNil(L, 5)
 	max_date := has_max_date ? vm.ArgNumber(L, 5) : 0
 
-	prefix_builder := data_store_prefix_builder('v', handle.name, handle.scope)
-	data_store_append_component(&prefix_builder, key)
-	prefix := strings.to_string(prefix_builder)
-	defer delete(prefix)
-
-	read_options := rocksdb.rocksdb_readoptions_create()
-	if read_options == nil {
-		return data_store_raise(L, "DataStoreService: could not create RocksDB read options")
+	records, list_err := data_store_list_version_records(
+		handle.service,
+		L,
+		handle.name,
+		handle.scope,
+		key,
+	)
+	if list_err != "" {
+		return data_store_raise_owned(L, list_err)
 	}
-	defer rocksdb.rocksdb_readoptions_destroy(read_options)
-
-	iter := rocksdb.rocksdb_create_iterator(handle.service.db, read_options)
-	if iter == nil {
-		return data_store_raise(L, "DataStoreService: could not create a RocksDB iterator")
-	}
-	defer rocksdb.rocksdb_iter_destroy(iter)
+	defer delete(records)
 
 	entries := make([dynamic]DataStore_Page_Entry, 0, 16)
-
-	rocksdb.rocksdb_iter_seek(iter, raw_data(prefix), uint(len(prefix)))
-	for rocksdb.rocksdb_iter_valid(iter) != 0 {
-		key_len: uint
-		key_ptr := rocksdb.rocksdb_iter_key(iter, &key_len)
-		current_key := string(key_ptr[:int(key_len)])
-		if !strings.has_prefix(current_key, prefix) {
-			break
+	for &decoded in records {
+		include := true
+		if has_min_date && decoded.created_time < min_date {
+			include = false
 		}
-
-		value_len: uint
-		value_ptr := rocksdb.rocksdb_iter_value(iter, &value_len)
-		raw := strings.clone(string(value_ptr[:int(value_len)]))
-		decoded, ok := data_store_decode_record(raw)
-		delete(raw)
-		if ok {
-			include := true
-			if has_min_date && decoded.created_time < min_date {
-				include = false
-			}
-			if has_max_date && decoded.created_time > max_date {
-				include = false
-			}
-			if include {
-				append(&entries, data_store_page_entry_from_record(&decoded))
-			} else {
-				data_store_free_record(&decoded)
-			}
+		if has_max_date && decoded.created_time > max_date {
+			include = false
 		}
-
-		rocksdb.rocksdb_iter_next(iter)
+		if include {
+			append(&entries, data_store_move_record_to_entry(&decoded))
+		} else {
+			data_store_free_record(&decoded)
+		}
 	}
 
 	slice.sort_by(entries[:], proc(a, b: DataStore_Page_Entry) -> bool {
@@ -2586,20 +2876,42 @@ data_store_remove_version_async :: proc(
 		return data_store_raise_owned(L, err)
 	}
 
-	batch := rocksdb.rocksdb_writebatch_create()
-	if batch == nil {
-		return data_store_raise(L, "DataStoreService: could not create a RocksDB write batch")
-	}
-	defer rocksdb.rocksdb_writebatch_destroy(batch)
-
-	version_key := data_store_key_version(handle.name, handle.scope, key, version)
-	defer delete(version_key)
-	rocksdb.rocksdb_writebatch_delete(batch, raw_data(version_key), uint(len(version_key)))
-
-	if err := data_store_write_batch(handle.service, batch); err != "" {
+	if err := data_store_delete_version_record(
+		handle.service,
+		L,
+		handle.name,
+		handle.scope,
+		key,
+		version,
+	); err != "" {
 		return data_store_raise_owned(L, err)
 	}
 	return 0, true
+}
+
+data_store_delete_version_record :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name, scope, key: string,
+	version: i64,
+) -> string {
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params {
+			name = name, scope = scope, key = key, version = version, has_version = true,
+		}
+		return data_store_http_op_only(L, service, .DeleteVersion, &params)
+	}
+	batch := rocksdb.rocksdb_writebatch_create()
+	if batch == nil {
+		return strings.clone("DataStoreService: could not create a RocksDB write batch")
+	}
+	defer rocksdb.rocksdb_writebatch_destroy(batch)
+
+	version_key := data_store_key_version(name, scope, key, version)
+	defer delete(version_key)
+	rocksdb.rocksdb_writebatch_delete(batch, raw_data(version_key), uint(len(version_key)))
+
+	return data_store_write_batch(service, batch)
 }
 
 data_store_get_sorted_async :: proc(L: ^vm.State, handle: ^DataStore_Handle) -> (i32, bool) {
@@ -2631,53 +2943,31 @@ data_store_get_sorted_async :: proc(L: ^vm.State, handle: ^DataStore_Handle) -> 
 	has_max_value := !vm.IsNoneOrNil(L, 5)
 	max_value := has_max_value ? vm.ArgNumber(L, 5) : 0
 
-	prefix := strings.to_string(data_store_prefix_builder('s', handle.name, handle.scope))
-	defer delete(prefix)
-
-	read_options := rocksdb.rocksdb_readoptions_create()
-	if read_options == nil {
-		return data_store_raise(L, "DataStoreService: could not create RocksDB read options")
+	records, list_err := data_store_list_sorted_records(
+		handle.service,
+		L,
+		handle.name,
+		handle.scope,
+	)
+	if list_err != "" {
+		return data_store_raise_owned(L, list_err)
 	}
-	defer rocksdb.rocksdb_readoptions_destroy(read_options)
-
-	iter := rocksdb.rocksdb_create_iterator(handle.service.db, read_options)
-	if iter == nil {
-		return data_store_raise(L, "DataStoreService: could not create a RocksDB iterator")
-	}
-	defer rocksdb.rocksdb_iter_destroy(iter)
+	defer delete(records)
 
 	entries := make([dynamic]DataStore_Page_Entry, 0, 16)
-
-	rocksdb.rocksdb_iter_seek(iter, raw_data(prefix), uint(len(prefix)))
-	for rocksdb.rocksdb_iter_valid(iter) != 0 {
-		key_len: uint
-		key_ptr := rocksdb.rocksdb_iter_key(iter, &key_len)
-		current_key := string(key_ptr[:int(key_len)])
-		if !strings.has_prefix(current_key, prefix) {
-			break
+	for &decoded in records {
+		include := decoded.has_sort
+		if include && has_min_value && decoded.sort_value < min_value {
+			include = false
 		}
-
-		value_len: uint
-		value_ptr := rocksdb.rocksdb_iter_value(iter, &value_len)
-		raw := strings.clone(string(value_ptr[:int(value_len)]))
-		decoded, ok := data_store_decode_record(raw)
-		delete(raw)
-		if ok {
-			include := decoded.has_sort
-			if include && has_min_value && decoded.sort_value < min_value {
-				include = false
-			}
-			if include && has_max_value && decoded.sort_value > max_value {
-				include = false
-			}
-			if include {
-				append(&entries, data_store_page_entry_from_record(&decoded))
-			} else {
-				data_store_free_record(&decoded)
-			}
+		if include && has_max_value && decoded.sort_value > max_value {
+			include = false
 		}
-
-		rocksdb.rocksdb_iter_next(iter)
+		if include {
+			append(&entries, data_store_move_record_to_entry(&decoded))
+		} else {
+			data_store_free_record(&decoded)
+		}
 	}
 
 	slice.sort_by(entries[:], proc(a, b: DataStore_Page_Entry) -> bool {
@@ -2702,12 +2992,22 @@ data_store_get_sorted_async :: proc(L: ^vm.State, handle: ^DataStore_Handle) -> 
 	return 1, true
 }
 
-data_store_remove_all :: proc(service: ^DataStoreService, name: string, scope: string) -> string {
+data_store_remove_all :: proc(
+	service: ^DataStoreService,
+	L: ^vm.State,
+	name: string,
+	scope: string,
+) -> string {
 	sync.mutex_lock(&service.mutex)
 	defer sync.mutex_unlock(&service.mutex)
 
 	if err := data_store_ensure_db(service); err != "" {
 		return err
+	}
+
+	if service.backend_kind == .Http {
+		params := DataStore_Backend_Params{name = name, scope = scope}
+		return data_store_http_op_only(L, service, .Clear, &params)
 	}
 
 	batch := rocksdb.rocksdb_writebatch_create()
@@ -2732,4 +3032,1195 @@ data_store_remove_all :: proc(service: ^DataStoreService, name: string, scope: s
 	}
 
 	return data_store_write_batch(service, batch)
+}
+
+data_store_backend_op_names := [DATASTORE_BACKEND_OP_COUNT]string {
+	"get",
+	"getVersion",
+	"write",
+	"delete",
+	"listVersions",
+	"deleteVersion",
+	"listSorted",
+	"clear",
+}
+
+data_store_backend_op_aliases := [DATASTORE_BACKEND_OP_COUNT][]string {
+	{"get", "getAsync", "read", "getRecord"},
+	{"getVersion", "getVersionAsync", "readVersion"},
+	{"write", "set", "setAsync", "put"},
+	{"delete", "remove", "removeAsync", "deleteAsync"},
+	{"listVersions", "listVersionsAsync"},
+	{"deleteVersion", "removeVersion", "removeVersionAsync"},
+	{"listSorted", "getSorted", "getSortedAsync", "sorted"},
+	{"clear", "clearAsync", "removeAll", "removeDataStore"},
+}
+
+data_store_backend_default_method :: proc(op: DataStore_Backend_Op) -> string {
+	switch op {
+	case .Get, .GetVersion, .ListVersions, .ListSorted:
+		return "GET"
+	case .Write:
+		return "PUT"
+	case .Delete, .DeleteVersion, .Clear:
+		return "DELETE"
+	}
+	return "GET"
+}
+
+data_store_backend_default_path :: proc(op: DataStore_Backend_Op) -> string {
+	switch op {
+	case .Get:
+		return "/{datastore}/{scope}/{key}"
+	case .GetVersion:
+		return "/{datastore}/{scope}/{key}/versions/{version}"
+	case .Write, .Delete:
+		return "/{datastore}/{scope}/{key}"
+	case .ListVersions:
+		return "/{datastore}/{scope}/{key}/versions"
+	case .DeleteVersion:
+		return "/{datastore}/{scope}/{key}/versions/{version}"
+	case .ListSorted:
+		return "/{datastore}/{scope}/sorted"
+	case .Clear:
+		return "/{datastore}/{scope}"
+	}
+	return "/{datastore}/{scope}/{key}"
+}
+
+data_store_lua_retain_field :: proc(L: ^vm.State, table_index: int, field: string) -> i32 {
+	vm.GetField(L, table_index, field)
+	defer vm.Pop(L)
+	if vm.IsNoneOrNil(L, -1) {return -1}
+	vm.PushValue(L, -1)
+	reference := vm.RetainValue(L)
+	vm.Pop(L)
+	return reference
+}
+
+data_store_lua_release_ref :: proc(L: ^vm.State, reference: ^i32) {
+	if reference^ >= 0 {
+		if L != nil {vm.ReleaseValue(L, reference^)}
+		reference^ = -1
+	}
+}
+
+data_store_schematic_release :: proc(L: ^vm.State, schematic: ^DataStore_Backend_Schematic) {
+	data_store_lua_release_ref(L, &schematic.headers_ref)
+	data_store_lua_release_ref(L, &schematic.request_ref)
+	data_store_lua_release_ref(L, &schematic.encode_key_ref)
+	data_store_lua_release_ref(L, &schematic.table_ref)
+	for &op_ref in schematic.op_refs {data_store_lua_release_ref(L, &op_ref)}
+	for &parse_ref in schematic.parse_refs {data_store_lua_release_ref(L, &parse_ref)}
+	delete(schematic.base_url)
+	schematic.base_url = ""
+	data_store_schematic_init(schematic)
+}
+
+data_store_backend_set_rocksdb :: proc(L: ^vm.State, service: ^DataStoreService) {
+	data_store_schematic_release(L, &service.schematic)
+	service.backend_kind = .RocksDB
+	service.backend_resolved = true
+}
+
+data_store_backend_configure_http :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	schematic_index: int,
+) -> string {
+	if !vm.IsTable(L, schematic_index) {
+		return strings.clone("DataStoreService:SetBackend(\"http\", schematic) requires a schematic table")
+	}
+	data_store_schematic_release(L, &service.schematic)
+	schematic := &service.schematic
+	vm.PushValue(L, schematic_index)
+	schematic.table_ref = vm.RetainValue(L)
+	vm.Pop(L)
+
+	for field in ([?]string{"baseUrl", "base_url", "url", "endpoint"}) {
+		vm.GetField(L, schematic_index, field)
+		if text, ok := vm.ToString(L, -1); ok && text != "" {
+			delete(schematic.base_url)
+			schematic.base_url = strings.clone(text)
+		}
+		vm.Pop(L)
+		if schematic.base_url != "" {break}
+	}
+
+	vm.GetField(L, schematic_index, "timeout")
+	if vm.IsNumber(L, -1) {
+		schematic.timeout_seconds = clamp(vm.ArgNumber(L, -1), 0.1, 600)
+	}
+	vm.Pop(L)
+	vm.GetField(L, schematic_index, "retries")
+	if vm.IsNumber(L, -1) {
+		schematic.retries = clamp(int(vm.ArgNumber(L, -1)), 0, 5)
+	}
+	vm.Pop(L)
+	vm.GetField(L, schematic_index, "notFoundStatus")
+	if vm.IsNumber(L, -1) {
+		schematic.not_found_status = clamp(int(vm.ArgNumber(L, -1)), 100, 599)
+	}
+	vm.Pop(L)
+
+	for field in ([?]string{"headers"}) {
+		schematic.headers_ref = data_store_lua_retain_field(L, schematic_index, field)
+	}
+	schematic.request_ref = data_store_lua_retain_field(L, schematic_index, "request")
+	schematic.encode_key_ref = data_store_lua_retain_field(L, schematic_index, "encodeKey")
+	if schematic.encode_key_ref < 0 {
+		schematic.encode_key_ref = data_store_lua_retain_field(L, schematic_index, "encode_key")
+	}
+
+	vm.GetField(L, schematic_index, "parse")
+	if vm.IsFunction(L, -1) {
+		for &parse_ref in schematic.parse_refs {
+			vm.PushValue(L, -1)
+			parse_ref = vm.RetainValue(L)
+			vm.Pop(L)
+		}
+	} else if vm.IsTable(L, -1) {
+		parse_index := vm.StackTop(L)
+		for op_name, op in data_store_backend_op_names {
+			_ = op_name
+			for alias in data_store_backend_op_aliases[op] {
+				reference := data_store_lua_retain_field(L, parse_index, alias)
+				if reference >= 0 {
+					schematic.parse_refs[op] = reference
+					break
+				}
+			}
+		}
+	}
+	vm.Pop(L)
+
+	vm.GetField(L, schematic_index, "ops")
+	ops_index := schematic_index
+	ops_pushed := false
+	if vm.IsTable(L, -1) {
+		ops_index = vm.StackTop(L)
+		ops_pushed = true
+	}
+	for op in DataStore_Backend_Op {
+		for alias in data_store_backend_op_aliases[op] {
+			reference := data_store_lua_retain_field(L, ops_index, alias)
+			if reference < 0 {continue}
+			schematic.op_refs[op] = reference
+			vm.PushRegistryReference(L, reference)
+			if vm.IsTable(L, -1) {
+				spec_parse := data_store_lua_retain_field(L, vm.StackTop(L), "parse")
+				if spec_parse >= 0 {
+					data_store_lua_release_ref(L, &schematic.parse_refs[op])
+					schematic.parse_refs[op] = spec_parse
+				}
+			}
+			vm.Pop(L)
+			break
+		}
+	}
+	if ops_pushed {vm.Pop(L)}
+
+	if schematic.base_url == "" &&
+	   schematic.request_ref < 0 &&
+	   schematic.table_ref < 0 {
+		return strings.clone("DataStoreService HTTP schematic needs a baseUrl or a request function")
+	}
+	return ""
+}
+
+data_store_push_record_table :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	record: ^DataStore_Record,
+) {
+	vm.NewTable(L, 0, 9)
+	vm.PushString(L, record.key)
+	vm.SetField(L, -2, "key")
+	datatypes_registry := service.signal_registry.datatypes
+	enums_registry := service.signal_registry.enums
+	data_store_push_value_text(L, datatypes_registry, enums_registry, record.value)
+	vm.SetField(L, -2, "value")
+	vm.PushNumber(L, f64(record.version))
+	vm.SetField(L, -2, "version")
+	vm.PushNumber(L, record.created_time)
+	vm.SetField(L, -2, "createdTime")
+	vm.PushNumber(L, record.created_time)
+	vm.SetField(L, -2, "created_time")
+	vm.PushNumber(L, record.updated_time)
+	vm.SetField(L, -2, "updatedTime")
+	vm.PushNumber(L, record.updated_time)
+	vm.SetField(L, -2, "updated_time")
+	data_store_push_json_text(L, record.metadata == "" ? "{}" : record.metadata)
+	vm.SetField(L, -2, "metadata")
+	data_store_push_json_text(L, record.user_ids == "" ? "[]" : record.user_ids)
+	vm.SetField(L, -2, "userIds")
+	if record.has_sort {
+		vm.PushNumber(L, record.sort_value)
+	} else {
+		vm.PushNil(L)
+	}
+	vm.SetField(L, -2, "sortValue")
+	vm.PushBoolean(L, record.has_sort)
+	vm.SetField(L, -2, "hasSort")
+}
+
+data_store_push_backend_request :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+) {
+	vm.NewTable(L, 0, 10)
+	vm.PushString(L, data_store_backend_op_names[op])
+	vm.SetField(L, -2, "op")
+	vm.PushString(L, params.name)
+	vm.SetField(L, -2, "datastore")
+	vm.PushString(L, params.name)
+	vm.SetField(L, -2, "name")
+	vm.PushString(L, params.scope)
+	vm.SetField(L, -2, "scope")
+	if params.key != "" {
+		vm.PushString(L, params.key)
+		vm.SetField(L, -2, "key")
+	}
+	if params.has_version {
+		vm.PushNumber(L, f64(params.version))
+		vm.SetField(L, -2, "version")
+	}
+	vm.PushBoolean(L, params.include_version)
+	vm.SetField(L, -2, "includeVersion")
+	if params.record != nil {
+		data_store_push_record_table(L, service, params.record)
+		vm.SetField(L, -2, "record")
+	}
+	if params.old != nil {
+		data_store_push_record_table(L, service, params.old)
+		vm.SetField(L, -2, "old")
+	}
+}
+
+data_store_record_field_number :: proc(L: ^vm.State, index: int, names: []string) -> (f64, bool) {
+	for name in names {
+		vm.GetField(L, index, name)
+		if vm.IsNumber(L, -1) {
+			value := vm.ArgNumber(L, -1)
+			vm.Pop(L)
+			return value, true
+		}
+		vm.Pop(L)
+	}
+	return 0, false
+}
+
+data_store_record_from_lua :: proc(
+	L: ^vm.State,
+	index: int,
+	fallback_key: string,
+) -> (
+	record: DataStore_Record,
+	err: string,
+) {
+	if !vm.IsTable(L, index) {
+		return DataStore_Record{}, strings.clone("DataStore HTTP backend returned a record that is not a table")
+	}
+	vm.GetField(L, index, "key")
+	if text, ok := vm.ToString(L, -1); ok {
+		record.key = strings.clone(text)
+	}
+	vm.Pop(L)
+	if record.key == "" {record.key = strings.clone(fallback_key)}
+
+	vm.GetField(L, index, "value")
+	value_text, value_err := data_store_encode_value(L, vm.StackTop(L))
+	vm.Pop(L)
+	if value_err != "" {
+		data_store_free_record(&record)
+		return DataStore_Record{}, value_err
+	}
+	record.value = value_text
+
+	if number, ok := data_store_record_field_number(L, index, {"version"}); ok {
+		record.version = i64(number)
+	}
+	if number, ok := data_store_record_field_number(L, index, {"createdTime", "created_time"}); ok {
+		record.created_time = number
+	}
+	if number, ok := data_store_record_field_number(L, index, {"updatedTime", "updated_time"}); ok {
+		record.updated_time = number
+	}
+
+	now := data_store_now()
+	if record.created_time == 0 {record.created_time = now}
+	if record.updated_time == 0 {record.updated_time = now}
+
+	vm.GetField(L, index, "metadata")
+	if vm.IsNoneOrNil(L, -1) {
+		record.metadata = strings.clone("{}")
+	} else {
+		metadata_text, metadata_err := data_store_encode_value(L, vm.StackTop(L))
+		if metadata_err != "" {
+			vm.Pop(L)
+			data_store_free_record(&record)
+			return DataStore_Record{}, metadata_err
+		}
+		record.metadata = metadata_text
+	}
+	vm.Pop(L)
+
+	vm.GetField(L, index, "userIds")
+	if vm.IsNoneOrNil(L, -1) {
+		vm.Pop(L)
+		vm.GetField(L, index, "user_ids")
+	}
+	if vm.IsNoneOrNil(L, -1) {
+		record.user_ids = strings.clone("[]")
+	} else {
+		user_ids_text, user_err := data_store_encode_value(L, vm.StackTop(L))
+		if user_err != "" {
+			vm.Pop(L)
+			data_store_free_record(&record)
+			return DataStore_Record{}, user_err
+		}
+		record.user_ids = user_ids_text
+	}
+	vm.Pop(L)
+
+	sort_value, has_sort_number := data_store_record_field_number(
+		L,
+		index,
+		{"sortValue", "sort_value"},
+	)
+	vm.GetField(L, index, "hasSort")
+	has_sort_flag := vm.ArgOptionalBoolean(L, vm.StackTop(L), false)
+	vm.Pop(L)
+	if !has_sort_flag {
+		vm.GetField(L, index, "has_sort")
+		has_sort_flag = vm.ArgOptionalBoolean(L, vm.StackTop(L), false)
+		vm.Pop(L)
+	}
+	if has_sort_flag || has_sort_number {
+		record.sort_value = sort_value
+		record.has_sort = true
+	} else if value, ok := data_store_value_sort_value(record.value); ok {
+		record.sort_value = value
+		record.has_sort = true
+	}
+	return record, ""
+}
+
+data_store_backend_encode_value :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	field: string,
+	value: string,
+) -> string {
+	reference := service.schematic.encode_key_ref
+	if reference < 0 {
+		return net.percent_encode(value, context.allocator)
+	}
+	vm.PushRegistryReference(L, reference)
+	vm.PushString(L, value)
+	vm.PushString(L, field)
+	ok, call_err := vm.ProtectedCall(L, 2, 1)
+	if !ok {
+		delete(call_err)
+		vm.Pop(L)
+		return net.percent_encode(value, context.allocator)
+	}
+	if text, is_string := vm.ToString(L, -1); is_string {
+		encoded := strings.clone(text)
+		vm.Pop(L)
+		return encoded
+	}
+	vm.Pop(L)
+	return net.percent_encode(value, context.allocator)
+}
+
+data_store_expand_template :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	template: string,
+	params: ^DataStore_Backend_Params,
+) -> string {
+	builder := strings.builder_make()
+	text := template
+	for {
+		open := strings.index_byte(text, '{')
+		if open < 0 {
+			strings.write_string(&builder, text)
+			break
+		}
+		close := strings.index_byte(text[open:], '}')
+		if close < 0 {
+			strings.write_string(&builder, text)
+			break
+		}
+		strings.write_string(&builder, text[:open])
+		inner := text[open + 1:open + close]
+		raw := strings.has_suffix(inner, "!")
+		field := raw ? inner[:len(inner) - 1] : inner
+		value: string
+		known := true
+		switch field {
+		case "datastore", "name":
+			value = params.name
+		case "scope":
+			value = params.scope
+		case "key":
+			value = params.key
+		case "version":
+			value = params.has_version ? fmt.tprintf("%d", params.version) : ""
+		case "op":
+			value = data_store_backend_op_names[op]
+		case:
+			known = false
+		}
+		if known {
+			if raw {
+				strings.write_string(&builder, value)
+			} else {
+				encoded := data_store_backend_encode_value(L, service, field, value)
+				strings.write_string(&builder, encoded)
+				delete(encoded)
+			}
+		} else {
+			strings.write_byte(&builder, '{')
+			strings.write_string(&builder, inner)
+			strings.write_byte(&builder, '}')
+		}
+		text = text[open + close + 1:]
+	}
+	return strings.to_string(builder)
+}
+
+DataStore_Http_Spec :: struct {
+	method:       string,
+	url:          string,
+	body:         string,
+	content_type: string,
+	header_keys:  [dynamic]string,
+	header_values: [dynamic]string,
+}
+
+data_store_http_spec_free :: proc(spec: ^DataStore_Http_Spec) {
+	delete(spec.method)
+	delete(spec.url)
+	delete(spec.body)
+	delete(spec.content_type)
+	for key in spec.header_keys {delete(key)}
+	for value in spec.header_values {delete(value)}
+	delete(spec.header_keys)
+	delete(spec.header_values)
+	spec^ = {}
+}
+
+data_store_collect_headers_from_table :: proc(
+	L: ^vm.State,
+	table_index: int,
+	spec: ^DataStore_Http_Spec,
+) {
+	if !vm.IsTable(L, table_index) {return}
+	vm.PushNil(L)
+	for vm.Next(L, table_index) {
+		key, key_ok := vm.ToString(L, -2)
+		value, value_ok := vm.ToString(L, -1)
+		if key_ok && value_ok {
+			append(&spec.header_keys, strings.clone(key))
+			append(&spec.header_values, strings.clone(value))
+		}
+		vm.Pop(L)
+	}
+}
+
+data_store_collect_headers :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+	index: int,
+	spec: ^DataStore_Http_Spec,
+) {
+	if vm.IsTable(L, index) {
+		data_store_collect_headers_from_table(L, index, spec)
+		return
+	}
+	if !vm.IsFunction(L, index) {return}
+	vm.PushValue(L, index)
+	data_store_push_backend_request(L, service, op, params)
+	ok, call_err := vm.ProtectedCall(L, 1, 1)
+	if !ok {
+		delete(call_err)
+		vm.Pop(L)
+		return
+	}
+	data_store_collect_headers_from_table(L, vm.StackTop(L), spec)
+	vm.Pop(L)
+}
+
+data_store_http_body_of :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+	index: int,
+) -> string {
+	if vm.IsNoneOrNil(L, index) {
+		if params.record != nil {
+			encoded, _ := data_store_encode_record(params.record)
+			return encoded
+		}
+		return ""
+	}
+	if text, ok := vm.ToString(L, index); ok {
+		return data_store_expand_template(L, service, op, text, params)
+	}
+	if vm.IsFunction(L, index) {
+		vm.PushValue(L, index)
+		data_store_push_backend_request(L, service, op, params)
+		ok, call_err := vm.ProtectedCall(L, 1, 1)
+		if !ok {
+			delete(call_err)
+			vm.Pop(L)
+			return ""
+		}
+		result_index := vm.StackTop(L)
+		body := ""
+		if text, is_string := vm.ToString(L, result_index); is_string {
+			body = strings.clone(text)
+		} else if !vm.IsNoneOrNil(L, result_index) {
+			encoded, encode_err := data_store_encode_value(L, result_index)
+			body = encode_err == "" ? encoded : ""
+			if encode_err != "" {delete(encode_err)}
+		}
+		vm.Pop(L)
+		return body
+	}
+	encoded, encode_err := data_store_encode_value(L, index)
+	if encode_err != "" {
+		delete(encode_err)
+		return ""
+	}
+	return encoded
+}
+
+data_store_http_spec_from_call_result :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+	result_index: int,
+	spec: ^DataStore_Http_Spec,
+) {
+	delete(spec.method)
+	spec.method = strings.clone(data_store_backend_default_method(op))
+	vm.GetField(L, result_index, "method")
+	if text, ok := vm.ToString(L, -1); ok && text != "" {
+		delete(spec.method)
+		spec.method = strings.clone(text)
+	}
+	vm.Pop(L)
+
+	vm.GetField(L, result_index, "url")
+	if vm.IsNoneOrNil(L, -1) {
+		vm.Pop(L)
+		vm.GetField(L, result_index, "path")
+	}
+	if text, ok := vm.ToString(L, -1); ok {
+		delete(spec.url)
+		spec.url = data_store_expand_template(L, service, op, text, params)
+	}
+	vm.Pop(L)
+
+	vm.GetField(L, result_index, "contentType")
+	if text, ok := vm.ToString(L, -1); ok {
+		spec.content_type = strings.clone(text)
+	}
+	vm.Pop(L)
+
+	vm.GetField(L, result_index, "headers")
+	data_store_collect_headers(L, service, op, params, vm.StackTop(L), spec)
+	vm.Pop(L)
+
+	vm.GetField(L, result_index, "body")
+	delete(spec.body)
+	spec.body = data_store_http_body_of(L, service, op, params, vm.StackTop(L))
+	vm.Pop(L)
+}
+
+data_store_http_resolve_from_function :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+	function_ref: i32,
+	spec: ^DataStore_Http_Spec,
+) -> string {
+	vm.PushRegistryReference(L, function_ref)
+	data_store_push_backend_request(L, service, op, params)
+	ok, call_err := vm.ProtectedCall(L, 1, 1)
+	if !ok {
+		return call_err
+	}
+	result_index := vm.StackTop(L)
+	if !vm.IsTable(L, result_index) {
+		vm.Pop(L)
+		return strings.clone("DataStore HTTP backend request functions must return a request table")
+	}
+	data_store_http_spec_from_call_result(L, service, op, params, result_index, spec)
+	vm.Pop(L)
+	return ""
+}
+
+data_store_http_resolve :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+	spec: ^DataStore_Http_Spec,
+) -> string {
+	schematic := &service.schematic
+	spec.method = strings.clone(data_store_backend_default_method(op))
+	if params.record != nil && op == .Write {
+		encoded, _ := data_store_encode_record(params.record)
+		spec.body = encoded
+	}
+
+	if schematic.request_ref >= 0 {
+		if err := data_store_http_resolve_from_function(L, service, op, params, schematic.request_ref, spec); err != "" {
+			return err
+		}
+	} else if schematic.op_refs[op] >= 0 {
+		reference := schematic.op_refs[op]
+		vm.PushRegistryReference(L, reference)
+		kind := vm.TypeOf(L, -1)
+		if kind == .Function {
+			vm.Pop(L)
+			if err := data_store_http_resolve_from_function(L, service, op, params, reference, spec); err != "" {
+				return err
+			}
+		} else if kind == .String {
+			text, _ := vm.ToString(L, -1)
+			expanded := data_store_expand_template(L, service, op, text, params)
+			vm.Pop(L)
+			spec.url = expanded
+		} else if kind == .Table {
+			table_index := vm.StackTop(L)
+			vm.GetField(L, table_index, "method")
+			if text, ok := vm.ToString(L, -1); ok && text != "" {
+				delete(spec.method)
+				spec.method = strings.clone(text)
+			}
+			vm.Pop(L)
+			vm.GetField(L, table_index, "url")
+			if vm.IsNoneOrNil(L, -1) {
+				vm.Pop(L)
+				vm.GetField(L, table_index, "path")
+			}
+			if text, ok := vm.ToString(L, -1); ok {
+				delete(spec.url)
+				spec.url = data_store_expand_template(L, service, op, text, params)
+			}
+			vm.Pop(L)
+			vm.GetField(L, table_index, "contentType")
+			if text, ok := vm.ToString(L, -1); ok {
+				spec.content_type = strings.clone(text)
+			}
+			vm.Pop(L)
+			vm.GetField(L, table_index, "headers")
+			data_store_collect_headers(L, service, op, params, vm.StackTop(L), spec)
+			vm.Pop(L)
+			vm.GetField(L, table_index, "body")
+			has_body := !vm.IsNoneOrNil(L, -1)
+			custom_body := data_store_http_body_of(L, service, op, params, vm.StackTop(L))
+			vm.Pop(L)
+			if has_body {
+				delete(spec.body)
+				spec.body = custom_body
+			} else {
+				delete(custom_body)
+			}
+			vm.Pop(L)
+		} else {
+			vm.Pop(L)
+			return fmt.aprintf("DataStore HTTP backend operation %q must be a string, table, or function", data_store_backend_op_names[op])
+		}
+	} else {
+		spec.url = data_store_expand_template(
+			L,
+			service,
+			op,
+			data_store_backend_default_path(op),
+			params,
+		)
+	}
+
+	if schematic.headers_ref >= 0 {
+		vm.PushRegistryReference(L, schematic.headers_ref)
+		data_store_collect_headers(L, service, op, params, vm.StackTop(L), spec)
+		vm.Pop(L)
+	}
+
+	if spec.url == "" {
+		return fmt.aprintf("DataStore HTTP backend operation %q produced no URL", data_store_backend_op_names[op])
+	}
+	if !strings.has_prefix(spec.url, "http://") && !strings.has_prefix(spec.url, "https://") {
+		if schematic.base_url == "" {
+			return fmt.aprintf("DataStore HTTP backend operation %q has no baseUrl", data_store_backend_op_names[op])
+		}
+		base := data_store_expand_template(L, service, op, schematic.base_url, params)
+		defer delete(base)
+		joined: string
+		if strings.has_suffix(base, "/") && strings.has_prefix(spec.url, "/") {
+			joined = strings.concatenate({base, spec.url[1:]})
+		} else if !strings.has_suffix(base, "/") && !strings.has_prefix(spec.url, "/") {
+			joined = strings.concatenate({base, "/", spec.url})
+		} else {
+			joined = strings.concatenate({base, spec.url})
+		}
+		delete(spec.url)
+		spec.url = joined
+	}
+	return ""
+}
+
+data_store_http_execute :: proc(
+	service: ^DataStoreService,
+	spec: ^DataStore_Http_Spec,
+) -> (
+	status: int,
+	body: string,
+	err: string,
+) {
+	method, method_ok := http.method_parse(spec.method)
+	if !method_ok {
+		return 0, "", fmt.aprintf("DataStore HTTP backend has an invalid method %q", spec.method)
+	}
+	allow_private := http_service_loopback_url(spec.url)
+	if model := cast(^DataModel)service.data_model; model != nil {
+		if http_object := DataModel_Get_Service(model, "HttpService"); http_object != nil {
+			http_service := cast(^HttpService)http_object
+			allow_private = allow_private || http_service.allow_private_network
+		}
+	}
+	attempts := 1 + clamp(service.schematic.retries, 0, 5)
+	for attempt in 0 ..< attempts {
+		req: http_client.Request
+		http_client.request_init(&req, method, context.temp_allocator)
+		req.public_only = !allow_private
+		if service.schematic.timeout_seconds > 0 {
+			req.timeout = time.Duration(service.schematic.timeout_seconds * f64(time.Second))
+		}
+		allocated_keys := make([dynamic]string, 0, 16, context.temp_allocator)
+		if len(spec.body) > 0 {
+			content_type := spec.content_type != "" ? spec.content_type : "application/json"
+			http.headers_set_content_type_string(&req.headers, content_type)
+			_, _ = bytes.buffer_write_string(&req.body, spec.body)
+		}
+		for key, index in spec.header_keys {
+			append(&allocated_keys, http.headers_set(&req.headers, key, spec.header_values[index]))
+		}
+
+		response, request_err := http_client.request(&req, spec.url, context.temp_allocator)
+		if request_err != nil {
+			http_client.request_destroy(&req)
+			for key in allocated_keys {delete(key, context.temp_allocator)}
+			if attempt + 1 < attempts {
+				time.sleep(time.Duration(100 * (attempt + 1)) * time.Millisecond)
+				continue
+			}
+			return 0, "", fmt.aprintf("DataStore HTTP backend request failed: %v", request_err)
+		}
+		status_code := int(response.status)
+		response_body, body_allocated, body_err := http_client.response_body(
+			&response,
+			max_length = HTTP_SCRIPT_MAX_BODY,
+			allocator = context.temp_allocator,
+		)
+		text := ""
+		if body_err == nil {
+			text = http_service_body_string(response_body)
+		}
+		cloned := strings.clone(text)
+		if body_err == nil {
+			http_client.body_destroy(response_body, body_allocated, context.temp_allocator)
+		}
+		http_client.response_destroy(&response)
+		http_client.request_destroy(&req)
+		for key in allocated_keys {delete(key, context.temp_allocator)}
+		if body_err != nil {
+			return status_code, cloned, fmt.aprintf("DataStore HTTP backend could not read the response body: %v", body_err)
+		}
+		if (status_code == 429 || status_code >= 500) && attempt + 1 < attempts {
+			delete(cloned)
+			time.sleep(time.Duration(100 * (attempt + 1)) * time.Millisecond)
+			continue
+		}
+		return status_code, cloned, ""
+	}
+	return 0, "", strings.clone("DataStore HTTP backend request failed")
+}
+
+data_store_http_perform :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+) -> (
+	status: int,
+	body: string,
+	err: string,
+) {
+	spec: DataStore_Http_Spec
+	defer data_store_http_spec_free(&spec)
+	if resolve_err := data_store_http_resolve(L, service, op, params, &spec); resolve_err != "" {
+		data_store_http_spec_free(&spec)
+		return 0, "", resolve_err
+	}
+	return data_store_http_execute(service, &spec)
+}
+
+data_store_wire_text_of :: proc(value: json.Value) -> string {
+	#partial switch node in value {
+	case json.String:
+		return strings.clone(string(node))
+	case:
+		data, marshal_err := json.marshal(value, json.Marshal_Options{spec = .JSON}, context.temp_allocator)
+		if marshal_err != nil {return strings.clone("null")}
+		return strings.clone(string(data))
+	}
+}
+
+data_store_wire_number_of :: proc(object: json.Object, names: []string) -> (f64, bool) {
+	for name in names {
+		node, ok := object[name]
+		if !ok {continue}
+		#partial switch number in node {
+		case json.Float:
+			return f64(number), true
+		case json.Integer:
+			return f64(number), true
+		}
+	}
+	return 0, false
+}
+
+data_store_wire_bool_of :: proc(object: json.Object, names: []string) -> (bool, bool) {
+	for name in names {
+		node, ok := object[name]
+		if !ok {continue}
+		#partial switch flag in node {
+		case json.Boolean:
+			return bool(flag), true
+		}
+	}
+	return false, false
+}
+
+data_store_record_from_wire_object :: proc(object: json.Object) -> (DataStore_Record, bool) {
+	record: DataStore_Record
+	if node, ok := object["key"]; ok {
+		#partial switch key in node {
+		case json.String:
+			record.key = strings.clone(string(key))
+		}
+	}
+	if node, ok := object["value"]; ok {
+		record.value = data_store_wire_text_of(node)
+	} else {
+		record.value = strings.clone("null")
+	}
+	if number, ok := data_store_wire_number_of(object, {"version"}); ok {
+		record.version = i64(number)
+	}
+	if number, ok := data_store_wire_number_of(object, {"created_time", "createdTime"}); ok {
+		record.created_time = number
+	}
+	if number, ok := data_store_wire_number_of(object, {"updated_time", "updatedTime"}); ok {
+		record.updated_time = number
+	}
+	if node, ok := object["metadata"]; ok {
+		record.metadata = data_store_wire_text_of(node)
+	} else {
+		record.metadata = strings.clone("{}")
+	}
+	if node, ok := object["user_ids"]; ok {
+		record.user_ids = data_store_wire_text_of(node)
+	} else if node, ok := object["userIds"]; ok {
+		record.user_ids = data_store_wire_text_of(node)
+	} else {
+		record.user_ids = strings.clone("[]")
+	}
+	if number, ok := data_store_wire_number_of(object, {"sort_value", "sortValue"}); ok {
+		record.sort_value = number
+		record.has_sort = true
+	}
+	if flag, ok := data_store_wire_bool_of(object, {"has_sort", "hasSort"}); ok {
+		record.has_sort = flag
+	}
+	if !record.has_sort {
+		if sort_value, ok := data_store_value_sort_value(record.value); ok {
+			record.sort_value = sort_value
+			record.has_sort = true
+		}
+	}
+	return record, true
+}
+
+data_store_parse_wire_records :: proc(body: string) -> ([dynamic]DataStore_Record, bool) {
+	parsed, parse_err := json.parse_string(body, parse_integers = false, allocator = context.temp_allocator)
+	if parse_err != nil {return nil, false}
+	defer json.destroy_value(parsed, context.temp_allocator)
+	records := make([dynamic]DataStore_Record, 0, 16)
+	append_wire_array :: proc(array: json.Array, records: ^[dynamic]DataStore_Record) {
+		for item in array {
+			#partial switch node in item {
+			case json.Object:
+				record, _ := data_store_record_from_wire_object(node)
+				append(records, record)
+			}
+		}
+	}
+	#partial switch root in parsed {
+	case json.Array:
+		append_wire_array(root, &records)
+	case json.Object:
+		for field in ([?]string{"entries", "records", "results", "items", "data"}) {
+			if node, ok := root[field]; ok {
+				#partial switch array in node {
+				case json.Array:
+					append_wire_array(array, &records)
+					return records, true
+				}
+			}
+		}
+		record, _ := data_store_record_from_wire_object(root)
+		append(&records, record)
+		return records, true
+	case:
+		delete(records)
+		return nil, false
+	}
+	return records, true
+}
+
+data_store_http_status_error :: proc(op: DataStore_Backend_Op, status: int, body: string) -> string {
+	snippet := body
+	if len(snippet) > 200 {snippet = snippet[:200]}
+	return fmt.aprintf(
+		"DataStore HTTP backend operation %q failed with HTTP %d: %s",
+		data_store_backend_op_names[op],
+		status,
+		snippet,
+	)
+}
+
+data_store_http_call_parse :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+	status: int,
+	body: string,
+) -> (
+	handled: bool,
+	err: string,
+) {
+	reference := service.schematic.parse_refs[op]
+	if reference < 0 {return false, ""}
+	vm.PushRegistryReference(L, reference)
+	vm.NewTable(L, 0, 3)
+	vm.PushNumber(L, f64(status))
+	vm.SetField(L, -2, "status")
+	vm.PushString(L, body)
+	vm.SetField(L, -2, "Body")
+	vm.PushString(L, body)
+	vm.SetField(L, -2, "body")
+	parsed, parse_err := json.parse_string(body, parse_integers = false, allocator = context.temp_allocator)
+	if parse_err == nil {
+		http_push_json_value(L, parsed)
+		json.destroy_value(parsed, context.temp_allocator)
+	} else {
+		vm.PushNil(L)
+	}
+	vm.SetField(L, -2, "json")
+	data_store_push_backend_request(L, service, op, params)
+	ok, call_err := vm.ProtectedCall(L, 2, 2)
+	if !ok {
+		return true, call_err
+	}
+	return true, ""
+}
+
+data_store_http_parse_error_result :: proc(L: ^vm.State) -> string {
+	if text, ok := vm.ToString(L, -1); ok && text != "" {
+		return strings.clone(text)
+	}
+	if text, ok := vm.ToString(L, vm.StackTop(L) - 1); ok && text != "" {
+		return strings.clone(text)
+	}
+	return ""
+}
+
+data_store_http_callbacks_configured :: proc(service: ^DataStoreService) -> bool {
+	schematic := &service.schematic
+	if schematic.request_ref >= 0 || schematic.headers_ref >= 0 || schematic.encode_key_ref >= 0 {
+		return true
+	}
+	for reference in schematic.op_refs {if reference >= 0 {return true}}
+	for reference in schematic.parse_refs {if reference >= 0 {return true}}
+	return false
+}
+
+data_store_http_thread_error :: proc(L: ^vm.State, service: ^DataStoreService) -> string {
+	if L != nil {return ""}
+	if data_store_http_callbacks_configured(service) {
+		return strings.clone("DataStore HTTP backend schematic callbacks cannot run on this thread")
+	}
+	return ""
+}
+
+data_store_http_read_record :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+) -> (
+	record: DataStore_Record,
+	found: bool,
+	err: string,
+) {
+	if thread_err := data_store_http_thread_error(L, service); thread_err != "" {
+		return DataStore_Record{}, false, thread_err
+	}
+	status, body, transport_err := data_store_http_perform(L, service, op, params)
+	defer delete(body)
+	if transport_err != "" {return DataStore_Record{}, false, transport_err}
+
+	handled, parse_err := data_store_http_call_parse(L, service, op, params, status, body)
+	if parse_err != "" {return DataStore_Record{}, false, parse_err}
+	if handled {
+		defer vm.Pop(L, 2)
+		if message := data_store_http_parse_error_result(L); message != "" {
+			return DataStore_Record{}, false, message
+		}
+		if vm.IsNoneOrNil(L, -2) || vm.IsBoolean(L, -2) && !vm.ArgBoolean(L, -2) {
+			return DataStore_Record{}, false, ""
+		}
+		parsed_record, record_err := data_store_record_from_lua(L, -2, params.key)
+		if record_err != "" {return DataStore_Record{}, false, record_err}
+		return parsed_record, true, ""
+	}
+
+	if status == service.schematic.not_found_status {
+		return DataStore_Record{}, false, ""
+	}
+	if status < 200 || status >= 300 {
+		return DataStore_Record{}, false, data_store_http_status_error(op, status, body)
+	}
+	records, ok := data_store_parse_wire_records(body)
+	if !ok || len(records) == 0 {
+		data_store_free_records(&records)
+		return DataStore_Record{}, false, strings.clone("DataStore HTTP backend returned an unreadable record")
+	}
+	record = records[0]
+	for &extra in records[1:] {
+		data_store_free_record(&extra)
+	}
+	delete(records)
+	if record.key == "" {record.key = strings.clone(params.key)}
+	return record, true, ""
+}
+
+data_store_http_op_only :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+) -> string {
+	if thread_err := data_store_http_thread_error(L, service); thread_err != "" {
+		return thread_err
+	}
+	status, body, transport_err := data_store_http_perform(L, service, op, params)
+	defer delete(body)
+	if transport_err != "" {return transport_err}
+
+	handled, parse_err := data_store_http_call_parse(L, service, op, params, status, body)
+	if parse_err != "" {return parse_err}
+	if handled {
+		defer vm.Pop(L, 2)
+		if message := data_store_http_parse_error_result(L); message != "" {
+			return message
+		}
+		if vm.IsBoolean(L, -2) && !vm.ArgBoolean(L, -2) {
+			return fmt.aprintf("DataStore HTTP backend operation %q failed with HTTP %d", data_store_backend_op_names[op], status)
+		}
+		return ""
+	}
+	if status == service.schematic.not_found_status {return ""}
+	if status < 200 || status >= 300 {
+		return data_store_http_status_error(op, status, body)
+	}
+	return ""
+}
+
+data_store_http_write :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	params: ^DataStore_Backend_Params,
+) -> string {
+	return data_store_http_op_only(L, service, .Write, params)
+}
+
+data_store_http_list_records :: proc(
+	L: ^vm.State,
+	service: ^DataStoreService,
+	op: DataStore_Backend_Op,
+	params: ^DataStore_Backend_Params,
+) -> (
+	records: [dynamic]DataStore_Record,
+	err: string,
+) {
+	if thread_err := data_store_http_thread_error(L, service); thread_err != "" {
+		return nil, thread_err
+	}
+	status, body, transport_err := data_store_http_perform(L, service, op, params)
+	defer delete(body)
+	if transport_err != "" {return nil, transport_err}
+
+	handled, parse_err := data_store_http_call_parse(L, service, op, params, status, body)
+	if parse_err != "" {return nil, parse_err}
+	if handled {
+		defer vm.Pop(L, 2)
+		if message := data_store_http_parse_error_result(L); message != "" {
+			return nil, message
+		}
+		records = make([dynamic]DataStore_Record, 0, 16)
+		if vm.IsTable(L, -2) {
+			array_index := vm.StackTop(L) - 1
+			for item_index in 1 ..= vm.RawLen(L, array_index) {
+				_ = vm.RawGetIndex(L, array_index, item_index)
+				record, record_err := data_store_record_from_lua(L, vm.StackTop(L), params.key)
+				vm.Pop(L)
+				if record_err != "" {
+					data_store_free_records(&records)
+					return nil, record_err
+				}
+				append(&records, record)
+			}
+		}
+		return records, ""
+	}
+
+	if status == service.schematic.not_found_status {
+		return nil, ""
+	}
+	if status < 200 || status >= 300 {
+		return nil, data_store_http_status_error(op, status, body)
+	}
+	parsed_records, ok := data_store_parse_wire_records(body)
+	if !ok {
+		return nil, strings.clone("DataStore HTTP backend returned an unreadable list")
+	}
+	return parsed_records, ""
 }

@@ -75,13 +75,14 @@ The callback receives no arguments and runs once for each registration. Register
 | Property | Type | Current value |
 | --- | --- | --- |
 | `PlaceId` | `number` | `0` |
+| `CurrentScene` | `string` | `"main"` |
 | `PlaceVersion` | `number` | `1` |
 | `GameId` | `number` | `0` |
 | `JobId` | `string` | `""` |
 | `PrivateServerId` | `string` | `""` |
 | `PrivateServerOwnerId` | `number` | `0` |
 
-These are currently placeholders, so don't treat them as unique identifiers for a running server.
+`PlaceId`, `PlaceVersion`, and `GameId` are placeholders; don't treat them as unique identifiers for a running server. `CurrentScene` is the exception: it's the scene you're in right now, and it changes when you teleport between scenes.
 
 ## Documented services
 
@@ -114,6 +115,7 @@ These are currently placeholders, so don't treat them as unique identifiers for 
 | `PlaytestService` | Launch local playtests and inspect or edit their live game trees (internal). |
 | [ProfilerService](/docs/services/ProfilerService) | Measure frame, rendering, script and memory workload. |
 | [ReflectionService](/docs/services/ReflectionService) | Inspect class and member metadata. |
+| [RenderSettings](/docs/services/RenderSettings) | Turn VSync on or off and cap the frame rate at runtime. |
 | `ReplicatedFirst` | Hold content clients need early in startup. |
 | `ReplicatedStorage` | Hold content both sides can access. |
 | [ReplicatorService](/docs/services/ReplicatorService) | Manage replication, visibility, network ownership and diagnostics. |

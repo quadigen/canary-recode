@@ -49,6 +49,12 @@ set_property(
         RASTER
 )
 
+option(
+    KINE_SKIA_DUAL_BACKEND
+    "Also compile Skia's OpenGL Ganesh backend in VULKAN builds"
+    ON
+)
+
 set(
     KINE_SKIA_GIT_TAG
     "12610b69511d842ef7c55c859a4d7e88f5c3efbe"
@@ -458,12 +464,17 @@ if(
                                                                                
 
     if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
+        if(KINE_SKIA_DUAL_BACKEND)
+            set(_kine_skia_use_gl "true")
+        else()
+            set(_kine_skia_use_gl "false")
+        endif()
         list(
             APPEND
             KINE_SKIA_GN_ARGS
 
             "skia_use_vulkan=true"
-            "skia_use_gl=false"
+            "skia_use_gl=${_kine_skia_use_gl}"
         )
     elseif(KINE_SKIA_BACKEND_UPPER STREQUAL "OPENGL")
         list(
@@ -716,6 +727,15 @@ if(KINE_SKIA_BACKEND_UPPER STREQUAL "VULKAN")
         PRIVATE
             KINE_SKIA_BUILD_VULKAN=1
     )
+
+    if(KINE_SKIA_DUAL_BACKEND)
+        target_compile_definitions(
+            kine_skia
+
+            PRIVATE
+                KINE_SKIA_BUILD_GL=1
+        )
+    endif()
 
     if(Vulkan_FOUND)
         target_link_libraries(

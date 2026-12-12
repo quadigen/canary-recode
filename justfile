@@ -14,7 +14,13 @@ resolve := if os() == "windows" { "Resolve-Path" } else { "realpath" }
                                                  
 debug_linker := if os() == "windows" { '-extra-linker-flags:"/LTCG /IGNORE:4099"' } else { "" }
 
-gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { "" }
+gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype -s"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic -s"' } else { "" }
+
+# Unstripped linker flags for the debug recipe (gns_linker strips on Linux/FreeBSD).
+gns_linker_debug := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { gns_linker }
+
+# Optimization flags for optimized builds (editor/client/server/templates/exports).
+odin_opt := "-o:aggressive -no-bounds-check -source-code-locations:none"
 
 default:
     @just --list
@@ -23,10 +29,10 @@ native-libs:
     cmake --build vendor/build --target KinemiumOdinLibraries --parallel 6
 
 build: native-libs
-    odin build src -o:speed -out:build/kinemium{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -out:build/kinemium{{exe}} {{gns_linker}}
 
 debug:
-    odin build src -debug -out:build/kinemium-debug{{exe}} {{debug_linker}} -define:TRACY_ENABLE=true {{gns_linker}}
+    odin build src -debug -out:build/kinemium-debug{{exe}} {{debug_linker}} -define:TRACY_ENABLE=true {{gns_linker_debug}}
 
 [windows]
 _kill:
@@ -37,7 +43,7 @@ _kill:
     @pkill -x kinemium || true
 
 release: _kill
-    odin build src -o:speed -out:build/kinemium{{exe}} -define:BUILD_TARGET=editor -define:RUNTIME_VERSION_DISPLAY={{version}} -define:RUNTIME_GIT_ENABLED=true -define:RUNTIME_GIT_COMMIT={{git_commit}} -define:RUNTIME_GIT_BRANCH={{git_branch}} {{gns_linker}}
+    odin build src {{odin_opt}} -out:build/kinemium{{exe}} -define:BUILD_TARGET=editor -define:RUNTIME_VERSION_DISPLAY={{version}} -define:RUNTIME_GIT_ENABLED=true -define:RUNTIME_GIT_COMMIT={{git_commit}} -define:RUNTIME_GIT_BRANCH={{git_branch}} {{gns_linker}}
 
 [windows]
 wasm:
@@ -82,7 +88,7 @@ run: build
 
                                                                                                   
 build-local-editor editor_dir="../kinemium-editor/internal":
-    odin build src -o:speed -out:build/kinemium{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -out:build/kinemium{{exe}} {{gns_linker}}
 
                                                           
 run-local-editor editor_dir="../kinemium-editor/internal": (build-local-editor editor_dir)
@@ -192,6 +198,7 @@ tests_gui := '''
     path2d_smoke
     gif_image_smoke
     gui_component_smoke
+    textbox_set_selection_smoke
     text_box_multi_cursor_smoke
     native_sdk_gui_render_smoke
     player_gui_smoke
@@ -817,7 +824,7 @@ test-odin-compositor:
     odin test src/engine/renderer/compositor '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/native_compositor_lifecycle_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/odin_compositor_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
-    odin build src -o:speed -out:build/kinemium-odin-release-verify -define:BUILD_TARGET=editor {{gns_linker}}
+    odin build src {{odin_opt}} -out:build/kinemium-odin-release-verify -define:BUILD_TARGET=editor {{gns_linker}}
 
 csg-bake: native-libs
     odin build tools/csg_bake -out:build/kine-csg-bake{{exe}} -thread-count:2
@@ -857,15 +864,15 @@ fmt:
     odinfmt -w src
 
 editor:
-    odin build src -define:BUILD_TARGET=editor -out:build/kinemium-editor{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -define:BUILD_TARGET=editor -out:build/kinemium-editor{{exe}} {{gns_linker}}
 
 client:
-    odin build src -define:BUILD_TARGET=client -out:build/kinemium-client{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -define:BUILD_TARGET=client -out:build/kinemium-client{{exe}} {{gns_linker}}
 
 player: client
 
 server:
-    odin build src -define:BUILD_TARGET=server -out:build/kinemium-server{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -define:BUILD_TARGET=server -out:build/kinemium-server{{exe}} {{gns_linker}}
 
 [windows]
 release-templates:
@@ -880,13 +887,13 @@ release-templates:
     cp build/kinemium-client rel/kinemium-client-{{os()}}-{{arch()}}
 
 server-bake map address="0.0.0.0" port="1234":
-    odin build src -define:BUILD_TARGET=server -define:KINE_MODE=server -define:KINE_ADDRESS={{address}} -define:KINE_PORT={{port}} -define:KINE_EMBED="$({{resolve}} '{{map}}')" -out:build/kinemium-server{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -define:BUILD_TARGET=server -define:KINE_MODE=server -define:KINE_ADDRESS={{address}} -define:KINE_PORT={{port}} -define:KINE_EMBED="$({{resolve}} '{{map}}')" -out:build/kinemium-server{{exe}} {{gns_linker}}
 
 client-bake address="" map="" port="1234":
-    odin build src -define:BUILD_TARGET=client -define:KINE_MODE=client {{ if address != "" { "-define:KINE_ADDRESS=" + address + " " } else { "" } }}-define:KINE_PORT={{port}} {{ if map != "" { "-define:KINE_EMBED=\"$(" + resolve + " '" + map + "')\" " } else { "" } }}-out:build/kinemium-client{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -define:BUILD_TARGET=client -define:KINE_MODE=client {{ if address != "" { "-define:KINE_ADDRESS=" + address + " " } else { "" } }}-define:KINE_PORT={{port}} {{ if map != "" { "-define:KINE_EMBED=\"$(" + resolve + " '" + map + "')\" " } else { "" } }}-out:build/kinemium-client{{exe}} {{gns_linker}}
 
 custom startup target="client" noedit="false":
-    odin build src -define:BUILD_TARGET={{target}} -define:LUAU_STARTUP="$({{resolve}} '{{startup}}')" -define:NOEDITOR={{noedit}} -out:build/kinemium-custom{{exe}} {{gns_linker}}
+    odin build src {{odin_opt}} -define:BUILD_TARGET={{target}} -define:LUAU_STARTUP="$({{resolve}} '{{startup}}')" -define:NOEDITOR={{noedit}} -out:build/kinemium-custom{{exe}} {{gns_linker}}
 
 run-editor:
     odin run src -define:BUILD_TARGET=editor {{gns_linker}}

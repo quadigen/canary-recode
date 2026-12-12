@@ -170,6 +170,8 @@ Environment_Update_Step :: proc(environment: ^Environment, vm_state: ^vm.VM, del
 		profiling.frame_flush()
 	}
 
+	services.Scene_Process_Pending(&environment.services, vm_state.L)
+
 	{
 		tracy.ZoneNC("Packages Update", 0x61AFEF)
 		z := profiling.Begin("Packages Update", 0x61AFEF)

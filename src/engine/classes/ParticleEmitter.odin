@@ -4,6 +4,7 @@ import kineffi "../bindings"
 import datatypes "../datatypes"
 import enums "../enum"
 import vm "../vm"
+import "core:fmt"
 import "core:math"
 import "core:strings"
 
@@ -41,6 +42,7 @@ ParticleEmitter_Settings :: struct {
 	collision_friction:    f32,
 	color:                 datatypes.ColorSequence,
 	size:                  datatypes.NumberSequence,
+	squash:                datatypes.NumberSequence,
 	transparency:          datatypes.NumberSequence,
 	light_emission:        f32,
 	brightness:            f32,
@@ -54,6 +56,25 @@ ParticleEmitter_Settings :: struct {
 	flipbook_layout:       enums.ParticleFlipbookLayout,
 	flipbook_mode:         enums.ParticleFlipbookMode,
 	flipbook_framerate:    datatypes.NumberRange,
+	alpha_erosion:         datatypes.NumberSequence,
+	detail_enabled:        bool,
+	detail_content:        datatypes.Content,
+	detail_size:           datatypes.NumberSequence,
+	detail_squash:         datatypes.NumberSequence,
+	detail_scroll_speed_x: datatypes.NumberSequence,
+	detail_scroll_speed_y: datatypes.NumberSequence,
+	detail_rotation:       datatypes.NumberRange,
+	detail_rot_speed:      datatypes.NumberRange,
+	warp_enabled:          bool,
+	warp_content:          datatypes.Content,
+	base_warp_strength:    datatypes.NumberSequence,
+	detail_warp_strength:  datatypes.NumberSequence,
+	warp_size:             datatypes.NumberSequence,
+	warp_squash:           datatypes.NumberSequence,
+	warp_scroll_speed_x:   datatypes.NumberSequence,
+	warp_scroll_speed_y:   datatypes.NumberSequence,
+	warp_rotation:         datatypes.NumberRange,
+	warp_rot_speed:        datatypes.NumberRange,
 }
 
 ParticleEmitter :: struct {
@@ -63,9 +84,15 @@ ParticleEmitter :: struct {
 	emission_credit: f32,
 	simulation_time: f32,
 	draw_items:      [dynamic]kineffi.KineFilamentParticleItem,
+	effect_draw_items: [dynamic]kineffi.KineFilamentParticleFxItem,
 	mesh_draw_items: [dynamic]kineffi.KineFilamentDrawItem,
 	native_texture:  ^kineffi.KineFilamentTex,
+	native_detail_texture: ^kineffi.KineFilamentTex,
+	native_warp_texture: ^kineffi.KineFilamentTex,
 	texture_context: ^kineffi.KineFilamentContext,
+	fx_texture_context: ^kineffi.KineFilamentContext,
+	detail_texture_attempted: bool,
+	warp_texture_attempted: bool,
 }
 
 particle_emitter_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -78,6 +105,7 @@ particle_emitter_construct :: proc(renderer: ^Renderer_Object, data_model: rawpt
 		speed                 = {5, 5},
 		color                 = datatypes.ColorSequence_New({1, 1, 1}),
 		size                  = datatypes.NumberSequence_New(1),
+		squash                = datatypes.NumberSequence_New(0),
 		turbulence_frequency  = 1,
 		fluid_radius          = 1,
 		transparency          = datatypes.NumberSequence_New(0),
@@ -87,6 +115,25 @@ particle_emitter_construct :: proc(renderer: ^Renderer_Object, data_model: rawpt
 		collision_friction    = 0.2,
 		emission_direction    = .Top,
 		flipbook_framerate    = {1, 30},
+		alpha_erosion         = datatypes.NumberSequence_New(0),
+		detail_enabled        = false,
+		detail_content        = datatypes.Content_From_URI("builtin://particles/detail-cloud"),
+		detail_size           = datatypes.NumberSequence_New(1),
+		detail_squash         = datatypes.NumberSequence_New(0),
+		detail_scroll_speed_x = datatypes.NumberSequence_New(0),
+		detail_scroll_speed_y = datatypes.NumberSequence_New(0),
+		detail_rotation       = {0, 0},
+		detail_rot_speed      = {0, 0},
+		warp_enabled          = false,
+		warp_content          = datatypes.Content_From_URI("builtin://particles/warp-simplex"),
+		base_warp_strength    = datatypes.NumberSequence_New(1),
+		detail_warp_strength  = datatypes.NumberSequence_New(1),
+		warp_size             = datatypes.NumberSequence_New(1),
+		warp_squash           = datatypes.NumberSequence_New(0),
+		warp_scroll_speed_x   = datatypes.NumberSequence_New(0),
+		warp_scroll_speed_y   = datatypes.NumberSequence_New(0),
+		warp_rotation         = {0, 0},
+		warp_rot_speed        = {0, 0},
 	}
 	return &emitter.object
 }
@@ -94,12 +141,28 @@ particle_emitter_construct :: proc(renderer: ^Renderer_Object, data_model: rawpt
 particle_emitter_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	emitter := cast(^ParticleEmitter)object
 	particle_emitter_release_texture(emitter, renderer)
+	particle_emitter_release_effect_textures(emitter, renderer)
 	delete(emitter.texture)
+	delete(emitter.detail_content.uri)
+	delete(emitter.warp_content.uri)
 	datatypes.ColorSequence_Destroy(emitter.color)
 	datatypes.NumberSequence_Destroy(emitter.size)
+	datatypes.NumberSequence_Destroy(emitter.squash)
 	datatypes.NumberSequence_Destroy(emitter.transparency)
+	datatypes.NumberSequence_Destroy(emitter.alpha_erosion)
+	datatypes.NumberSequence_Destroy(emitter.detail_size)
+	datatypes.NumberSequence_Destroy(emitter.detail_squash)
+	datatypes.NumberSequence_Destroy(emitter.detail_scroll_speed_x)
+	datatypes.NumberSequence_Destroy(emitter.detail_scroll_speed_y)
+	datatypes.NumberSequence_Destroy(emitter.base_warp_strength)
+	datatypes.NumberSequence_Destroy(emitter.detail_warp_strength)
+	datatypes.NumberSequence_Destroy(emitter.warp_size)
+	datatypes.NumberSequence_Destroy(emitter.warp_squash)
+	datatypes.NumberSequence_Destroy(emitter.warp_scroll_speed_x)
+	datatypes.NumberSequence_Destroy(emitter.warp_scroll_speed_y)
 	delete(emitter.particles)
 	delete(emitter.draw_items)
+	delete(emitter.effect_draw_items)
 	delete(emitter.mesh_draw_items)
 	Object_Destroy(object)
 	free(emitter)
@@ -110,12 +173,48 @@ particle_emitter_clone :: proc(source, destination: ^Object) {
 	dst := cast(^ParticleEmitter)destination
 	datatypes.ColorSequence_Destroy(dst.color)
 	datatypes.NumberSequence_Destroy(dst.size)
+	datatypes.NumberSequence_Destroy(dst.squash)
 	datatypes.NumberSequence_Destroy(dst.transparency)
+	datatypes.NumberSequence_Destroy(dst.alpha_erosion)
+	datatypes.NumberSequence_Destroy(dst.detail_size)
+	datatypes.NumberSequence_Destroy(dst.detail_squash)
+	datatypes.NumberSequence_Destroy(dst.detail_scroll_speed_x)
+	datatypes.NumberSequence_Destroy(dst.detail_scroll_speed_y)
+	datatypes.NumberSequence_Destroy(dst.base_warp_strength)
+	datatypes.NumberSequence_Destroy(dst.detail_warp_strength)
+	datatypes.NumberSequence_Destroy(dst.warp_size)
+	datatypes.NumberSequence_Destroy(dst.warp_squash)
+	datatypes.NumberSequence_Destroy(dst.warp_scroll_speed_x)
+	datatypes.NumberSequence_Destroy(dst.warp_scroll_speed_y)
+	particle_emitter_release_effect_textures(cast(^ParticleEmitter)destination, source.signal_registry.renderer)
+	delete(dst.detail_content.uri)
+	delete(dst.warp_content.uri)
 	dst.settings = src.settings
 	dst.texture = strings.clone(src.texture)
+	dst.detail_content = datatypes.Content_Clone(src.detail_content)
+	dst.warp_content = datatypes.Content_Clone(src.warp_content)
 	dst.color = datatypes.ColorSequence_Clone(src.color)
 	dst.size = datatypes.NumberSequence_Clone(src.size)
+	dst.squash = datatypes.NumberSequence_Clone(src.squash)
 	dst.transparency = datatypes.NumberSequence_Clone(src.transparency)
+	dst.alpha_erosion = datatypes.NumberSequence_Clone(src.alpha_erosion)
+	dst.detail_size = datatypes.NumberSequence_Clone(src.detail_size)
+	dst.detail_squash = datatypes.NumberSequence_Clone(src.detail_squash)
+	dst.detail_scroll_speed_x = datatypes.NumberSequence_Clone(src.detail_scroll_speed_x)
+	dst.detail_scroll_speed_y = datatypes.NumberSequence_Clone(src.detail_scroll_speed_y)
+	dst.base_warp_strength = datatypes.NumberSequence_Clone(src.base_warp_strength)
+	dst.detail_warp_strength = datatypes.NumberSequence_Clone(src.detail_warp_strength)
+	dst.warp_size = datatypes.NumberSequence_Clone(src.warp_size)
+	dst.warp_squash = datatypes.NumberSequence_Clone(src.warp_squash)
+	dst.warp_scroll_speed_x = datatypes.NumberSequence_Clone(src.warp_scroll_speed_x)
+	dst.warp_scroll_speed_y = datatypes.NumberSequence_Clone(src.warp_scroll_speed_y)
+	dst.particles = nil
+	dst.draw_items = nil
+	dst.effect_draw_items = nil
+	dst.mesh_draw_items = nil
+	dst.native_detail_texture = nil
+	dst.native_warp_texture = nil
+	dst.fx_texture_context = nil
 }
 
 particle_emitter_get :: proc(
@@ -183,6 +282,8 @@ particle_emitter_get :: proc(
 		datatypes.Push_ColorSequence(L, types, emitter.color)
 	case "Size":
 		datatypes.Push_NumberSequence(L, types, emitter.size)
+	case "Squash":
+		datatypes.Push_NumberSequence(L, types, emitter.squash)
 	case "Transparency":
 		datatypes.Push_NumberSequence(L, types, emitter.transparency)
 	case "LightEmission":
@@ -234,6 +335,44 @@ particle_emitter_get :: proc(
 		)
 	case "FlipbookFramerate":
 		datatypes.Push_NumberRange(L, types, emitter.flipbook_framerate)
+	case "AlphaErosion":
+		datatypes.Push_NumberSequence(L, types, emitter.alpha_erosion)
+	case "DetailEnabled":
+		vm.PushBoolean(L, emitter.detail_enabled)
+	case "DetailContent":
+		datatypes.Push_Content(L, types, datatypes.Content_Clone(emitter.detail_content))
+	case "DetailSize":
+		datatypes.Push_NumberSequence(L, types, emitter.detail_size)
+	case "DetailSquash":
+		datatypes.Push_NumberSequence(L, types, emitter.detail_squash)
+	case "DetailScrollSpeedX":
+		datatypes.Push_NumberSequence(L, types, emitter.detail_scroll_speed_x)
+	case "DetailScrollSpeedY":
+		datatypes.Push_NumberSequence(L, types, emitter.detail_scroll_speed_y)
+	case "DetailRotation":
+		datatypes.Push_NumberRange(L, types, emitter.detail_rotation)
+	case "DetailRotSpeed":
+		datatypes.Push_NumberRange(L, types, emitter.detail_rot_speed)
+	case "WarpEnabled":
+		vm.PushBoolean(L, emitter.warp_enabled)
+	case "WarpContent":
+		datatypes.Push_Content(L, types, datatypes.Content_Clone(emitter.warp_content))
+	case "BaseWarpStrength":
+		datatypes.Push_NumberSequence(L, types, emitter.base_warp_strength)
+	case "DetailWarpStrength":
+		datatypes.Push_NumberSequence(L, types, emitter.detail_warp_strength)
+	case "WarpSize":
+		datatypes.Push_NumberSequence(L, types, emitter.warp_size)
+	case "WarpSquash":
+		datatypes.Push_NumberSequence(L, types, emitter.warp_squash)
+	case "WarpScrollSpeedX":
+		datatypes.Push_NumberSequence(L, types, emitter.warp_scroll_speed_x)
+	case "WarpScrollSpeedY":
+		datatypes.Push_NumberSequence(L, types, emitter.warp_scroll_speed_y)
+	case "WarpRotation":
+		datatypes.Push_NumberRange(L, types, emitter.warp_rotation)
+	case "WarpRotSpeed":
+		datatypes.Push_NumberRange(L, types, emitter.warp_rot_speed)
 	case "VelocitySpread":
 		vm.PushNumber(L, f64(emitter.spread_angle.X))
 	case "Emit", "Clear":
@@ -336,6 +475,16 @@ particle_emitter_set :: proc(
 		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
 		datatypes.NumberSequence_Destroy(emitter.size)
 		emitter.size = value
+	case "Squash":
+		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
+		if !particle_emitter_sequence_is_finite(value) || len(value.Keypoints) > 20 {
+			datatypes.NumberSequence_Destroy(value)
+			_ = vm.RaiseError(L, "Squash must be finite and contain at most 20 keypoints")
+			return true
+		}
+		particle_emitter_sequence_clamp(&value, -0.99, 0.99)
+		datatypes.NumberSequence_Destroy(emitter.squash)
+		emitter.squash = value
 	case "Transparency":
 		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
 		datatypes.NumberSequence_Destroy(emitter.transparency)
@@ -377,6 +526,93 @@ particle_emitter_set :: proc(
 	case "FlipbookFramerate":
 		value := datatypes.Arg_NumberRange(L, index, types)
 		emitter.flipbook_framerate = {clamp(value.Min, 0, 120), clamp(value.Max, 0, 120)}
+	case "AlphaErosion":
+		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
+		if !particle_emitter_sequence_is_finite(value) || len(value.Keypoints) > 20 {
+			datatypes.NumberSequence_Destroy(value)
+			_ = vm.RaiseError(L, "AlphaErosion must be finite and contain at most 20 keypoints")
+			return true
+		}
+		particle_emitter_sequence_clamp(&value, 0, 1)
+		datatypes.NumberSequence_Destroy(emitter.alpha_erosion)
+		emitter.alpha_erosion = value
+	case "DetailEnabled":
+		value := vm.ArgBoolean(L, index)
+		if value && !emitter.detail_enabled && emitter.native_detail_texture == nil {
+			emitter.detail_texture_attempted = false
+		}
+		emitter.detail_enabled = value
+	case "DetailContent":
+		value := datatypes.Content_Clone(datatypes.Arg_Content(L, index, types))
+		delete(emitter.detail_content.uri)
+		emitter.detail_content = value
+		particle_emitter_release_effect_textures(emitter, object.signal_registry.renderer)
+	case "DetailSize", "DetailSquash", "DetailScrollSpeedX", "DetailScrollSpeedY",
+	     "BaseWarpStrength", "DetailWarpStrength", "WarpSize", "WarpSquash",
+	     "WarpScrollSpeedX", "WarpScrollSpeedY":
+		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
+		if !particle_emitter_sequence_is_finite(value) || len(value.Keypoints) > 20 {
+			datatypes.NumberSequence_Destroy(value)
+			_ = vm.RaiseError(L, fmt.tprintf("%s must be finite and contain at most 20 keypoints", key))
+			return true
+		}
+		switch key {
+		case "DetailSize", "WarpSize":
+			particle_emitter_sequence_clamp(&value, 0.001, 1000)
+		case "DetailSquash", "WarpSquash":
+			particle_emitter_sequence_clamp(&value, -0.99, 0.99)
+		case "BaseWarpStrength", "DetailWarpStrength":
+			particle_emitter_sequence_clamp(&value, 0, 10)
+		case:
+			particle_emitter_sequence_clamp(&value, -1000, 1000)
+		}
+		switch key {
+		case "DetailSize":
+			datatypes.NumberSequence_Destroy(emitter.detail_size); emitter.detail_size = value
+		case "DetailSquash":
+			datatypes.NumberSequence_Destroy(emitter.detail_squash); emitter.detail_squash = value
+		case "DetailScrollSpeedX":
+			datatypes.NumberSequence_Destroy(emitter.detail_scroll_speed_x); emitter.detail_scroll_speed_x = value
+		case "DetailScrollSpeedY":
+			datatypes.NumberSequence_Destroy(emitter.detail_scroll_speed_y); emitter.detail_scroll_speed_y = value
+		case "BaseWarpStrength":
+			datatypes.NumberSequence_Destroy(emitter.base_warp_strength); emitter.base_warp_strength = value
+		case "DetailWarpStrength":
+			datatypes.NumberSequence_Destroy(emitter.detail_warp_strength); emitter.detail_warp_strength = value
+		case "WarpSize":
+			datatypes.NumberSequence_Destroy(emitter.warp_size); emitter.warp_size = value
+		case "WarpSquash":
+			datatypes.NumberSequence_Destroy(emitter.warp_squash); emitter.warp_squash = value
+		case "WarpScrollSpeedX":
+			datatypes.NumberSequence_Destroy(emitter.warp_scroll_speed_x); emitter.warp_scroll_speed_x = value
+		case "WarpScrollSpeedY":
+			datatypes.NumberSequence_Destroy(emitter.warp_scroll_speed_y); emitter.warp_scroll_speed_y = value
+		}
+	case "DetailRotation", "DetailRotSpeed", "WarpRotation", "WarpRotSpeed":
+		value := datatypes.Arg_NumberRange(L, index, types)
+		if math.is_nan(value.Min) || math.is_nan(value.Max) ||
+		   math.is_inf(value.Min) || math.is_inf(value.Max) {
+			_ = vm.RaiseError(L, fmt.tprintf("%s must contain finite values", key))
+			return true
+		}
+		value = {clamp(value.Min, -100000, 100000), clamp(value.Max, -100000, 100000)}
+		switch key {
+		case "DetailRotation": emitter.detail_rotation = value
+		case "DetailRotSpeed": emitter.detail_rot_speed = value
+		case "WarpRotation": emitter.warp_rotation = value
+		case "WarpRotSpeed": emitter.warp_rot_speed = value
+		}
+	case "WarpEnabled":
+		value := vm.ArgBoolean(L, index)
+		if value && !emitter.warp_enabled && emitter.native_warp_texture == nil {
+			emitter.warp_texture_attempted = false
+		}
+		emitter.warp_enabled = value
+	case "WarpContent":
+		value := datatypes.Content_Clone(datatypes.Arg_Content(L, index, types))
+		delete(emitter.warp_content.uri)
+		emitter.warp_content = value
+		particle_emitter_release_effect_textures(emitter, object.signal_registry.renderer)
 	case "VelocitySpread":
 		value := particle_emitter_number(L, index, 0, 360)
 		emitter.spread_angle = {value, value}
@@ -395,6 +631,23 @@ particle_emitter_vector3_is_finite :: proc(value: datatypes.Vector3) -> bool {
 		!math.is_inf(value.y) &&
 		!math.is_inf(value.z) \
 	)
+}
+
+particle_emitter_sequence_is_finite :: proc(sequence: datatypes.NumberSequence) -> bool {
+	for point in sequence.Keypoints {
+		if math.is_nan(point.Time) || math.is_nan(point.Value) || math.is_nan(point.Envelope) ||
+		   math.is_inf(point.Time) || math.is_inf(point.Value) || math.is_inf(point.Envelope) {
+			return false
+		}
+	}
+	return true
+}
+
+particle_emitter_sequence_clamp :: proc(sequence: ^datatypes.NumberSequence, minimum, maximum: f32) {
+	for &point in sequence.Keypoints {
+		point.Value = clamp(point.Value, minimum, maximum)
+		point.Envelope = clamp(point.Envelope, 0, max(abs(minimum), abs(maximum)))
+	}
 }
 
 particle_emitter_number :: proc(L: ^vm.State, index: int, minimum, maximum: f32) -> f32 {
@@ -472,6 +725,7 @@ Register_ParticleEmitter :: proc(registry: ^Registry) {
 			"CollisionFriction",
 			"Color",
 			"Size",
+			"Squash",
 			"Transparency",
 			"LightEmission",
 			"Brightness",
@@ -485,6 +739,25 @@ Register_ParticleEmitter :: proc(registry: ^Registry) {
 			"FlipbookLayout",
 			"FlipbookMode",
 			"FlipbookFramerate",
+			"AlphaErosion",
+			"DetailEnabled",
+			"DetailContent",
+			"DetailSize",
+			"DetailSquash",
+			"DetailScrollSpeedX",
+			"DetailScrollSpeedY",
+			"DetailRotation",
+			"DetailRotSpeed",
+			"WarpEnabled",
+			"WarpContent",
+			"BaseWarpStrength",
+			"DetailWarpStrength",
+			"WarpSize",
+			"WarpSquash",
+			"WarpScrollSpeedX",
+			"WarpScrollSpeedY",
+			"WarpRotation",
+			"WarpRotSpeed",
 		},
 		methods = []string{"Emit", "Clear"},
 	)

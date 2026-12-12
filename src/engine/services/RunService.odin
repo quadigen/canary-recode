@@ -20,6 +20,7 @@ Render_Binding :: struct {
 	name:         string,
 	priority:     i32,
 	callback_ref: i32,
+	session:      u32,
 }
 
 RunService :: struct {
@@ -174,6 +175,7 @@ run_service_namecall :: proc(
 			vm.ReleaseValue(L, service.callbacks[existing].callback_ref)
 			service.callbacks[existing].priority = priority
 			service.callbacks[existing].callback_ref = callback_ref
+			service.callbacks[existing].session = Scene_Thread_Session(service.data_model, L)
 		} else {
 			append(
 				&service.callbacks,
@@ -181,6 +183,7 @@ run_service_namecall :: proc(
 					name = strings.clone(name),
 					priority = priority,
 					callback_ref = callback_ref,
+					session = Scene_Thread_Session(service.data_model, L),
 				},
 			)
 		}

@@ -30,6 +30,10 @@ local attachment = Instance.new("Attachment", part)
 attachment.Position = Vector3.new(1, 0, 0)
 emitter = Instance.new("ParticleEmitter", attachment)
 assert(not emitter.Is3D)
+assert(not emitter.DetailEnabled and not emitter.WarpEnabled)
+assert(emitter.AlphaErosion.Keypoints[1].Value == 0)
+assert(emitter.DetailContent.Uri == "builtin://particles/detail-cloud")
+assert(emitter.WarpContent.Uri == "builtin://particles/warp-simplex")
 emitter.Is3D = true
 assert(emitter.Is3D)
 emitter.Enabled = false
@@ -38,7 +42,30 @@ emitter.Speed = NumberRange.new(2)
 emitter.Lifetime = NumberRange.new(0.25)
 emitter.Color = ColorSequence.new(Color3.new(0, 1, 0))
 emitter.Size = NumberSequence.new(2, 1)
+emitter.Squash = NumberSequence.new(0.2, 0.4)
 emitter.Transparency = NumberSequence.new(0, 1)
+emitter.AlphaErosion = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 0),
+    NumberSequenceKeypoint.new(1, 1),
+})
+emitter.DetailEnabled = true
+emitter.DetailContent = Content.fromUri("rbxassetid://101")
+emitter.DetailSize = NumberSequence.new(1.2, 0.8)
+emitter.DetailSquash = NumberSequence.new(0.1)
+emitter.DetailScrollSpeedX = NumberSequence.new(0.05)
+emitter.DetailScrollSpeedY = NumberSequence.new(-0.1)
+emitter.DetailRotation = NumberRange.new(15, 30)
+emitter.DetailRotSpeed = NumberRange.new(-10, 10)
+emitter.WarpEnabled = true
+emitter.WarpContent = Content.fromUri("rbxassetid://202")
+emitter.BaseWarpStrength = NumberSequence.new(1, 1.5)
+emitter.DetailWarpStrength = NumberSequence.new(0.75)
+emitter.WarpSize = NumberSequence.new(1.1)
+emitter.WarpSquash = NumberSequence.new(-0.1)
+emitter.WarpScrollSpeedX = NumberSequence.new(0.2)
+emitter.WarpScrollSpeedY = NumberSequence.new(-0.3)
+emitter.WarpRotation = NumberRange.new(5, 25)
+emitter.WarpRotSpeed = NumberRange.new(-20, 20)
 emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
 emitter.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
 
@@ -46,10 +73,24 @@ local clone = emitter:Clone()
 assert(clone:IsA("ParticleEmitter"))
 assert(clone.Is3D)
 assert(clone.Speed.Min == 2 and clone.Size.Keypoints[1].Value == 2)
+assert(clone.Squash.Keypoints[2].Value == 0.4)
+assert(clone.AlphaErosion.Keypoints[2].Value == 1)
+assert(clone.DetailEnabled and clone.WarpEnabled)
+assert(clone.DetailContent.Uri == "rbxassetid://101")
+assert(clone.WarpContent.Uri == "rbxassetid://202")
+assert(clone.DetailScrollSpeedY.Keypoints[1].Value == -0.1)
+assert(clone.BaseWarpStrength.Keypoints[2].Value == 1.5)
+assert(clone.DetailWarpStrength.Keypoints[1].Value == 0.75)
 clone.Is3D = false
 assert(emitter.Is3D and not clone.Is3D)
 clone.Size = NumberSequence.new(9)
+clone.Squash = NumberSequence.new(0)
+clone.DetailSize = NumberSequence.new(9)
+clone.DetailContent = Content.fromUri("rbxassetid://303")
 assert(emitter.Size.Keypoints[1].Value == 2)
+assert(emitter.Squash.Keypoints[1].Value == 0.2)
+assert(emitter.DetailSize.Keypoints[1].Value == 1.2)
+assert(emitter.DetailContent.Uri == "rbxassetid://101")
 clone:Destroy()
 
 emitter.Orientation = Enum.ParticleOrientation.VelocityParallel

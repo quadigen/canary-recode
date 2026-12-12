@@ -4,10 +4,55 @@
 package services
 
 import target "../target"
+import "core:strings"
 
 PAYLOAD_MAGIC :: "KINEPAY1"
-PAYLOAD_VERSION :: u8(2)
+PAYLOAD_VERSION :: u8(5)
+PAYLOAD_V4_VERSION :: u8(4)
+PAYLOAD_V3_VERSION :: u8(3)
+PAYLOAD_V2_VERSION :: u8(2)
 PAYLOAD_LEGACY_VERSION :: u8(1)
+
+// Render_Backend is the requested renderer backend baked into exports.
+// Default means "whatever this build prefers" (Vulkan on desktop, OpenGL
+// on Android/web).
+Render_Backend :: enum u8 {
+	Default,
+	Vulkan,
+	OpenGL,
+}
+
+Render_Backend_Name :: proc(backend: Render_Backend) -> string {
+	switch backend {
+	case .Vulkan:
+		return "Vulkan"
+	case .OpenGL:
+		return "OpenGL"
+	case .Default:
+	}
+	return "Vulkan"
+}
+
+Render_Backend_From_String :: proc(value: string) -> (Render_Backend, bool) {
+	if strings.equal_fold(value, "vulkan") {return .Vulkan, true}
+	if strings.equal_fold(value, "opengl") || strings.equal_fold(value, "gl") {
+		return .OpenGL, true
+	}
+	if strings.equal_fold(value, "default") || strings.equal_fold(value, "auto") {
+		return .Default, true
+	}
+	return .Default, false
+}
+
+// Render_Settings are the VSync / frame-rate / backend / potato defaults
+// baked into an export payload (and read back at startup). max_fps 0
+// means unlimited.
+Render_Settings :: struct {
+	vsync:   bool,
+	max_fps: int,
+	backend: Render_Backend,
+	potato:  bool,
+}
 PAYLOAD_MAX_NATIVE_EXTENSIONS :: 128
 PAYLOAD_MAX_NATIVE_EXTENSION_NAME_BYTES :: 255
 PAYLOAD_MAX_NATIVE_EXTENSION_MANIFEST_BYTES :: 1024 * 1024
@@ -33,6 +78,14 @@ Payload :: struct {
 	name:              string,
 	map_bytes:         []u8,
 	native_extensions: []Payload_Native_Extension,
+	// v3+: render defaults (backend since v4, potato since v5).
+	// render_given distinguishes a payload that explicitly turned VSync
+	// off from a legacy payload.
+	vsync:             bool,
+	max_fps:           int,
+	backend:           Render_Backend,
+	potato:            bool,
+	render_given:      bool,
 }
 
 
@@ -67,6 +120,7 @@ Payload_Region :: proc(p: Payload) -> (region: []u8, ok: bool) {
 			return nil, false
 		}
 	}
+	max_fps := clamp(p.max_fps, 0, 1000)
 	region = make(
 		[]u8,
 		8 +
@@ -80,7 +134,8 @@ Payload_Region :: proc(p: Payload) -> (region: []u8, ok: bool) {
 		len(name_bytes) +
 		4 +
 		len(p.map_bytes) +
-		extension_metadata_size,
+		extension_metadata_size +
+		5,
 	)
 	offset := 0
 	copy(region[offset:], PAYLOAD_MAGIC); offset += 8
@@ -103,6 +158,10 @@ Payload_Region :: proc(p: Payload) -> (region: []u8, ok: bool) {
 		payload_write_le_u32(region, offset, u32(len(manifest_bytes))); offset += 4
 		copy(region[offset:], manifest_bytes); offset += len(manifest_bytes)
 	}
+	region[offset] = u8(1 if p.vsync else 0); offset += 1
+	payload_write_le_u16(region, offset, u16(max_fps)); offset += 2
+	region[offset] = u8(p.backend); offset += 1
+	region[offset] = u8(1 if p.potato else 0); offset += 1
 	return region, true
 }
 
@@ -116,7 +175,11 @@ Payload_Parse_Region :: proc(region: []u8) -> (payload: Payload, ok: bool) {
 	}
 	offset = 8
 	version := region[offset]
-	if version != PAYLOAD_VERSION && version != PAYLOAD_LEGACY_VERSION {
+	if version != PAYLOAD_VERSION &&
+	   version != PAYLOAD_V4_VERSION &&
+	   version != PAYLOAD_V3_VERSION &&
+	   version != PAYLOAD_V2_VERSION &&
+	   version != PAYLOAD_LEGACY_VERSION {
 		return {}, false
 	}
 	offset += 1
@@ -185,6 +248,29 @@ Payload_Parse_Region :: proc(region: []u8) -> (payload: Payload, ok: bool) {
 			library_name  = library_name,
 		}
 		offset += manifest_len
+	}
+	if version == PAYLOAD_V3_VERSION || version == PAYLOAD_V4_VERSION || version == PAYLOAD_VERSION {
+		trailer := 5
+		if version == PAYLOAD_V3_VERSION {trailer = 3} else if version == PAYLOAD_V4_VERSION {trailer = 4}
+		if offset + trailer != len(region) {
+			delete(payload.native_extensions)
+			return {}, false
+		}
+		payload.vsync = region[offset] != 0
+		payload.max_fps = int(payload_read_le_u16(region, offset + 1))
+		payload.render_given = true
+		if version == PAYLOAD_V4_VERSION || version == PAYLOAD_VERSION {
+			backend_value := Render_Backend(region[offset + 3])
+			if backend_value > .OpenGL {
+				delete(payload.native_extensions)
+				return {}, false
+			}
+			payload.backend = backend_value
+		}
+		if version == PAYLOAD_VERSION {
+			payload.potato = region[offset + 4] != 0
+		}
+		return payload, true
 	}
 	if offset != len(region) {
 		delete(payload.native_extensions)

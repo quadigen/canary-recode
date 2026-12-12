@@ -931,7 +931,10 @@ static void kine_ddgi_upload_rows(KineFilamentContext* ctx, KineDdgiState* state
 
 static void kine_update_ddgi(KineFilamentContext* ctx) {
     const auto& options = ctx->advancedEffects[19];
-    const bool enabled = ctx->renderWorld && ctx->camera && options.enabled && options.values[0] > 0.0f;
+    // DDGI scene acceleration/probe textures assume the Vulkan backend;
+    // on OpenGL engines the probe workers dereference missing GPU
+    // resources and crash. Degrade to no DDGI intensity on GL.
+    const bool enabled = !ctx->glEngine && ctx->renderWorld && ctx->camera && options.enabled && options.values[0] > 0.0f;
     if (!enabled) {
         if (ctx->ddgi) ctx->ddgi->active = false;
         kine_ddgi_set_intensity(ctx, 0.0f);

@@ -195,6 +195,7 @@ foreign lib {
 	Kine_VulkanCompositor_CreateForSDLWindowWithBackend :: proc(sdlWindow: rawptr, width: i32, height: i32, backend: ^KineVulkanCompositorBackend) -> ^KineVulkanCompositor ---
 	Kine_VulkanCompositor_Destroy :: proc(compositor: ^KineVulkanCompositor) ---
 	Kine_VulkanCompositor_Resize :: proc(compositor: ^KineVulkanCompositor, width: i32, height: i32) -> i32 ---
+	Kine_VulkanCompositor_SetPresentPolicy :: proc(compositor: ^KineVulkanCompositor, modePolicy: u32) -> i32 ---
 	Kine_VulkanCompositor_IsReady :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
 	Kine_VulkanCompositor_UsesOdinBackend :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
 	Kine_VulkanCompositor_IsDeviceLost :: proc(compositor: ^KineVulkanCompositor) -> i32 ---

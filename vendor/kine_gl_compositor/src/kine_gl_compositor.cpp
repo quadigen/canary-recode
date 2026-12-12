@@ -258,6 +258,14 @@ struct KineGLCompositor {
 	KGLuint overlayTexture = 0;
 	KineSkiaSurface *overlaySurface = nullptr;
 
+	// Backdrop layer: base + scene composited for UI backdrop effects.
+	// Retained after compositing so the next frame's 2D pass can sample
+	// the previous frame's 3D viewport (Sample3DViewport backdrops).
+	KGLuint backdropFbo = 0;
+	KGLuint backdropTexture = 0;
+	KineSkiaSurface *backdropSurface = nullptr;
+	bool backdropValid = false;
+
 	// Filament offscreen scene texture.
 	KGLuint sceneTexture = 0;
 	int sceneWidth = 0;
@@ -475,6 +483,8 @@ static bool kine_gl_build_pipeline(KineGLCompositor *c) {
 static void kine_gl_destroy_framebuffers(KineGLCompositor *c) {
 	kine_gl_destroy_layer(c->baseFbo, c->baseTexture, c->baseSurface);
 	kine_gl_destroy_layer(c->overlayFbo, c->overlayTexture, c->overlaySurface);
+	kine_gl_destroy_layer(c->backdropFbo, c->backdropTexture, c->backdropSurface);
+	c->backdropValid = false;
 }
 
 static bool kine_gl_create_framebuffers(KineGLCompositor *c, int width, int height) {
@@ -486,6 +496,10 @@ static bool kine_gl_create_framebuffers(KineGLCompositor *c, int width, int heig
 	}
 	if (!kine_gl_create_layer(
 			c, width, height, c->overlayFbo, c->overlayTexture, c->overlaySurface)) {
+		return false;
+	}
+	if (!kine_gl_create_layer(
+			c, width, height, c->backdropFbo, c->backdropTexture, c->backdropSurface)) {
 		return false;
 	}
 
@@ -701,6 +715,61 @@ extern "C" void *Kine_GL_Compositor_BeginOverlay(KineGLCompositor *c) {
 	return c->overlaySurface;
 }
 
+static void kine_gl_draw_quad(
+	KineGLCompositor *c, KGLuint texture, float rx, float ry, float rw, float rh,
+	float ux, float uy, float uw, float uh) {
+	g_procs.BindTexture(KGL_TEXTURE_2D, texture);
+	g_procs.Uniform4f(c->uRect, rx, ry, rw, rh);
+	g_procs.Uniform4f(c->uUV, ux, uy, uw, uh);
+	g_procs.DrawArrays(KGL_TRIANGLES, 0, 6);
+}
+
+// Composites the base 2D layer and the Filament scene texture into the
+// retained backdrop layer and returns its Skia surface. UI backdrop
+// effects snapshot this surface before the overlay is drawn.
+extern "C" void *Kine_GL_Compositor_BeginBackdrop(KineGLCompositor *c) {
+	if (c == nullptr || !c->ready || c->backdropSurface == nullptr) {
+		return nullptr;
+	}
+	SDL_GL_MakeCurrent(c->window, c->glContext);
+	Kine_Skia_GL_ResetContext(c->skiaContext);
+	g_procs.BindFramebuffer(KGL_FRAMEBUFFER, c->backdropFbo);
+	g_procs.Viewport(0, 0, c->width, c->height);
+	g_procs.UseProgram(c->program);
+	g_procs.BindVertexArray(c->vao);
+	g_procs.ActiveTexture(KGL_TEXTURE0);
+	if (c->uTex >= 0) {
+		g_procs.Uniform1i(c->uTex, 0);
+	}
+	g_procs.Uniform2f(
+		c->uSize, static_cast<KGLfloat>(c->width), static_cast<KGLfloat>(c->height));
+
+	const float fullW = static_cast<float>(c->width);
+	const float fullH = static_cast<float>(c->height);
+	g_procs.Disable(KGL_BLEND);
+	kine_gl_draw_quad(c, c->baseTexture, 0.0f, 0.0f, fullW, fullH, 0.0f, 0.0f, 1.0f, 1.0f);
+	if (c->sceneTexture != 0 && c->viewportWidth > 0 && c->viewportHeight > 0) {
+		const float gx = static_cast<float>(c->viewportX);
+		const float gy =
+			static_cast<float>(c->height - (c->viewportY + c->viewportHeight));
+		const float vw = static_cast<float>(c->viewportWidth);
+		const float vh = static_cast<float>(c->viewportHeight);
+		kine_gl_draw_quad(
+			c, c->sceneTexture, gx, gy, vw, vh, gx / fullW, gy / fullH, vw / fullW, vh / fullH);
+	}
+	g_procs.BindVertexArray(0);
+	g_procs.BindTexture(KGL_TEXTURE_2D, 0);
+	c->backdropValid = true;
+	return c->backdropSurface;
+}
+
+extern "C" void *Kine_GL_Compositor_GetBackdropSurface(KineGLCompositor *c) {
+	if (c == nullptr || !c->backdropValid) {
+		return nullptr;
+	}
+	return c->backdropSurface;
+}
+
 extern "C" int Kine_GL_Compositor_EndFrame(KineGLCompositor *c) {
 	if (c == nullptr || !c->ready) {
 		return 0;
@@ -830,6 +899,16 @@ extern "C" void *Kine_GL_Compositor_BeginFrame(KineGLCompositor *c) {
 }
 
 extern "C" void *Kine_GL_Compositor_BeginOverlay(KineGLCompositor *c) {
+	(void)c;
+	return nullptr;
+}
+
+extern "C" void *Kine_GL_Compositor_BeginBackdrop(KineGLCompositor *c) {
+	(void)c;
+	return nullptr;
+}
+
+extern "C" void *Kine_GL_Compositor_GetBackdropSurface(KineGLCompositor *c) {
 	(void)c;
 	return nullptr;
 }

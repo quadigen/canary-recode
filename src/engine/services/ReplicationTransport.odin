@@ -140,6 +140,7 @@ Replication_Kind_Remote_Zstd :: u8(36)
 Replication_Kind_Disconnect :: u8(38)
 Replication_Kind_Join_Batch_Zstd :: u8(39)
 Replication_Kind_Webrtc_Signal :: u8(40)
+Replication_Kind_Scene_Teleport :: u8(45)
 REPLICATION_DIAG_KINDS :: 48
 
 Replication_Deformable_Cloth :: u8(0)
@@ -890,6 +891,7 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != Replication_Kind_World_Gravity &&
 		kind != Replication_Kind_Ownership_Policy &&
 		kind != Replication_Kind_Scene_Ready &&
+		kind != Replication_Kind_Scene_Teleport &&
 		kind != Replication_Kind_Class_Schema &&
 		kind != Replication_Kind_Class_Undefine &&
 		kind != Replication_Kind_Mod_Unload \
@@ -1939,6 +1941,8 @@ replication_receive :: proc(
 			CharacterService_Flush_Pending_Binds(service.data_model)
 			fmt.println("Network scene ready; client may now build its character")
 		}
+	case Replication_Kind_Scene_Teleport:
+		replication_receive_scene_teleport(service, L, peer, &reader)
 	case Replication_Kind_Ownership_Policy:
 		if service.mode != .Client ||
 		   peer != service.remote ||

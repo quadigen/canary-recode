@@ -1971,7 +1971,7 @@ native_plugin_service_datastore :: proc(
 		defer delete(err)
 		return transmute([]u8)err, 2
 	}
-	old, found, read_err := data_store_read_current(service, namespace, "worker", key)
+	old, found, read_err := data_store_read_current(service, nil, namespace, "worker", key)
 	if read_err != "" {
 		defer delete(read_err)
 		return transmute([]u8)read_err, 2
@@ -2007,6 +2007,7 @@ native_plugin_service_datastore :: proc(
 		defer data_store_free_record(&record)
 		if err := data_store_write_record(
 			service,
+			nil,
 			namespace,
 			"worker",
 			&record,

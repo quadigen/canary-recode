@@ -201,6 +201,35 @@ export_datamodel_snapshot :: proc(
 	[]u8,
 	serializer.Error,
 ) {
+	scenes: ^SceneService
+	if service != nil && service.data_model != nil {scenes = Scene_Service_Of(service.data_model.registry)}
+	if scenes == nil || scenes.active == "" {
+		return export_datamodel_stream(
+			service,
+			L,
+			output_file,
+			output_directory,
+			Scene_Entries(scenes),
+			Scene_Start(scenes),
+		)
+	}
+	current, err := export_datamodel_stream(service, L, output_file, output_directory, nil, "")
+	if !serializer.Error_Is_None(err) {return nil, err}
+	defer delete(current)
+	return Scene_Compose(scenes, current)
+}
+
+export_datamodel_stream :: proc(
+	service: ^ExportService,
+	L: ^vm.State,
+	output_file: string,
+	output_directory: string,
+	scenes: []serializer.Kine_Scene,
+	start_scene: string,
+) -> (
+	[]u8,
+	serializer.Error,
+) {
 	tracy.ZoneNC("KINE Scene Snapshot", 0xD19A66)
 	if service == nil || L == nil {
 		return nil, serializer.Error_Make(.Invalid_Argument, -1, "the service or VM is missing")
@@ -237,6 +266,8 @@ export_datamodel_snapshot :: proc(
 		project_path,
 		output_file,
 		output_directory,
+		scenes = scenes,
+		start_scene = start_scene,
 	)
 }
 

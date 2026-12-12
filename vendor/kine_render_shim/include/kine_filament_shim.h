@@ -126,6 +126,12 @@ typedef struct KineFilamentParticleItem {
 	double worldPosition[3];
 } KineFilamentParticleItem;
 
+typedef struct KineFilamentParticleFxItem {
+	KineFilamentParticleItem particle;
+	float fx[16];
+	float uv[4];
+} KineFilamentParticleFxItem;
+
 typedef struct KineGLTextureInfo {
 	unsigned int id;
 	int width;
@@ -164,6 +170,7 @@ typedef struct KineFilamentVulkanBackend {
 #define KINE_MAT_FADE 14
 #define KINE_MAT_NEON_FADE 15
 #define KINE_MAT_FOLIAGE 16
+#define KINE_MAT_PARTICLE_FX 17
 
 #define KINE_GIZMO_AXIS_NONE 0
 #define KINE_GIZMO_AXIS_X 1
@@ -184,6 +191,11 @@ typedef struct KineFilamentGizmo KineFilamentGizmo;
 
 KINE_API KineFilamentContext *Kine_Filament_Create(int width, int height);
 KINE_API KineFilamentContext *Kine_Filament_CreateForSDLWindow(void *sdlWindow, int width, int height);
+/* Creates a Filament context backed by the OpenGL engine, sharing the
+   currently-bound host GL context. The caller presents by blitting
+   Kine_Filament_GetColorTextureId() through its own GL compositor.
+   Returns NULL when no GL context is current or engine creation fails. */
+KINE_API KineFilamentContext *Kine_Filament_CreateForSDLWindowGL(void *sdlWindow, int width, int height);
 KINE_API KineFilamentContext *Kine_Filament_CreateForVulkanCompositor(
 	void *vulkanCompositor,
 	int width,
@@ -707,6 +719,14 @@ KINE_API void Kine_Filament_DrawParticles(
 	float uvOffsetY,
 	bool castShadows,
 	bool culling);
+
+KINE_API void Kine_Filament_DrawParticleEffects(
+	KineFilamentContext *ctx,
+	KineFilamentTex *baseTexture,
+	KineFilamentTex *detailTexture,
+	KineFilamentTex *warpTexture,
+	const KineFilamentParticleFxItem *items,
+	uint32_t itemCount);
 
 KINE_API void Kine_Filament_DrawMeshOutline(
 	KineFilamentContext *ctx,

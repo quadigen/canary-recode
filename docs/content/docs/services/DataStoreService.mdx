@@ -3,7 +3,7 @@ title: DataStoreService
 description: Save persistent key-value data to a local store on the server.
 ---
 
-`DataStoreService` gives you persistent storage that survives between sessions. Each data store is a named key-value map with an optional scope, backed by a local database on disk.
+`DataStoreService` gives you persistent storage that survives between sessions. Each data store is a named key-value map with an optional scope. Records live in a local database on disk by default, but you can send them to your own HTTP backend instead; see `SetBackend()` below.
 
 The service is server-only. Clients and editor sessions can't open data stores; asking for one from those contexts raises an error. Calls are synchronous even though their names end in `Async`, so a write completes before the call returns.
 
@@ -28,6 +28,7 @@ The database lives in `./kinemium_datastore` by default. Set the `KINEMIUM_DATAS
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
 | `LimitReached` | `boolean` | Read-only | `false` | Always reports `false`. |
+| `Backend` | `string` | Read-only | `"rocksdb"` | The active storage backend: `"rocksdb"` or `"http"`. Change it with `SetBackend()`. |
 
 ## Service methods
 
@@ -86,6 +87,98 @@ GetRequestBudgetForRequestType(requestType: any): number
 ```
 
 Always returns `60`. The argument is ignored and `LimitReached` never becomes true, so request throttling isn't currently enforced.
+
+### SetBackend and GetBackend
+
+```lua
+SetBackend(kind: string, schematic: table?): ()
+GetBackend(): string
+```
+
+Switches where records are stored: `"rocksdb"` for the local database, `"http"` for a backend you describe with a Luau *schematic* table. `GetBackend()` and the `Backend` property tell you which one is active. The switch takes effect on the very next call, and going back to `"rocksdb"` picks your local data up where you left it. Any other kind raises an error, as does `"http"` with no schematic, unless you've already configured one.
+
+The simplest schematic is just a `baseUrl`. You get a small default REST format: one JSON record per key, versions under `/versions/{version}`, sorted listings under `/sorted`:
+
+```lua
+DataStoreService:SetBackend("http", {
+    baseUrl = "https://api.example.com/v1",
+})
+```
+
+| Schematic field | Type | Description |
+| --- | --- | --- |
+| `baseUrl` | `string` | Prefix for relative paths. May contain `{datastore}`, `{scope}`, `{key}`, `{version}` placeholders (percent-encoded; add `!` for raw, e.g. `{key!}`). |
+| `headers` | `table` or `function(req)` | Extra headers on every request, as a table or a function returning one. |
+| `timeout` | `number` | Per-request timeout in seconds (default `15`). |
+| `retries` | `number` | Extra attempts on transport errors, `429`, and `5xx` (default `0`, max `5`). |
+| `notFoundStatus` | `number` | Status treated as "no such record" (default `404`). |
+| `encodeKey` | `function(value, field)` | Replaces percent-encoding for path placeholders. |
+| `request` | `function(req)` | Builds a full request table for every operation, overriding per-operation specs. |
+| `parse` | `table` or `function` | Per-operation (or global) response parsers; see below. |
+| `ops` | `table` | Per-operation specs can also live under an `ops` table. |
+
+You can reshape any of the eight operations: `get`, `getVersion`, `write`, `delete`, `listVersions`, `deleteVersion`, `listSorted`, `clear` (aliases like `set` and `remove` work too). Give an operation a path template, a request table, or a function that returns the whole request:
+
+```lua
+{
+    -- A path template; the method defaults per operation.
+    get = "/saves/{datastore}/{scope}/{key}",
+
+    -- A request table. `body` can be a template string, a table
+    -- (sent as JSON), or a function(req) returning either.
+    write = {
+        method = "POST",
+        path = "/saves/{datastore}/{scope}/{key}",
+        headers = { ["X-Api-Key"] = "secret" },
+        body = function(req)
+            return { key = req.key, coins = req.record.value.coins }
+        end,
+    },
+
+    -- Or a function that builds the request itself.
+    listVersions = function(req)
+        return { method = "GET", url = "/rpc/versions?key=" .. req.key }
+    end,
+}
+```
+
+The `req` table passed to builders contains `op`, `datastore`, `scope`, and when relevant `key`, `version`, `includeVersion`, `record` (the record being written, or the old record for `delete`), and `old`. Record tables have `key`, `value` (decoded), `version`, `createdTime`/`created_time`, `updatedTime`/`updated_time`, `metadata`, `userIds`, `sortValue`, and `hasSort`.
+
+A `parse` function receives `(response, req)` where `response` is `{status, body, Body, json}` (`json` is the decoded body, or `nil`). It returns, per operation kind:
+
+- `get`/`getVersion`: a record table, or `nil` for "not found".
+- `listVersions`/`listSorted`: an array of record tables.
+- `write`/`delete`/`deleteVersion`/`clear`: `true`/`nil` for success.
+
+Returning `nil, "message"` (or a lone string) from a parser fails the call with that message. With no parser, responses are expected in the default format: a record object (`key`, `value`, `version`, timestamps, `metadata`, `user_ids`, `sort_value`, `has_sort`; camelCase spellings work too), or an array of records (or an object wrapping one under `entries`, `records`, `results`, `items`, or `data`) for listings. Any `2xx` status, or your `notFoundStatus`, counts as success for writes.
+
+```lua
+local http = game:GetService("HttpService")
+DataStoreService:SetBackend("http", {
+    baseUrl = "https://api.example.com",
+    headers = { ["X-Api-Key"] = "secret" },
+    retries = 2,
+    write = { method = "POST", path = "/store/{key}" },
+    get = {
+        method = "POST",
+        path = "/fetch/{key}",
+        body = function(req) return { key = req.key } end,
+        parse = function(resp)
+            if resp.status == 404 then return nil end
+            local record = resp.json.record
+            if type(record.value) == "string" then
+                record.value = http:JSONDecode(record.value)
+            end
+            return record
+        end,
+    },
+})
+DataStoreService:SetBackend("rocksdb") -- back to the local database
+```
+
+For headless servers that can't run setup code first, the environment variables `KINEMIUM_DATASTORE_BACKEND=http` and `KINEMIUM_DATASTORE_BACKEND_URL=<url>` select the HTTP backend with the default format on startup.
+
+A few things to know about schematic functions: they run in your calling script, so script threads can use them freely. Native plugins that touch a store from their own threads get an error instead, unless your schematic needs no functions at all, in which case a plain `baseUrl` works fine there too. Loopback URLs always work; other private-network hosts follow `HttpService.AllowPrivateNetwork`. If one of your functions errors, the DataStore call fails with the same message.
 
 ## DataStore objects
 
@@ -279,11 +372,11 @@ pages:AdvanceToNextPageAsync()
 - Data stores are only available in server, standalone, and singleplayer runtimes.
 - Calls are blocking. A large write can stall the script that performs it.
 - Values are JSON-encoded, so datatypes without an encoding can't be stored.
-- There's no automatic retry, session locking, or cross-server coordination exposed to Luau.
+- There's no session locking or cross-server coordination. HTTP requests retry only when your schematic sets `retries`.
 - `LimitReached` and `GetRequestBudgetForRequestType()` are placeholders, not real throttling.
 - Removing a store or version is permanent.
 
 ## See also
 
-- `HttpService` for external persistence.
+- `HttpService`: the HTTP backend follows its private-network setting, and its `JSONDecode` is handy inside parsers.
 - `Players` for user IDs you can use as keys.

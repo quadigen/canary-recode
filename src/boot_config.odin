@@ -51,6 +51,11 @@ load_game_map :: proc(
 	} else if data, name, ok := embedded_map(); ok {
 		loaded = engine_runtime.Load_Map_From_Data(environment, script_vm, data, name)
 	}
+	if loaded {
+		scene := options.scene
+		if scene == "" {scene = services.Scene_Start_Name(&environment.services)}
+		loaded = services.Scene_Start_In(&environment.services, script_vm.L, scene)
+	}
 	if loaded {services.DataModel_Mark_Loaded(environment.services.data_model)}
 	return loaded
 }

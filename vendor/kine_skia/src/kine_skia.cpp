@@ -900,8 +900,18 @@ KINE_SKIA_API KineSkiaGLContext *Kine_Skia_GL_CreateContext(
 	if (backend && backend->getProcAddr) {
 		auto getProc = reinterpret_cast<GrGLGetProc>(backend->getProcAddr);
 
-
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+		// EGL platforms: the assembled interface queries the current
+		// EGL display for extensions, which is valid there.
 		glInterface = GrGLMakeAssembledInterface(backend->getProcContext, getProc);
+#else
+		// Desktop GL (GLX/WGL/CGL): the assembled interface's EGL
+		// extension query dereferences a bogus display on GLX. The
+		// native interface loads through the platform entry points
+		// and matches the caller's current context.
+		(void)getProc;
+		glInterface = GrGLMakeNativeInterface();
+#endif
 	} else {
 		glInterface = GrGLMakeNativeInterface();
 	}

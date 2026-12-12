@@ -64,6 +64,7 @@ GetWindowSize :: sdl.GetWindowSize
 PollEvent :: sdl.PollEvent
 GetTicksNS :: sdl.GetTicksNS
 Delay :: sdl.Delay
+DelayPrecise :: sdl.DelayPrecise
 GetKeyboardFocus :: sdl.GetKeyboardFocus
 GetMouseFocus :: sdl.GetMouseFocus
 GetWindowDisplayScale :: sdl.GetWindowDisplayScale

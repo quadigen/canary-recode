@@ -18,7 +18,8 @@ import "core:strings"
 KINE_MAGIC :: "KINE"
 
 
-KINE_VERSION :: 11
+KINE_VERSION :: 12
+KINE_SCENE_VERSION :: 12
 KINE_SYMBOL_VERSION :: 11
 KINE_TERRAIN_RAYMARCH_VERSION :: 10
 KINE_DOUBLE_COORDINATE_VERSION :: 9
@@ -3367,6 +3368,8 @@ Serialize :: proc(
 	project_output_file := "",
 	project_output_directory := "",
 	format_version: u8 = KINE_VERSION,
+	scenes: []Kine_Scene = nil,
+	start_scene := "",
 ) -> (
 	[]u8,
 	Error,
@@ -3391,6 +3394,8 @@ Serialize :: proc(
 		script_asset_root,
 		project_output_file,
 		project_output_directory,
+		scenes,
+		start_scene,
 	)
 }
 
@@ -3404,7 +3409,7 @@ Serialize_Legacy :: proc(
 	[]u8,
 	Error,
 ) {
-	return serialize(registry, L, object, KINE_LEGACY_VERSION, exclude_child, nil, "", "", "")
+	return serialize(registry, L, object, KINE_LEGACY_VERSION, exclude_child, nil, "", "", "", nil, "")
 }
 
 serialize :: proc(
@@ -3415,10 +3420,22 @@ serialize :: proc(
 	exclude_child: proc(parent: ^classes.Object, object: ^classes.Object) -> bool,
 	terrain: ^Kine_Terrain,
 	script_asset_root, project_output_file, project_output_directory: string,
+	scenes: []Kine_Scene,
+	start_scene: string,
 ) -> (
 	[]u8,
 	Error,
 ) {
+	if len(scenes) > 0 && version < KINE_SCENE_VERSION {
+		return nil, Error_Make(
+			.Unsupported_Version,
+			-1,
+			"scenes need KINE version %d; cannot save them as version %d",
+			KINE_SCENE_VERSION,
+			version,
+		)
+	}
+	if err := scene_table_validate(scenes, start_scene); !Error_Is_None(err) {return nil, err}
 	if registry == nil {
 		return nil, Error_Make(.Invalid_Argument, -1, "the class registry is nil")
 	}
@@ -3534,6 +3551,9 @@ serialize :: proc(
 			return nil, writer_error(&writer, .Internal, "could not write the asset table")
 		}
 	}
+	if version >= KINE_SCENE_VERSION {
+		write_scene_table(&writer, scenes, start_scene)
+	}
 
 
 	terrain_writer := Writer {
@@ -3610,6 +3630,7 @@ read_kine_header :: proc(reader: ^Reader) -> bool {
 
 
 	if version != KINE_VERSION &&
+	   version != KINE_SYMBOL_VERSION &&
 	   version != KINE_TERRAIN_RAYMARCH_VERSION &&
 	   version != KINE_DOUBLE_COORDINATE_VERSION &&
 	   version != KINE_REFERENCE_VERSION &&
@@ -3641,6 +3662,8 @@ Deserialize :: proc(
 	terrain: ^Kine_Terrain = nil,
 	service_properties: ^Loaded_Service_Properties = nil,
 	fresh_unique_ids := false,
+	scenes: ^[dynamic]Kine_Scene = nil,
+	start_scene: ^string = nil,
 ) -> (
 	^classes.Object,
 	Error,
@@ -3684,6 +3707,10 @@ Deserialize :: proc(
 
 
 	if version >= KINE_ASSET_VERSION && !read_asset_table(&reader) {
+		return nil, reader_take(&reader)
+	}
+	if version >= KINE_SCENE_VERSION && !read_scene_table(&reader, scenes, start_scene) {
+		if scenes != nil {Kine_Scenes_Destroy(scenes)}
 		return nil, reader_take(&reader)
 	}
 

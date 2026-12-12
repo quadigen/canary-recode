@@ -17,6 +17,7 @@ DataModel_Class := classes.Class_Info {
 Bind_To_Close_Callback :: struct {
 	reference:    i32,
 	capabilities: vm.Thread_Security_Capabilities,
+	session:      u32,
 }
 
 DataModel :: struct {
@@ -109,6 +110,8 @@ data_model_get :: proc(
 		signals.Push(L, data_model_ensure_loaded_signal(model))
 	case "PlaceId":
 		vm.PushNumber(L, 0)
+	case "CurrentScene":
+		vm.PushString(L, Scene_Active_Name(Scene_Service_Find(model.registry)))
 	case "PlaceVersion":
 		vm.PushNumber(L, 1)
 	case "GameId":
@@ -265,6 +268,7 @@ data_model_namecall :: proc(
 			Bind_To_Close_Callback {
 				reference = callback_ref,
 				capabilities = vm.GetThreadSecurityCapabilities(L),
+				session = Scene_Thread_Session(model, L),
 			},
 		)
 
@@ -308,7 +312,7 @@ data_model_parallel_get :: proc(
 	case "Loaded":
 		signals.Push(L, data_model_ensure_loaded_signal(cast(^DataModel)object))
 		return true
-	case "PlaceId", "PlaceVersion", "GameId", "JobId", "PrivateServerId", "PrivateServerOwnerId":
+	case "PlaceId", "CurrentScene", "PlaceVersion", "GameId", "JobId", "PrivateServerId", "PrivateServerOwnerId":
 		return data_model_get(L, object, d, e, key)
 	}
 	return false
@@ -357,6 +361,7 @@ Register_DataModel_Class :: proc(registry: ^classes.Registry) {
 		properties = []string {
 			"Loaded",
 			"PlaceId",
+			"CurrentScene",
 			"PlaceVersion",
 			"GameId",
 			"JobId",

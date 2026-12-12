@@ -115,6 +115,18 @@ Has_Path_Assets :: proc(data: []u8) -> bool {
 		if !length_ok {return false}
 		if _, skipped := read_bytes(&reader, int(length)); !skipped {return false}
 	}
+	if reader.version < KINE_SCENE_VERSION {return false}
+	if _, start_ok := read_string_view(&reader); !start_ok {return false}
+	scene_count, scene_count_ok := read_u32(&reader)
+	if !scene_count_ok || scene_count > KINE_MAX_SCENE_COUNT {return false}
+	for _ in 0 ..< scene_count {
+		if _, name_ok := read_string_view(&reader); !name_ok {return false}
+		length, length_ok := read_var_u32(&reader)
+		if !length_ok {return false}
+		scene, scene_ok := read_bytes(&reader, int(length))
+		if !scene_ok {return false}
+		if len(scene) > 0 && Has_Path_Assets(scene) {return true}
+	}
 	return false
 }
 
@@ -169,6 +181,8 @@ Deserialize_From_Data :: proc(
 	data: []u8,
 	terrain: ^Kine_Terrain = nil,
 	service_properties: ^Loaded_Service_Properties = nil,
+	scenes: ^[dynamic]Kine_Scene = nil,
+	start_scene: ^string = nil,
 ) -> (
 	^classes.Object,
 	Error,
@@ -185,8 +199,8 @@ Deserialize_From_Data :: proc(
 		}
 		defer delete(decompressed)
 
-		return Deserialize(registry, L, parent, decompressed, terrain, service_properties)
+		return Deserialize(registry, L, parent, decompressed, terrain, service_properties, false, scenes, start_scene)
 	}
 
-	return Deserialize(registry, L, parent, data, terrain, service_properties)
+	return Deserialize(registry, L, parent, data, terrain, service_properties, false, scenes, start_scene)
 }

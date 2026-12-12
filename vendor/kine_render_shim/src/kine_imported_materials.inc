@@ -17,7 +17,8 @@ static uint8_t kine_scene_geometry_layer(int kind, bool castsShadows) {
     if (overlay) return 2;
     if (kind == KINE_MAT_WATER || kind == KINE_MAT_GLASS) return KINE_REFRACTIVE_LAYER;
     if (kind == KINE_MAT_FORCEFIELD ||
-        kind == KINE_MAT_FADE || kind == KINE_MAT_NEON_FADE || kind == KINE_MAT_PARTICLE) return 1;
+        kind == KINE_MAT_FADE || kind == KINE_MAT_NEON_FADE ||
+        kind == KINE_MAT_PARTICLE || kind == KINE_MAT_PARTICLE_FX) return 1;
     return 1 | KINE_WATER_CONTACT_LAYER | (castsShadows ? KINE_SUN_RAYS_CASTER_LAYER : 0);
 }
 

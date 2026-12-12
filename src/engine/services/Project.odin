@@ -99,25 +99,23 @@ Project_Name_Is_Valid :: proc(name: string) -> bool {
 
 Project_Game_Settings :: struct {
 	name:        string,
-	description: string,
 	version:     string,
 	icon:        string,
-	creator:     string,
-	genre:       string,
-	website:     string,
-	tags:        string,
+	// Render defaults baked into playtests and exports. vsync defaults on;
+	// max_fps is a frame-rate cap where 0 means unlimited; backend is
+	// "Vulkan" or "OpenGL"; potato is the extremely-low-quality mode.
+	vsync:       bool,
+	max_fps:     int,
+	backend:     string,
+	potato:      bool,
 }
 
 project_game_settings_destroy :: proc(settings: ^Project_Game_Settings) {
 	if settings == nil {return}
 	delete(settings.name)
-	delete(settings.description)
 	delete(settings.version)
 	delete(settings.icon)
-	delete(settings.creator)
-	delete(settings.genre)
-	delete(settings.website)
-	delete(settings.tags)
+	delete(settings.backend)
 	settings^ = {}
 }
 
@@ -150,13 +148,11 @@ project_game_settings_defaults :: proc(project: ^KinemiumProject) -> Project_Gam
 	if name == "" {name = "Untitled Game"}
 	return Project_Game_Settings {
 		name = strings.clone(name),
-		description = strings.clone(project.description),
 		version = strings.clone("1.0.0"),
 		icon = "",
-		creator = "",
-		genre = strings.clone("All"),
-		website = "",
-		tags = "",
+		vsync = true,
+		max_fps = 0,
+		backend = strings.clone("Vulkan"),
 	}
 }
 
@@ -188,12 +184,6 @@ project_game_settings_read :: proc(service: ^ProjectService) -> (Project_Game_Se
 			settings.name = strings.clone(string(typed))
 		}
 	}
-	if raw, found := object["description"]; found {
-		if typed, ok := raw.(json.String); ok && len(typed) <= 2048 {
-			delete(settings.description)
-			settings.description = strings.clone(string(typed))
-		}
-	}
 	if raw, found := object["version"]; found {
 		if typed, ok := raw.(json.String); ok && project_game_version_valid(string(typed)) {
 			delete(settings.version)
@@ -207,28 +197,33 @@ project_game_settings_read :: proc(service: ^ProjectService) -> (Project_Game_Se
 			settings.icon = strings.clone(string(typed))
 		}
 	}
-	if raw, found := object["creator"]; found {
-		if typed, ok := raw.(json.String); ok && project_game_creator_valid(string(typed)) {
-			delete(settings.creator)
-			settings.creator = strings.clone(string(typed))
+	if raw, found := object["vsync"]; found {
+		if typed, ok := raw.(json.Boolean); ok {
+			settings.vsync = bool(typed)
 		}
 	}
-	if raw, found := object["genre"]; found {
-		if typed, ok := raw.(json.String); ok && project_game_genre_valid(string(typed)) {
-			delete(settings.genre)
-			settings.genre = strings.clone(string(typed))
+	if raw, found := object["maxFPS"]; found {
+		#partial switch typed in raw {
+		case json.Integer:
+			if typed >= 0 && typed <= 1000 {settings.max_fps = int(typed)}
+		case json.Float:
+			if typed >= 0 && typed <= 1000 && typed == f64(int(typed)) {
+				settings.max_fps = int(typed)
+			}
 		}
 	}
-	if raw, found := object["website"]; found {
-		if typed, ok := raw.(json.String); ok && project_game_website_valid(string(typed)) {
-			delete(settings.website)
-			settings.website = strings.clone(string(typed))
+	if raw, found := object["rendererBackend"]; found {
+		if typed, ok := raw.(json.String); ok {
+			if backend, backend_ok := Render_Backend_From_String(string(typed));
+			   backend_ok && backend != .Default {
+				delete(settings.backend)
+				settings.backend = strings.clone(Render_Backend_Name(backend))
+			}
 		}
 	}
-	if raw, found := object["tags"]; found {
-		if typed, ok := raw.(json.String); ok && project_game_tags_valid(string(typed)) {
-			delete(settings.tags)
-			settings.tags = strings.clone(string(typed))
+	if raw, found := object["potato"]; found {
+		if typed, ok := raw.(json.Boolean); ok {
+			settings.potato = bool(typed)
 		}
 	}
 	return settings, true
@@ -264,63 +259,21 @@ project_game_name_valid :: proc(name: string) -> bool {
 	return has_non_whitespace
 }
 
-project_game_creator_valid :: proc(creator: string) -> bool {
-	if len(creator) > 128 {return false}
-	for c in creator {
-		if c < 32 || c == 127 {return false}
-	}
-	return true
-}
 
-project_game_genre_valid :: proc(genre: string) -> bool {
-	switch genre {
-	case "",
-	     "All",
-	     "TownAndCity",
-	     "Fantasy",
-	     "SciFi",
-	     "Ninja",
-	     "Scary",
-	     "Pirate",
-	     "Adventure",
-	     "Sports",
-	     "Funny",
-	     "WildWest",
-	     "War",
-	     "SkatePark",
-	     "Tutorial":
-		return true
-	}
-	return false
-}
 
-project_game_website_valid :: proc(website: string) -> bool {
-	if website == "" {return true}
-	if len(website) <= len("https://") ||
-	   len(website) > 512 ||
-	   !strings.has_prefix(website, "https://") {return false}
-	for c in website {
-		if c <= 32 || c == 127 {return false}
-	}
-	return true
-}
 
-project_game_tags_valid :: proc(tags: string) -> bool {
-	if len(tags) > 512 {return false}
-	for c in tags {
-		if c < 32 || c == 127 {return false}
-	}
-	return true
-}
 
 project_game_icon_valid :: proc(project_path, icon: string) -> bool {
 	if icon == "" {return true}
+	ext := filepath.ext(icon)
+	is_ico := strings.equal_fold(ext, ".ico")
+	is_png := strings.equal_fold(ext, ".png")
 	if len(icon) > 512 ||
 	   !strings.has_prefix(icon, "assets/") ||
 	   strings.contains(icon, "..") ||
 	   strings.contains(icon, "\\") ||
 	   strings.contains(icon, ":") ||
-	   !strings.equal_fold(filepath.ext(icon), ".ico") {
+	   (!is_ico && !is_png) {
 		return false
 	}
 	absolute, err := filepath.join([]string{project_path, icon}, context.allocator)
@@ -329,27 +282,67 @@ project_game_icon_valid :: proc(project_path, icon: string) -> bool {
 	info, stat_err := os.lstat(absolute, context.allocator)
 	if stat_err != nil {return false}
 	defer os.file_info_delete(info, context.allocator)
-	return info.type == .Regular && info.size <= 16 * 1024 * 1024
+	if info.type != .Regular || info.size > 16 * 1024 * 1024 {return false}
+	header, header_err := os.read_entire_file(absolute, context.allocator)
+	if header_err != nil {return false}
+	defer delete(header)
+	if is_png {
+		signature := [8]u8{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+		if len(header) < len(signature) {return false}
+		for byte, i in signature {
+			if header[i] != byte {return false}
+		}
+		return true
+	}
+	// ICO magic: reserved 0, type 1 (icon) or 2 (cursor), count > 0.
+	return len(header) >= 4 &&
+	header[0] == 0 &&
+	header[1] == 0 &&
+	(header[2] == 1 || header[2] == 2) &&
+	(header[3] != 0 || len(header) > 4)
 }
 
 Project_Get_Game_Settings :: proc(service: ^ProjectService) -> (Project_Game_Settings, bool) {
 	return project_game_settings_read(service)
 }
 
+// Project_Render_Settings returns the active project's baked render
+// defaults (VSync / frame-rate cap) for playtests and exports.
+Project_Render_Settings :: proc(registry: ^Registry) -> (Render_Settings, bool) {
+	if registry == nil {return {}, false}
+	descriptor := Find_Service(registry, "Project")
+	if descriptor == nil || descriptor.object == nil {return {}, false}
+	settings, ok := Project_Get_Game_Settings(cast(^ProjectService)descriptor.object)
+	if !ok {return {}, false}
+	defer project_game_settings_destroy(&settings)
+	backend, backend_ok := Render_Backend_From_String(settings.backend)
+	if !backend_ok {backend = .Vulkan}
+	return Render_Settings {
+		vsync = settings.vsync,
+		max_fps = settings.max_fps,
+		backend = backend,
+		potato = settings.potato,
+	}, true
+}
+
 Project_Set_Game_Settings :: proc(
 	service: ^ProjectService,
-	name, description, version, icon, creator, genre, website, tags: string,
+	name, version, icon: string,
+	vsync: bool = true,
+	max_fps: int = 0,
+	backend: string = "Vulkan",
+	potato: bool = false,
 ) -> bool {
+	backend_value, backend_ok := Render_Backend_From_String(backend)
 	project := Project_Get_Active(service)
 	if project == nil ||
 	   !project_game_name_valid(name) ||
-	   len(description) > 2048 ||
 	   !project_game_version_valid(version) ||
 	   !project_game_icon_valid(project.path, icon) ||
-	   !project_game_creator_valid(creator) ||
-	   !project_game_genre_valid(genre) ||
-	   !project_game_website_valid(website) ||
-	   !project_game_tags_valid(tags) {
+	   max_fps < 0 ||
+	   max_fps > 1000 ||
+	   !backend_ok ||
+	   backend_value == .Default {
 		return false
 	}
 	path, path_ok := project_game_settings_path(project.path, true)
@@ -358,13 +351,12 @@ Project_Set_Game_Settings :: proc(
 	object := make(json.Object, context.temp_allocator)
 	object["schemaVersion"] = json.Integer(1)
 	object["name"] = json.String(name)
-	object["description"] = json.String(description)
 	object["version"] = json.String(version)
 	object["icon"] = json.String(icon)
-	object["creator"] = json.String(creator)
-	object["genre"] = json.String(genre)
-	object["website"] = json.String(website)
-	object["tags"] = json.String(tags)
+	object["vsync"] = json.Boolean(vsync)
+	object["maxFPS"] = json.Integer(max_fps)
+	object["rendererBackend"] = json.String(Render_Backend_Name(backend_value))
+	object["potato"] = json.Boolean(potato)
 	data, marshal_err := json.marshal(json.Value(object), {spec = .JSON}, context.temp_allocator)
 	if marshal_err != nil {return false}
 	return project_write_atomic(path, string(data))
@@ -377,23 +369,21 @@ Project_push_game_settings :: proc(L: ^vm.State, service: ^ProjectService) {
 		return
 	}
 	defer project_game_settings_destroy(&settings)
-	vm.NewTable(L, 0, 8)
+	vm.NewTable(L, 0, 7)
 	vm.PushString(L, settings.name)
 	vm.SetField(L, -2, "Name")
-	vm.PushString(L, settings.description)
-	vm.SetField(L, -2, "Description")
 	vm.PushString(L, settings.version)
 	vm.SetField(L, -2, "Version")
 	vm.PushString(L, settings.icon)
 	vm.SetField(L, -2, "Icon")
-	vm.PushString(L, settings.creator)
-	vm.SetField(L, -2, "Creator")
-	vm.PushString(L, settings.genre)
-	vm.SetField(L, -2, "Genre")
-	vm.PushString(L, settings.website)
-	vm.SetField(L, -2, "Website")
-	vm.PushString(L, settings.tags)
-	vm.SetField(L, -2, "Tags")
+	vm.PushBoolean(L, settings.vsync)
+	vm.SetField(L, -2, "VSync")
+	vm.PushNumber(L, f64(settings.max_fps))
+	vm.SetField(L, -2, "MaxFPS")
+	vm.PushString(L, settings.backend)
+	vm.SetField(L, -2, "Backend")
+	vm.PushBoolean(L, settings.potato)
+	vm.SetField(L, -2, "Potato")
 }
 
 Project_CreateFolders :: proc(project: KinemiumProject) -> bool {
@@ -1385,17 +1375,25 @@ Project_namecall :: proc(
 		case "ExitEditor":
 			ok = Project_Exit_Editor(service, vm.ArgOptionalBoolean(L, 2, false))
 		case "SetGameSettings":
+			// SetGameSettings(name, version, icon, vsync, maxFPS, backend,
+			// potato). The render args are optional so existing callers
+			// keep working; when omitted, keep current values.
+			existing, existing_ok := Project_Get_Game_Settings(service)
+			default_vsync := existing_ok && existing.vsync
+			default_max_fps := existing_ok ? existing.max_fps : 0
+			default_backend := existing_ok ? existing.backend : "Vulkan"
+			default_potato := existing_ok && existing.potato
 			ok = Project_Set_Game_Settings(
 				service,
 				vm.ArgString(L, 2),
-				vm.ArgOptionalString(L, 3, ""),
-				vm.ArgString(L, 4),
-				vm.ArgOptionalString(L, 5, ""),
-				vm.ArgOptionalString(L, 6, ""),
-				vm.ArgOptionalString(L, 7, "All"),
-				vm.ArgOptionalString(L, 8, ""),
-				vm.ArgOptionalString(L, 9, ""),
+				vm.ArgString(L, 3),
+				vm.ArgOptionalString(L, 4, ""),
+				vm.ArgOptionalBoolean(L, 5, default_vsync),
+				int(vm.ArgOptionalNumber(L, 6, f64(default_max_fps))),
+				vm.ArgOptionalString(L, 7, default_backend),
+				vm.ArgOptionalBoolean(L, 8, default_potato),
 			)
+			if existing_ok {project_game_settings_destroy(&existing)}
 		}
 		vm.PushBoolean(L, ok)
 		return 1, true
@@ -1506,29 +1504,9 @@ Project_Clear_Map :: proc(service: ^ProjectService) -> bool {
 }
 
 project_clear_map_impl :: proc(service: ^ProjectService, L: ^vm.State) {
-	clear_editor_selection(service.data_model.registry, L)
-	for name in MAP_CONTENT_SERVICES {
-		target := Service_Get_Service(&service.service, name)
-		if target == nil {continue}
-		for i := len(target.children) - 1; i >= 0; i -= 1 {
-			child := target.children[i]
-			if map_keep_child(target, child) {continue}
-			if name == "StarterPlayer" &&
-			   (child.name == "StarterPlayerScripts" || child.name == "StarterCharacterScripts") {
-				for len(child.children) > 0 {
-					classes.Destroy_Hierarchy(child.children[len(child.children) - 1])
-				}
-				continue
-			}
-			classes.Destroy_Hierarchy(child)
-		}
-	}
-	if object := Service_Get_Service(&service.service, "Terrain"); object != nil {
-		terrain := cast(^Terrain)object
-		empty: serializer.Kine_Terrain
-		Terrain_Read_Kine_Table(terrain, terrain.renderer, &empty)
-	}
-	DataModel_Mark_Loaded(service.data_model)
+	registry := service.data_model.registry
+	Clear_Map_Content(registry, L)
+	Scene_Library_Reset(Scene_Service_Of(registry))
 }
 
 

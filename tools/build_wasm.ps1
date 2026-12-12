@@ -144,7 +144,7 @@ $editorModules = if ($env:KINEMIUM_EDITOR_MODULES) { $env:KINEMIUM_EDITOR_MODULE
     Join-Path (Split-Path -Parent $repoRoot) "kinemium-editor/internal"
 }
 $odinArguments = @(
-    "build", (Join-Path $repoRoot "src"), "-target:js_wasm32", "-o:speed",
+    "build", (Join-Path $repoRoot "src"), "-target:js_wasm32", "-o:aggressive", "-no-bounds-check", "-source-code-locations:none",
     "-define:BUILD_TARGET=$BuildTarget",
     "-out:$(Join-Path $outputPath 'kinemium_engine.wasm')",
     "-extra-linker-flags:$linkFlags"

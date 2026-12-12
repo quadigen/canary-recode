@@ -52,6 +52,7 @@ emitter.Transparency = NumberSequence.new({
 | `CollisionFriction` | `number` | Read/write | Fraction of sideways relative velocity lost at each impact, from `0` to `1`. Defaults to `0.2`. |
 | `Color` | `ColorSequence` | Read/write | Color over each particle's lifetime. |
 | `Size` | `NumberSequence` | Read/write | Size over each particle's lifetime. |
+| `Squash` | `NumberSequence` | Read/write | Width and height deformation over each particle's lifetime. Defaults to `0`. |
 | `Transparency` | `NumberSequence` | Read/write | Transparency over each particle's lifetime. |
 | `LightEmission` | `number` | Read/write | Emissive strength, clamped to `0` through `1`. |
 | `Brightness` | `number` | Read/write | Particle brightness, clamped to `0` through `100`. |
@@ -65,9 +66,21 @@ emitter.Transparency = NumberSequence.new({
 | `FlipbookLayout` | `Enum.ParticleFlipbookLayout` | Read/write | Flipbook grid layout. |
 | `FlipbookMode` | `Enum.ParticleFlipbookMode` | Read/write | Flipbook playback mode. |
 | `FlipbookFramerate` | `NumberRange` | Read/write | Flipbook frame rate, each bound clamped to `0` through `120`. |
+| `AlphaErosion` | `NumberSequence` | Read/write | Progressively dissolves low-alpha regions of the base texture. Defaults to `0`. |
+| `DetailEnabled` | `boolean` | Read/write | Enables the secondary Detail texture layer. Defaults to `false`. |
+| `DetailContent` | `Content` | Read/write | Secondary texture. Defaults to `builtin://particles/detail-cloud`. |
+| `DetailSize`, `DetailSquash` | `NumberSequence` | Read/write | Detail texture scale and aspect deformation over the particle lifetime. |
+| `DetailScrollSpeedX`, `DetailScrollSpeedY` | `NumberSequence` | Read/write | Integrated horizontal and vertical UV scroll speeds over the particle lifetime. |
+| `DetailRotation`, `DetailRotSpeed` | `NumberRange` | Read/write | Initial Detail texture rotation and angular velocity, in degrees and degrees per second. |
+| `WarpEnabled` | `boolean` | Read/write | Enables the 2D RG vector-field Warp layer. Defaults to `false`. |
+| `WarpContent` | `Content` | Read/write | Warp displacement texture. Defaults to `builtin://particles/warp-simplex`. |
+| `BaseWarpStrength`, `DetailWarpStrength` | `NumberSequence` | Read/write | Distortion strength for the base and Detail textures. Both default to `1`. |
+| `WarpSize`, `WarpSquash` | `NumberSequence` | Read/write | Warp field scale and aspect deformation over the particle lifetime. |
+| `WarpScrollSpeedX`, `WarpScrollSpeedY` | `NumberSequence` | Read/write | Integrated horizontal and vertical Warp field scroll speeds. |
+| `WarpRotation`, `WarpRotSpeed` | `NumberRange` | Read/write | Initial Warp field rotation and angular velocity, in degrees and degrees per second. |
 | `VelocitySpread` | `number` | Read/write | Convenience setter for both `SpreadAngle` axes, clamped to `0` through `360`. |
 
-New emitters default to `Enabled = true`, `Rate = 20`, `Lifetime = NumberRange.new(5, 10)`, `Speed = NumberRange.new(5, 5)`, white `Color`, `Size = NumberSequence.new(1)`, and `Transparency = NumberSequence.new(0)`. `TurbulenceFrequency`, `FluidRadius`, and `Brightness` default to `1`; `CollisionRadius`, `CollisionRestitution`, and `CollisionFriction` default to `0.1`, `0.3`, and `0.2`. `FlipbookFramerate` defaults to `NumberRange.new(1, 30)`. `EmissionDirection` defaults to `Enum.NormalId.Top`; `Shape`, `ShapeInOut`, `ShapeStyle`, `Orientation`, `FlipbookLayout`, and `FlipbookMode` default to `Enum.ParticleEmitterShape.Box`, `Enum.ParticleEmitterShapeInOut.Outward`, `Enum.ParticleEmitterShapeStyle.Volume`, `Enum.ParticleOrientation.FacingCamera`, `Enum.ParticleFlipbookLayout.None`, and `Enum.ParticleFlipbookMode.Loop`, respectively. Other numeric and vector properties default to zero, booleans to `false`, and `Texture` to an empty string.
+New emitters default to `Enabled = true`, `Rate = 20`, `Lifetime = NumberRange.new(5, 10)`, `Speed = NumberRange.new(5, 5)`, white `Color`, `Size = NumberSequence.new(1)`, `Squash = NumberSequence.new(0)`, and `Transparency = NumberSequence.new(0)`. `TurbulenceFrequency`, `FluidRadius`, and `Brightness` default to `1`; `CollisionRadius`, `CollisionRestitution`, and `CollisionFriction` default to `0.1`, `0.3`, and `0.2`. `FlipbookFramerate` defaults to `NumberRange.new(1, 30)`. `AlphaErosion` defaults to `NumberSequence.new(0)`. Detail and Warp content use built-in cloud and simplex-noise textures, but both layers are disabled by default. `BaseWarpStrength` and `DetailWarpStrength` default to `NumberSequence.new(1)`. `EmissionDirection` defaults to `Enum.NormalId.Top`; `Shape`, `ShapeInOut`, `ShapeStyle`, `Orientation`, `FlipbookLayout`, and `FlipbookMode` default to `Enum.ParticleEmitterShape.Box`, `Enum.ParticleEmitterShapeInOut.Outward`, `Enum.ParticleEmitterShapeStyle.Volume`, `Enum.ParticleOrientation.FacingCamera`, `Enum.ParticleFlipbookLayout.None`, and `Enum.ParticleFlipbookMode.Loop`, respectively. Other numeric and vector properties default to zero, booleans to `false`, and `Texture` to an empty string.
 
 ## 3D particles
 
@@ -89,6 +102,39 @@ sparks.Transparency = NumberSequence.new({
 ```
 
 3D mode uses sphere geometry and maps `Texture` onto the sphere. `Orientation` and flipbook animation only affect sprite mode. Set `Is3D` back to `false` to return to camera-facing sprites.
+
+## Detail, Warp, and alpha erosion
+
+These sprite effects are independent and opt-in. Detail composites a second texture over the base texture after alpha erosion. It shares the particle's base `Size` and `Squash` deformation, with `DetailSize` and `DetailSquash` applying additional scale and aspect-ratio control to the secondary texture. Warp samples an RG vector field where `(0.5, 0.5)` is neutral; with strength `1`, the full red or green channel range can offset UVs by up to `0.1`. `DetailWarpStrength` only applies when both Detail and Warp are enabled. Scroll-speed sequences are integrated over particle age, so their rates can accelerate, slow down, or reverse along the lifetime.
+
+```lua
+local fire = Instance.new("ParticleEmitter", attachment)
+fire.Rate = 25
+fire.Lifetime = NumberRange.new(1, 1.6)
+fire.Speed = NumberRange.new(2, 4)
+
+fire.AlphaErosion = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 0),
+    NumberSequenceKeypoint.new(0.4, 0.15),
+    NumberSequenceKeypoint.new(1, 1),
+})
+
+fire.DetailEnabled = true
+fire.DetailSize = NumberSequence.new(1.1)
+fire.DetailScrollSpeedY = NumberSequence.new(-0.1)
+fire.DetailRotation = NumberRange.new(0, 360)
+
+fire.WarpEnabled = true
+fire.WarpSize = NumberSequence.new(1)
+fire.WarpScrollSpeedY = NumberSequence.new(-0.1)
+fire.BaseWarpStrength = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 1),
+    NumberSequenceKeypoint.new(1, 1.6),
+})
+fire.DetailWarpStrength = NumberSequence.new(1)
+```
+
+`DetailContent` and `WarpContent` accept `Content` values and are pre-populated with built-in defaults. Warp textures encode signed displacement in red and green, with `0.5` as zero displacement. These effects use the sprite rendering path; the engine's custom `Is3D` sphere mode does not apply Detail, Warp, or AlphaErosion. `NumberSequence` curves for these properties accept up to 20 keypoints.
 
 ## Liquid-like particles
 
@@ -174,7 +220,8 @@ Particles react to physics bodies but do not push those bodies. Collision sweeps
 - Particles are sampled from the configured emission shape; don't rely on a specific random distribution.
 - Fluid forces only interact with particles owned by the same emitter; use multiple emitters when independent fluids should not interact.
 - Changing `Texture` releases the previously loaded texture.
-- Color, size, and transparency sequences are copied on assignment.
+- Color, size, squash, transparency, and effect sequences are copied on assignment.
+- Effect textures are only loaded for enabled layers. Emitters with all three effects unused keep the legacy particle material path.
 - Physics settings are copied when an emitter is cloned.
 
 ## See also

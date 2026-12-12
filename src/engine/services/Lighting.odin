@@ -665,8 +665,28 @@ Lighting_Apply :: proc(
 	preset := Lighting_Get_Quality_Settings(service)
 	custom := service.quality_preset == .Custom
 
+	// Potato mode is stronger than the Low preset and the editor's fast
+	// viewport: quarter-resolution 3D, no post-processing, no shadows or
+	// effects. It is read live from RenderSettings so scripts, CLI flags,
+	// project/payload defaults, and the editor toggle all apply.
+	potato := false
+	if service.data_model != nil && service.data_model.registry != nil {
+		if render_settings := Render_Settings_Service(service.data_model.registry);
+		   render_settings != nil {
+			potato = render_settings_effective_potato(render_settings)
+		}
+	}
+	effects_fast := fast_viewport || potato
+	if potato {
+		preset.dynamic_resolution = true
+		preset.min_scale = 0.25
+		preset.hdr_quality = 0
+		preset.ao_quality = 0
+		custom = false
+	}
+
 	if clouds := effects.clouds;
-	   !fast_viewport && service.quality_preset != .Low && clouds != nil && clouds.enabled {
+	   !effects_fast && service.quality_preset != .Low && clouds != nil && clouds.enabled {
 		when ODIN_OS != .JS {kineffi.Kine_Filament_SetCloudResolutionScale(filament, custom ? clouds.resolution_scale : preset.cloud_scale)}
 		kineffi.Kine_Filament_SetCloudShadowOptions(
 			filament,
@@ -706,7 +726,8 @@ Lighting_Apply :: proc(
 
 	fingerprint := lighting_effects_fingerprint(service, effects)
 	fingerprint = lighting_hash_mix(fingerprint, lighting_advanced_fingerprint(service))
-	fingerprint = lighting_hash_bool(fingerprint, fast_viewport)
+	fingerprint = lighting_hash_bool(fingerprint, effects_fast)
+	fingerprint = lighting_hash_bool(fingerprint, potato)
 	sky: ^classes.Sky
 	for child in service.children {
 		if child != nil &&
@@ -787,7 +808,7 @@ Lighting_Apply :: proc(
 
 	kineffi.Kine_Filament_SetShadowOptions(
 		filament,
-		service.global_shadows && !fast_viewport && service.quality_preset != .Low,
+		service.global_shadows && !effects_fast && service.quality_preset != .Low,
 		preset.shadow_filter,
 	)
 	kineffi.Kine_Filament_SetShadowStrength(filament, f32(service.shadow_strength))
@@ -846,7 +867,7 @@ Lighting_Apply :: proc(
 	if bloom != nil {
 		kineffi.Kine_Filament_SetBloom(
 			filament,
-			bloom.enabled && !fast_viewport,
+			bloom.enabled && !effects_fast,
 			f32(max(0.0, bloom.intensity)),
 			i32(max(1.0, bloom.size)),
 			6,
@@ -858,7 +879,7 @@ Lighting_Apply :: proc(
 
 		kineffi.Kine_Filament_SetBloom(
 			filament,
-			blur.enabled && !fast_viewport,
+			blur.enabled && !effects_fast,
 			f32(blur.size / 100),
 			i32(max(1.0, blur.size)),
 			6,
@@ -872,7 +893,7 @@ Lighting_Apply :: proc(
 	if ao != nil {
 		kineffi.Kine_Filament_SetAmbientOcclusion(
 			filament,
-			ao.enabled && !fast_viewport && service.quality_preset != .Low,
+			ao.enabled && !effects_fast && service.quality_preset != .Low,
 			f32(ao.radius),
 			f32(ao.power),
 			f32(ao.intensity),
@@ -887,7 +908,7 @@ Lighting_Apply :: proc(
 		options := classes.DepthOfFieldEffect_Render_Options(dof)
 		kineffi.Kine_Filament_SetDepthOfField(
 			filament,
-			options[0] > 0 && !fast_viewport,
+			options[0] > 0 && !effects_fast,
 			options[1],
 			1,
 			options[2],
@@ -901,7 +922,7 @@ Lighting_Apply :: proc(
 
 
 	night_lift := (1.0 - f64(profile.daylight)) * 0.15
-	if color != nil && color.enabled && !fast_viewport {
+	if color != nil && color.enabled && !effects_fast {
 		kineffi.Kine_Filament_SetColorGrading(
 			filament,
 			f32(color.brightness + service.exposure_compensation + night_lift),
@@ -935,7 +956,7 @@ Lighting_Apply :: proc(
 		sun_rays.intensity > 0 &&
 		profile.direction.y > 0 &&
 		profile.intensity > 0 &&
-		!fast_viewport &&
+		!effects_fast &&
 		service.quality_preset != .Low
 	service.sun_rays_distance = 0
 	service.sun_rays_animated = false
@@ -959,7 +980,7 @@ Lighting_Apply :: proc(
 	)
 
 
-	if antialiasing != nil && antialiasing.enabled && !fast_viewport {
+	if antialiasing != nil && antialiasing.enabled && !effects_fast {
 		kineffi.Kine_Filament_SetAntiAliasing(
 			filament,
 			antialiasing.fxaa,
@@ -972,7 +993,7 @@ Lighting_Apply :: proc(
 	}
 
 	if dithering != nil {
-		kineffi.Kine_Filament_SetDithering(filament, dithering.enabled && !fast_viewport)
+		kineffi.Kine_Filament_SetDithering(filament, dithering.enabled && !effects_fast)
 	} else {
 		kineffi.Kine_Filament_SetDithering(filament, false)
 	}
@@ -987,7 +1008,7 @@ Lighting_Apply :: proc(
 	if reflections := effects.reflections;
 	   reflections != nil &&
 	   reflections.enabled &&
-	   !fast_viewport &&
+	   !effects_fast &&
 	   service.quality_preset != .Low {
 		kineffi.Kine_Filament_SetScreenSpaceReflections(
 			filament,
@@ -1001,7 +1022,7 @@ Lighting_Apply :: proc(
 		kineffi.Kine_Filament_SetScreenSpaceReflections(filament, false, 0.5, 0.05, 10.0, 0.5)
 	}
 
-	if vignette != nil && vignette.enabled && !fast_viewport {
+	if vignette != nil && vignette.enabled && !effects_fast {
 		kineffi.Kine_Filament_SetVignette(
 			filament,
 			true,
@@ -1017,9 +1038,11 @@ Lighting_Apply :: proc(
 		kineffi.Kine_Filament_SetVignette(filament, false, 0.5, 0.4, 0.5, 0, 0, 0, 0)
 	}
 
-	kineffi.Kine_Filament_SetPostProcessing(filament, true)
-	lighting_apply_advanced(service, filament, fast_viewport)
-	if fast_viewport {
+	kineffi.Kine_Filament_SetPostProcessing(filament, !potato)
+	lighting_apply_advanced(service, filament, effects_fast)
+	if potato {
+		kineffi.Kine_Filament_SetDynamicResolution(filament, true, 0.25, 0.25, 0, 0)
+	} else if effects_fast {
 		kineffi.Kine_Filament_SetDynamicResolution(filament, true, 0.5, 0.5, 0, 0)
 	}
 

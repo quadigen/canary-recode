@@ -5,12 +5,14 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import services "engine/services"
 import target "engine/target"
 
 Startup_Options :: struct {
 	address:              string,
 	port:                 u16,
 	map_path:             string,
+	scene:                string,
 	game_library:         string,
 	playtest:             bool,
 	playtest_tree_dir:    string,
@@ -26,6 +28,22 @@ Startup_Options :: struct {
 	username:             string,
 	project:              string,
 	fast_viewport:        bool,
+	// Render defaults: CLI flags (--vsync/--no-vsync/--max-fps) win over
+	// the export payload values (render_*).
+	vsync:                bool,
+	vsync_given:          bool,
+	max_fps:              int,
+	max_fps_given:        bool,
+	backend:              string,
+	backend_given:        bool,
+	potato:               bool,
+	potato_given:         bool,
+	render_vsync:         bool,
+	render_max_fps:       int,
+	render_backend:       string,
+	render_backend_given: bool,
+	render_potato:        bool,
+	render_given:         bool,
 }
 
 startup_options :: proc() -> (Startup_Options, bool) {
@@ -61,6 +79,16 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 		}
 	}
 	if self, self_ok := self_payload(); self_ok {
+		if self.render_given {
+			options.render_given = true
+			options.render_vsync = self.vsync
+			options.render_max_fps = self.max_fps
+			options.render_potato = self.potato
+			if self.backend != .Default {
+				options.render_backend_given = true
+				options.render_backend = services.Render_Backend_Name(self.backend)
+			}
+		}
 		if self.address != "" {
 			options.address = self.address
 		}
@@ -121,6 +149,13 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 			index += 1
 			options.map_path = args[index]
 			options.playtest = true
+		case "--scene":
+			if index + 1 >= len(args) || strings.has_prefix(args[index + 1], "--") {
+				fmt.eprintln("--scene requires a scene name")
+				return options, false
+			}
+			index += 1
+			options.scene = args[index]
 		case "--playtest-tree-dir":
 			if index + 1 >= len(args) {return options, false}
 			index += 1
@@ -147,6 +182,44 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 			role_given = true
 		case "--fast-viewport":
 			options.fast_viewport = true
+		case "--vsync":
+			options.vsync = true
+			options.vsync_given = true
+		case "--no-vsync":
+			options.vsync = false
+			options.vsync_given = true
+		case "--potato":
+			options.potato = true
+			options.potato_given = true
+		case "--no-potato":
+			options.potato = false
+			options.potato_given = true
+		case "--backend":
+			if index + 1 >= len(args) {
+				fmt.eprintln("--backend requires vulkan or opengl")
+				return options, false
+			}
+			index += 1
+			backend, backend_ok := services.Render_Backend_From_String(args[index])
+			if !backend_ok || backend == .Default {
+				fmt.eprintln("--backend must be vulkan or opengl")
+				return options, false
+			}
+			options.backend = services.Render_Backend_Name(backend)
+			options.backend_given = true
+		case "--max-fps":
+			if index + 1 >= len(args) {
+				fmt.eprintln("--max-fps requires a frame rate (0 = unlimited)")
+				return options, false
+			}
+			index += 1
+			value, ok := strconv.parse_int(args[index])
+			if !ok || value < 0 || value > 1000 {
+				fmt.eprintln("--max-fps must be between 0 and 1000 (0 = unlimited)")
+				return options, false
+			}
+			options.max_fps = value
+			options.max_fps_given = true
 		case "--script":
 			if index + 1 >=
 			   len(args) {fmt.eprintln("--script requires a file path"); return options, false}

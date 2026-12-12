@@ -99,6 +99,7 @@
 #include "kine_outline_mask_package.h"
 #include "kine_outline_package.h"
 #include "kine_particle_package.h"
+#include "kine_particle_fx_package.h"
 #include "kine_terrain_package.h"
 #include "kine_terrain_raymarch_package.h"
 #include "kine_water_package.h"
@@ -169,7 +170,7 @@ struct VkQueue_T;
 #if KINE_RUNTIME_SHADERS
 class KineRuntimeMaterialConfig final : public matp::Config {
   public:
-	KineRuntimeMaterialConfig() {
+	KineRuntimeMaterialConfig(bool glTarget = false) {
 #if defined(__ANDROID__)
 		mPlatform = Platform::MOBILE;
 #else
@@ -180,6 +181,9 @@ class KineRuntimeMaterialConfig final : public matp::Config {
 #else
 		mTargetApi = TargetApi::OPENGL;
 #endif
+		if (glTarget) {
+			mTargetApi = TargetApi::OPENGL;
+		}
 		mOptimizationLevel = Optimization::PERFORMANCE;
 		mFeatureLevel = filament::backend::FeatureLevel::FEATURE_LEVEL_1;
 		mIncludeEssl1 = false;
@@ -194,7 +198,9 @@ class KineRuntimeMaterialConfig final : public matp::Config {
 };
 #endif
 
-#if !KINE_FILAMENT_USE_VULKAN
+// GL helpers are compiled in every configuration so a Vulkan-configured
+// build can still create OpenGL-engine contexts at runtime (see
+// Kine_Filament_CreateForSDLWindowGL).
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <GL/gl.h>
@@ -298,6 +304,15 @@ static void kine_init_gl_ext() {
 	kine_glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)glXGetProcAddress((const GLubyte *)"glFramebufferTexture2D");
 #endif
 }
+
+#ifdef Success
+#undef Success
+#endif
+#ifdef Status
+#undef Status
+#endif
+#ifdef None
+#undef None
 #endif
 
 using namespace filament;
@@ -510,6 +525,9 @@ struct KineBatchKey {
 	float param1 = 0, param2 = 0, param3 = 0;
 	float transmission = 0;
 	float particleUvOffsetY = 0;
+	bool particleEffects = false;
+	KineTexHandle *detailTexture = nullptr;
+	KineTexHandle *warpTexture = nullptr;
 
 	bool castShadow = false;
 	bool receiveShadow = false;
@@ -522,8 +540,9 @@ struct KineBatchKey {
 			   originX == o.originX && originY == o.originY && originZ == o.originZ &&
 			   param1 == o.param1 && param2 == o.param2 && param3 == o.param3 &&
 			   transmission == o.transmission && particleUvOffsetY == o.particleUvOffsetY &&
-			   castShadow == o.castShadow && receiveShadow == o.receiveShadow &&
-			   culling == o.culling && texture == o.texture;
+			   particleEffects == o.particleEffects && detailTexture == o.detailTexture &&
+			   warpTexture == o.warpTexture && castShadow == o.castShadow &&
+			   receiveShadow == o.receiveShadow && culling == o.culling && texture == o.texture;
 	}
 };
 
@@ -542,6 +561,9 @@ struct KineBatchKeyHash {
 		mix(std::hash<float>()(k.param3));
 		mix(std::hash<float>()(k.transmission));
 		mix(std::hash<float>()(k.particleUvOffsetY));
+		mix(std::hash<bool>()(k.particleEffects));
+		mix(std::hash<void *>()(k.detailTexture));
+		mix(std::hash<void *>()(k.warpTexture));
 		mix(std::hash<bool>()(k.castShadow));
 		mix(std::hash<bool>()(k.receiveShadow));
 		mix(std::hash<bool>()(k.culling));
@@ -556,6 +578,10 @@ struct KinePendingBatch {
 	std::vector<math::float4> colors;
 
 	std::vector<float> uvScales;
+	std::vector<math::float4> particleFxDetail;
+	std::vector<math::float4> particleFxDetailMotion;
+	std::vector<math::float4> particleFxWarp;
+	std::vector<math::float4> particleFxWarpMotion;
 
 	uint64_t lastQueuedFrame = 0;
 	uint64_t lastRetainedListSerial = 0;
@@ -563,6 +589,7 @@ struct KinePendingBatch {
 	uint64_t transformHash = 1469598103934665603ULL;
 	uint64_t colorHash = 1469598103934665603ULL;
 	uint64_t uvHash = 1469598103934665603ULL;
+	uint64_t particleFxHash = 1469598103934665603ULL;
 
 	std::vector<uint64_t> instanceTransformHashes;
 };
@@ -576,6 +603,10 @@ struct KineBuiltBatch {
 	std::vector<MaterialInstance *> extraMaterials;
 	std::vector<math::float4> cachedColors;
 	std::vector<float> cachedUvs;
+	std::vector<math::float4> cachedParticleFxDetail;
+	std::vector<math::float4> cachedParticleFxDetailMotion;
+	std::vector<math::float4> cachedParticleFxWarp;
+	std::vector<math::float4> cachedParticleFxWarpMotion;
 };
 
 struct KinePersistentBatch {
@@ -584,6 +615,7 @@ struct KinePersistentBatch {
 	uint64_t transformHash = 0;
 	uint64_t colorHash = 0;
 	uint64_t uvHash = 0;
+	uint64_t particleFxHash = 0;
 	uint64_t boundsRevision = 0;
 
 	bool detached = false;
@@ -726,6 +758,14 @@ struct KineFilamentContext {
 	void *nativeWindow = nullptr;
 	bool renderToSwapChain = false;
 	bool useFilamentOwnedCompositor = false;
+	// Set when the swapchain was just recreated (creation/resize); the
+	// first beginFrame after that can transiently fail on the GL backend.
+	bool swapchainRecreated = false;
+	int beginFrameFailures = 0;
+	// True when this context's engine was created with the OpenGL backend.
+	// In a Vulkan-configured build this is set only for contexts created
+	// through Kine_Filament_CreateForSDLWindowGL.
+	bool glEngine = false;
 	KineFrameBudget frameBudget;
 	float backendPressureSeconds = 0.0f;
 	DynamicResolutionOptions authoredResolution{};
@@ -831,6 +871,7 @@ struct KineFilamentContext {
 	Material *outlineMaterial = nullptr;
 	Material *gizmoMaterial = nullptr;
 	Material *particleMaterial = nullptr;
+	Material *particleFxMaterial = nullptr;
 	Material *terrainMaterial = nullptr;
 	Material *terrainRaymarchMaterial = nullptr;
 	KineFilamentShader *grassShader = nullptr;
@@ -1017,6 +1058,74 @@ static int kine_vulkan_gpu_match_index(VkInstance instance, const char *name) no
 	return -1;
 }
 
+// On Windows the Vulkan loader also enumerates Mesa Dozen devices named
+// "Microsoft Direct3D12 (...)". Dozen reports a discrete GPU for the
+// underlying D3D12 adapter, so an automatic discrete-first pick can select
+// the translation layer over the native driver for the same GPU, and
+// presents then go through D3D12 flip chains that do not show our frames.
+// Prefer a native discrete device when one exists; return -1 (automatic)
+// when the best device is a translation-layer one anyway.
+static int kine_vulkan_preferred_native_index(VkInstance instance) noexcept {
+	if (!instance || !vkEnumeratePhysicalDevices || !vkGetPhysicalDeviceProperties) {
+		return -1;
+	}
+	uint32_t count = 0;
+	if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS || count == 0) {
+		return -1;
+	}
+	std::vector<VkPhysicalDevice> devices(count);
+	if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) != VK_SUCCESS) {
+		return -1;
+	}
+	auto scoreDevice = [](const VkPhysicalDeviceProperties &properties) {
+		int score = 0;
+		switch (properties.deviceType) {
+		case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+			score = 40;
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+			score = 20;
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+			score = 10;
+			break;
+		case VK_PHYSICAL_DEVICE_TYPE_CPU:
+			score = 0;
+			break;
+		default:
+			score = 5;
+			break;
+		}
+		if (std::strncmp(properties.deviceName, "Microsoft Direct3D12", 20) == 0) {
+			score -= 25;
+		}
+		return score;
+	};
+	int bestIndex = -1;
+	int bestScore = -1;
+	bool bestIsTranslation = true;
+	for (uint32_t index = 0; index < count; ++index) {
+		VkPhysicalDeviceProperties properties{};
+		vkGetPhysicalDeviceProperties(devices[index], &properties);
+		const int score = scoreDevice(properties);
+		if (score > bestScore) {
+			bestScore = score;
+			bestIndex = static_cast<int>(index);
+			bestIsTranslation =
+				std::strncmp(properties.deviceName, "Microsoft Direct3D12", 20) == 0;
+		}
+	}
+	if (bestIndex < 0 || bestIsTranslation) {
+		return -1;
+	}
+	VkPhysicalDeviceProperties chosen{};
+	vkGetPhysicalDeviceProperties(devices[bestIndex], &chosen);
+	fprintf(stderr,
+			"[Kine] preferring native Vulkan device %d (%s) over translation-layer devices\n",
+			bestIndex, chosen.deviceName);
+	return bestIndex;
+}
+
 #if KINE_XR_COMPILED
 
 static bool kine_xr_required_extensions(std::vector<std::string> &instanceNames,
@@ -1194,6 +1303,9 @@ class KineFilamentCompositorVulkanPlatform final : public KineFilamentVulkanPlat
 		}
 		if (index < 0) {
 			index = kine_vulkan_gpu_preference_index();
+		}
+		if (index < 0) {
+			index = kine_vulkan_preferred_native_index(this->getInstance());
 		}
 		if (index >= 0) {
 			customization.gpu.index = static_cast<int8_t>(index);
@@ -1716,7 +1828,6 @@ class KineFilamentCompositorVulkanPlatform final : public KineFilamentVulkanPlat
 };
 #endif
 
-#if !KINE_FILAMENT_USE_VULKAN
 static void kine_capture_host_context(KineFilamentContext *ctx) {
 #if defined(__EMSCRIPTEN__)
 	(void)ctx;
@@ -1749,7 +1860,7 @@ static void kine_release_current_gl_context() {
 #else
 	Display *dpy = glXGetCurrentDisplay();
 	if (dpy)
-		glXMakeCurrent(dpy, None, nullptr);
+		glXMakeCurrent(dpy, 0, nullptr);
 #endif
 }
 
@@ -1774,7 +1885,6 @@ static void kine_restore_host_context(KineFilamentContext *ctx) {
 					   (GLXContext)ctx->hostCtx);
 #endif
 }
-#endif
 
 struct KineFilamentMeshList {
 	std::vector<std::string> names;
@@ -1782,7 +1892,6 @@ struct KineFilamentMeshList {
 
 namespace {
 
-#if !KINE_FILAMENT_USE_VULKAN
 static unsigned int createGLColorTexture(int width, int height) {
 	GLuint id = 0;
 	glGenTextures(1, &id);
@@ -1797,16 +1906,13 @@ static unsigned int createGLColorTexture(int width, int height) {
 	glBindTexture(GL_TEXTURE_2D, 0);
 	return (unsigned int)id;
 }
-#endif
 
 bool rebuildRenderTarget(KineFilamentContext *ctx, int width, int height) {
-#if !KINE_FILAMENT_USE_VULKAN
-	if (ctx->readFboId) {
+	if (ctx->glEngine && ctx->readFboId) {
 		GLuint f = (GLuint)ctx->readFboId;
 		kine_glDeleteFramebuffers(1, &f);
 		ctx->readFboId = 0;
 	}
-#endif
 	if (ctx->renderTarget) {
 		ctx->engine->destroy(ctx->renderTarget);
 		ctx->renderTarget = nullptr;
@@ -1822,36 +1928,35 @@ bool rebuildRenderTarget(KineFilamentContext *ctx, int width, int height) {
 
 	ctx->engine->flushAndWait();
 
-#if !KINE_FILAMENT_USE_VULKAN
-	if (ctx->colorTextureId) {
+	if (ctx->glEngine && ctx->colorTextureId) {
 		GLuint old = (GLuint)ctx->colorTextureId;
 		glDeleteTextures(1, &old);
 		ctx->colorTextureId = 0;
 	}
-#endif
 
-#if KINE_FILAMENT_USE_VULKAN
-	ctx->colorTarget = Texture::Builder()
-						   .width(uint32_t(width))
-						   .height(uint32_t(height))
-						   .levels(1)
-						   .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE |
-								  Texture::Usage::BLIT_SRC)
-						   .format(Texture::InternalFormat::RGBA8)
-						   .build(*ctx->engine);
-#else
-	unsigned int glId = createGLColorTexture(width, height);
-	if (glId == 0)
-		return false;
-	ctx->colorTarget = Texture::Builder()
-						   .width(uint32_t(width))
-						   .height(uint32_t(height))
-						   .levels(1)
-						   .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
-						   .format(Texture::InternalFormat::RGBA8)
-						   .import(glId)
-						   .build(*ctx->engine);
-#endif
+	unsigned int glId = 0;
+	if (ctx->glEngine) {
+		glId = createGLColorTexture(width, height);
+		if (glId == 0)
+			return false;
+		ctx->colorTarget = Texture::Builder()
+							   .width(uint32_t(width))
+							   .height(uint32_t(height))
+							   .levels(1)
+							   .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
+							   .format(Texture::InternalFormat::RGBA8)
+							   .import(glId)
+							   .build(*ctx->engine);
+	} else {
+		ctx->colorTarget = Texture::Builder()
+							   .width(uint32_t(width))
+							   .height(uint32_t(height))
+							   .levels(1)
+							   .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE |
+									  Texture::Usage::BLIT_SRC)
+							   .format(Texture::InternalFormat::RGBA8)
+							   .build(*ctx->engine);
+	}
 	if (!ctx->colorTarget)
 		return false;
 
@@ -1878,11 +1983,7 @@ bool rebuildRenderTarget(KineFilamentContext *ctx, int width, int height) {
 	ctx->viewportY = 0;
 	ctx->viewportWidth = width;
 	ctx->viewportHeight = height;
-#if KINE_FILAMENT_USE_VULKAN
-	ctx->colorTextureId = 0;
-#else
-	ctx->colorTextureId = glId;
-#endif
+	ctx->colorTextureId = ctx->glEngine ? glId : 0;
 	ctx->width = width;
 	ctx->height = height;
 	return true;
@@ -1893,11 +1994,9 @@ static bool useDefaultSwapChainRenderTarget(KineFilamentContext *ctx, int width,
 		return false;
 	}
 
-	if (ctx->readFboId) {
-#if !KINE_FILAMENT_USE_VULKAN
+	if (ctx->glEngine && ctx->readFboId) {
 		GLuint f = (GLuint)ctx->readFboId;
 		kine_glDeleteFramebuffers(1, &f);
-#endif
 		ctx->readFboId = 0;
 	}
 	if (ctx->renderTarget) {
@@ -1912,11 +2011,11 @@ static bool useDefaultSwapChainRenderTarget(KineFilamentContext *ctx, int width,
 		ctx->engine->destroy(ctx->depthTarget);
 		ctx->depthTarget = nullptr;
 	}
-	if (ctx->colorTextureId) {
-#if !KINE_FILAMENT_USE_VULKAN
+	if (ctx->glEngine && ctx->colorTextureId) {
 		GLuint old = (GLuint)ctx->colorTextureId;
 		glDeleteTextures(1, &old);
-#endif
+		ctx->colorTextureId = 0;
+	} else {
 		ctx->colorTextureId = 0;
 	}
 
@@ -3641,7 +3740,7 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 	kine_bind_ddgi_material(ctx, mi);
 	const bool fade = key.materialKind == KINE_MAT_FADE || key.materialKind == KINE_MAT_NEON_FADE;
 	const bool outlineMask = key.materialKind == KINE_MAT_OUTLINE_MASK;
-	KineFilamentShader *runtimeShader = outlineMask ? nullptr : (key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
+	KineFilamentShader *runtimeShader = (outlineMask || key.particleEffects) ? nullptr : (key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
 	if (runtimeShader && runtimeShader->material) {
 		const auto *uniformSource = runtimeShader->opacitySource ? runtimeShader->opacitySource : runtimeShader;
 		TextureSampler sampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
@@ -3787,6 +3886,25 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setParameter("maskValue", key.param1 > 0.0f ? key.param1 : 1.0f);
 	} else if (key.materialKind == KINE_MAT_GIZMO) {
 
+	} else if (key.particleEffects) {
+		mi->setParameter("uvScale", math::float2{key.param1, key.param2});
+		mi->setParameter("uvOffset", math::float2{key.param3, key.particleUvOffsetY});
+
+		TextureSampler baseSampler(TextureSampler::MinFilter::LINEAR,
+								   TextureSampler::MagFilter::LINEAR,
+								   TextureSampler::WrapMode::CLAMP_TO_EDGE);
+		TextureSampler layerSampler(TextureSampler::MinFilter::LINEAR,
+									TextureSampler::MagFilter::LINEAR,
+									TextureSampler::WrapMode::REPEAT);
+		Texture *base = key.texture && key.texture->tex ? key.texture->tex : whiteTex;
+		Texture *detail = key.detailTexture && key.detailTexture->tex ? key.detailTexture->tex : whiteTex;
+		Texture *warp = key.warpTexture && key.warpTexture->tex ? key.warpTexture->tex : whiteTex;
+		mi->setParameter("hasTexture", key.texture && key.texture->tex ? 1.0f : 0.0f);
+		mi->setParameter("hasDetail", key.detailTexture && key.detailTexture->tex ? 1.0f : 0.0f);
+		mi->setParameter("hasWarp", key.warpTexture && key.warpTexture->tex ? 1.0f : 0.0f);
+		mi->setParameter("baseColorMap", base, baseSampler);
+		mi->setParameter("detailMap", detail, layerSampler);
+		mi->setParameter("warpMap", warp, layerSampler);
 	} else if (key.materialKind == KINE_MAT_PARTICLE) {
 
 		mi->setParameter("uvScale", math::float2{key.param1, key.param2});
@@ -3959,6 +4077,7 @@ static bool kine_material_is_outline_mask(int materialKind) {
 
 static bool kine_material_uses_instance_alpha(int materialKind) {
 	return materialKind == KINE_MAT_PARTICLE ||
+		   materialKind == KINE_MAT_PARTICLE_FX ||
 		   materialKind == KINE_MAT_FADE ||
 		   materialKind == KINE_MAT_NEON_FADE ||
 		   materialKind == KINE_MAT_HIGHLIGHT_OUTLINE ||
@@ -3981,6 +4100,8 @@ static Material *kine_select_material(
 
 	if (materialKind == KINE_MAT_OUTLINE_MASK)
 		return ctx->outlineMaskMaterial;
+	if (materialKind == KINE_MAT_PARTICLE_FX)
+		return ctx->particleFxMaterial;
 	if (shader && shader->ctx == ctx && shader->material)
 		return shader->material;
 	if (inheritGlobalShader && materialKind != KINE_MAT_FADE && materialKind != KINE_MAT_NEON_FADE &&
@@ -4084,6 +4205,22 @@ static void kine_set_chunk_uvs(
 		return;
 	count = std::min(count, KINE_MAX_INSTANCE_COLORS);
 	mi->setParameter("instanceUvScale", scales, count);
+}
+
+static void kine_set_chunk_particle_fx(
+	MaterialInstance *mi,
+	const math::float4 *detail,
+	const math::float4 *detailMotion,
+	const math::float4 *warp,
+	const math::float4 *warpMotion,
+	size_t count) {
+	if (!mi || !detail || !detailMotion || !warp || !warpMotion || count == 0)
+		return;
+	count = std::min(count, KINE_MAX_INSTANCE_COLORS);
+	mi->setParameter("instanceDetail", detail, count);
+	mi->setParameter("instanceDetailMotion", detailMotion, count);
+	mi->setParameter("instanceWarp", warp, count);
+	mi->setParameter("instanceWarpMotion", warpMotion, count);
 }
 
 static bool kine_instance_highlight_bias(const KineFilamentContext *ctx, const KineBatchKey &key) {
@@ -4861,6 +4998,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 		const bool boundsChanged = batch.boundsRevision != geometry->boundsRevision;
 		const bool colorsChanged = batch.colorHash != pending->colorHash;
 		const bool uvsChanged = batch.uvHash != pending->uvHash;
+		const bool particleFxChanged = batch.particleFxHash != pending->particleFxHash;
 		const bool imported = kine_uses_imported_materials(ctx, key);
 
 		if (batch.detached) {
@@ -4875,7 +5013,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 			ctx->batchCacheReattachments += uint32_t(batch.chunks.size());
 		}
 
-		if (previousChunks == requiredChunks && !transformsChanged && !colorsChanged && !uvsChanged && !boundsChanged &&
+		if (previousChunks == requiredChunks && !transformsChanged && !colorsChanged && !uvsChanged && !particleFxChanged && !boundsChanged &&
 			!batch.chunks.empty() && batch.chunks.back().instanceCount == transforms.size() - (requiredChunks - 1) * maxInstances) {
 			++ctx->batchStats.unchangedBatches;
 			continue;
@@ -4899,6 +5037,13 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 				if (!imported) {
 					kine_set_chunk_colors(mi, chunkColors, count);
 					kine_set_batch_scalars(ctx, key, mi, chunkUvs, count);
+					if (key.particleEffects) {
+						kine_set_chunk_particle_fx(mi,
+							pending->particleFxDetail.data() + offset,
+							pending->particleFxDetailMotion.data() + offset,
+							pending->particleFxWarp.data() + offset,
+							pending->particleFxWarpMotion.data() + offset, count);
+					}
 				}
 
 				InstanceBuffer *instanceBuffer = InstanceBuffer::Builder(maxInstances).build(*ctx->engine);
@@ -5029,6 +5174,19 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 					chunk.cachedUvs.assign(chunkUvs, chunkUvs + count);
 					++ctx->batchStats.uvUploads;
 				}
+				if (key.particleEffects && (particleFxChanged || countChanged)) {
+					const math::float4 *fxDetail = pending->particleFxDetail.data() + offset;
+					const math::float4 *fxDetailMotion = pending->particleFxDetailMotion.data() + offset;
+					const math::float4 *fxWarp = pending->particleFxWarp.data() + offset;
+					const math::float4 *fxWarpMotion = pending->particleFxWarpMotion.data() + offset;
+					kine_set_chunk_particle_fx(chunk.materialInstance, fxDetail, fxDetailMotion, fxWarp, fxWarpMotion, count);
+					for (auto *mi : chunk.extraMaterials)
+						kine_set_chunk_particle_fx(mi, fxDetail, fxDetailMotion, fxWarp, fxWarpMotion, count);
+					chunk.cachedParticleFxDetail.assign(fxDetail, fxDetail + count);
+					chunk.cachedParticleFxDetailMotion.assign(fxDetailMotion, fxDetailMotion + count);
+					chunk.cachedParticleFxWarp.assign(fxWarp, fxWarp + count);
+					chunk.cachedParticleFxWarpMotion.assign(fxWarpMotion, fxWarpMotion + count);
+				}
 			}
 
 			offset += count;
@@ -5037,6 +5195,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 		batch.transformHash = pending->transformHash;
 		batch.colorHash = pending->colorHash;
 		batch.uvHash = pending->uvHash;
+		batch.particleFxHash = pending->particleFxHash;
 		batch.boundsRevision = geometry->boundsRevision;
 	}
 
@@ -5163,7 +5322,8 @@ static void kine_invalidate_batches(
 	}
 	kine_viewport_invalidate_batches(ctx, mesh, texture);
 	auto matches = [mesh, texture](const KineBatchKey &key) {
-		return (mesh && key.mesh == mesh) || (texture && key.texture == texture);
+		return (mesh && key.mesh == mesh) || (texture &&
+			(key.texture == texture || key.detailTexture == texture || key.warpTexture == texture));
 	};
 
 	for (auto it = ctx->builtBatches.begin(); it != ctx->builtBatches.end();) {
@@ -5869,6 +6029,12 @@ static Material *buildParticleMaterial(Engine *engine) {
 		.build(*engine);
 }
 
+static Material *buildParticleFxMaterial(Engine *engine) {
+	return Material::Builder()
+		.package(KINE_PARTICLE_FX_PACKAGE_KINE_PARTICLE_FX_DATA, KINE_PARTICLE_FX_PACKAGE_KINE_PARTICLE_FX_SIZE)
+		.build(*engine);
+}
+
 static Material *buildTerrainMaterial(Engine *engine) {
 	return Material::Builder()
 		.package(KINE_TERRAIN_PACKAGE_KINE_TERRAIN_DATA, KINE_TERRAIN_PACKAGE_KINE_TERRAIN_SIZE)
@@ -6130,7 +6296,8 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 	int height,
 	void *nativeWindow,
 	void *vulkanCompositor = nullptr,
-	bool useFilamentOwnedCompositor = false, SDL_WindowID displayWindowId = 0) {
+	bool useFilamentOwnedCompositor = false, SDL_WindowID displayWindowId = 0,
+	bool forceGL = false) {
 	setvbuf(stderr, nullptr, _IONBF, 0);
 	if (width <= 0 || height <= 0)
 		return nullptr;
@@ -6143,7 +6310,32 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 							 useFilamentOwnedCompositor;
 
 #if KINE_FILAMENT_USE_VULKAN
-	if (useFilamentOwnedCompositor) {
+	if (forceGL) {
+		// OpenGL engine in a Vulkan-configured build: shares the host
+		// GL context (the GL compositor owns the window). Returns
+		// nullptr when no current GL context exists or Filament has no
+		// OpenGL driver, letting the caller fall back to Vulkan.
+		ctx->glEngine = true;
+		void *sharedGLContext = kine_get_current_gl_context();
+		if (!sharedGLContext) {
+			fprintf(stderr, "[Kine] OpenGL engine requested but no GL context is current\n");
+			delete ctx;
+			return nullptr;
+		}
+		kine_capture_host_context(ctx);
+		kine_release_current_gl_context();
+		Engine::Config engineConfig = kine_engine_config();
+		ctx->engine = Engine::create(backend::Backend::OPENGL, nullptr, sharedGLContext, &engineConfig);
+		if (!ctx->engine) {
+			fprintf(stderr, "[Kine] OpenGL engine creation failed\n");
+			kine_restore_host_context(ctx);
+			delete ctx;
+			return nullptr;
+		}
+		kine_restore_host_context(ctx);
+		kine_init_gl_ext();
+		fprintf(stderr, "[Kine] creating Filament OpenGL engine (shared GL context)\n");
+	} else if (useFilamentOwnedCompositor) {
 		ctx->vulkanPlatform = std::make_unique<KineFilamentCompositorVulkanPlatform>(
 			nativeWindow,
 			width,
@@ -6191,6 +6383,7 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 		return nullptr;
 	}
 #else
+	ctx->glEngine = true;
 	(void)vulkanCompositor;
 	void *sharedGLContext = kine_get_current_gl_context();
 	if (!sharedGLContext) {
@@ -6284,6 +6477,7 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 	ctx->outlineMaterial = buildOutlineMaterial(ctx->engine);
 	ctx->gizmoMaterial = buildGizmoMaterial(ctx->engine);
 	ctx->particleMaterial = buildParticleMaterial(ctx->engine);
+	ctx->particleFxMaterial = buildParticleFxMaterial(ctx->engine);
 	ctx->terrainMaterial = buildTerrainMaterial(ctx->engine);
 	if (ctx->engine->getActiveFeatureLevel() >= Engine::FeatureLevel::FEATURE_LEVEL_1 &&
 		Texture::isTextureFormatSupported(*ctx->engine, Texture::InternalFormat::RGBA16F)) {
@@ -6362,10 +6556,11 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 		}
 	}
 
-#if !KINE_FILAMENT_USE_VULKAN
-	kine_restore_host_context(ctx);
-#endif
+	if (ctx->glEngine) {
+		kine_restore_host_context(ctx);
+	}
 
+	ctx->swapchainRecreated = true;
 	fprintf(stderr, "[Kine] Create succeeded, colorTextureId=%u\n", ctx->colorTextureId);
 	return ctx;
 }
@@ -6390,6 +6585,18 @@ KINE_API KineFilamentContext *Kine_Filament_CreateForSDLWindow(void *sdlWindow, 
 	return Kine_Filament_CreateInternal(width, height, &kineWebCanvasSwapChain, nullptr, false, 0);
 #else
 	return Kine_Filament_CreateInternal(width, height, nullptr, nullptr, false, sdlWindow ? SDL_GetWindowID(static_cast<SDL_Window *>(sdlWindow)) : 0);
+#endif
+}
+
+KINE_API KineFilamentContext *Kine_Filament_CreateForSDLWindowGL(void *sdlWindow, int width, int height) {
+	(void)sdlWindow;
+#if defined(__EMSCRIPTEN__)
+	static int kineWebCanvasSwapChain = 0;
+	return Kine_Filament_CreateInternal(width, height, &kineWebCanvasSwapChain, nullptr, false, 0, true);
+#else
+	return Kine_Filament_CreateInternal(
+		width, height, nullptr, nullptr, false,
+		sdlWindow ? SDL_GetWindowID(static_cast<SDL_Window *>(sdlWindow)) : 0, true);
 #endif
 }
 
@@ -7480,9 +7687,9 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 	if (ctx->engine)
 		kine_viewport_shutdown(ctx);
 
-#if !KINE_FILAMENT_USE_VULKAN
-	kine_restore_host_context(ctx);
-#endif
+	if (ctx->glEngine) {
+		kine_restore_host_context(ctx);
+	}
 
 	if (ctx->engine) {
 		kine_destroy_planar_reflection(ctx);
@@ -7660,6 +7867,8 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 			ctx->engine->destroy(ctx->gizmoMaterial);
 		if (ctx->particleMaterial)
 			ctx->engine->destroy(ctx->particleMaterial);
+		if (ctx->particleFxMaterial)
+			ctx->engine->destroy(ctx->particleFxMaterial);
 		if (ctx->terrainMaterial)
 			ctx->engine->destroy(ctx->terrainMaterial);
 		if (ctx->terrainRaymarchMaterial)
@@ -7677,10 +7886,10 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 		if (ctx->outlineCompositeMaterial)
 			ctx->engine->destroy(ctx->outlineCompositeMaterial);
 		if (ctx->colorTextureId) {
-#if !KINE_FILAMENT_USE_VULKAN
-			GLuint id = (GLuint)ctx->colorTextureId;
-			glDeleteTextures(1, &id);
-#endif
+			if (ctx->glEngine) {
+				GLuint id = (GLuint)ctx->colorTextureId;
+				glDeleteTextures(1, &id);
+			}
 			ctx->colorTextureId = 0;
 		}
 		if (!ctx->cameraEntity.isNull()) {
@@ -7908,13 +8117,13 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	if (ctx->renderWorld)
 		kine_update_cloud_layer(ctx);
 
-#if !KINE_FILAMENT_USE_VULKAN
-	glEnable(GL_DEPTH_TEST);
-	glDepthMask(GL_TRUE);
-#endif
+	if (ctx->glEngine) {
+		glEnable(GL_DEPTH_TEST);
+		glDepthMask(GL_TRUE);
+	}
 
 #if KINE_FILAMENT_USE_VULKAN
-	if (ctx->useFilamentOwnedCompositor && ctx->vulkanCompositor) {
+	if (!ctx->glEngine && ctx->useFilamentOwnedCompositor && ctx->vulkanCompositor) {
 		KineFrameProfileScope profile(ctx, "Filament Compositor Handoff");
 		if (!Kine_VulkanCompositor_PrepareFilament(
 				static_cast<KineVulkanCompositor *>(ctx->vulkanCompositor))) {
@@ -7987,6 +8196,24 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	{
 		KineFrameProfileScope profile(ctx, "Filament Begin Frame");
 		beganFrame = ctx->renderer->beginFrame(ctx->swapChain);
+	}
+	if (!beganFrame && ctx->glEngine) {
+		// The GL driver runs on its own thread; beginFrame refuses while
+		// its command buffer is still full of the previous frame's work
+		// (notably first-frame shader compilation) and right after a
+		// swapchain recreation. Draining the driver with flushAndWait
+		// and retrying recovers the frame instead of dropping hundreds
+		// of consecutive frames while it catches up.
+		kine_restore_host_context(ctx);
+		for (int attempt = 0; attempt < 3 && !beganFrame; ++attempt) {
+			ctx->engine->flushAndWait();
+			ctx->engine->pumpMessageQueues();
+			KineFrameProfileScope profile(ctx, "Filament Begin Frame Retry");
+			beganFrame = ctx->renderer->beginFrame(ctx->swapChain);
+		}
+	}
+	if (beganFrame) {
+		ctx->swapchainRecreated = false;
 	}
 	if (!beganFrame && ctx->useFilamentOwnedCompositor) {
 		KineFrameProfileScope profile(ctx, "Filament Pacing Override");
@@ -8183,7 +8410,13 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 		}
 #endif
 	} else {
-		fprintf(stderr, "[Kine] beginFrame FAILED this frame\n");
+		// Dropped frame (transient swapchain/context state). Log only
+		// the first few so a resize storm doesn't spam stderr.
+		if (ctx->beginFrameFailures < 5) {
+			fprintf(stderr, "[Kine] beginFrame FAILED this frame (gl=%d recreated=%d)\n",
+					ctx->glEngine ? 1 : 0, ctx->swapchainRecreated ? 1 : 0);
+		}
+		++ctx->beginFrameFailures;
 	}
 
 	if (!kine_xr_defer_end(ctx))
@@ -8194,18 +8427,18 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	}
 	runCpuWork();
 
-#if !KINE_FILAMENT_USE_VULKAN
-	if (kine_glBindFramebuffer) {
-		kine_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	if (ctx->glEngine) {
+		if (kine_glBindFramebuffer) {
+			kine_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		}
+		glViewport(0, 0, ctx->width, ctx->height);
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_CULL_FACE);
+		glDisable(GL_SCISSOR_TEST);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		kine_restore_host_context(ctx);
 	}
-	glViewport(0, 0, ctx->width, ctx->height);
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_CULL_FACE);
-	glDisable(GL_SCISSOR_TEST);
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	kine_restore_host_context(ctx);
-#endif
 }
 
 KINE_API void Kine_Filament_RenderFrame(KineFilamentContext *ctx, float deltaTime) {
@@ -8218,9 +8451,11 @@ KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int heig
 	if (width <= 0 || height <= 0)
 		return;
 #if KINE_FILAMENT_USE_VULKAN
-	if (ctx->swapChain && ctx->width == width && ctx->height == height &&
+	if (!ctx->glEngine && ctx->swapChain && ctx->width == width && ctx->height == height &&
 		(!ctx->useFilamentOwnedCompositor || !Kine_VulkanCompositor_NeedsResize(
 												 static_cast<KineVulkanCompositor *>(ctx->vulkanCompositor))))
+		return;
+	if (ctx->glEngine && ctx->width == width && ctx->height == height)
 		return;
 #else
 	if (ctx->width == width && ctx->height == height)
@@ -8228,9 +8463,10 @@ KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int heig
 #endif
 
 #if KINE_FILAMENT_USE_VULKAN
-
-	ctx->view->clearFrameHistory(*ctx->engine);
-	ctx->renderer->skipFrame();
+	if (!ctx->glEngine) {
+		ctx->view->clearFrameHistory(*ctx->engine);
+		ctx->renderer->skipFrame();
+	}
 #endif
 	ctx->engine->flushAndWait();
 
@@ -8276,6 +8512,7 @@ KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int heig
 		rebuildRenderTarget(ctx, width, height);
 	}
 	ctx->loggedFirstFrame = false;
+	ctx->swapchainRecreated = true;
 	ctx->camera->setProjection(60.0, double(width) / double(height), ctx->nearPlane, ctx->farPlane);
 	if (ctx->postProcessShader && !kine_build_post_process_pipeline(ctx)) {
 		fprintf(stderr, "[Kine] failed to rebuild custom post-process pipeline after resize\n");
@@ -8370,15 +8607,7 @@ KINE_API void Kine_Filament_SetCameraPose(
 }
 
 KINE_API bool Kine_Filament_BlitToScreen(KineFilamentContext *ctx, int dstX, int dstY, int dstWidth, int dstHeight) {
-#if KINE_FILAMENT_USE_VULKAN
-	(void)ctx;
-	(void)dstX;
-	(void)dstY;
-	(void)dstWidth;
-	(void)dstHeight;
-	return false;
-#else
-	if (!ctx || !ctx->engine || ctx->colorTextureId == 0)
+	if (!ctx || !ctx->glEngine || !ctx->engine || ctx->colorTextureId == 0)
 		return false;
 	if (!kine_glBindFramebuffer || !kine_glGenFramebuffers ||
 		!kine_glFramebufferTexture2D || !kine_glBlitFramebuffer)
@@ -8401,7 +8630,6 @@ KINE_API bool Kine_Filament_BlitToScreen(KineFilamentContext *ctx, int dstX, int
 						   GL_COLOR_BUFFER_BIT, GL_NEAREST);
 	kine_glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	return true;
-#endif
 }
 
 KINE_API void Kine_Filament_SetCameraPosition(KineFilamentContext *ctx, float x, float y, float z) {
@@ -10236,7 +10464,10 @@ static void kine_queue_mesh(
 	float opacity = 1.0f,
 	const double *worldPosition = nullptr,
 	uint64_t listSerial = 0,
-	bool *firstInList = nullptr) {
+	bool *firstInList = nullptr,
+	KineFilamentTex *detailTexture = nullptr,
+	KineFilamentTex *warpTexture = nullptr,
+	const float *particleFx = nullptr) {
 	if (!ctx || !mesh || !mat4)
 		return;
 	if (materialKind == KINE_MAT_FOLIAGE) {
@@ -10285,6 +10516,9 @@ static void kine_queue_mesh(
 							   materialKind == KINE_MAT_OUTLINE_MASK);
 	key.transmission = builtinAlpha ? 0.0f : transmission;
 	key.particleUvOffsetY = particleUvOffsetY;
+	key.particleEffects = particleFx != nullptr;
+	key.detailTexture = detailTexture ? (KineTexHandle *)detailTexture : nullptr;
+	key.warpTexture = warpTexture ? (KineTexHandle *)warpTexture : nullptr;
 	key.castShadow = castShadow;
 	key.receiveShadow = receiveShadow;
 
@@ -10306,11 +10540,16 @@ static void kine_queue_mesh(
 		pending.transforms.clear();
 		pending.colors.clear();
 		pending.uvScales.clear();
+		pending.particleFxDetail.clear();
+		pending.particleFxDetailMotion.clear();
+		pending.particleFxWarp.clear();
+		pending.particleFxWarpMotion.clear();
 		pending.instanceTransformHashes.clear();
 		pending.lastQueuedFrame = ctx->batchFrame;
 		pending.transformHash = 1469598103934665603ULL;
 		pending.colorHash = 1469598103934665603ULL;
 		pending.uvHash = 1469598103934665603ULL;
+		pending.particleFxHash = 1469598103934665603ULL;
 	}
 	uint64_t instanceTransformHash = 1469598103934665603ULL;
 	for (size_t offset = 0; offset < 16; ++offset) {
@@ -10349,6 +10588,23 @@ static void kine_queue_mesh(
 		pending.uvHash *= 1099511628211ULL;
 	}
 	pending.uvScales.emplace_back(uvScale);
+
+	if (particleFx) {
+		pending.particleFxDetail.emplace_back(
+			math::float4{particleFx[0], particleFx[1], particleFx[2], particleFx[3]});
+		pending.particleFxDetailMotion.emplace_back(
+			math::float4{particleFx[4], particleFx[5], particleFx[6], particleFx[7]});
+		pending.particleFxWarp.emplace_back(
+			math::float4{particleFx[8], particleFx[9], particleFx[10], particleFx[11]});
+		pending.particleFxWarpMotion.emplace_back(
+			math::float4{particleFx[12], particleFx[13], particleFx[14], particleFx[15]});
+		for (size_t i = 0; i < 16; ++i) {
+			uint32_t bits = 0;
+			memcpy(&bits, &particleFx[i], sizeof(bits));
+			pending.particleFxHash ^= bits;
+			pending.particleFxHash *= 1099511628211ULL;
+		}
+	}
 
 	if (materialKind == KINE_MAT_TERRAIN && streamId == 0) {
 		std::vector<KineMesh *> cells;
@@ -10717,6 +10973,57 @@ KINE_API void Kine_Filament_UpdateInstanceTransforms(
 			batch->transforms.data() + first,
 			count,
 			first - chunkBase);
+	}
+}
+
+KINE_API void Kine_Filament_DrawParticleEffects(
+	KineFilamentContext *ctx,
+	KineFilamentTex *baseTexture,
+	KineFilamentTex *detailTexture,
+	KineFilamentTex *warpTexture,
+	const KineFilamentParticleFxItem *items,
+	uint32_t itemCount) {
+	static_assert(offsetof(KineFilamentParticleFxItem, fx) == 96,
+				  "KineFilamentParticleFxItem fx offset mismatch");
+	static_assert(offsetof(KineFilamentParticleFxItem, uv) == 160,
+				  "KineFilamentParticleFxItem uv offset mismatch");
+	static_assert(sizeof(KineFilamentParticleFxItem) == 176,
+				  "KineFilamentParticleFxItem ABI mismatch");
+	if (!ctx || !ctx->particleQuadMesh || !items || itemCount == 0)
+		return;
+
+	for (uint32_t i = 0; i < itemCount; ++i) {
+		const KineFilamentParticleFxItem &item = items[i];
+		const KineFilamentParticleItem &particle = item.particle;
+		if (particle.a == 0)
+			continue;
+		kine_queue_mesh(
+			ctx,
+			reinterpret_cast<KineFilamentMesh *>(ctx->particleQuadMesh),
+			KINE_MAT_PARTICLE_FX,
+			particle.r / 255.0f,
+			particle.g / 255.0f,
+			particle.b / 255.0f,
+			item.uv[0],
+			item.uv[1],
+			item.uv[2],
+			particle.a / 255.0f,
+			particle.transform,
+			false,
+			false,
+			false,
+			baseTexture,
+			nullptr,
+			0,
+			item.uv[3],
+			nullptr,
+			1.0f,
+			particle.worldPosition,
+			0,
+			nullptr,
+			detailTexture,
+			warpTexture,
+			item.fx);
 	}
 }
 
@@ -11576,6 +11883,17 @@ extern "C" {
 
 KINE_API void Kine_Filament_ReadPixels(KineFilamentContext *ctx, void *outPixels) {
 #if KINE_FILAMENT_USE_VULKAN
+	if (ctx && ctx->glEngine) {
+		if (!outPixels || ctx->readFboId == 0)
+			return;
+		if (!kine_glBindFramebuffer)
+			return;
+		kine_glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)ctx->readFboId);
+		glReadPixels(0, 0, (GLsizei)ctx->width, (GLsizei)ctx->height,
+					 GL_RGBA, GL_UNSIGNED_BYTE, outPixels);
+		kine_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		return;
+	}
 #if KINE_FILAMENT_ENABLE_VULKAN_READBACK
 	if (!ctx || !ctx->engine || !outPixels || ctx->readbackPixels.empty())
 		return;
@@ -11622,12 +11940,14 @@ static thread_local std::string kine_filament_shader_error;
 #if KINE_RUNTIME_SHADERS
 extern "C++" {
 static filamat::Package kine_compile_shader(
-	utils::JobSystem &jobs, const char *materialSource, std::string &error, bool fade = false) {
+	utils::JobSystem &jobs, const char *materialSource, std::string &error, bool fade = false,
+	bool glTarget = false) {
 	const auto cacheKey = kine_shader_cache::key(
+		glTarget ? (fade ? "filamat-opengl-desktop-performance-fade" : "filamat-opengl-desktop-performance")
 #if KINE_FILAMENT_USE_VULKAN
-		fade ? "filamat-vulkan-desktop-performance-fade" : "filamat-vulkan-desktop-performance",
+				: (fade ? "filamat-vulkan-desktop-performance-fade" : "filamat-vulkan-desktop-performance"),
 #else
-		fade ? "filamat-opengl-desktop-performance-fade" : "filamat-opengl-desktop-performance",
+				: (fade ? "filamat-opengl-desktop-performance-fade" : "filamat-opengl-desktop-performance"),
 #endif
 		materialSource);
 	std::vector<uint8_t> cached;
@@ -11639,10 +11959,11 @@ static filamat::Package kine_compile_shader(
 
 	filamat::MaterialBuilder builder;
 	builder.platform(filamat::MaterialBuilder::Platform::DESKTOP)
+		.targetApi(glTarget ? filamat::MaterialBuilder::TargetApi::OPENGL
 #if KINE_FILAMENT_USE_VULKAN
-		.targetApi(filamat::MaterialBuilder::TargetApi::VULKAN)
+											 : filamat::MaterialBuilder::TargetApi::VULKAN)
 #else
-		.targetApi(filamat::MaterialBuilder::TargetApi::OPENGL)
+											 : filamat::MaterialBuilder::TargetApi::OPENGL)
 #endif
 		.optimization(filamat::MaterialBuilder::Optimization::PERFORMANCE)
 		.materialSource(materialSource);
@@ -11652,7 +11973,7 @@ static filamat::Package kine_compile_shader(
 	memcpy(mutableSource.get(), materialSource, sourceLength + 1);
 	std::unique_ptr<const char[]> parserSource(mutableSource.release());
 	ssize_t parserLength = static_cast<ssize_t>(sourceLength);
-	KineRuntimeMaterialConfig parserConfig;
+	KineRuntimeMaterialConfig parserConfig(glTarget);
 	matp::MaterialParser parser;
 	utils::Status parseStatus = parser.parse(builder, parserConfig, parserLength, parserSource);
 	if (!parseStatus.isOk()) {
@@ -11795,7 +12116,8 @@ KINE_API KineFilamentShader *Kine_Filament_Shader_Create(
 		kine_filament_shader_error = "Filament material source is empty or no rendering context is available";
 		return nullptr;
 	}
-	auto package = kine_compile_shader(ctx->engine->getJobSystem(), materialSource, kine_filament_shader_error);
+	auto package = kine_compile_shader(
+		ctx->engine->getJobSystem(), materialSource, kine_filament_shader_error, false, ctx->glEngine);
 	auto *shader = package.isValid() ? kine_publish_shader(ctx, package) : nullptr;
 	if (shader)
 		shader->source = materialSource;
@@ -11847,7 +12169,17 @@ KINE_API bool Kine_Filament_Shader_CompilePoll(
 	if (!job->state->ready.load(std::memory_order_acquire))
 		return false;
 	kine_filament_shader_error = job->state->error;
-	*shader = job->state->package.isValid() ? kine_publish_shader(ctx, job->state->package) : nullptr;
+	if (ctx->glEngine) {
+		// The async worker compiles for the build-configured API
+		// (Vulkan in desktop builds); publishing that package into an
+		// OpenGL engine panics in filament's parser. Recompile
+		// synchronously for OpenGL instead.
+		auto package = kine_compile_shader(
+			ctx->engine->getJobSystem(), job->source.c_str(), kine_filament_shader_error, false, true);
+		*shader = package.isValid() ? kine_publish_shader(ctx, package) : nullptr;
+	} else {
+		*shader = job->state->package.isValid() ? kine_publish_shader(ctx, job->state->package) : nullptr;
+	}
 	if (*shader)
 		(*shader)->source = job->source;
 	return true;

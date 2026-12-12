@@ -133,7 +133,17 @@ load_sound :: proc(sound: ^Sound, path: string, flags: Sound_Flags = {}) -> bool
 	cpath := strings.clone_to_cstring(path)
 	defer delete(cpath)
 
-	result := miniaudio.sound_init_from_file(engine, cpath, flags, nil, nil, &sound.source)
+	// Vorbis (ogg) sounds are decoded to PCM up front. Streaming them
+	// through stb_vorbis means every loop, Stop and TimePosition seek
+	// goes through stb_vorbis_seek_frame64, which aborts on an assert
+	// (current_loc_valid) for some files/states; a decoded buffer seeks
+	// by cursor arithmetic only.
+	load_flags := flags
+	if len(path) >= 4 && strings.equal_fold(path[len(path) - 4:], ".ogg") {
+		load_flags += {.DECODE}
+	}
+
+	result := miniaudio.sound_init_from_file(engine, cpath, load_flags, nil, nil, &sound.source)
 
 	if result != .SUCCESS {
 		sound.loaded = false
@@ -335,7 +345,14 @@ seek_frames :: proc(sound: ^Sound, frame: u64) -> bool {
 		return false
 	}
 
-	return miniaudio.sound_seek_to_pcm_frame(&sound.source, frame) == .SUCCESS
+	// Some decoders (notably stb_vorbis) fail or abort on seeks past
+	// the end of the stream; clamp to the known length.
+	target := frame
+	if length := get_length_frames(sound); length > 0 && target > length {
+		target = length
+	}
+
+	return miniaudio.sound_seek_to_pcm_frame(&sound.source, target) == .SUCCESS
 }
 
 
@@ -385,7 +402,11 @@ get_length_seconds :: proc(sound: ^Sound) -> f64 {
 
 seek_seconds :: proc(sound: ^Sound, seconds: f64) -> bool {
 	if sound == nil || !sound.loaded {return false}
-	return miniaudio.sound_seek_to_second(&sound.source, f32(max(seconds, 0))) == .SUCCESS
+	target := max(seconds, 0)
+	if length := get_length_seconds(sound); length > 0 && target > length {
+		target = length
+	}
+	return miniaudio.sound_seek_to_second(&sound.source, f32(target)) == .SUCCESS
 }
 
 @(private)

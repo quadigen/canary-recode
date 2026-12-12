@@ -313,7 +313,7 @@ foreach ($abi in $Abis) {
     $env:ODIN_ANDROID_NDK = $ndk
     & odin check (Join-Path $repo "src") -target:$odinTarget -subtarget:android -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi source check failed" }
-    & odin build (Join-Path $repo "src") -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjects\kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
+    & odin build (Join-Path $repo "src") -o:aggressive -no-bounds-check -source-code-locations:none -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjects\kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi compilation failed" }
 
     # ---- Link libmain.so (per ABI) ----

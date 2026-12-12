@@ -1,0 +1,86 @@
+material {
+    name : "KineParticleFx",
+    shadingModel : unlit,
+    blending : transparent,
+    depthWrite : false,
+    doubleSided : true,
+    instanced : true,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float4[64], name : instanceColors },
+        { type : float4[64], name : instanceDetail },
+        { type : float4[64], name : instanceDetailMotion },
+        { type : float4[64], name : instanceWarp },
+        { type : float4[64], name : instanceWarpMotion },
+        { type : float, name : hasTexture },
+        { type : float, name : hasDetail },
+        { type : float, name : hasWarp },
+        { type : sampler2d, name : baseColorMap },
+        { type : sampler2d, name : detailMap },
+        { type : sampler2d, name : warpMap },
+        { type : float2, name : uvScale },
+        { type : float2, name : uvOffset }
+    ]
+}
+fragment {
+    float2 rotateUv(float2 uv, float angle) {
+        float s = sin(angle);
+        float c = cos(angle);
+        return float2(c * uv.x - s * uv.y, s * uv.x + c * uv.y);
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+
+        int instance = getInstanceIndex();
+        vec4 color = materialParams.instanceColors[instance];
+        vec2 uv = getUV0() * materialParams.uvScale + materialParams.uvOffset;
+        vec4 detailParams = materialParams.instanceDetail[instance];
+        vec4 detailMotion = materialParams.instanceDetailMotion[instance];
+        vec4 warpParams = materialParams.instanceWarp[instance];
+        vec4 warpMotion = materialParams.instanceWarpMotion[instance];
+
+        vec2 warpScale = vec2(
+            max(warpMotion.x, 0.0001) * max(0.001, 1.0 - warpMotion.y),
+            max(warpMotion.x, 0.0001) * max(0.001, 1.0 + warpMotion.y)
+        );
+        vec2 warpUv = rotateUv((uv - 0.5) * warpScale, warpParams.x) + 0.5 + warpParams.zw;
+
+        vec2 warpVector = vec2(0.0);
+        if (materialParams.hasWarp > 0.5) {
+            vec2 field = texture(materialParams_warpMap, warpUv).rg;
+            warpVector = (field - 0.5) * 0.2;
+        }
+
+        vec2 baseUv = uv + warpVector * warpParams.y;
+        vec4 baseColor = vec4(1.0);
+        if (materialParams.hasTexture > 0.5) {
+            baseColor = texture(materialParams_baseColorMap, baseUv);
+        }
+
+        float erosion = clamp(detailParams.w, 0.0, 1.0);
+        float erosionEdge = max(fwidth(baseColor.a) * 1.5, 0.003);
+        float erosionMask = 1.0;
+        if (erosion > 0.0001) {
+            erosionMask = smoothstep(erosion - erosionEdge, erosion + erosionEdge, baseColor.a);
+        }
+        float erosionFinish = 1.0 - smoothstep(0.95, 1.0, erosion);
+        float particleAlpha = baseColor.a * erosionMask * erosionFinish;
+
+        if (materialParams.hasDetail > 0.5) {
+            vec2 detailScale = vec2(
+                max(detailParams.x, 0.0001) * max(0.001, 1.0 - detailParams.y),
+                max(detailParams.x, 0.0001) * max(0.001, 1.0 + detailParams.y)
+            );
+            vec2 detailUv = rotateUv((uv - 0.5) * detailScale, detailParams.z) + 0.5 + detailMotion.xy;
+            detailUv += warpVector * warpMotion.z;
+            vec4 detailColor = texture(materialParams_detailMap, detailUv);
+            baseColor.rgb = mix(baseColor.rgb, detailColor.rgb, detailColor.a * baseColor.a);
+        }
+
+        color.rgb *= baseColor.rgb;
+        color.a *= particleAlpha;
+        color.rgb *= color.a;
+        material.baseColor = color;
+    }
+}

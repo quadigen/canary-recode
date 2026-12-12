@@ -1,22 +1,78 @@
 ---
 title: TeleportService
-description: Compatibility surface for teleporting between game sessions.
+description: Send players between the scenes bundled into your game.
 ---
 
-TeleportService is registered as a service but does not implement game-session teleportation.
+A game file can contain several scenes. `TeleportService` moves players from one to another, and `Player:Teleport()` does the same for a single player. `"main"` is always the first scene; every other scene goes by the name you gave it. You can also write the `kinescene://<name>` form if you prefer it.
 
 ```lua
 local teleports = game:GetService("TeleportService")
-print(teleports.Name)
+
+-- Send one player along with some data:
+teleports:TeleportAsync("lobby", { player }, { TeleportData = { coins = 5 } })
+
+-- Or teleport the player directly:
+player:Teleport("lobby", { coins = 5 })
 ```
 
-## Members
+The player's character respawns in the new scene, and whatever you passed as teleport data travels with them. Read it back on the arriving client with `GetLocalPlayerTeleportData()` (below). `game.CurrentScene` tells you which scene you're in right now; `game.PlaceId` is always the number `0`.
 
-| Member | Behavior |
-| --- | --- |
-| `TeleportAsync` | No-op; returns no values. |
-| `Teleport` | No-op; returns no values. |
-| `TeleportToPlaceInstance` | No-op; returns no values. |
-| `SetTeleportGui` | Returns nil without configuring a teleport interface. |
+Teleporting is server-side only. Calling any of these methods from a client, or in the editor, raises an error. A server runs one scene at a time, so on a multiplayer server teleporting one player switches the scene for everyone connected.
 
-Do not rely on these methods to connect to another server, move a player or display a loading screen. See [networking](/docs/guides/networking) for the supported process-based server and client setup.
+## Methods
+
+### TeleportAsync
+
+```lua
+TeleportAsync(scene: string, players: {Player} | Player?, options: {TeleportData: any}?): ()
+```
+
+Teleports every player in the `players` array (or a single `Player`). Pass `nil` for `players` and everyone currently connected goes. `options.TeleportData` is delivered to each arriving player.
+
+Outside a multiplayer server (in a standalone or singleplayer session), there are no other players to send, so the `players` argument is ignored and the scene reloads for your session.
+
+An unknown scene name, or a `scene` that isn't a string, raises an error and nothing is teleported.
+
+### Teleport
+
+```lua
+Teleport(scene: string, player: Player, teleportData: any?): ()
+```
+
+Teleports one player to `scene`, handing them `teleportData` on arrival. Returns no values.
+
+### TeleportToPlaceInstance
+
+```lua
+TeleportToPlaceInstance(scene: string, instanceId: string, player: Player, ...): ()
+```
+
+Works like `Teleport()`, except the teleport data is the sixth argument, after three arguments you can leave as `nil`.
+
+### GetLocalPlayerTeleportData
+
+```lua
+GetLocalPlayerTeleportData(): any
+```
+
+Returns the data this session arrived with, or `nil` if the teleport carried none. A later teleport replaces it.
+
+```lua
+local data = game:GetService("TeleportService"):GetLocalPlayerTeleportData()
+if data then
+    print("came in with", data.coins, "coins")
+end
+```
+
+### SetTeleportGui
+
+```lua
+SetTeleportGui(gui: any): nil
+```
+
+Returns `nil` and doesn't configure a teleport interface. There is no teleport screen to set.
+
+## See also
+
+- `Player:Teleport()` for moving one player's character to a `CFrame`, and for the scene form described above.
+- `game.CurrentScene` for reading the scene you're currently in.

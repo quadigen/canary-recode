@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:strings"
 
 import classes "../classes"
+import serializer "../serializer"
 import signals "../signals"
 import vm "../vm"
 
@@ -512,6 +513,100 @@ replication_peer_of_session :: proc(service: ^ReplicatorService, token: string) 
 		if candidate.session_token == token {return &candidate}
 	}
 	return nil
+}
+
+replication_reset_peer_for_scene :: proc(service: ^ReplicatorService, connection: ^Replication_Peer) {
+	if service == nil || connection == nil {return}
+	_ = replication_flush_join_batch(service, connection)
+	holding := make(map[u32]bool)
+	replication_reset_peer_streams(connection, holding)
+	delete(holding)
+	connection.scene_ready_sent = false
+	connection.finished_replicating_sent = false
+	connection.asset_table_sent = false
+	connection.asset_table_started = false
+	connection.asset_table_index = 0
+	connection.asset_table_limit = 0
+	connection.asset_table_count = 0
+	delete(connection.asset_transfer_id)
+	connection.asset_transfer_id = ""
+	connection.asset_transfer_offset = 0
+	connection.terrain_snapshot_active = false
+	connection.terrain_snapshot_header = false
+	connection.terrain_snapshot_offset = 0
+	connection.terrain_snapshot_batches = 0
+	connection.terrain_initial_sent = false
+	connection.terrain_cursor = 0
+	connection.terrain_epoch = 0
+	delete(connection.terrain_snapshot_cells)
+	connection.terrain_snapshot_cells = nil
+	connection.init_cursor = 0
+	connection.bandwidth_cursor = 0
+}
+
+replication_receive_scene_teleport :: proc(
+	service: ^ReplicatorService,
+	L: ^vm.State,
+	peer: ^Replication_Transport_Peer,
+	reader: ^Replication_Reader,
+) {
+	if service.mode != .Client || peer != service.remote || !service.handshake_complete {
+		reader.valid = false
+		return
+	}
+	name := replication_read_string(reader)
+	has_data := replication_read_u8(reader)
+	if !reader.valid || has_data > 1 || !serializer.Scene_Name_Is_Valid(name) {
+		reader.valid = false
+		return
+	}
+	data_ref := i32(-1)
+	if has_data == 1 {
+		replication_decode_value(L, reader, service.signal_registry.datatypes, 0, service)
+		if !reader.valid {vm.Pop(L); return}
+		data_ref = vm.RetainValue(L)
+		vm.Pop(L)
+	}
+	if !reader.valid || reader.offset != len(reader.data) {
+		reader.valid = false
+		if data_ref >= 0 {vm.ReleaseValue(L, data_ref)}
+		return
+	}
+
+	registry := service.data_model.registry
+	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
+	saved_id: u32
+	saved_name := ""
+	if players != nil && players.local_player != nil {
+		saved_id = players.local_player.user_id
+		saved_name = strings.clone(players.local_player.name)
+	}
+	defer delete(saved_name)
+
+	script_context := ScriptContext_From_Registry(registry)
+	ScriptContext_Stop_All(script_context)
+	cancel_all_tasks(script_context_task_scheduler(script_context))
+	signals.Begin_Session(registry.signal_registry)
+	scene_expire_callbacks(registry, L)
+
+	replication_client_reset_world(service, L)
+	service.assets_received = 0
+	service.asset_bytes_received = 0
+
+	if players != nil && saved_id != 0 {
+		players.local_player = Players_Add(players, L, saved_id, saved_name)
+	}
+
+	if scene_service := Scene_Service_Of(registry); scene_service != nil {
+		scene_release_ref(L, &scene_service.arrival_data_ref)
+		scene_service.arrival_data_ref = data_ref
+		delete(scene_service.active)
+		scene_service.active = serializer.Scene_Name_Is_Main(name) ? "" : strings.clone(name)
+		scene_touch(scene_service)
+	} else if data_ref >= 0 {
+		vm.ReleaseValue(L, data_ref)
+	}
+	fmt.printf("[Replication] teleported to scene %s\n", name)
 }
 
 Replication_Shutdown :: proc(service: ^ReplicatorService, L: ^vm.State, reason: string) {

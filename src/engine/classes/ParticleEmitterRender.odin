@@ -17,6 +17,8 @@ Emitter_Particle :: struct {
 	position, velocity: datatypes.Vector3,
 	age, lifetime:      f32,
 	rotation, spin:     f32,
+	detail_rotation, detail_spin: f32,
+	warp_rotation, warp_spin: f32,
 	size_variation:     f32,
 	alpha_variation:    f32,
 	flipbook_fps:       f32,
@@ -187,6 +189,10 @@ particle_emitter_spawn :: proc(
 				lifetime = lifetime,
 				rotation = particle_emitter_sample(emitter.rotation) * PARTICLE_DEGREES,
 				spin = particle_emitter_sample(emitter.rot_speed) * PARTICLE_DEGREES,
+				detail_rotation = particle_emitter_sample(emitter.detail_rotation) * PARTICLE_DEGREES,
+				detail_spin = particle_emitter_sample(emitter.detail_rot_speed) * PARTICLE_DEGREES,
+				warp_rotation = particle_emitter_sample(emitter.warp_rotation) * PARTICLE_DEGREES,
+				warp_spin = particle_emitter_sample(emitter.warp_rot_speed) * PARTICLE_DEGREES,
 				size_variation = rand.float32() * 2 - 1,
 				alpha_variation = rand.float32() * 2 - 1,
 				flipbook_fps = particle_emitter_sample(emitter.flipbook_framerate),
@@ -325,6 +331,222 @@ particle_emitter_release_texture :: proc(emitter: ^ParticleEmitter, renderer: ^R
 	emitter.texture_context = nil
 }
 
+particle_emitter_release_effect_textures :: proc(
+	emitter: ^ParticleEmitter,
+	renderer: ^Renderer_Object,
+) {
+	if emitter == nil {return}
+	if emitter.fx_texture_context != nil &&
+	   renderer != nil &&
+	   renderer.Filament != nil &&
+	   renderer.Filament == emitter.fx_texture_context {
+		if emitter.native_detail_texture != nil {
+			kineffi.Kine_Filament_DestroyTex(renderer.Filament, emitter.native_detail_texture)
+		}
+		if emitter.native_warp_texture != nil {
+			kineffi.Kine_Filament_DestroyTex(renderer.Filament, emitter.native_warp_texture)
+		}
+	}
+	emitter.native_detail_texture = nil
+	emitter.native_warp_texture = nil
+	emitter.fx_texture_context = nil
+	emitter.detail_texture_attempted = false
+	emitter.warp_texture_attempted = false
+}
+
+particle_emitter_builtin_effect_texture :: proc(
+	uri: string,
+	renderer: ^Renderer_Object,
+) -> ^kineffi.KineFilamentTex {
+	if renderer == nil || renderer.Filament == nil {return nil}
+	when ODIN_OS != .JS {
+		SIZE :: 64
+		pixels := make([]u8, SIZE * SIZE * 4)
+		defer delete(pixels)
+		for y in 0 ..< SIZE {
+			for x in 0 ..< SIZE {
+				u := f64(x) / f64(SIZE)
+				v := f64(y) / f64(SIZE)
+				index := (y * SIZE + x) * 4
+				if uri == "builtin://particles/detail-cloud" {
+					wave := math.sin((u * 3 + math.sin(v * 2 * math.PI) * 0.22) * 2 * math.PI)
+					wave += math.sin((v * 4 + math.sin(u * 2 * math.PI) * 0.18) * 2 * math.PI) * 0.55
+					wave += math.cos((u + v) * 2 * math.PI * 2) * 0.25
+					alpha := u8(clamp((wave / 1.8 + 0.5) * 255, 0, 255))
+					pixels[index + 0] = 255
+					pixels[index + 1] = 255
+					pixels[index + 2] = 255
+					pixels[index + 3] = alpha
+				} else if uri == "builtin://particles/warp-simplex" {
+					angle := math.sin(u * 2 * math.PI * 3 + math.sin(v * 2 * math.PI * 2) * 0.7)
+					angleY := math.cos(v * 2 * math.PI * 3 + math.cos(u * 2 * math.PI * 2) * 0.7)
+					pixels[index + 0] = u8(clamp(127.5 + angle * 80, 0, 255))
+					pixels[index + 1] = u8(clamp(127.5 + angleY * 80, 0, 255))
+					pixels[index + 2] = 128
+					pixels[index + 3] = 255
+				} else {
+					return nil
+				}
+			}
+		}
+		return kineffi.Kine_Filament_CreateTexFromPixels(
+			renderer.Filament,
+			SIZE,
+			SIZE,
+			SIZE * 4,
+			raw_data(pixels),
+		)
+	}
+	return nil
+}
+
+particle_emitter_load_content_texture :: proc(
+	content: datatypes.Content,
+	label: string,
+	renderer: ^Renderer_Object,
+) -> ^kineffi.KineFilamentTex {
+	if renderer == nil || renderer.Filament == nil || content.uri == "" {return nil}
+	if content.uri == "builtin://particles/detail-cloud" ||
+	   content.uri == "builtin://particles/warp-simplex" {
+		return particle_emitter_builtin_effect_texture(content.uri, renderer)
+	}
+	when ODIN_OS != .JS {
+		width, height, channels: c.int
+		pixels: [^]u8
+		if data, found := Texture_Resolve_Bytes(content.uri); found && len(data) > 0 {
+			if len(data) <= int(max(c.int)) {
+				pixels = image.load_from_memory(
+					raw_data(data),
+					c.int(len(data)),
+					&width,
+					&height,
+					&channels,
+					4,
+				)
+			}
+		} else {
+			path := assetstore.Resolve_C_Path(content.uri)
+			defer delete(path)
+			if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
+		}
+		if pixels == nil {
+			assetstore.Report_Missing_Asset(content.uri, label)
+			return nil
+		}
+		defer image.image_free(pixels)
+		return kineffi.Kine_Filament_CreateTexFromPixels(
+			renderer.Filament,
+			i32(width),
+			i32(height),
+			i32(width) * 4,
+			pixels,
+		)
+	}
+	return nil
+}
+
+particle_emitter_load_effect_textures :: proc(
+	emitter: ^ParticleEmitter,
+	renderer: ^Renderer_Object,
+	detail_active, warp_active: bool,
+) {
+	if emitter == nil || renderer == nil || renderer.Filament == nil {return}
+	if emitter.fx_texture_context != nil && emitter.fx_texture_context != renderer.Filament {
+		// Renderer contexts own their textures. The previous context may already
+		// have been torn down, so only drop stale handles here.
+		emitter.native_detail_texture = nil
+		emitter.native_warp_texture = nil
+		emitter.detail_texture_attempted = false
+		emitter.warp_texture_attempted = false
+		emitter.fx_texture_context = nil
+	}
+	if emitter.fx_texture_context == nil {emitter.fx_texture_context = renderer.Filament}
+	if detail_active && !emitter.detail_texture_attempted {
+		emitter.native_detail_texture = particle_emitter_load_content_texture(
+			emitter.detail_content,
+			"ParticleEmitter DetailContent",
+			renderer,
+		)
+		emitter.detail_texture_attempted = true
+	}
+	if warp_active && !emitter.warp_texture_attempted {
+		emitter.native_warp_texture = particle_emitter_load_content_texture(
+			emitter.warp_content,
+			"ParticleEmitter WarpContent",
+			renderer,
+		)
+		emitter.warp_texture_attempted = true
+	}
+}
+
+particle_emitter_sequence_at :: proc(
+	sequence: datatypes.NumberSequence,
+	time, variation: f32,
+) -> f32 {
+	if len(sequence.Keypoints) == 0 {return 0}
+	t := clamp(time, 0, 1)
+	first := sequence.Keypoints[0]
+	first_value := first.Value + first.Envelope * variation
+	if t <= first.Time {return first_value}
+	last_index := len(sequence.Keypoints) - 1
+	last := sequence.Keypoints[last_index]
+	last_value := last.Value + last.Envelope * variation
+	if t >= last.Time {return last_value}
+	for i in 0 ..< last_index {
+		a := sequence.Keypoints[i]
+		b := sequence.Keypoints[i + 1]
+		if t >= a.Time && t <= b.Time {
+			span := b.Time - a.Time
+			alpha: f32 = 0
+			if span > 0 {alpha = (t - a.Time) / span}
+			a_value := a.Value + a.Envelope * variation
+			b_value := b.Value + b.Envelope * variation
+			return a_value + (b_value - a_value) * alpha
+		}
+	}
+	return last_value
+}
+
+particle_emitter_sequence_integral :: proc(
+	sequence: datatypes.NumberSequence,
+	age, lifetime, variation: f32,
+) -> f32 {
+	if len(sequence.Keypoints) == 0 || lifetime <= 0 {return 0}
+	t := clamp(age, 0, 1)
+	first := sequence.Keypoints[0]
+	first_value := first.Value + first.Envelope * variation
+	area := first_value * min(t, first.Time)
+	last_index := len(sequence.Keypoints) - 1
+	for i in 0 ..< last_index {
+		a := sequence.Keypoints[i]
+		b := sequence.Keypoints[i + 1]
+		start := max(a.Time, 0)
+		finish := min(b.Time, t)
+		if finish <= start {continue}
+		span := b.Time - a.Time
+		if span <= 0 {continue}
+		a_value := a.Value + a.Envelope * variation
+		b_value := b.Value + b.Envelope * variation
+		start_alpha := (start - a.Time) / span
+		finish_alpha := (finish - a.Time) / span
+		start_value := a_value + (b_value - a_value) * start_alpha
+		finish_value := a_value + (b_value - a_value) * finish_alpha
+		area += (start_value + finish_value) * 0.5 * (finish - start)
+	}
+	last := sequence.Keypoints[last_index]
+	if t > last.Time {
+		area += (last.Value + last.Envelope * variation) * (t - last.Time)
+	}
+	return area * lifetime
+}
+
+particle_emitter_sequence_has_effect :: proc(sequence: datatypes.NumberSequence) -> bool {
+	for point in sequence.Keypoints {
+		if abs(point.Value) > 0.000001 || point.Envelope > 0.000001 {return true}
+	}
+	return false
+}
+
 particle_emitter_load_texture :: proc(emitter: ^ParticleEmitter, renderer: ^Renderer_Object) {
 	particle_emitter_release_texture(emitter, renderer)
 	emitter.texture_context = renderer.Filament
@@ -435,13 +657,28 @@ ParticleEmitter_Render :: proc(
 		}
 		if emitter.texture != "" && emitter.native_texture == nil {continue}
 
+		detail_active := emitter.detail_enabled && emitter.detail_content.uri != ""
+		warp_active := emitter.warp_enabled && emitter.warp_content.uri != ""
+		particle_emitter_load_effect_textures(emitter, renderer, detail_active, warp_active)
+		detail_active = detail_active && emitter.native_detail_texture != nil
+		warp_active = warp_active && emitter.native_warp_texture != nil
+		erosion_active := particle_emitter_sequence_has_effect(emitter.alpha_erosion)
+		fx_active := !emitter.is_3d && (detail_active || warp_active || erosion_active)
+		detail_texture: ^kineffi.KineFilamentTex
+		warp_texture: ^kineffi.KineFilamentTex
+		if detail_active {detail_texture = emitter.native_detail_texture}
+		if warp_active {warp_texture = emitter.native_warp_texture}
+
 		grid := particle_emitter_grid(emitter.flipbook_layout)
 		clear(&emitter.draw_items)
+		clear(&emitter.effect_draw_items)
 		clear(&emitter.mesh_draw_items)
 		for particle in emitter.particles {
 			age := particle.age / particle.lifetime
 			size, size_envelope := datatypes.NumberSequence_At(emitter.size, age)
 			size += size_envelope * particle.size_variation
+			squash, squash_envelope := datatypes.NumberSequence_At(emitter.squash, age)
+			squash = clamp(squash + squash_envelope * particle.size_variation, -0.99, 0.99)
 			transparency, alpha_envelope := datatypes.NumberSequence_At(emitter.transparency, age)
 			alpha := particle_emitter_channel(
 				1 - transparency - alpha_envelope * particle.alpha_variation,
@@ -517,14 +754,16 @@ ParticleEmitter_Render :: proc(
 				}
 			}
 			angle := particle.rotation + particle.spin * particle.age
-			sin, cos := math.sin(angle) * size, math.cos(angle) * size
+			sin, cos := math.sin(angle), math.cos(angle)
+			size_x := size * max(0.001, 1 - squash)
+			size_y := size * max(0.001, 1 + squash)
 			x_axis := datatypes.Vec3_Add(
-				datatypes.Vec3_Multiply(billboard_right, f64(cos)),
-				datatypes.Vec3_Multiply(billboard_up, f64(sin)),
+				datatypes.Vec3_Multiply(billboard_right, f64(cos * size_x)),
+				datatypes.Vec3_Multiply(billboard_up, f64(sin * size_x)),
 			)
 			y_axis := datatypes.Vec3_Add(
-				datatypes.Vec3_Multiply(billboard_right, f64(-sin)),
-				datatypes.Vec3_Multiply(billboard_up, f64(cos)),
+				datatypes.Vec3_Multiply(billboard_right, f64(-sin * size_y)),
+				datatypes.Vec3_Multiply(billboard_up, f64(cos * size_y)),
 			)
 			position := datatypes.Vec3_Add(
 				particle.position,
@@ -555,6 +794,52 @@ ParticleEmitter_Render :: proc(
 				b             = particle_emitter_channel(tint.B * emitter.brightness),
 				a             = alpha,
 			}
+			if fx_active {
+				age_variation := particle.alpha_variation
+				fx_item := kineffi.KineFilamentParticleFxItem {
+					particle = item,
+					fx = {
+						particle_emitter_sequence_at(emitter.detail_size, age, particle.size_variation),
+						particle_emitter_sequence_at(emitter.detail_squash, age, particle.size_variation),
+						particle.detail_rotation + particle.detail_spin * particle.age,
+						particle_emitter_sequence_at(emitter.alpha_erosion, age, age_variation),
+						particle_emitter_sequence_integral(emitter.detail_scroll_speed_x, age, particle.lifetime, age_variation),
+						particle_emitter_sequence_integral(emitter.detail_scroll_speed_y, age, particle.lifetime, age_variation),
+						0,
+						0,
+						particle.warp_rotation + particle.warp_spin * particle.age,
+						particle_emitter_sequence_at(emitter.base_warp_strength, age, particle.size_variation),
+						particle_emitter_sequence_integral(emitter.warp_scroll_speed_x, age, particle.lifetime, age_variation),
+						particle_emitter_sequence_integral(emitter.warp_scroll_speed_y, age, particle.lifetime, age_variation),
+						particle_emitter_sequence_at(emitter.warp_size, age, particle.size_variation),
+						particle_emitter_sequence_at(emitter.warp_squash, age, particle.size_variation),
+						particle_emitter_sequence_at(emitter.detail_warp_strength, age, particle.size_variation),
+						0,
+					},
+				}
+				if grid == 1 {
+					fx_item.uv = {1, 1, 0, 0}
+					append(&emitter.effect_draw_items, fx_item)
+				} else {
+					frame := particle_emitter_flipbook_frame(emitter, particle, grid * grid)
+					scale := 1 / f32(grid)
+					fx_item.uv = {
+						scale,
+						scale,
+						f32(frame % grid) * scale,
+						f32(frame / grid) * scale,
+					}
+					kineffi.Kine_Filament_DrawParticleEffects(
+						renderer.Filament,
+						emitter.native_texture,
+						detail_texture,
+						warp_texture,
+						&fx_item,
+						1,
+					)
+				}
+				continue
+			}
 			if grid == 1 {
 				append(&emitter.draw_items, item)
 			} else {
@@ -573,6 +858,16 @@ ParticleEmitter_Render :: proc(
 					false,
 				)
 			}
+		}
+		if len(emitter.effect_draw_items) > 0 {
+			kineffi.Kine_Filament_DrawParticleEffects(
+				renderer.Filament,
+				emitter.native_texture,
+				detail_texture,
+				warp_texture,
+				raw_data(emitter.effect_draw_items),
+				u32(len(emitter.effect_draw_items)),
+			)
 		}
 		if len(emitter.draw_items) > 0 {
 			kineffi.Kine_Filament_DrawParticles(

@@ -247,6 +247,12 @@ KineFilamentParticleItem :: struct {
 	worldPosition: [3]f64,
 }
 
+KineFilamentParticleFxItem :: struct {
+	particle: KineFilamentParticleItem,
+	fx:       [16]f32,
+	uv:       [4]f32,
+}
+
 
 KineGLTextureInfo :: struct {
 	id:      u32,
@@ -316,6 +322,7 @@ KINE_MAT_FADE :: 14
 
 KINE_MAT_NEON_FADE :: 15
 KINE_MAT_FOLIAGE :: 16
+KINE_MAT_PARTICLE_FX :: 17
 
 
 KINE_GIZMO_AXIS_NONE :: 0
@@ -388,6 +395,7 @@ foreign kine_filament {
 
 
 	Kine_Filament_CreateForSDLWindow :: proc(sdlWindow: rawptr, width: i32, height: i32) -> ^KineFilamentContext ---
+	Kine_Filament_CreateForSDLWindowGL :: proc(sdlWindow: rawptr, width: i32, height: i32) -> ^KineFilamentContext ---
 
 
 	Kine_Filament_CreateForVulkanCompositor :: proc(compositor: rawptr, width: i32, height: i32) -> ^KineFilamentContext ---
@@ -764,6 +772,8 @@ foreign kine_filament {
 
 
 	Kine_Filament_DrawParticles :: proc(ctx: ^KineFilamentContext, texture: ^KineFilamentTex, items: ^KineFilamentParticleItem, itemCount: u32, uvScaleX: f32, uvScaleY: f32, uvOffsetX: f32, uvOffsetY: f32, castShadows: bool, culling: bool) ---
+
+	Kine_Filament_DrawParticleEffects :: proc(ctx: ^KineFilamentContext, baseTexture, detailTexture, warpTexture: ^KineFilamentTex, items: ^KineFilamentParticleFxItem, itemCount: u32) ---
 
 
 	Kine_Filament_DrawMeshOutline :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, r: f32, g: f32, b: f32, thickness: f32, mat4: ^f32) -> i32 ---

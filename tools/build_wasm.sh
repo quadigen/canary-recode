@@ -94,7 +94,7 @@ for symbol in malloc free calloc realloc posix_memalign aligned_alloc memalign s
                                                                                   
 flags+=(build/web-native/lib/web_allocator.o)
 for name in "${runtime_names[@]}"; do flags+=("build/web-native/lib/$name.a"); done
-args=(build src -target:js_wasm32 -o:speed "-define:BUILD_TARGET=$target" "-out:$output/kinemium_engine.wasm" "-extra-linker-flags:${flags[*]}")
+args=(build src -target:js_wasm32 -o:aggressive -no-bounds-check -source-code-locations:none "-define:BUILD_TARGET=$target" "-out:$output/kinemium_engine.wasm" "-extra-linker-flags:${flags[*]}")
 modules="${KINEMIUM_EDITOR_MODULES:-$repo/../kinemium-editor/internal}"
 if [[ "$target" == editor && -d "$modules" ]]; then
   modules="$(cd "$modules" && pwd)"

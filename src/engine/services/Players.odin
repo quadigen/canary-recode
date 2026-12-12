@@ -40,6 +40,10 @@ Player :: struct {
 	stream_point:         datatypes.Vector3,
 	stream_until:         time.Tick,
 	stream_active:        bool,
+	scene_name:           string,
+	scene_teleport:       string,
+	scene_teleport_pending: bool,
+	scene_teleport_data_ref: i32,
 }
 
 player_clear_reference :: proc(holder: ^classes.Object, released: ^classes.Object) {
@@ -71,12 +75,22 @@ player_construct :: proc(
 	player.object = classes.Object_Init(&Player_Class, "Player")
 	player.walk_speed = 16
 	player.jump_power = 22
+	player.scene_teleport_data_ref = -1
 	classes.Physics2D_Track_References(&player.object, player_clear_reference)
 	return &player.object
 }
 
 player_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	player := cast(^Player)object
+	if player.scene_teleport_data_ref >= 0 && !vm.Is_Closing() &&
+	   player.signal_registry != nil &&
+	   player.signal_registry.vm_state != nil &&
+	   player.signal_registry.vm_state.L != nil {
+		vm.ReleaseValue(player.signal_registry.vm_state.L, player.scene_teleport_data_ref)
+	}
+	player.scene_teleport_data_ref = -1
+	delete(player.scene_name)
+	delete(player.scene_teleport)
 	if player.character != nil && !player.character.destroyed {
 		player.character.backpack = nil
 	}
@@ -130,6 +144,8 @@ player_get :: proc(
 	case "Character":
 		if player.character == nil ||
 		   player.character.destroyed {vm.PushNil(L)} else {classes.Push_Object(L, &player.character.object)}
+	case "CurrentScene":
+		vm.PushString(L, Player_Scene_Name(player))
 	case "PlayerScripts":
 		scripts := client_scripts_ensure_child(
 			player.signal_registry,
@@ -212,6 +228,18 @@ player_set :: proc(
 		return false
 	}
 	return true
+}
+
+Player_Scene_Name :: proc(player: ^Player) -> string {
+	if player == nil {return "main"}
+	if player.scene_name != "" {return player.scene_name}
+	if player.signal_registry != nil && player.signal_registry.data_model != nil {
+		model := cast(^DataModel)player.signal_registry.data_model
+		if model.registry != nil {
+			return Scene_Active_Name(Scene_Service_Find(model.registry))
+		}
+	}
+	return "main"
 }
 
 player_controller :: proc(player: ^Player) -> ^classes.CharacterController {
@@ -302,6 +330,26 @@ player_namecall :: proc(
 		player.stream_active = true
 		return 0, true
 	case "Teleport":
+		if vm.IsString(L, 2) {
+			model := cast(^DataModel)player.signal_registry.data_model
+			if model == nil || model.registry == nil {
+				return vm.RaiseError(L, "Player:Teleport(scene) is unavailable"), true
+			}
+			data_index := 0
+			if vm.StackTop(L) >= 3 && !vm.IsNoneOrNil(L, 3) {data_index = 3}
+			message := Scene_Request_Player_Teleport(
+				model.registry,
+				L,
+				player,
+				vm.ArgString(L, 2),
+				data_index,
+			)
+			if message != "" {
+				return vm.RaiseError(L, fmt.tprintf("Player:Teleport: %s", message)), true
+			}
+			vm.PushBoolean(L, true)
+			return 1, true
+		}
 		if player.character == nil || player.character.destroyed {
 			return vm.RaiseError(L, "Player:Teleport requires a loaded character"), true
 		}
@@ -570,6 +618,7 @@ player_parallel_get :: proc(
 	     "WalkSpeed",
 	     "JumpPower",
 	     "Character",
+	     "CurrentScene",
 	     "DistanceFromCharacter",
 	     "GetNetworkPing":
 		return player_get(L, object, d, e, key)
@@ -621,6 +670,7 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 			"UserId",
 			"DisplayName",
 			"Character",
+			"CurrentScene",
 			"PlayerScripts",
 			"PlayerGui",
 			"Backpack",

@@ -25,6 +25,7 @@ Listener :: struct {
 	native:            Native_Listener_Fn,
 	native_ctx:        rawptr,
 	connection:        ^KinemiumConnection,
+	session:           u32,
 }
 
 Waiter :: struct {
@@ -34,6 +35,7 @@ Waiter :: struct {
 	actor_id:          u64,
 	parallel:          bool,
 	plugin_context_id: string,
+	session:           u32,
 }
 
 Pending_Callback :: struct {
@@ -74,6 +76,25 @@ Registry :: struct {
 		parallel: bool,
 	),
 	schedule_ctx:       rawptr,
+	session:            u32,
+}
+
+Thread_Session :: proc(registry: ^Registry, L: ^vm.State) -> u32 {
+	if registry == nil ||
+	   vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+		return 0
+	}
+	return registry.session
+}
+
+Session_Expired :: proc(registry: ^Registry, session: u32) -> bool {
+	return session != 0 && registry != nil && session != registry.session
+}
+
+Begin_Session :: proc(registry: ^Registry) {
+	if registry == nil {return}
+	registry.session += 1
+	if registry.session == 0 {registry.session = 1}
 }
 
 signal_has_internal_fire_capability :: proc(L: ^vm.State) -> bool {
@@ -103,6 +124,29 @@ disconnect_matching_listeners :: proc(signal: ^Signal, once_only: bool) {
 	write := 0
 	for listener in signal.listeners {
 		if listener.connected && (!once_only || listener.once) {
+			detach_listener(signal, listener)
+		} else {
+			signal.listeners[write] = listener
+			write += 1
+		}
+	}
+	resize(&signal.listeners, write)
+}
+
+expire_session_listeners :: proc(signal: ^Signal) {
+	if signal == nil || signal.registry == nil {return}
+	registry := signal.registry
+	expired := false
+	for listener in signal.listeners {
+		if Session_Expired(registry, listener.session) {
+			expired = true
+			break
+		}
+	}
+	if !expired {return}
+	write := 0
+	for listener in signal.listeners {
+		if Session_Expired(registry, listener.session) {
 			detach_listener(signal, listener)
 		} else {
 			signal.listeners[write] = listener
@@ -218,6 +262,7 @@ Connect_Lua :: proc(
 			actor_id = vm.ThreadActor(L),
 			parallel = parallel,
 			plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
+			session = Thread_Session(signal.registry, L),
 		},
 	)
 
@@ -302,6 +347,7 @@ signal_fire_arguments :: proc(
 	top := vm.StackTop(L)
 	defer vm.SetStackTop(L, top)
 	argument_start := top + first_argument + 1 if first_argument < 0 else first_argument
+	expire_session_listeners(signal)
 	listener_count := len(signal.listeners)
 	stack_snapshot := listener_count <= 256 && vm.CheckStack(L, listener_count + 8)
 	local_callbacks: [32]Pending_Callback
@@ -360,6 +406,11 @@ signal_fire_arguments :: proc(
 			vm.CopyValueToThread(L, waiter.thread, argument_start + offset)
 		}
 		if vm.CapabilitiesRevoked(waiter.capabilities) {
+			delete(waiter.plugin_context_id)
+			vm.ReleaseValue(registry.L, waiter.thread_ref)
+			continue
+		}
+		if Session_Expired(registry, waiter.session) {
 			delete(waiter.plugin_context_id)
 			vm.ReleaseValue(registry.L, waiter.thread_ref)
 			continue
@@ -501,6 +552,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 				actor_id = vm.ThreadActor(L),
 				parallel = vm.ThreadIsParallel(L),
 				plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
+				session = Thread_Session(signal.registry, L),
 			},
 		)
 		return vm.YieldThread(L), true
@@ -690,6 +742,7 @@ Fire_From_Stack :: proc(L: ^vm.State, signal: ^Signal, argument_count: int) {
 }
 
 Registry_Init :: proc(registry: ^Registry) {
+	if registry.session == 0 {registry.session = 1}
 	registry.signal_binding = vm.Userdata_Binding {
 		name     = "KinemiumScriptSignal",
 		tag      = SIGNAL_TAG,

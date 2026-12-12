@@ -18,7 +18,25 @@ import native_compositor "compositor"
 
 KINE_RENDERER_GL :: #config(KINE_RENDERER_GL, false)
 
-when !KINE_RENDERER_GL {
+// Backend selects which rendering loop owns the window. Desktop builds
+// compile both loops and dispatch at startup (see init); Android builds
+// compile only the OpenGL loop. Switching backends requires a restart.
+Backend :: enum {
+	Vulkan,
+	OpenGL,
+}
+
+backend_name :: proc(backend: Backend) -> string {
+	switch backend {
+	case .Vulkan:
+		return "Vulkan"
+	case .OpenGL:
+		return "OpenGL"
+	}
+	return "Vulkan"
+}
+
+when !#config(KINE_ANDROID, false) {
 	poll_sdl_event :: proc(event: ^sdl3.Event) -> bool {
 		tracy.ZoneNC("SDL PollEvent", 0x61AFEF)
 		return sdl3.PollEvent(event)
@@ -50,22 +68,6 @@ when !KINE_RENDERER_GL {
 		}
 	}
 
-
-	Overlay_Backdrop_Preparation :: struct {
-		renderer: ^RendererObject,
-		required: bool,
-	}
-
-	prepare_overlay_backdrop :: proc "c" (user: rawptr) {
-		context = tracy.DefaultContext()
-		state := cast(^Overlay_Backdrop_Preparation)user
-		tracy.ZoneNC("Overlay Backdrop Preparation", 0x56B6C2)
-		state.required =
-			state.renderer.DrawOverlay != nil &&
-			(state.renderer.OverlayNeedsBackdrop == nil ||
-					state.renderer.OverlayNeedsBackdrop(state.renderer.UserData))
-
-	}
 
 	Filament_Context :: kineffi.KineFilamentContext
 	Skia_Surface :: kineffi.KineSkiaSurface
@@ -117,6 +119,10 @@ when !KINE_RENDERER_GL {
 		BackgroundPlaytest:           proc(user_data: rawptr) -> bool,
 		UnfocusedFPS:                 proc(user_data: rawptr) -> int,
 		FocusRecoveryDelayMS:         proc(user_data: rawptr) -> int,
+		FrameLimitFPS:                proc(user_data: rawptr) -> int,
+		VSyncEnabled:                 proc(user_data: rawptr) -> bool,
+		Requested_Backend:            Backend,
+		Active_Backend:               Backend,
 		OverlayNeedsBackdrop:         proc(user_data: rawptr) -> bool,
 		ViewportBackdropNeedsCapture: proc(user_data: rawptr) -> bool,
 		FrameMaintenance:             proc(user_data: rawptr, budget_ns: u64),
@@ -238,14 +244,19 @@ when !KINE_RENDERER_GL {
 		_ = sdl3.ShowSimpleMessageBox(sdl3.MessageBoxFlags{.ERROR}, title, text, window)
 	}
 
-	init :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject) {
+	init_vulkan :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject, quiet := false) -> bool {
+		renderer.Active_Backend = .Vulkan
 		width, height := width, height
 		startup_started := time.tick_now()
 		first_frame := true
 		_ = sdl3.SetAppMetadata("Kinemium", "", "kinemium")
 		if !sdl3.Init(sdl3.INIT_VIDEO | sdl3.INIT_EVENTS | sdl3.INIT_GAMEPAD) {
-			show_fatal_error("Failed to initialize SDL")
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to initialize SDL")
+			} else {
+				show_fatal_error("Failed to initialize SDL")
+			}
+			return false
 		}
 		sdl3.Reset_UI_Scale()
 		defer sdl3.Quit()
@@ -266,8 +277,12 @@ when !KINE_RENDERER_GL {
 		}
 
 		if window == nil {
-			show_fatal_error("Failed to create the Vulkan window")
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to create the Vulkan window")
+			} else {
+				show_fatal_error("Failed to create the Vulkan window")
+			}
+			return false
 		}
 		defer sdl3.DestroyWindow(window)
 		fmt.eprintf(
@@ -285,14 +300,22 @@ when !KINE_RENDERER_GL {
 				os.get_env("KINE_VULKAN_OFFSCREEN", context.temp_allocator) == "1",
 			)
 		if use_native_compositor && !native_swapchain_registered {
-			show_fatal_error("Odin compositor registration failed", window)
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Odin compositor registration failed")
+			} else {
+				show_fatal_error("Odin compositor registration failed", window)
+			}
+			return false
 		}
 		filament := kineffi.Kine_Filament_CreateForVulkanCompositorWindow(window, width, height)
 		if native_swapchain_registered {native_compositor.unregister_swapchain(window_id)}
 		if filament == nil {
-			show_fatal_error("Failed to create the Filament Vulkan renderer", window)
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to create the Filament Vulkan renderer")
+			} else {
+				show_fatal_error("Failed to create the Filament Vulkan renderer", window)
+			}
+			return false
 		}
 		defer kineffi.Kine_Filament_Destroy(filament)
 
@@ -311,21 +334,33 @@ when !KINE_RENDERER_GL {
 			filament,
 		)
 		if compositor == nil || kineffi.Kine_VulkanCompositor_IsReady(compositor) == 0 {
-			show_fatal_error("Failed to create the Vulkan compositor", window)
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: Failed to create the Vulkan compositor")
+			} else {
+				show_fatal_error("Failed to create the Vulkan compositor", window)
+			}
+			return false
 		}
 		if use_native_compositor &&
 		   kineffi.Kine_VulkanCompositor_UsesOdinBackend(compositor) == 0 {
-			show_fatal_error("The Vulkan renderer did not initialize the Odin compositor", window)
-			return
+			if quiet {
+				fmt.eprintln("Kinemium: The Vulkan renderer did not initialize the Odin compositor")
+			} else {
+				show_fatal_error("The Vulkan renderer did not initialize the Odin compositor", window)
+			}
+			return false
 		}
 		renderer.Compositor = compositor
 		report_vulkan_gpu(compositor)
 		wsi: native_compositor.Backend
 		if use_native_compositor {
 			if !native_compositor.attach(&wsi, compositor) {
-				show_fatal_error("Failed to attach Odin Vulkan presentation", window)
-				return
+				if quiet {
+					fmt.eprintln("Kinemium: Failed to attach Odin Vulkan presentation")
+				} else {
+					show_fatal_error("Failed to attach Odin Vulkan presentation", window)
+				}
+				return false
 			}
 			fmt.eprintln("[Kine] Odin compositor and Vulkan presentation enabled")
 		}
@@ -357,6 +392,9 @@ when !KINE_RENDERER_GL {
 		last_background_frame: u64
 		was_unfocused := false
 		focus_restored_at: u64
+		frame_deadline: u64
+		applied_vsync := false
+		vsync_applied := false
 
 		tracy.SetThreadName("Main/Render")
 
@@ -446,6 +484,26 @@ when !KINE_RENDERER_GL {
 			}
 
 			when !#config(KINE_ANDROID, false) {
+				desired_vsync :=
+					renderer.VSyncEnabled != nil &&
+					renderer.VSyncEnabled(renderer.UserData)
+				if !vsync_applied {
+					policy, _ := native_compositor.parse_present_policy(
+						os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator),
+					)
+					applied_vsync = policy == .Fifo
+					vsync_applied = true
+				}
+				if desired_vsync != applied_vsync {
+					policy := native_compositor.Present_Policy.Performance
+					if desired_vsync {policy = .Fifo}
+					kineffi.Kine_VulkanCompositor_SetPresentPolicy(compositor, u32(policy))
+					applied_vsync = desired_vsync
+					frame_deadline = 0
+				}
+			}
+
+			when !#config(KINE_ANDROID, false) {
 				if target.is_editor() {
 					fps := background_fps
 					if renderer.UnfocusedFPS != nil {
@@ -527,6 +585,36 @@ when !KINE_RENDERER_GL {
 				previous_ticks = sdl3.GetTicksNS()
 			}
 
+
+			pending_deadline: u64
+			frame_interval: u64
+			{
+				fps := 0
+				if renderer.FrameLimitFPS != nil {
+					fps = renderer.FrameLimitFPS(renderer.UserData)
+				}
+				frame_interval = native_compositor.frame_interval_ns(fps)
+				if frame_interval > 0 {
+					wait_ns := native_compositor.frame_wait_ns(
+						sdl3.GetTicksNS(),
+						frame_deadline,
+					)
+					if wait_ns > 0 {
+						if wait_ns > 1_000_000 {
+							sdl3.DelayPrecise(wait_ns - 500_000)
+						} else {
+							sdl3.DelayPrecise(wait_ns)
+						}
+					}
+					pending_deadline = native_compositor.next_frame_deadline(
+						frame_deadline,
+						sdl3.GetTicksNS(),
+						frame_interval,
+					)
+				} else {
+					frame_deadline = 0
+				}
+			}
 
 			if !renderer.ViewportRect_Host {
 				set_viewport_rect(renderer, 0, 0, frame_width, frame_height, false)
@@ -856,6 +944,9 @@ when !KINE_RENDERER_GL {
 					kineffi.Kine_Filament_Viewport_PersistentReuses(filament),
 				)
 			}
+			if frame_interval > 0 && pending_deadline != 0 {
+				frame_deadline = pending_deadline
+			}
 			if first_frame {
 				first_frame = false
 				fmt.eprintf(
@@ -872,6 +963,21 @@ when !KINE_RENDERER_GL {
 		if renderer.OnClose != nil {
 			renderer.OnClose(renderer.UserData)
 		}
+		return true
+	}
+
+	// init dispatches to the requested backend loop. On desktop both loops
+	// are compiled in; an OpenGL start that fails falls back to Vulkan.
+	init :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject) {
+		if renderer.Requested_Backend == .OpenGL {
+			if init_gl(windowName, width, height, renderer, true) {return}
+			fmt.eprintln("[Kine] OpenGL renderer unavailable; falling back to Vulkan")
+			_ = init_vulkan(windowName, width, height, renderer, false)
+			return
+		}
+		if init_vulkan(windowName, width, height, renderer, true) {return}
+		fmt.eprintln("[Kine] Vulkan renderer unavailable; falling back to OpenGL")
+		_ = init_gl(windowName, width, height, renderer, false)
 	}
 
 	close :: proc(renderer: RendererObject, running: ^bool) {

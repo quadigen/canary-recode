@@ -449,6 +449,15 @@ Playtest_Launch :: struct {
 	tree_dir:             string,
 	native_extensions:    [dynamic]string,
 	native_extension_dir: string,
+	scene:                string,
+	vsync:                bool,
+	vsync_given:          bool,
+	max_fps:              int,
+	max_fps_given:        bool,
+	backend:              string,
+	backend_given:        bool,
+	potato:               bool,
+	potato_given:         bool,
 }
 
 playtest_default_launch :: proc(mode: Playtest_Session_Mode) -> Playtest_Launch {
@@ -484,6 +493,32 @@ playtest_command :: proc(args: []string, launch: Playtest_Launch, client := true
 			[][]string{command, {"--native-extension-dir", launch.native_extension_dir}},
 			context.temp_allocator,
 		)
+	}
+	if launch.scene != "" && slice.contains(args, "--map") {
+		command = slice.concatenate(
+			[][]string{command, {"--scene", launch.scene}},
+			context.temp_allocator,
+		)
+	}
+	if launch.vsync_given {
+		flag := "--vsync" if launch.vsync else "--no-vsync"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.max_fps_given {
+		command = slice.concatenate(
+			[][]string{command, {"--max-fps", fmt.tprintf("%d", launch.max_fps)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.backend_given && launch.backend != "" {
+		command = slice.concatenate(
+			[][]string{command, {"--backend", launch.backend}},
+			context.temp_allocator,
+		)
+	}
+	if launch.potato_given {
+		flag := "--potato" if launch.potato else "--no-potato"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
 	}
 	return command
 }
@@ -834,6 +869,24 @@ playtest_launch :: proc(
 		}
 		path = resolved
 		map_owned = resolved_owned
+		if map_owned {
+			if scenes := Scene_Service_Find(service.data_model.registry); scenes != nil {
+				launch.scene = Scene_Active_Name(scenes)
+			}
+		}
+	}
+
+	// Children run from a temp map and cannot read the project's
+	// .kinemium folder, so forward its render defaults as CLI flags.
+	if render, render_ok := Project_Render_Settings(service.data_model.registry); render_ok {
+		launch.vsync = render.vsync
+		launch.vsync_given = true
+		launch.max_fps = render.max_fps
+		launch.max_fps_given = true
+		launch.backend = Render_Backend_Name(render.backend)
+		launch.backend_given = true
+		launch.potato = render.potato
+		launch.potato_given = true
 	}
 
 

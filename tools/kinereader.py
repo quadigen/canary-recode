@@ -2,7 +2,7 @@
 """
 kine.py - browse Kinemium .kine save files.
 
-Reads format versions 2 through 11 (see engine/serializer/kine.odin) and lets you walk the
+Reads format versions 2 through 12 (see engine/serializer/kine.odin) and lets you walk the
 DataModel tree, read instance properties and attributes, search, inspect the
 embedded asset table and terrain section, extract assets, and export JSON.
 
@@ -42,7 +42,7 @@ import sys
 sys.setrecursionlimit(20000)
 
 MAGIC = b"KINE"
-MIN_VERSION, MAX_VERSION = 2, 11
+MIN_VERSION, MAX_VERSION = 2, 12
 ZSTD_MAGIC = bytes.fromhex("28b52ffd")
 MAX_DECOMPRESSED_SIZE = 512 * 1024 * 1024
 MAX_SYMBOLS = 1 << 20
@@ -369,6 +369,8 @@ class KineFile:
                     raise KineError("decompressed file is too large")
         self.data = data
         self.assets = []
+        self.scenes = []
+        self.start_scene = "main"
         self.assets_by_id = {}
         self.root = None
         self.all = []  # preorder instances
@@ -396,6 +398,8 @@ class KineFile:
                 f"file is version {self.version}; this tool reads {MIN_VERSION}-{MAX_VERSION}", 4)
         if self.version >= 3:
             self._read_assets(r)
+        if self.version >= 12:
+            self._read_scenes(r)
         self.root = self._read_instance(r, None)
         if self.version >= 4:
             self._read_terrain(r)
@@ -423,6 +427,39 @@ class KineFile:
             a = Asset(aid, path, kind, offset, length)
             self.assets.append(a)
             self.assets_by_id[aid] = a
+
+    def _read_scenes(self, r):
+        def read_table(legacy):
+            start = "main" if legacy else (r.string() or "main")
+            count = r.u32()
+            if count > 1024:
+                raise KineError(f"scene count {count} is over the limit", r.pos)
+            entries = []
+            for _ in range(count):
+                name = r.string()
+                if not name or name.lower() == "main" or not all(
+                        ch.isalnum() or ch in "-_." for ch in name):
+                    raise KineError(f"invalid scene name {name!r}", r.pos)
+                length = r.varuint()
+                offset = r.pos
+                r.take(length)
+                if length and self.data[offset:offset + 4] != MAGIC:
+                    raise KineError(f"scene {name!r} does not contain a KINE stream", offset)
+                entries.append((name, offset, length))
+            return start, entries
+
+        start_pos = r.pos
+        try:
+            self.start_scene, self.scenes = read_table(legacy=False)
+        except KineError:
+            r.pos = start_pos
+            self.start_scene, self.scenes = read_table(legacy=True)
+
+    def scene_bytes(self, name):
+        for scene_name, offset, length in self.scenes:
+            if scene_name == name:
+                return bytes(self.data[offset:offset + length])
+        raise KeyError(name)
 
     def asset_bytes(self, asset):
         return bytes(self.data[asset.offset:asset.offset + asset.length])
@@ -616,6 +653,10 @@ def do_info(doc, out):
     print(f"root:       {doc.root.class_name} {doc.root.name!r}", file=out)
     print(f"instances:  {len(doc.all):,}", file=out)
     print(f"assets:     {len(doc.assets)} ({sum(a.length for a in doc.assets):,} bytes)", file=out)
+    if doc.scenes:
+        names = ", ".join(f"kinescene://{name} ({length:,} bytes)" for name, _, length in doc.scenes)
+        print(f"scenes:     {names}", file=out)
+        print(f"start:      kinescene://{doc.start_scene}", file=out)
     t = doc.terrain
     print(f"terrain:    {f'{len(t.cells):,} cells' if t else 'none'}", file=out)
     print("top classes:", file=out)
