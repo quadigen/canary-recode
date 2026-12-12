@@ -31,11 +31,17 @@ def curl(url, destination, *, api=False):
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         if token:
             command += ["--header", f"Authorization: Bearer {token}"]
-    try:
-        subprocess.run(command + [url], check=True)
-    except subprocess.CalledProcessError as error:
-        # The command may contain an API token; do not include it in a traceback.
-        raise RuntimeError(f"curl could not download {url} (exit {error.returncode})") from None
+    last_error = None
+    for attempt in range(4):
+        try:
+            subprocess.run(command + [url], check=True)
+            return
+        except subprocess.CalledProcessError as error:
+            last_error = error
+            if attempt < 3:
+                time.sleep(5 * (attempt + 1))
+    # The command may contain an API token; do not include it in a traceback.
+    raise RuntimeError(f"curl could not download {url} (exit {last_error.returncode})") from None
 
 
 def resolve(platform, arch, version):

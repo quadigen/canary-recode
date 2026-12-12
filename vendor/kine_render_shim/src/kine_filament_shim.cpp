@@ -213,6 +213,7 @@ static void *kine_get_current_gl_context() { return (void *)wglGetCurrentContext
 // declared directly; x64 calling conventions are unified.
 typedef unsigned int GLenum;
 typedef unsigned int GLuint;
+typedef unsigned int GLbitfield;
 typedef int GLint;
 typedef int GLsizei;
 typedef unsigned char GLubyte;
@@ -232,7 +233,11 @@ void glTexImage2D(GLenum target, GLint level, GLint internalFormat, GLsizei widt
 				  GLint border, GLenum format, GLenum type, const void *pixels);
 void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
 				  void *pixels);
+GLenum glGetError();
 }
+#ifndef GL_NO_ERROR
+#define GL_NO_ERROR 0
+#endif
 #ifndef GL_TRUE
 #define GL_TRUE 1
 #endif
@@ -265,6 +270,12 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
 #endif
 #ifndef GL_TEXTURE_MAG_FILTER
 #define GL_TEXTURE_MAG_FILTER 0x2800
+#endif
+#ifndef GL_TEXTURE_WRAP_S
+#define GL_TEXTURE_WRAP_S 0x2802
+#endif
+#ifndef GL_TEXTURE_WRAP_T
+#define GL_TEXTURE_WRAP_T 0x2803
 #endif
 #ifndef GL_LINEAR
 #define GL_LINEAR 0x2601
