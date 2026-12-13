@@ -156,6 +156,9 @@ Kinemium_CreateInstance :: proc "c" (ctx: ^Context, class_name: cstring) -> rawp
 		string(class_name),
 	)
 	if !ok {return nil}
+	if classes.Is_A(object, "ScreenGui") {
+		(cast(^classes.ScreenGui)object).render_on_top = true
+	}
 	return object
 }
 

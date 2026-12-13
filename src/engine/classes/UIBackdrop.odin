@@ -12,6 +12,7 @@ UIBackdrop_Class := Class_Info {
 UIBackdrop :: struct {
 	using object:       Object,
 	enabled:            bool,
+	glass:              bool,
 	blur_radius:        f64,
 	transparency:       f64,
 	exponent:           f64,
@@ -96,6 +97,8 @@ UIBackdrop_get :: proc(
 	switch key {
 	case "Enabled":
 		vm.PushBoolean(L, backdrop.enabled)
+	case "Glass":
+		vm.PushBoolean(L, backdrop.glass)
 	case "BlurRadius":
 		vm.PushNumber(L, backdrop.blur_radius)
 	case "Transparency":
@@ -150,6 +153,8 @@ UIBackdrop_set :: proc(
 	switch key {
 	case "Enabled":
 		backdrop.enabled = vm.ArgBoolean(L, value_index)
+	case "Glass":
+		backdrop.glass = vm.ArgBoolean(L, value_index)
 	case "BlurRadius":
 		backdrop.blur_radius = max(0.0, vm.ArgNumber(L, value_index))
 	case "Transparency":
@@ -196,6 +201,7 @@ UIBackdrop_clone :: proc(source: ^Object, destination: ^Object) {
 	dst := cast(^UIBackdrop)destination
 
 	dst.enabled = src.enabled
+	dst.glass = src.glass
 	dst.blur_radius = src.blur_radius
 	dst.transparency = src.transparency
 	dst.exponent = src.exponent
@@ -229,6 +235,7 @@ Register_UIBackdrop :: proc(registry: ^Registry) {
 			"Transparency",
 			"Exponent",
 			"Enabled",
+			"Glass",
 			"TintTransparency",
 			"Brightness",
 			"Contrast",

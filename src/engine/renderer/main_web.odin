@@ -65,11 +65,16 @@ RendererObject :: struct {
 	ViewportRect_Host: bool,
 	FrameLimitFPS:     proc(user_data: rawptr) -> int,
 	VSyncEnabled:      proc(user_data: rawptr) -> bool,
+	PresentPolicy:     proc(user_data: rawptr) -> u32,
 	Requested_Backend: Backend,
 	Active_Backend:    Backend,
 	Window:            ^sdl3.Window,
 	MouseScale:        [2]f32,
 	Compositor:        ^kineffi.KineVulkanCompositor,
+	Window_Fullscreen: bool,
+	Window_Borderless: bool,
+	Window_Lock_Size:  bool,
+	UI_Scale_Override: f32,
 }
 
 Web_State :: struct {

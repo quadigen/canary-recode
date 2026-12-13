@@ -98,16 +98,37 @@ Project_Name_Is_Valid :: proc(name: string) -> bool {
 }
 
 Project_Game_Settings :: struct {
-	name:        string,
-	version:     string,
-	icon:        string,
+	name:               string,
+	version:            string,
+	icon:               string,
 	// Render defaults baked into playtests and exports. vsync defaults on;
 	// max_fps is a frame-rate cap where 0 means unlimited; backend is
 	// "Vulkan" or "OpenGL"; potato is the extremely-low-quality mode.
-	vsync:       bool,
-	max_fps:     int,
-	backend:     string,
-	potato:      bool,
+	vsync:              bool,
+	max_fps:            int,
+	backend:            string,
+	potato:             bool,
+	present_mode:       string,
+	swapchain_images:   int,
+	quality_preset:     string,
+	render_scale:       f32,
+	dynamic_res:        string,
+	aa_mode:            string,
+	shadow_quality:     string,
+	bloom:              string,
+	ambient_occlusion:  string,
+	screen_reflections: string,
+	window_fullscreen:  bool,
+	window_borderless:  bool,
+	window_lock_size:   bool,
+	window_width:       int,
+	window_height:      int,
+	ui_scale:           f32,
+	crash_reporting:    bool,
+	audio_volume:       int,
+	audio_muted:        bool,
+	physics_substeps:   int,
+	physics_max_dt:     f32,
 }
 
 project_game_settings_destroy :: proc(settings: ^Project_Game_Settings) {
@@ -116,6 +137,14 @@ project_game_settings_destroy :: proc(settings: ^Project_Game_Settings) {
 	delete(settings.version)
 	delete(settings.icon)
 	delete(settings.backend)
+	delete(settings.present_mode)
+	delete(settings.quality_preset)
+	delete(settings.dynamic_res)
+	delete(settings.aa_mode)
+	delete(settings.shadow_quality)
+	delete(settings.bloom)
+	delete(settings.ambient_occlusion)
+	delete(settings.screen_reflections)
 	settings^ = {}
 }
 
@@ -153,6 +182,16 @@ project_game_settings_defaults :: proc(project: ^KinemiumProject) -> Project_Gam
 		vsync = true,
 		max_fps = 0,
 		backend = strings.clone("Vulkan"),
+		present_mode = strings.clone("Default"),
+		quality_preset = strings.clone("Default"),
+		dynamic_res = strings.clone("Default"),
+		aa_mode = strings.clone("Default"),
+		shadow_quality = strings.clone("Default"),
+		bloom = strings.clone("Default"),
+		ambient_occlusion = strings.clone("Default"),
+		screen_reflections = strings.clone("Default"),
+		crash_reporting = true,
+		audio_volume = 100,
 	}
 }
 
@@ -226,6 +265,93 @@ project_game_settings_read :: proc(service: ^ProjectService) -> (Project_Game_Se
 			settings.potato = bool(typed)
 		}
 	}
+	if raw, found := object["presentMode"]; found {
+		if typed, ok := raw.(json.String); ok {
+			if mode, mode_ok := Render_Present_Mode_From_String(string(typed)); mode_ok {
+				delete(settings.present_mode)
+				settings.present_mode = strings.clone(Render_Present_Mode_Name(mode))
+			}
+		}
+	}
+	if raw, found := object["swapchainImages"]; found {
+		#partial switch typed in raw {
+		case json.Integer:
+			if Render_Swapchain_Images_Valid(int(typed)) {settings.swapchain_images = int(typed)}
+		case json.Float:
+			if typed >= 0 &&
+			   typed <= 8 &&
+			   typed == f64(int(typed)) &&
+			   Render_Swapchain_Images_Valid(int(typed)) {
+				settings.swapchain_images = int(typed)
+			}
+		}
+	}
+	read_mode_string :: proc(object: json.Object, key: string, target: ^string) {
+		if raw, found := object[key]; found {
+			if typed, ok := raw.(json.String); ok {
+				delete(target^)
+				target^ = strings.clone(string(typed))
+			}
+		}
+	}
+	read_mode_string(object, "qualityPreset", &settings.quality_preset)
+	read_mode_string(object, "dynamicResolution", &settings.dynamic_res)
+	read_mode_string(object, "aaMode", &settings.aa_mode)
+	read_mode_string(object, "shadowQuality", &settings.shadow_quality)
+	read_mode_string(object, "bloom", &settings.bloom)
+	read_mode_string(object, "ambientOcclusion", &settings.ambient_occlusion)
+	read_mode_string(object, "screenSpaceReflections", &settings.screen_reflections)
+	read_number :: proc(
+		object: json.Object,
+		key: string,
+		target: ^f32,
+		min_value: f32,
+		max_value: f32,
+	) {
+		if raw, found := object[key]; found {
+			#partial switch typed in raw {
+			case json.Integer:
+				if f32(typed) >= min_value && f32(typed) <= max_value {target^ = f32(typed)}
+			case json.Float:
+				if f32(typed) >= min_value && f32(typed) <= max_value {target^ = f32(typed)}
+			}
+		}
+	}
+	read_number(object, "renderScale", &settings.render_scale, 0, 2)
+	read_number(object, "uiScale", &settings.ui_scale, 0, 3)
+	read_number(object, "physicsMaxDt", &settings.physics_max_dt, 0, 1)
+	read_int :: proc(
+		object: json.Object,
+		key: string,
+		target: ^int,
+		min_value: int,
+		max_value: int,
+	) {
+		if raw, found := object[key]; found {
+			#partial switch typed in raw {
+			case json.Integer:
+				if int(typed) >= min_value && int(typed) <= max_value {target^ = int(typed)}
+			case json.Float:
+				if typed >= f64(min_value) && typed <= f64(max_value) && typed == f64(int(typed)) {
+					target^ = int(typed)
+				}
+			}
+		}
+	}
+	read_int(object, "windowWidth", &settings.window_width, 0, 65535)
+	read_int(object, "windowHeight", &settings.window_height, 0, 65535)
+	read_int(object, "audioVolume", &settings.audio_volume, 0, 100)
+	read_int(object, "physicsSubsteps", &settings.physics_substeps, 0, 8)
+	read_bool :: proc(object: json.Object, key: string, target: ^bool) {
+		if raw, found := object[key]; found {
+			if typed, ok := raw.(json.Boolean); ok {target^ = bool(typed)}
+		}
+	}
+	read_bool(object, "fullscreen", &settings.window_fullscreen)
+	read_bool(object, "borderless", &settings.window_borderless)
+	read_bool(object, "lockWindowSize", &settings.window_lock_size)
+	read_bool(object, "crashReporting", &settings.crash_reporting)
+	read_bool(object, "audioMuted", &settings.audio_muted)
 	return settings, true
 }
 
@@ -260,9 +386,6 @@ project_game_name_valid :: proc(name: string) -> bool {
 }
 
 
-
-
-
 project_game_icon_valid :: proc(project_path, icon: string) -> bool {
 	if icon == "" {return true}
 	ext := filepath.ext(icon)
@@ -295,11 +418,13 @@ project_game_icon_valid :: proc(project_path, icon: string) -> bool {
 		return true
 	}
 	// ICO magic: reserved 0, type 1 (icon) or 2 (cursor), count > 0.
-	return len(header) >= 4 &&
-	header[0] == 0 &&
-	header[1] == 0 &&
-	(header[2] == 1 || header[2] == 2) &&
-	(header[3] != 0 || len(header) > 4)
+	return(
+		len(header) >= 4 &&
+		header[0] == 0 &&
+		header[1] == 0 &&
+		(header[2] == 1 || header[2] == 2) &&
+		(header[3] != 0 || len(header) > 4) \
+	)
 }
 
 Project_Get_Game_Settings :: proc(service: ^ProjectService) -> (Project_Game_Settings, bool) {
@@ -317,12 +442,50 @@ Project_Render_Settings :: proc(registry: ^Registry) -> (Render_Settings, bool) 
 	defer project_game_settings_destroy(&settings)
 	backend, backend_ok := Render_Backend_From_String(settings.backend)
 	if !backend_ok {backend = .Vulkan}
+	present, present_ok := Render_Present_Mode_From_String(settings.present_mode)
+	if !present_ok {present = .Default}
+	quality, quality_ok := Render_Quality_Preset_From_String(settings.quality_preset)
+	if !quality_ok {quality = .Default}
+	dyn_res, dyn_ok := Render_Toggle_From_String(settings.dynamic_res)
+	if !dyn_ok {dyn_res = .Default}
+	aa_mode, aa_ok := Render_AA_Mode_From_String(settings.aa_mode)
+	if !aa_ok {aa_mode = .Default}
+	shadow_quality, shadow_ok := Render_Shadow_Quality_From_String(settings.shadow_quality)
+	if !shadow_ok {shadow_quality = .Default}
+	bloom, bloom_ok := Render_Toggle_From_String(settings.bloom)
+	if !bloom_ok {bloom = .Default}
+	ao, ao_ok := Render_Toggle_From_String(settings.ambient_occlusion)
+	if !ao_ok {ao = .Default}
+	ssr, ssr_ok := Render_Toggle_From_String(settings.screen_reflections)
+	if !ssr_ok {ssr = .Default}
 	return Render_Settings {
-		vsync = settings.vsync,
-		max_fps = settings.max_fps,
-		backend = backend,
-		potato = settings.potato,
-	}, true
+			vsync = settings.vsync,
+			max_fps = settings.max_fps,
+			backend = backend,
+			potato = settings.potato,
+			present = present,
+			swapchain_images = settings.swapchain_images,
+			quality_preset = quality,
+			render_scale = settings.render_scale,
+			dynamic_res = dyn_res,
+			aa_mode = aa_mode,
+			shadow_quality = shadow_quality,
+			bloom = bloom,
+			ambient_occlusion = ao,
+			screen_reflections = ssr,
+			window_fullscreen = settings.window_fullscreen,
+			window_borderless = settings.window_borderless,
+			window_lock_size = settings.window_lock_size,
+			window_width = settings.window_width,
+			window_height = settings.window_height,
+			ui_scale = settings.ui_scale,
+			crash_reporting = settings.crash_reporting,
+			audio_volume = settings.audio_volume,
+			audio_muted = settings.audio_muted,
+			physics_substeps = settings.physics_substeps,
+			physics_max_dt = settings.physics_max_dt,
+		},
+		true
 }
 
 Project_Set_Game_Settings :: proc(
@@ -332,8 +495,37 @@ Project_Set_Game_Settings :: proc(
 	max_fps: int = 0,
 	backend: string = "Vulkan",
 	potato: bool = false,
+	present_mode: string = "Default",
+	swapchain_images: int = 0,
+	quality_preset: string = "Default",
+	render_scale: f32 = 0,
+	dynamic_res: string = "Default",
+	aa_mode: string = "Default",
+	shadow_quality: string = "Default",
+	bloom: string = "Default",
+	ambient_occlusion: string = "Default",
+	screen_reflections: string = "Default",
+	window_fullscreen: bool = false,
+	window_borderless: bool = false,
+	window_lock_size: bool = false,
+	window_width: int = 0,
+	window_height: int = 0,
+	ui_scale: f32 = 0,
+	crash_reporting: bool = true,
+	audio_volume: int = 100,
+	audio_muted: bool = false,
+	physics_substeps: int = 0,
+	physics_max_dt: f32 = 0,
 ) -> bool {
 	backend_value, backend_ok := Render_Backend_From_String(backend)
+	present_value, present_ok := Render_Present_Mode_From_String(present_mode)
+	quality_value, quality_ok := Render_Quality_Preset_From_String(quality_preset)
+	dyn_value, dyn_ok := Render_Toggle_From_String(dynamic_res)
+	aa_value, aa_ok := Render_AA_Mode_From_String(aa_mode)
+	shadow_value, shadow_ok := Render_Shadow_Quality_From_String(shadow_quality)
+	bloom_value, bloom_ok := Render_Toggle_From_String(bloom)
+	ao_value, ao_ok := Render_Toggle_From_String(ambient_occlusion)
+	ssr_value, ssr_ok := Render_Toggle_From_String(screen_reflections)
 	project := Project_Get_Active(service)
 	if project == nil ||
 	   !project_game_name_valid(name) ||
@@ -342,7 +534,31 @@ Project_Set_Game_Settings :: proc(
 	   max_fps < 0 ||
 	   max_fps > 1000 ||
 	   !backend_ok ||
-	   backend_value == .Default {
+	   backend_value == .Default ||
+	   !present_ok ||
+	   !Render_Swapchain_Images_Valid(swapchain_images) ||
+	   !quality_ok ||
+	   render_scale < 0 ||
+	   render_scale > 2 ||
+	   !dyn_ok ||
+	   !aa_ok ||
+	   !shadow_ok ||
+	   !bloom_ok ||
+	   !ao_ok ||
+	   !ssr_ok ||
+	   window_width < 0 ||
+	   window_width > 65535 ||
+	   window_height < 0 ||
+	   window_height > 65535 ||
+	   (window_width > 0) != (window_height > 0) ||
+	   ui_scale < 0 ||
+	   ui_scale > 3 ||
+	   audio_volume < 0 ||
+	   audio_volume > 100 ||
+	   physics_substeps < 0 ||
+	   physics_substeps > 8 ||
+	   physics_max_dt < 0 ||
+	   physics_max_dt > 1 {
 		return false
 	}
 	path, path_ok := project_game_settings_path(project.path, true)
@@ -357,6 +573,27 @@ Project_Set_Game_Settings :: proc(
 	object["maxFPS"] = json.Integer(max_fps)
 	object["rendererBackend"] = json.String(Render_Backend_Name(backend_value))
 	object["potato"] = json.Boolean(potato)
+	object["presentMode"] = json.String(Render_Present_Mode_Name(present_value))
+	object["swapchainImages"] = json.Integer(swapchain_images)
+	object["qualityPreset"] = json.String(Render_Quality_Preset_Name(quality_value))
+	object["renderScale"] = json.Float(render_scale)
+	object["dynamicResolution"] = json.String(Render_Toggle_Name(dyn_value))
+	object["aaMode"] = json.String(Render_AA_Mode_Name(aa_value))
+	object["shadowQuality"] = json.String(Render_Shadow_Quality_Name(shadow_value))
+	object["bloom"] = json.String(Render_Toggle_Name(bloom_value))
+	object["ambientOcclusion"] = json.String(Render_Toggle_Name(ao_value))
+	object["screenSpaceReflections"] = json.String(Render_Toggle_Name(ssr_value))
+	object["fullscreen"] = json.Boolean(window_fullscreen)
+	object["borderless"] = json.Boolean(window_borderless)
+	object["lockWindowSize"] = json.Boolean(window_lock_size)
+	object["windowWidth"] = json.Integer(window_width)
+	object["windowHeight"] = json.Integer(window_height)
+	object["uiScale"] = json.Float(ui_scale)
+	object["crashReporting"] = json.Boolean(crash_reporting)
+	object["audioVolume"] = json.Integer(audio_volume)
+	object["audioMuted"] = json.Boolean(audio_muted)
+	object["physicsSubsteps"] = json.Integer(physics_substeps)
+	object["physicsMaxDt"] = json.Float(physics_max_dt)
 	data, marshal_err := json.marshal(json.Value(object), {spec = .JSON}, context.temp_allocator)
 	if marshal_err != nil {return false}
 	return project_write_atomic(path, string(data))
@@ -369,7 +606,7 @@ Project_push_game_settings :: proc(L: ^vm.State, service: ^ProjectService) {
 		return
 	}
 	defer project_game_settings_destroy(&settings)
-	vm.NewTable(L, 0, 7)
+	vm.NewTable(L, 0, 28)
 	vm.PushString(L, settings.name)
 	vm.SetField(L, -2, "Name")
 	vm.PushString(L, settings.version)
@@ -384,6 +621,48 @@ Project_push_game_settings :: proc(L: ^vm.State, service: ^ProjectService) {
 	vm.SetField(L, -2, "Backend")
 	vm.PushBoolean(L, settings.potato)
 	vm.SetField(L, -2, "Potato")
+	vm.PushString(L, settings.present_mode)
+	vm.SetField(L, -2, "PresentMode")
+	vm.PushNumber(L, f64(settings.swapchain_images))
+	vm.SetField(L, -2, "SwapchainImages")
+	vm.PushString(L, settings.quality_preset)
+	vm.SetField(L, -2, "QualityPreset")
+	vm.PushNumber(L, f64(settings.render_scale))
+	vm.SetField(L, -2, "RenderScale")
+	vm.PushString(L, settings.dynamic_res)
+	vm.SetField(L, -2, "DynamicResolution")
+	vm.PushString(L, settings.aa_mode)
+	vm.SetField(L, -2, "AAMode")
+	vm.PushString(L, settings.shadow_quality)
+	vm.SetField(L, -2, "ShadowQuality")
+	vm.PushString(L, settings.bloom)
+	vm.SetField(L, -2, "Bloom")
+	vm.PushString(L, settings.ambient_occlusion)
+	vm.SetField(L, -2, "AmbientOcclusion")
+	vm.PushString(L, settings.screen_reflections)
+	vm.SetField(L, -2, "ScreenReflections")
+	vm.PushBoolean(L, settings.window_fullscreen)
+	vm.SetField(L, -2, "Fullscreen")
+	vm.PushBoolean(L, settings.window_borderless)
+	vm.SetField(L, -2, "Borderless")
+	vm.PushBoolean(L, settings.window_lock_size)
+	vm.SetField(L, -2, "LockWindowSize")
+	vm.PushNumber(L, f64(settings.window_width))
+	vm.SetField(L, -2, "WindowWidth")
+	vm.PushNumber(L, f64(settings.window_height))
+	vm.SetField(L, -2, "WindowHeight")
+	vm.PushNumber(L, f64(settings.ui_scale))
+	vm.SetField(L, -2, "UIScale")
+	vm.PushBoolean(L, settings.crash_reporting)
+	vm.SetField(L, -2, "CrashReporting")
+	vm.PushNumber(L, f64(settings.audio_volume))
+	vm.SetField(L, -2, "AudioVolume")
+	vm.PushBoolean(L, settings.audio_muted)
+	vm.SetField(L, -2, "AudioMuted")
+	vm.PushNumber(L, f64(settings.physics_substeps))
+	vm.SetField(L, -2, "PhysicsSubsteps")
+	vm.PushNumber(L, f64(settings.physics_max_dt))
+	vm.SetField(L, -2, "PhysicsMaxDt")
 }
 
 Project_CreateFolders :: proc(project: KinemiumProject) -> bool {
@@ -438,7 +717,10 @@ project_create_impl :: proc(
 	icon: string,
 	enable_git: bool,
 	dimension: f64,
-) -> (bool, string) {
+) -> (
+	bool,
+	string,
+) {
 	fail :: proc(message: string) -> (bool, string) {
 		fmt.eprintf("[Project] create failed: %s\n", message)
 		return false, message
@@ -1383,6 +1665,27 @@ Project_namecall :: proc(
 			default_max_fps := existing_ok ? existing.max_fps : 0
 			default_backend := existing_ok ? existing.backend : "Vulkan"
 			default_potato := existing_ok && existing.potato
+			default_present := existing_ok ? existing.present_mode : "Default"
+			default_images := existing_ok ? existing.swapchain_images : 0
+			default_quality := existing_ok ? existing.quality_preset : "Default"
+			default_scale := existing_ok ? existing.render_scale : f32(0)
+			default_dyn := existing_ok ? existing.dynamic_res : "Default"
+			default_aa := existing_ok ? existing.aa_mode : "Default"
+			default_shadow := existing_ok ? existing.shadow_quality : "Default"
+			default_bloom := existing_ok ? existing.bloom : "Default"
+			default_ao := existing_ok ? existing.ambient_occlusion : "Default"
+			default_ssr := existing_ok ? existing.screen_reflections : "Default"
+			default_fullscreen := existing_ok && existing.window_fullscreen
+			default_borderless := existing_ok && existing.window_borderless
+			default_lock_size := existing_ok && existing.window_lock_size
+			default_win_w := existing_ok ? existing.window_width : 0
+			default_win_h := existing_ok ? existing.window_height : 0
+			default_ui_scale := existing_ok ? existing.ui_scale : f32(0)
+			default_crash := !existing_ok || existing.crash_reporting
+			default_volume := existing_ok ? existing.audio_volume : 100
+			default_muted := existing_ok && existing.audio_muted
+			default_substeps := existing_ok ? existing.physics_substeps : 0
+			default_max_dt := existing_ok ? existing.physics_max_dt : f32(0)
 			ok = Project_Set_Game_Settings(
 				service,
 				vm.ArgString(L, 2),
@@ -1392,6 +1695,27 @@ Project_namecall :: proc(
 				int(vm.ArgOptionalNumber(L, 6, f64(default_max_fps))),
 				vm.ArgOptionalString(L, 7, default_backend),
 				vm.ArgOptionalBoolean(L, 8, default_potato),
+				vm.ArgOptionalString(L, 9, default_present),
+				int(vm.ArgOptionalNumber(L, 10, f64(default_images))),
+				vm.ArgOptionalString(L, 11, default_quality),
+				f32(vm.ArgOptionalNumber(L, 12, f64(default_scale))),
+				vm.ArgOptionalString(L, 13, default_dyn),
+				vm.ArgOptionalString(L, 14, default_aa),
+				vm.ArgOptionalString(L, 15, default_shadow),
+				vm.ArgOptionalString(L, 16, default_bloom),
+				vm.ArgOptionalString(L, 17, default_ao),
+				vm.ArgOptionalString(L, 18, default_ssr),
+				vm.ArgOptionalBoolean(L, 19, default_fullscreen),
+				vm.ArgOptionalBoolean(L, 20, default_borderless),
+				vm.ArgOptionalBoolean(L, 21, default_lock_size),
+				int(vm.ArgOptionalNumber(L, 22, f64(default_win_w))),
+				int(vm.ArgOptionalNumber(L, 23, f64(default_win_h))),
+				f32(vm.ArgOptionalNumber(L, 24, f64(default_ui_scale))),
+				vm.ArgOptionalBoolean(L, 25, default_crash),
+				int(vm.ArgOptionalNumber(L, 26, f64(default_volume))),
+				vm.ArgOptionalBoolean(L, 27, default_muted),
+				int(vm.ArgOptionalNumber(L, 28, f64(default_substeps))),
+				f32(vm.ArgOptionalNumber(L, 29, f64(default_max_dt))),
 			)
 			if existing_ok {project_game_settings_destroy(&existing)}
 		}

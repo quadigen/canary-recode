@@ -670,9 +670,11 @@ Lighting_Apply :: proc(
 	// effects. It is read live from RenderSettings so scripts, CLI flags,
 	// project/payload defaults, and the editor toggle all apply.
 	potato := false
+	rs: ^RenderSettings
 	if service.data_model != nil && service.data_model.registry != nil {
 		if render_settings := Render_Settings_Service(service.data_model.registry);
 		   render_settings != nil {
+			rs = render_settings
 			potato = render_settings_effective_potato(render_settings)
 		}
 	}
@@ -683,6 +685,46 @@ Lighting_Apply :: proc(
 		preset.hdr_quality = 0
 		preset.ao_quality = 0
 		custom = false
+	}
+	shadows_off := false
+	dyn_max_scale: f32 = 1
+	bloom_ok := true
+	ao_ok := true
+	ssr_ok := true
+	if rs != nil {
+		if rs.dynamic_res_set {
+			if rs.dynamic_res ==
+			   .On {preset.dynamic_resolution = true} else if rs.dynamic_res == .Off {
+				preset.dynamic_resolution = false
+			}
+		}
+		if rs.render_scale_set && rs.render_scale > 0 {
+			if preset.dynamic_resolution {
+				preset.min_scale = min(preset.min_scale, rs.render_scale)
+			} else {
+				preset.min_scale = rs.render_scale
+				dyn_max_scale = rs.render_scale
+			}
+		}
+		if rs.shadow_set {
+			switch rs.shadow_quality {
+			case .Off:
+				shadows_off = true
+			case .Low:
+				preset.shadow_size = 512
+				preset.shadow_cascades = 1
+			case .Medium:
+				preset.shadow_size = 1024
+				preset.shadow_cascades = 2
+			case .High:
+				preset.shadow_size = 2048
+				preset.shadow_cascades = 3
+			case .Default:
+			}
+		}
+		if rs.bloom_set && rs.bloom == .Off {bloom_ok = false}
+		if rs.ambient_occlusion_set && rs.ambient_occlusion == .Off {ao_ok = false}
+		if rs.screen_reflections_set && rs.screen_reflections == .Off {ssr_ok = false}
 	}
 
 	if clouds := effects.clouds;
@@ -728,6 +770,30 @@ Lighting_Apply :: proc(
 	fingerprint = lighting_hash_mix(fingerprint, lighting_advanced_fingerprint(service))
 	fingerprint = lighting_hash_bool(fingerprint, effects_fast)
 	fingerprint = lighting_hash_bool(fingerprint, potato)
+	if rs != nil {
+		fingerprint = lighting_hash_mix(fingerprint, u64(transmute(u32)rs.render_scale))
+		fingerprint = lighting_hash_mix(
+			fingerprint,
+			u64(rs.dynamic_res_set) * 4 +
+			u64(rs.dynamic_res) * 8 +
+			u64(rs.aa_set) * 16 +
+			u64(rs.aa_mode) * 32,
+		)
+		fingerprint = lighting_hash_mix(
+			fingerprint,
+			u64(rs.shadow_set) * 4 +
+			u64(rs.shadow_quality) * 8 +
+			u64(rs.bloom_set) * 16 +
+			u64(rs.bloom) * 32,
+		)
+		fingerprint = lighting_hash_mix(
+			fingerprint,
+			u64(rs.ambient_occlusion_set) * 4 +
+			u64(rs.ambient_occlusion) * 8 +
+			u64(rs.screen_reflections_set) * 16 +
+			u64(rs.screen_reflections) * 32,
+		)
+	}
 	sky: ^classes.Sky
 	for child in service.children {
 		if child != nil &&
@@ -808,7 +874,7 @@ Lighting_Apply :: proc(
 
 	kineffi.Kine_Filament_SetShadowOptions(
 		filament,
-		service.global_shadows && !effects_fast && service.quality_preset != .Low,
+		service.global_shadows && !effects_fast && !shadows_off && service.quality_preset != .Low,
 		preset.shadow_filter,
 	)
 	kineffi.Kine_Filament_SetShadowStrength(filament, f32(service.shadow_strength))
@@ -858,7 +924,7 @@ Lighting_Apply :: proc(
 		filament,
 		preset.dynamic_resolution,
 		preset.min_scale,
-		1.0,
+		dyn_max_scale,
 		2,
 		0.0,
 	)
@@ -867,7 +933,7 @@ Lighting_Apply :: proc(
 	if bloom != nil {
 		kineffi.Kine_Filament_SetBloom(
 			filament,
-			bloom.enabled && !effects_fast,
+			bloom.enabled && !effects_fast && bloom_ok,
 			f32(max(0.0, bloom.intensity)),
 			i32(max(1.0, bloom.size)),
 			6,
@@ -879,7 +945,7 @@ Lighting_Apply :: proc(
 
 		kineffi.Kine_Filament_SetBloom(
 			filament,
-			blur.enabled && !effects_fast,
+			blur.enabled && !effects_fast && bloom_ok,
 			f32(blur.size / 100),
 			i32(max(1.0, blur.size)),
 			6,
@@ -893,7 +959,7 @@ Lighting_Apply :: proc(
 	if ao != nil {
 		kineffi.Kine_Filament_SetAmbientOcclusion(
 			filament,
-			ao.enabled && !effects_fast && service.quality_preset != .Low,
+			ao.enabled && !effects_fast && ao_ok && service.quality_preset != .Low,
 			f32(ao.radius),
 			f32(ao.power),
 			f32(ao.intensity),
@@ -980,7 +1046,22 @@ Lighting_Apply :: proc(
 	)
 
 
-	if antialiasing != nil && antialiasing.enabled && !effects_fast {
+	if rs != nil && rs.aa_set && rs.aa_mode != .Default && !effects_fast {
+		switch rs.aa_mode {
+		case .FXAA:
+			kineffi.Kine_Filament_SetAntiAliasing(filament, true, false, false, 1)
+		case .TAA:
+			kineffi.Kine_Filament_SetAntiAliasing(filament, false, true, false, 1)
+		case .MSAA2:
+			kineffi.Kine_Filament_SetAntiAliasing(filament, false, false, true, 2)
+		case .MSAA4:
+			kineffi.Kine_Filament_SetAntiAliasing(filament, false, false, true, 4)
+		case .MSAA8:
+			kineffi.Kine_Filament_SetAntiAliasing(filament, false, false, true, 8)
+		case .Off, .Default:
+			kineffi.Kine_Filament_SetAntiAliasing(filament, false, false, false, 1)
+		}
+	} else if antialiasing != nil && antialiasing.enabled && !effects_fast {
 		kineffi.Kine_Filament_SetAntiAliasing(
 			filament,
 			antialiasing.fxaa,
@@ -1009,6 +1090,7 @@ Lighting_Apply :: proc(
 	   reflections != nil &&
 	   reflections.enabled &&
 	   !effects_fast &&
+	   ssr_ok &&
 	   service.quality_preset != .Low {
 		kineffi.Kine_Filament_SetScreenSpaceReflections(
 			filament,

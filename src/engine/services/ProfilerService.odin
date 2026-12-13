@@ -165,6 +165,7 @@ profiler_push_frame_stats :: proc(
 	batch_stats: ^kineffi.KineFilamentBatchStats = nil,
 	render_scale: f32 = 1,
 	shadow_map_size: u32 = 0,
+	quality_preset: string = "Custom",
 	include_history := true,
 	pass_stats: ^kineffi.KineFilamentPassStats = nil,
 ) {
@@ -216,6 +217,7 @@ profiler_push_frame_stats :: proc(
 	profiler_push_number(L, "worldDirtyOther", f64(dirty[.Object] + dirty[.Other]))
 	profiler_push_number(L, "displayRefreshHz", f64(display_refresh_hz))
 	profiler_push_number(L, "renderScale", f64(render_scale))
+	profiler_push_string(L, "qualityPreset", quality_preset)
 	profiler_push_number(L, "effectiveShadowMapSize", f64(shadow_map_size))
 	if pass_stats != nil {
 		vm.NewTable(L, 0, 15)
@@ -672,12 +674,31 @@ profiler_service_namecall :: proc(
 				pass_stats_ptr = &pass_stats
 			}
 		}
+		quality_preset_name := "Custom"
+		if profiler := cast(^ProfilerService)object;
+		   profiler != nil && profiler.data_model != nil && profiler.data_model.registry != nil {
+			if descriptor := Find_Service(profiler.data_model.registry, "Lighting");
+			   descriptor != nil && descriptor.object != nil {
+				switch (cast(^Lighting)descriptor.object).quality_preset {
+				case .Low:
+					quality_preset_name = "Low"
+				case .Medium:
+					quality_preset_name = "Medium"
+				case .High:
+					quality_preset_name = "High"
+				case .Ultra:
+					quality_preset_name = "Ultra"
+				case .Custom:
+				}
+			}
+		}
 		profiler_push_frame_stats(
 			L,
 			hz,
 			batch_stats_ptr,
 			render_scale,
 			shadow_map_size,
+			quality_preset_name,
 			include_history,
 			pass_stats_ptr,
 		)

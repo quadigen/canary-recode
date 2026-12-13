@@ -3,7 +3,7 @@ title: RenderSettings
 description: Turn VSync on or off and cap the frame rate at runtime.
 ---
 
-`RenderSettings` controls how frames are presented: whether VSync is on, the maximum frame rate, which graphics backend renders the game, and Potato Mode for very weak devices. VSync, frame-rate, and Potato changes apply on the next frame, without restarting the game, so a game's own settings menu can offer them directly. The backend is chosen when the renderer starts, so changing it takes effect on the next launch.
+`RenderSettings` controls how frames are presented and rendered: whether VSync is on, the maximum frame rate, which graphics backend renders the game, the swapchain present mode, render scale and dynamic resolution, anti-aliasing, shadow quality, and Potato Mode for very weak devices. Most changes apply on the next frame, without restarting the game, so a game's own settings menu can offer them directly. The backend is chosen when the renderer starts, so changing it takes effect on the next launch.
 
 ## Getting started
 
@@ -21,6 +21,14 @@ print(RenderSettings.VSync, RenderSettings.MaxFPS) -- true, 0
 | `MaxFPS` | `number` | The maximum frame rate, or `0` for unlimited. Values are clamped to between `0` and `1000`. |
 | `Backend` | `string` | `"Vulkan"` or `"OpenGL"`. Readable at any time; assigning to it stores the backend for the next launch. If the requested backend can't start, the engine logs a warning and falls back to the other backend. |
 | `Potato` | `boolean` | Extremely low quality mode for very weak devices: the 3D view renders at quarter resolution with post-processing, shadows, clouds, and effects disabled, and the frame rate is capped at 30 FPS unless a script-set `MaxFPS` or a lower cap already applies. Launch the engine with `--potato` (or set `KINE_POTATO=1`) to start in this mode. |
+| `PresentMode` | `string` | The swapchain present mode: `"Default"`, `"Immediate"`, `"Mailbox"`, `"FIFO"`, `"Relaxed"`, or `"Fast"`. `"Default"` follows the `VSync` setting. `"Mailbox"` presents at vsync without blocking the main thread waiting for a swapchain image, which avoids the acquire stall FIFO can cause in simple scenes. Applies on the next frame; on web and Android this is a no-op. |
+| `RenderScale` | `number` | Resolution the 3D view renders at, relative to the window, between `0.25` and `2`. With dynamic resolution on, this is the lowest scale the engine drops to under load. Default `1`. |
+| `DynamicResolution` | `string` | `"Default"`, `"On"`, or `"Off"`. When on, the engine adjusts the render scale between `RenderScale` and the full window resolution to hold frame rate. |
+| `AntiAliasing` | `string` | `"Default"`, `"Off"`, `"FXAA"`, `"TAA"`, `"MSAA2"`, `"MSAA4"`, or `"MSAA8"`. Overrides the Lighting anti-aliasing effect while set to anything other than `"Default"`. Potato Mode still disables it. |
+| `ShadowQuality` | `string` | `"Default"`, `"Off"`, `"Low"`, `"Medium"`, or `"High"`. Sets shadow map size and cascade count on top of the Lighting quality preset. |
+| `Bloom` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces bloom off even when a Bloom effect is enabled. |
+| `AmbientOcclusion` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces ambient occlusion off. |
+| `ScreenReflections` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces screen-space reflections off. |
 
 ```lua
 local RenderSettings = game:GetService("RenderSettings")
@@ -34,9 +42,9 @@ RenderSettings.MaxFPS = 60
 
 Until a script changes them, the values come from (in order of preference):
 
-1. Command-line flags: `--vsync` / `--no-vsync`, `--max-fps <number>`, `--backend <vulkan|opengl>`, and `--potato` / `--no-potato`.
+1. Command-line flags: `--vsync` / `--no-vsync`, `--max-fps <number>`, `--backend <vulkan|opengl>`, `--potato` / `--no-potato`, `--present-mode <mode>`, `--swapchain-images <count>`, `--quality <preset>`, `--render-scale <scale>`, `--aa <mode>`, and `--shadows <quality>`.
 2. The export payload, for exported games.
-3. The project's **Game Settings** in the editor (**VSync**, **Max Frame Rate**, **Renderer Backend**, and **Potato Mode**), which playtests and exports pick up.
+3. The project's **Game Settings** in the editor (**VSync**, **Max Frame Rate**, **Renderer Backend**, **Potato Mode**, **Present Mode**, **Quality Preset**, and the other rendering and window options), which playtests and exports pick up.
 4. The editor's own **VSync**, **Max Frame Rate**, **Renderer Backend**, and **Potato Mode** settings, while editing.
 
 In the editor, the graphics settings in **Settings → General → Behavior** control the editor window itself. Project game settings apply to playtests and exported builds.

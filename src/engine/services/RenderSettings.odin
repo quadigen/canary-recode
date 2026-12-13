@@ -30,15 +30,31 @@ RenderSettings_Class := classes.Class_Info {
 //           and effects disabled, and caps the frame rate at 30 unless a
 //           lower cap already applies.
 RenderSettings :: struct {
-	using service: Service,
-	vsync:         bool,
-	vsync_set:     bool,
-	max_fps:       int,
-	max_fps_set:   bool,
-	backend:       string,
-	backend_set:   bool,
-	potato:        bool,
-	potato_set:    bool,
+	using service:          Service,
+	vsync:                  bool,
+	vsync_set:              bool,
+	max_fps:                int,
+	max_fps_set:            bool,
+	backend:                string,
+	backend_set:            bool,
+	potato:                 bool,
+	potato_set:             bool,
+	present:                Render_Present_Mode,
+	present_set:            bool,
+	render_scale:           f32,
+	render_scale_set:       bool,
+	dynamic_res:            Render_Toggle,
+	dynamic_res_set:        bool,
+	aa_mode:                Render_AA_Mode,
+	aa_set:                 bool,
+	shadow_quality:         Render_Shadow_Quality,
+	shadow_set:             bool,
+	bloom:                  Render_Toggle,
+	bloom_set:              bool,
+	ambient_occlusion:      Render_Toggle,
+	ambient_occlusion_set:  bool,
+	screen_reflections:     Render_Toggle,
+	screen_reflections_set: bool,
 }
 
 render_settings_construct :: proc(
@@ -132,6 +148,31 @@ render_settings_effective_potato :: proc(service: ^RenderSettings) -> bool {
 	return service.potato
 }
 
+render_settings_effective_present :: proc(service: ^RenderSettings) -> string {
+	if service == nil {return "Default"}
+	if service.present_set {return Render_Present_Mode_Name(service.present)}
+	if service.data_model != nil &&
+	   service.data_model.registry != nil &&
+	   service.data_model.registry.classes != nil {
+		renderer := service.data_model.registry.classes.renderer
+		if renderer != nil && renderer.PresentPolicy != nil {
+			switch renderer.PresentPolicy(renderer.UserData) {
+			case 0:
+				return "Fast"
+			case 2:
+				return "FIFO"
+			case 3:
+				return "Mailbox"
+			case 4:
+				return "Immediate"
+			case 5:
+				return "Relaxed"
+			}
+		}
+	}
+	return "Default"
+}
+
 render_settings_get :: proc(
 	L: ^vm.State,
 	object: ^classes.Object,
@@ -149,6 +190,38 @@ render_settings_get :: proc(
 		vm.PushString(L, render_settings_effective_backend(service))
 	case "Potato":
 		vm.PushBoolean(L, render_settings_effective_potato(service))
+	case "PresentMode":
+		vm.PushString(L, render_settings_effective_present(service))
+	case "RenderScale":
+		vm.PushNumber(L, f64(service.render_scale_set ? service.render_scale : 1))
+	case "DynamicResolution":
+		vm.PushString(
+			L,
+			Render_Toggle_Name(service.dynamic_res_set ? service.dynamic_res : .Default),
+		)
+	case "AntiAliasing":
+		vm.PushString(L, Render_AA_Mode_Name(service.aa_set ? service.aa_mode : .Default))
+	case "ShadowQuality":
+		vm.PushString(
+			L,
+			Render_Shadow_Quality_Name(service.shadow_set ? service.shadow_quality : .Default),
+		)
+	case "Bloom":
+		vm.PushString(L, Render_Toggle_Name(service.bloom_set ? service.bloom : .Default))
+	case "AmbientOcclusion":
+		vm.PushString(
+			L,
+			Render_Toggle_Name(
+				service.ambient_occlusion_set ? service.ambient_occlusion : .Default,
+			),
+		)
+	case "ScreenReflections":
+		vm.PushString(
+			L,
+			Render_Toggle_Name(
+				service.screen_reflections_set ? service.screen_reflections : .Default,
+			),
+		)
 	case:
 		return false
 	}
@@ -186,6 +259,54 @@ render_settings_set :: proc(
 		if vm.TypeOf(L, value_index) != .Boolean {return false}
 		service.potato = vm.ArgBoolean(L, value_index)
 		service.potato_set = true
+	case "PresentMode":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Present_Mode_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.present = mode
+		service.present_set = true
+	case "RenderScale":
+		if vm.TypeOf(L, value_index) != .Number {return false}
+		value := f32(vm.ArgNumber(L, value_index))
+		if value < 0.25 || value > 2 {return false}
+		service.render_scale = value
+		service.render_scale_set = true
+	case "DynamicResolution":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.dynamic_res = mode
+		service.dynamic_res_set = true
+	case "AntiAliasing":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_AA_Mode_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.aa_mode = mode
+		service.aa_set = true
+	case "ShadowQuality":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Shadow_Quality_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.shadow_quality = mode
+		service.shadow_set = true
+	case "Bloom":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.bloom = mode
+		service.bloom_set = true
+	case "AmbientOcclusion":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.ambient_occlusion = mode
+		service.ambient_occlusion_set = true
+	case "ScreenReflections":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		service.screen_reflections = mode
+		service.screen_reflections_set = true
 	case:
 		return false
 	}
@@ -201,6 +322,19 @@ Register_RenderSettings_Class :: proc(registry: ^classes.Registry) {
 		creatable = false,
 		get = render_settings_get,
 		set = render_settings_set,
-		properties = []string{"VSync", "MaxFPS", "Backend", "Potato"},
+		properties = []string {
+			"VSync",
+			"MaxFPS",
+			"Backend",
+			"Potato",
+			"PresentMode",
+			"RenderScale",
+			"DynamicResolution",
+			"AntiAliasing",
+			"ShadowQuality",
+			"Bloom",
+			"AmbientOcclusion",
+			"ScreenReflections",
+		},
 	)
 }

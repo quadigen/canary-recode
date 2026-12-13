@@ -373,6 +373,7 @@ drawBackdropBlur :: proc(
 	rect: Rect,
 	cornerRadius: f32,
 	blurSigma: f32,
+	transparency: f32 = 0,
 ) {
 	if surface == nil {
 		return
@@ -390,7 +391,7 @@ drawBackdropBlur :: proc(
 		cornerRadius,
 		cornerRadius,
 		blurSigma,
-		255,
+		alphaToU8(transparency),
 		r,
 		g,
 		b,

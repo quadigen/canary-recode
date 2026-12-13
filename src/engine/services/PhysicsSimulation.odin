@@ -221,7 +221,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 	if Native_Physics_Backend_Active(registry) {
 		workspace := cast(^Workspace)Service_Get_Service(&service.service, "Workspace")
 		if workspace == nil || !workspace.simulate_physics {return}
-		step_time := clamp(delta_time, 0, 0.1)
+		step_time := clamp(delta_time, 0, service.step_clamp > 0 ? service.step_clamp : f32(0.1))
 		backend := &registry.native_physics_backend
 		workspace_handle := backend.register_handle(
 			backend.backend_context,
@@ -277,7 +277,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 		)
 		body.last_cframe = part.cframe
 	}
-	step_time := min(delta_time, 0.1)
+	step_time := min(delta_time, service.step_clamp > 0 ? service.step_clamp : f32(0.1))
 	physics_collect_character_capsules(service, workspace)
 	physics_prepare_softbodies(service, workspace, step_time)
 

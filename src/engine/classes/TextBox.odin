@@ -5154,7 +5154,10 @@ TextBox_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	dt := clamp(f32(ctx.delta_time), f32(0), f32(0.1))
 
 	if box.text_scaled && !box.code_editor && !box.multi_line {
-		text_box_apply_text_size(box, text_box_scaled_size(box, rect.width - padding * 2, rect.height))
+		text_box_apply_text_size(
+			box,
+			text_box_scaled_size(box, rect.width - padding * 2, rect.height),
+		)
 	}
 
 	ctx.gui_dynamic = ctx.gui_dynamic || box.focused || box.focus_animation > 0.001
@@ -5414,6 +5417,23 @@ TextBox_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 
 		focus_x := rect.x + (rect.width - focus_width) * 0.5
 
+		shape := gui_corner_shape(object, rect)
+		guilib.save(surface)
+		switch shape.kind {
+		case .Squircle:
+			guilib.clipSquircleCorners(
+				surface,
+				rect,
+				shape.tl,
+				shape.tr,
+				shape.br,
+				shape.bl,
+				shape.exponent,
+			)
+		case .Round:
+			guilib.clipRoundedRect(surface, rect, shape.radius)
+		case .None:
+		}
 		guilib.drawRect(
 			surface,
 			guilib.Rect {
@@ -5425,6 +5445,7 @@ TextBox_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 				bgTransparency = 1 - box.focus_animation,
 			},
 		)
+		guilib.restore(surface)
 	}
 }
 

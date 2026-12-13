@@ -20,6 +20,7 @@ backdrop.Parent = panel
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
 | `Enabled` | `boolean` | Read/write | `true` | Whether the effect renders. |
+| `Glass` | `boolean` | Read/write | `false` | When `true`, uses the full glass shader with squircle corners and every effect below (brightness, contrast, saturation, hue shift, morphology, displacement, pixelate, zoom, offset, parallax). When `false`, draws a basic rounded blur with the tint only, and the effect properties below have no effect. |
 | `BlurRadius` | `number` | Read/write | `18` | Blur strength. |
 | `Transparency` | `number` | Read/write | `0` | Effect transparency. |
 | `Exponent` | `number` | Read/write | `2` | Blur falloff curve. |
@@ -53,6 +54,7 @@ The sample is independent of the content directly underneath the GUI element. If
 ## Notes
 
 - `BlurRadius` is in pixels and has a practical performance cost.
+- With `Glass = false` (the default), only `BlurRadius`, `Transparency`, `TintColor3`, and `TintTransparency` do anything. Set `Glass = true` to get the squircle glass look and the color/distortion effects.
 - `Brightness` defaults to `0` because it's an additive adjustment, so neutral is zero.
 - `Contrast`, `Saturation`, and `Zoom` default to `1`.
 - The effect applies to the parent GUI object.

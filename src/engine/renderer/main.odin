@@ -121,6 +121,7 @@ when !#config(KINE_ANDROID, false) {
 		FocusRecoveryDelayMS:         proc(user_data: rawptr) -> int,
 		FrameLimitFPS:                proc(user_data: rawptr) -> int,
 		VSyncEnabled:                 proc(user_data: rawptr) -> bool,
+		PresentPolicy:                proc(user_data: rawptr) -> u32,
 		Requested_Backend:            Backend,
 		Active_Backend:               Backend,
 		OverlayNeedsBackdrop:         proc(user_data: rawptr) -> bool,
@@ -130,6 +131,10 @@ when !#config(KINE_ANDROID, false) {
 		CurrentEvent:                 ^sdl3.Event,
 		Window:                       ^sdl3.Window,
 		Compositor:                   ^kineffi.KineVulkanCompositor,
+		Window_Fullscreen:            bool,
+		Window_Borderless:            bool,
+		Window_Lock_Size:             bool,
+		UI_Scale_Override:            f32,
 	}
 
 
@@ -244,7 +249,13 @@ when !#config(KINE_ANDROID, false) {
 		_ = sdl3.ShowSimpleMessageBox(sdl3.MessageBoxFlags{.ERROR}, title, text, window)
 	}
 
-	init_vulkan :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject, quiet := false) -> bool {
+	init_vulkan :: proc(
+		windowName: string,
+		width: i32,
+		height: i32,
+		renderer: ^RendererObject,
+		quiet := false,
+	) -> bool {
 		renderer.Active_Backend = .Vulkan
 		width, height := width, height
 		startup_started := time.tick_now()
@@ -259,17 +270,19 @@ when !#config(KINE_ANDROID, false) {
 			return false
 		}
 		sdl3.Reset_UI_Scale()
+		if renderer.UI_Scale_Override > 0 {
+			sdl3.UI_Scale = clamp(renderer.UI_Scale_Override, f32(0.5), f32(3))
+		}
 		defer sdl3.Quit()
 
 		name := strings.clone_to_cstring(windowName)
 		defer delete(name)
 
-		window := sdl3.CreateWindow(
-			name,
-			width,
-			height,
-			sdl3.WINDOW_RESIZABLE | sdl3.WINDOW_VULKAN,
-		)
+		window_flags := sdl3.WINDOW_VULKAN
+		if !renderer.Window_Lock_Size {window_flags |= sdl3.WINDOW_RESIZABLE}
+		if renderer.Window_Fullscreen {window_flags |= sdl3.WINDOW_FULLSCREEN}
+		if renderer.Window_Borderless {window_flags |= sdl3.WINDOW_BORDERLESS}
+		window := sdl3.CreateWindow(name, width, height, window_flags)
 
 		renderer.Window = window
 		defer {
@@ -344,9 +357,14 @@ when !#config(KINE_ANDROID, false) {
 		if use_native_compositor &&
 		   kineffi.Kine_VulkanCompositor_UsesOdinBackend(compositor) == 0 {
 			if quiet {
-				fmt.eprintln("Kinemium: The Vulkan renderer did not initialize the Odin compositor")
+				fmt.eprintln(
+					"Kinemium: The Vulkan renderer did not initialize the Odin compositor",
+				)
 			} else {
-				show_fatal_error("The Vulkan renderer did not initialize the Odin compositor", window)
+				show_fatal_error(
+					"The Vulkan renderer did not initialize the Odin compositor",
+					window,
+				)
 			}
 			return false
 		}
@@ -393,7 +411,7 @@ when !#config(KINE_ANDROID, false) {
 		was_unfocused := false
 		focus_restored_at: u64
 		frame_deadline: u64
-		applied_vsync := false
+		applied_policy := native_compositor.Present_Policy.Performance
 		vsync_applied := false
 
 		tracy.SetThreadName("Main/Render")
@@ -484,21 +502,29 @@ when !#config(KINE_ANDROID, false) {
 			}
 
 			when !#config(KINE_ANDROID, false) {
-				desired_vsync :=
-					renderer.VSyncEnabled != nil &&
-					renderer.VSyncEnabled(renderer.UserData)
+				desired_policy: native_compositor.Present_Policy
+				if renderer.PresentPolicy != nil {
+					desired_policy = native_compositor.Present_Policy(
+						renderer.PresentPolicy(renderer.UserData),
+					)
+				} else if env_present := os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator);
+				   env_present != "" {
+					desired_policy, _ = native_compositor.parse_present_policy(env_present)
+				} else {
+					desired_policy = native_compositor.Present_Policy.Performance
+					if renderer.VSyncEnabled != nil && renderer.VSyncEnabled(renderer.UserData) {
+						desired_policy = native_compositor.Present_Policy.Fifo
+					}
+				}
 				if !vsync_applied {
-					policy, _ := native_compositor.parse_present_policy(
+					applied_policy, _ = native_compositor.parse_present_policy(
 						os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator),
 					)
-					applied_vsync = policy == .Fifo
 					vsync_applied = true
 				}
-				if desired_vsync != applied_vsync {
-					policy := native_compositor.Present_Policy.Performance
-					if desired_vsync {policy = .Fifo}
-					kineffi.Kine_VulkanCompositor_SetPresentPolicy(compositor, u32(policy))
-					applied_vsync = desired_vsync
+				if desired_policy != applied_policy {
+					kineffi.Kine_VulkanCompositor_SetPresentPolicy(compositor, u32(desired_policy))
+					applied_policy = desired_policy
 					frame_deadline = 0
 				}
 			}
@@ -595,10 +621,7 @@ when !#config(KINE_ANDROID, false) {
 				}
 				frame_interval = native_compositor.frame_interval_ns(fps)
 				if frame_interval > 0 {
-					wait_ns := native_compositor.frame_wait_ns(
-						sdl3.GetTicksNS(),
-						frame_deadline,
-					)
+					wait_ns := native_compositor.frame_wait_ns(sdl3.GetTicksNS(), frame_deadline)
 					if wait_ns > 0 {
 						if wait_ns > 1_000_000 {
 							sdl3.DelayPrecise(wait_ns - 500_000)

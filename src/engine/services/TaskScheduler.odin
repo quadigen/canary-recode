@@ -132,8 +132,6 @@ TaskScheduler_Cancel_Thread :: proc(scheduler: ^TaskScheduler, thread: ^vm.State
 	cancelled := false
 	for index := len(scheduler.tasks) - 1; index >= 0; index -= 1 {
 		if scheduler.tasks[index].thread == thread {
-			// Remove before releasing: the releases below can run GC
-			// finalizers that re-enter this scheduler and mutate tasks.
 			thread_ref := scheduler.tasks[index].thread_ref
 			ordered_remove(&scheduler.tasks, index)
 			if !vm.Is_Closing() {

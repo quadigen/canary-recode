@@ -312,6 +312,9 @@ Kinemium_HandleCreateInstance :: proc "c" (ctx: ^Context, class_name: cstring) -
 	defer vm.SetStackTop(L, top)
 	object, ok := classes.Push_New(ctx.classes, ctx.script_vm, string(class_name))
 	if !ok {return 0}
+	if classes.Is_A(object, "ScreenGui") {
+		(cast(^classes.ScreenGui)object).render_on_top = true
+	}
 	return register_handle(ctx, object)
 }
 

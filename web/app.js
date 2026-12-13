@@ -1134,7 +1134,7 @@
 
                                                                                    
                                                                         
-  const safeDelete = obj => { try { obj?.delete?.(); } catch { /* already deleted */ } };
+  const safeDelete = obj => { try { obj?.delete?.(); } catch {} };
   const readSurfacePixels = (s, x, y, w, h) => {
     const info = { width: w, height: h, colorType: CanvasKit.ColorType.RGBA_8888,
       alphaType: CanvasKit.AlphaType.Premul, colorSpace: CanvasKit.ColorSpace.SRGB };

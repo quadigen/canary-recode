@@ -439,25 +439,66 @@ Playtest_Session_Mode :: enum {
 
 
 Playtest_Launch :: struct {
-	mode:                 Playtest_Session_Mode,
-	map_path:             string,
-	address:              string,
-	port:                 u16,
-	headless:             bool,
-	client_headless:      bool,
-	pause_on_error:       bool,
-	tree_dir:             string,
-	native_extensions:    [dynamic]string,
-	native_extension_dir: string,
-	scene:                string,
-	vsync:                bool,
-	vsync_given:          bool,
-	max_fps:              int,
-	max_fps_given:        bool,
-	backend:              string,
-	backend_given:        bool,
-	potato:               bool,
-	potato_given:         bool,
+	mode:                    Playtest_Session_Mode,
+	map_path:                string,
+	address:                 string,
+	port:                    u16,
+	headless:                bool,
+	client_headless:         bool,
+	pause_on_error:          bool,
+	tree_dir:                string,
+	native_extensions:       [dynamic]string,
+	native_extension_dir:    string,
+	scene:                   string,
+	vsync:                   bool,
+	vsync_given:             bool,
+	max_fps:                 int,
+	max_fps_given:           bool,
+	backend:                 string,
+	backend_given:           bool,
+	potato:                  bool,
+	potato_given:            bool,
+	present:                 Render_Present_Mode,
+	present_given:           bool,
+	swapchain_images:        int,
+	swapchain_images_given:  bool,
+	quality_preset:          Render_Quality_Preset,
+	quality_given:           bool,
+	render_scale:            f32,
+	render_scale_given:      bool,
+	dynamic_res:             Render_Toggle,
+	dynamic_res_given:       bool,
+	aa_mode:                 Render_AA_Mode,
+	aa_given:                bool,
+	shadow_quality:          Render_Shadow_Quality,
+	shadow_given:            bool,
+	bloom:                   Render_Toggle,
+	bloom_given:             bool,
+	ambient_occlusion:       Render_Toggle,
+	ao_given:                bool,
+	screen_reflections:      Render_Toggle,
+	ssr_given:               bool,
+	window_fullscreen:       bool,
+	window_fullscreen_given: bool,
+	window_borderless:       bool,
+	window_borderless_given: bool,
+	window_lock_size:        bool,
+	window_lock_size_given:  bool,
+	window_width:            int,
+	window_height:           int,
+	window_size_given:       bool,
+	ui_scale:                f32,
+	ui_scale_given:          bool,
+	crash_reporting:         bool,
+	crash_given:             bool,
+	audio_volume:            int,
+	audio_volume_given:      bool,
+	audio_muted:             bool,
+	audio_muted_given:       bool,
+	physics_substeps:        int,
+	physics_substeps_given:  bool,
+	physics_max_dt:          f32,
+	physics_max_dt_given:    bool,
 }
 
 playtest_default_launch :: proc(mode: Playtest_Session_Mode) -> Playtest_Launch {
@@ -519,6 +560,158 @@ playtest_command :: proc(args: []string, launch: Playtest_Launch, client := true
 	if launch.potato_given {
 		flag := "--potato" if launch.potato else "--no-potato"
 		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.present_given {
+		command = slice.concatenate(
+			[][]string{command, {"--present-mode", Render_Present_Mode_Name(launch.present)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.swapchain_images_given {
+		command = slice.concatenate(
+			[][]string {
+				command,
+				{"--swapchain-images", fmt.tprintf("%d", launch.swapchain_images)},
+			},
+			context.temp_allocator,
+		)
+	}
+	if launch.quality_given {
+		command = slice.concatenate(
+			[][]string{command, {"--quality", Render_Quality_Preset_Name(launch.quality_preset)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.render_scale_given && launch.render_scale > 0 {
+		command = slice.concatenate(
+			[][]string{command, {"--render-scale", fmt.tprintf("%v", launch.render_scale)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.dynamic_res_given {
+		switch launch.dynamic_res {
+		case .On:
+			command = slice.concatenate(
+				[][]string{command, {"--dynamic-resolution"}},
+				context.temp_allocator,
+			)
+		case .Off:
+			command = slice.concatenate(
+				[][]string{command, {"--no-dynamic-resolution"}},
+				context.temp_allocator,
+			)
+		case .Default:
+		}
+	}
+	if launch.aa_given {
+		command = slice.concatenate(
+			[][]string{command, {"--aa", Render_AA_Mode_Name(launch.aa_mode)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.shadow_given {
+		command = slice.concatenate(
+			[][]string{command, {"--shadows", Render_Shadow_Quality_Name(launch.shadow_quality)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.bloom_given {
+		switch launch.bloom {
+		case .On:
+			command = slice.concatenate([][]string{command, {"--bloom"}}, context.temp_allocator)
+		case .Off:
+			command = slice.concatenate(
+				[][]string{command, {"--no-bloom"}},
+				context.temp_allocator,
+			)
+		case .Default:
+		}
+	}
+	if launch.ao_given {
+		switch launch.ambient_occlusion {
+		case .On:
+			command = slice.concatenate(
+				[][]string{command, {"--ambient-occlusion"}},
+				context.temp_allocator,
+			)
+		case .Off:
+			command = slice.concatenate(
+				[][]string{command, {"--no-ambient-occlusion"}},
+				context.temp_allocator,
+			)
+		case .Default:
+		}
+	}
+	if launch.ssr_given {
+		switch launch.screen_reflections {
+		case .On:
+			command = slice.concatenate(
+				[][]string{command, {"--screen-reflections"}},
+				context.temp_allocator,
+			)
+		case .Off:
+			command = slice.concatenate(
+				[][]string{command, {"--no-screen-reflections"}},
+				context.temp_allocator,
+			)
+		case .Default:
+		}
+	}
+	if launch.window_fullscreen_given {
+		flag := "--fullscreen" if launch.window_fullscreen else "--windowed"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.window_borderless_given {
+		flag := "--borderless" if launch.window_borderless else "--bordered"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.window_lock_size_given {
+		flag := "--lock-window-size" if launch.window_lock_size else "--unlock-window-size"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.window_size_given {
+		command = slice.concatenate(
+			[][]string {
+				command,
+				{"--window-size", fmt.tprintf("%dx%d", launch.window_width, launch.window_height)},
+			},
+			context.temp_allocator,
+		)
+	}
+	if launch.ui_scale_given && launch.ui_scale > 0 {
+		command = slice.concatenate(
+			[][]string{command, {"--ui-scale", fmt.tprintf("%v", launch.ui_scale)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.crash_given {
+		flag := "--crash-reporting" if launch.crash_reporting else "--no-crash-reporting"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.audio_volume_given {
+		command = slice.concatenate(
+			[][]string{command, {"--volume", fmt.tprintf("%d", launch.audio_volume)}},
+			context.temp_allocator,
+		)
+	}
+	if launch.audio_muted_given {
+		flag := "--mute" if launch.audio_muted else "--unmute"
+		command = slice.concatenate([][]string{command, {flag}}, context.temp_allocator)
+	}
+	if launch.physics_substeps_given {
+		command = slice.concatenate(
+			[][]string {
+				command,
+				{"--physics-substeps", fmt.tprintf("%d", launch.physics_substeps)},
+			},
+			context.temp_allocator,
+		)
+	}
+	if launch.physics_max_dt_given && launch.physics_max_dt > 0 {
+		command = slice.concatenate(
+			[][]string{command, {"--physics-max-dt", fmt.tprintf("%v", launch.physics_max_dt)}},
+			context.temp_allocator,
+		)
 	}
 	return command
 }
@@ -887,6 +1080,47 @@ playtest_launch :: proc(
 		launch.backend_given = true
 		launch.potato = render.potato
 		launch.potato_given = true
+		launch.present = render.present
+		launch.present_given = true
+		launch.swapchain_images = render.swapchain_images
+		launch.swapchain_images_given = true
+		launch.quality_preset = render.quality_preset
+		launch.quality_given = true
+		launch.render_scale = render.render_scale
+		launch.render_scale_given = render.render_scale > 0
+		launch.dynamic_res = render.dynamic_res
+		launch.dynamic_res_given = true
+		launch.aa_mode = render.aa_mode
+		launch.aa_given = true
+		launch.shadow_quality = render.shadow_quality
+		launch.shadow_given = true
+		launch.bloom = render.bloom
+		launch.bloom_given = true
+		launch.ambient_occlusion = render.ambient_occlusion
+		launch.ao_given = true
+		launch.screen_reflections = render.screen_reflections
+		launch.ssr_given = true
+		launch.window_fullscreen = render.window_fullscreen
+		launch.window_fullscreen_given = true
+		launch.window_borderless = render.window_borderless
+		launch.window_borderless_given = true
+		launch.window_lock_size = render.window_lock_size
+		launch.window_lock_size_given = true
+		launch.window_width = render.window_width
+		launch.window_height = render.window_height
+		launch.window_size_given = render.window_width > 0 && render.window_height > 0
+		launch.ui_scale = render.ui_scale
+		launch.ui_scale_given = render.ui_scale > 0
+		launch.crash_reporting = render.crash_reporting
+		launch.crash_given = true
+		launch.audio_volume = render.audio_volume
+		launch.audio_volume_given = true
+		launch.audio_muted = render.audio_muted
+		launch.audio_muted_given = true
+		launch.physics_substeps = render.physics_substeps
+		launch.physics_substeps_given = true
+		launch.physics_max_dt = render.physics_max_dt
+		launch.physics_max_dt_given = render.physics_max_dt > 0
 	}
 
 

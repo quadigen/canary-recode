@@ -991,6 +991,118 @@ exporter_service_namecall :: proc(
 				options.render.potato = vm.ArgBoolean(L, -1)
 			}
 			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "presentMode") == .String {
+				if mode, mode_ok := Render_Present_Mode_From_String(vm.ArgString(L, -1)); mode_ok {
+					options.render.present = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "swapchainImages") == .Number {
+				images := int(vm.ArgNumber(L, -1))
+				if Render_Swapchain_Images_Valid(images) {
+					options.render.swapchain_images = images
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "qualityPreset") == .String {
+				if mode, mode_ok := Render_Quality_Preset_From_String(vm.ArgString(L, -1));
+				   mode_ok {
+					options.render.quality_preset = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "renderScale") == .Number {
+				value := f32(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 2 {options.render.render_scale = value}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "dynamicResolution") == .String {
+				if mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, -1)); mode_ok {
+					options.render.dynamic_res = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "aaMode") == .String {
+				if mode, mode_ok := Render_AA_Mode_From_String(vm.ArgString(L, -1)); mode_ok {
+					options.render.aa_mode = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "shadowQuality") == .String {
+				if mode, mode_ok := Render_Shadow_Quality_From_String(vm.ArgString(L, -1));
+				   mode_ok {
+					options.render.shadow_quality = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "bloom") == .String {
+				if mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, -1)); mode_ok {
+					options.render.bloom = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "ambientOcclusion") == .String {
+				if mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, -1)); mode_ok {
+					options.render.ambient_occlusion = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "screenReflections") == .String {
+				if mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, -1)); mode_ok {
+					options.render.screen_reflections = mode
+				}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "fullscreen") == .Boolean {
+				options.render.window_fullscreen = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "borderless") == .Boolean {
+				options.render.window_borderless = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "lockWindowSize") == .Boolean {
+				options.render.window_lock_size = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "windowWidth") == .Number {
+				value := int(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 65535 {options.render.window_width = value}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "windowHeight") == .Number {
+				value := int(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 65535 {options.render.window_height = value}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "uiScale") == .Number {
+				value := f32(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 3 {options.render.ui_scale = value}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "crashReporting") == .Boolean {
+				options.render.crash_reporting = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "audioVolume") == .Number {
+				value := int(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 100 {options.render.audio_volume = value}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "audioMuted") == .Boolean {
+				options.render.audio_muted = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "physicsSubsteps") == .Number {
+				value := int(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 8 {options.render.physics_substeps = value}
+			}
+			vm.Pop(L, 1)
+			if vm.GetField(L, 9, "physicsMaxDt") == .Number {
+				value := f32(vm.ArgNumber(L, -1))
+				if value >= 0 && value <= 1 {options.render.physics_max_dt = value}
+			}
+			vm.Pop(L, 1)
 		}
 		exporter_service_collect(service)
 		if service.worker != nil {

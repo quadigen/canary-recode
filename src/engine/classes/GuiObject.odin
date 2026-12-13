@@ -129,15 +129,21 @@ gui_scan_modifiers :: proc(object: ^Object) -> Gui_Modifiers {
 			result.has_detector = true
 		}
 		decorators := &result.decorators
-		if decorators.shadow == nil && Is_A_Class(child, &UIShadow_Class) {decorators.shadow = child}
-		if decorators.backdrop == nil && Is_A_Class(child, &UIBackdrop_Class) {decorators.backdrop = child}
-		if decorators.stroke == nil && Is_A_Class(child, &UIStroke_Class) {decorators.stroke = child}
-		if decorators.magnifier == nil && Is_A_Class(child, &UIMagnifier_Class) {decorators.magnifier = child}
+		if decorators.shadow == nil &&
+		   Is_A_Class(child, &UIShadow_Class) {decorators.shadow = child}
+		if decorators.backdrop == nil &&
+		   Is_A_Class(child, &UIBackdrop_Class) {decorators.backdrop = child}
+		if decorators.stroke == nil &&
+		   Is_A_Class(child, &UIStroke_Class) {decorators.stroke = child}
+		if decorators.magnifier == nil &&
+		   Is_A_Class(child, &UIMagnifier_Class) {decorators.magnifier = child}
 		if decorators.motion_blur == nil && Is_A_Class(child, &UIMotionBlur_Class) {
 			decorators.motion_blur = child
 		}
-		if decorators.squircle == nil && Is_A_Class(child, &UISquircle_Class) {decorators.squircle = child}
-		if decorators.corner == nil && Is_A_Class(child, &UICorner_Class) {decorators.corner = child}
+		if decorators.squircle == nil &&
+		   Is_A_Class(child, &UISquircle_Class) {decorators.squircle = child}
+		if decorators.corner == nil &&
+		   Is_A_Class(child, &UICorner_Class) {decorators.corner = child}
 	}
 	return result
 }
@@ -1124,7 +1130,9 @@ gui_children_in_draw_order :: proc(object: ^Object) -> (children: []^Object, all
 }
 
 gui_draw_order_cache_for :: proc(object: ^Object) -> ^Gui_Draw_Order_Cache {
-	if len(object.children) == 0 || object.children[0] == nil || object.children[0].parent != object {
+	if len(object.children) == 0 ||
+	   object.children[0] == nil ||
+	   object.children[0].parent != object {
 		return nil
 	}
 	if Is_A_Class(object, &GuiObject_Class) {return &(cast(^GuiObject)object).draw_order}
@@ -1239,7 +1247,9 @@ gui_object_hit_subtree_local :: proc(
 					return descendant
 				}
 			}
-			if inside && GuiObject_accepts_pointer(gui) && (!require_paint || GuiObject_paints(gui)) {
+			if inside &&
+			   GuiObject_accepts_pointer(gui) &&
+			   (!require_paint || GuiObject_paints(gui)) {
 				return gui
 			}
 		} else if Is_A_Class(child, &ScreenGui_Class) || Is_A_Class(child, &SurfaceGui_Class) {
@@ -1311,7 +1321,9 @@ GuiObject_find_topmost :: proc(
 			object := descriptor.instances[object_index]
 			if object == nil || object.destroyed {continue}
 			gui := cast(^GuiObject)object
-			if !gui.visible || gui_object_in_layer_collector(gui) || !GuiObject_accepts_pointer(gui) {
+			if !gui.visible ||
+			   gui_object_in_layer_collector(gui) ||
+			   !GuiObject_accepts_pointer(gui) {
 				continue
 			}
 			if (!require_paint || GuiObject_paints(gui)) && GuiObject_contains_point(gui, x, y) {
@@ -3026,50 +3038,85 @@ GuiObject_render :: proc(object: ^Object, ctx: ^Class_Step_Context, skip_shadow:
 			backdrop_rect.color = backdrop.tint_color
 			backdrop_rect.bgTransparency = f32(backdrop.tint_transparency)
 
-			offset_x := gui_resolve_udim(
-				datatypes.UDim{Scale = backdrop.offset.X_Scale, Offset = backdrop.offset.X_Offset},
-				rect.width,
-			)
+			if backdrop.glass {
+				offset_x := gui_resolve_udim(
+					datatypes.UDim {
+						Scale = backdrop.offset.X_Scale,
+						Offset = backdrop.offset.X_Offset,
+					},
+					rect.width,
+				)
 
-			offset_y := gui_resolve_udim(
-				datatypes.UDim{Scale = backdrop.offset.Y_Scale, Offset = backdrop.offset.Y_Offset},
-				rect.height,
-			)
+				offset_y := gui_resolve_udim(
+					datatypes.UDim {
+						Scale = backdrop.offset.Y_Scale,
+						Offset = backdrop.offset.Y_Offset,
+					},
+					rect.height,
+				)
 
-			if backdrop.parallax.X != 0 || backdrop.parallax.Y != 0 {
-				viewport_center_x := f32(ctx.viewport_width) * 0.5
-				viewport_center_y := f32(ctx.viewport_height) * 0.5
-				element_center_x := rect.x + rect.width * 0.5
-				element_center_y := rect.y + rect.height * 0.5
+				if backdrop.parallax.X != 0 || backdrop.parallax.Y != 0 {
+					viewport_center_x := f32(ctx.viewport_width) * 0.5
+					viewport_center_y := f32(ctx.viewport_height) * 0.5
+					element_center_x := rect.x + rect.width * 0.5
+					element_center_y := rect.y + rect.height * 0.5
 
-				offset_x += (viewport_center_x - element_center_x) * f32(backdrop.parallax.X)
-				offset_y += (viewport_center_y - element_center_y) * f32(backdrop.parallax.Y)
+					offset_x += (viewport_center_x - element_center_x) * f32(backdrop.parallax.X)
+					offset_y += (viewport_center_y - element_center_y) * f32(backdrop.parallax.Y)
+				}
+
+				params := guilib.BackdropParams {
+					transparency   = f32(backdrop.transparency) if samples_background else 1,
+					cornerRadiusX  = corner_radius,
+					cornerRadiusY  = corner_radius,
+					exponent       = f32(backdrop.exponent),
+					offsetX        = offset_x,
+					offsetY        = offset_y,
+					blurSigma      = f32(backdrop.blur_radius) if samples_background else 0,
+					brightness     = f32(backdrop.brightness),
+					contrast       = f32(backdrop.contrast),
+					saturation     = f32(backdrop.saturation),
+					hueShift       = f32(backdrop.hue_shift),
+					morphology     = f32(backdrop.morphology),
+					displacement   = f32(backdrop.displacement),
+					pixelate       = f32(backdrop.pixelate),
+					zoom           = f32(backdrop.zoom),
+					viewportX      = f32(ctx.renderer.ViewportRect[0]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+					viewportY      = f32(ctx.renderer.ViewportRect[1]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+					viewportWidth  = f32(ctx.renderer.ViewportRect[2]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+					viewportHeight = f32(ctx.renderer.ViewportRect[3]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
+				}
+
+				zone := profiling.Begin("GUI Backdrop Draw", 0x56B6C2)
+				guilib.drawBackdrop(ctx.renderer.SkiaSurface, backdrop_rect, params)
+			} else if samples_background {
+				zone := profiling.Begin("GUI Backdrop Draw", 0x56B6C2)
+				guilib.drawBackdropBlur(
+					ctx.renderer.SkiaSurface,
+					backdrop_rect,
+					corner_radius,
+					f32(backdrop.blur_radius),
+					f32(backdrop.transparency),
+				)
+			} else {
+				switch shape.kind {
+				case .Squircle:
+					guilib.drawSquircleCorners(
+						ctx.renderer.SkiaSurface,
+						backdrop_rect,
+						shape.tl,
+						shape.tr,
+						shape.br,
+						shape.bl,
+						shape.exponent,
+						0,
+					)
+				case .Round:
+					guilib.drawRoundedRect(ctx.renderer.SkiaSurface, backdrop_rect, shape.radius)
+				case .None:
+					guilib.drawRect(ctx.renderer.SkiaSurface, backdrop_rect)
+				}
 			}
-
-			params := guilib.BackdropParams {
-				transparency   = f32(backdrop.transparency) if samples_background else 1,
-				cornerRadiusX  = corner_radius,
-				cornerRadiusY  = corner_radius,
-				exponent       = f32(backdrop.exponent),
-				offsetX        = offset_x,
-				offsetY        = offset_y,
-				blurSigma      = f32(backdrop.blur_radius) if samples_background else 0,
-				brightness     = f32(backdrop.brightness),
-				contrast       = f32(backdrop.contrast),
-				saturation     = f32(backdrop.saturation),
-				hueShift       = f32(backdrop.hue_shift),
-				morphology     = f32(backdrop.morphology),
-				displacement   = f32(backdrop.displacement),
-				pixelate       = f32(backdrop.pixelate),
-				zoom           = f32(backdrop.zoom),
-				viewportX      = f32(ctx.renderer.ViewportRect[0]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-				viewportY      = f32(ctx.renderer.ViewportRect[1]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-				viewportWidth  = f32(ctx.renderer.ViewportRect[2]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-				viewportHeight = f32(ctx.renderer.ViewportRect[3]) if backdrop.sample_3d_viewport && ctx.renderer.HasViewportRect else 0,
-			}
-
-			zone := profiling.Begin("GUI Backdrop Draw", 0x56B6C2)
-			guilib.drawBackdrop(ctx.renderer.SkiaSurface, backdrop_rect, params)
 		}
 	}
 

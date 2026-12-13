@@ -114,9 +114,6 @@ Script_Release_Thread :: proc(L: ^vm.State, common: ^Script_Common) {
 	if common == nil {
 		return
 	}
-	// Detach before releasing for the same reason as Script_Release_Module:
-	// the release can GC the script userdata, whose destroy hook calls
-	// ScriptContext_Forget_Script while this call is still on the stack.
 	common.thread = nil
 	thread_ref := common.thread_ref
 	common.thread_ref = -1

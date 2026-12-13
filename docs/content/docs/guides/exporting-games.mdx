@@ -106,6 +106,35 @@ macOS exports are plain executables with their dylibs, like Linux exports. Two t
 
 You don't need a Mac to check that macOS exports work. Every CI build exports a small game with the macOS templates it just built and runs it on Apple Silicon and Intel runners (the "Export and launch a game (macOS)" step). Its log includes what `codesign` reports.
 
+## Engine and renderer options
+
+Exports bake your project's engine and renderer defaults into the game. Set them in **Game Settings** in the editor, or override them for one run with command-line flags. Scripts can still change most of them at runtime through [RenderSettings](/docs/services/RenderSettings).
+
+| Option | Game Settings | Flag | Notes |
+| --- | --- | --- | --- |
+| VSync | **VSync** | `--vsync` / `--no-vsync` | FIFO when on, low-latency mode when off |
+| Max frame rate | **Max Frame Rate** | `--max-fps <number>` | `0` is unlimited |
+| Renderer backend | **Renderer Backend** | `--backend <vulkan\|opengl>` | Chosen at startup, falls back if unavailable |
+| Potato Mode | **Potato Mode** | `--potato` / `--no-potato` | Quarter-resolution 3D, effects off, 30 FPS cap |
+| Present mode | **Present Mode** | `--present-mode <mode>` | `default`, `immediate`, `mailbox`, `fifo`, `relaxed`, `fast`. Vulkan desktop only |
+| Swapchain images | **Swapchain Images** | `--swapchain-images <count>` | Auto, or 2 to 8. Vulkan desktop only |
+| Quality preset | **Quality Preset** | `--quality <preset>` | `low`, `medium`, `high`, `ultra` starting defaults for Lighting |
+| Render scale | **Render Scale** | `--render-scale <scale>` | 0.25 to 2, relative to the window |
+| Dynamic resolution | **Dynamic Resolution** | `--dynamic-resolution` / `--no-dynamic-resolution` | Adjusts render scale under load |
+| Anti-aliasing | **Anti-Aliasing** | `--aa <mode>` | `off`, `fxaa`, `taa`, `msaa2`, `msaa4`, `msaa8` |
+| Shadow quality | **Shadow Quality** | `--shadows <quality>` | `off`, `low`, `medium`, `high` |
+| Bloom / Ambient Occlusion / Screen reflections | **Bloom**, **Ambient Occlusion**, **Screen Reflections** | `--bloom` / `--no-bloom`, and the matching `--ambient-occlusion` and `--screen-reflections` pairs | Force off, or follow the effect settings |
+| Fullscreen / borderless / locked size | **Fullscreen**, **Borderless**, **Lock Window Size** | `--fullscreen` / `--windowed`, `--borderless` / `--bordered`, `--lock-window-size` | Window creation only, desktop exports |
+| Window size | **Window Size** | `--window-size <width>x<height>` | Starting size, desktop exports |
+| UI scale | **UI Scale** | `--ui-scale <scale>` | 0.5 to 3, default is the display scale |
+| Crash reporting | **Crash Reporting** | `--crash-reporting` / `--no-crash-reporting` | Off stops crash minidumps from being sent |
+| Audio volume / start muted | **Audio Volume**, **Start Muted** | `--volume <percent>`, `--mute` / `--unmute` | Applied at startup |
+| Physics substeps / max step | **Physics Substeps**, **Physics Max Step** | `--physics-substeps <count>`, `--physics-max-dt <seconds>` | Step clamp only, physics still uses variable dt |
+
+You can also drop an `engine.json` file next to the executable (same keys as the project's `game-settings.json`). Values in it fill in anything the export payload leaves at its default, so a shipped game can be tuned without re-exporting. Command-line flags and scripts still win over both. Crash reporting from the payload cannot be re-enabled by `engine.json`; use the flag if you really need that.
+
+On web and Android exports, present mode, swapchain images, and window options do nothing (there is no Vulkan swapchain or desktop window). The remaining options apply where the platform supports them.
+
 ## Testing
 
 | Command | What it checks |

@@ -37,61 +37,66 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 	}
 
 	when #config(KINE_ANDROID, false) {
-	RendererObject :: struct {
-		KeyDown:           proc(scancode: sdl3.Scancode),
-		KeyUp:             proc(scancode: sdl3.Scancode),
-		MouseClick:        proc(button: sdl3.MouseButtonEvent),
-		OnClose:           proc(user_data: rawptr),
-		CanClose:          proc(user_data: rawptr) -> bool,
-		Step:              proc(user_data: rawptr, delta_time: f32),
-		UserData:          rawptr,
-		Draw3D:            proc(
-			user_data: rawptr,
-			ctx: ^kineffi.KineFilamentContext,
-			delta_time: f32,
-		),
-		Draw2D:            proc(
-			user_data: rawptr,
-			surface: ^kineffi.KineSkiaSurface,
-			width, height: i32,
-			delta_time: f32,
-		),
-		DrawOverlay:       proc(
-			user_data: rawptr,
-			surface: ^kineffi.KineSkiaSurface,
-			width, height: i32,
-			delta_time: f32,
-		),
-		DrawVRUI:          proc(
-			user_data: rawptr,
-			surface: ^kineffi.KineSkiaSurface,
-			width, height, panel_width, panel_height: i32,
-		),
-		OnEvent:           proc(user_data: rawptr, event: sdl3.Event),
-		OnResize:          proc(user_data: rawptr, width, height: i32),
-		Ready:             bool,
-		HasWorldToView:    bool,
-		WorldToView:       [12]f32,
-		ActiveCamera:      rawptr,
-		SkiaSurface:       ^kineffi.KineSkiaSurface,
-		Filament:          ^kineffi.KineFilamentContext,
-		HasViewportRect:   bool,
-		CameraProjection:  [3]f64,
-		RenderFilament:    bool,
-		ViewportRect:      [4]i32,
-		ViewportRect_Host: bool,
-		Cache2D:           bool,
-		FrameLimitFPS:     proc(user_data: rawptr) -> int,
-		VSyncEnabled:      proc(user_data: rawptr) -> bool,
-		OverlayNeedsBackdrop:         proc(user_data: rawptr) -> bool,
-		ViewportBackdropNeedsCapture: proc(user_data: rawptr) -> bool,
-		Requested_Backend: Backend,
-		Active_Backend:    Backend,
-		MouseScale:        [2]f32,
-		CurrentEvent:      ^sdl3.Event,
-		Window:            ^sdl3.Window,
-		Compositor:        ^kineffi.KineVulkanCompositor,
-	}
+		RendererObject :: struct {
+			KeyDown:                      proc(scancode: sdl3.Scancode),
+			KeyUp:                        proc(scancode: sdl3.Scancode),
+			MouseClick:                   proc(button: sdl3.MouseButtonEvent),
+			OnClose:                      proc(user_data: rawptr),
+			CanClose:                     proc(user_data: rawptr) -> bool,
+			Step:                         proc(user_data: rawptr, delta_time: f32),
+			UserData:                     rawptr,
+			Draw3D:                       proc(
+				user_data: rawptr,
+				ctx: ^kineffi.KineFilamentContext,
+				delta_time: f32,
+			),
+			Draw2D:                       proc(
+				user_data: rawptr,
+				surface: ^kineffi.KineSkiaSurface,
+				width, height: i32,
+				delta_time: f32,
+			),
+			DrawOverlay:                  proc(
+				user_data: rawptr,
+				surface: ^kineffi.KineSkiaSurface,
+				width, height: i32,
+				delta_time: f32,
+			),
+			DrawVRUI:                     proc(
+				user_data: rawptr,
+				surface: ^kineffi.KineSkiaSurface,
+				width, height, panel_width, panel_height: i32,
+			),
+			OnEvent:                      proc(user_data: rawptr, event: sdl3.Event),
+			OnResize:                     proc(user_data: rawptr, width, height: i32),
+			Ready:                        bool,
+			HasWorldToView:               bool,
+			WorldToView:                  [12]f32,
+			ActiveCamera:                 rawptr,
+			SkiaSurface:                  ^kineffi.KineSkiaSurface,
+			Filament:                     ^kineffi.KineFilamentContext,
+			HasViewportRect:              bool,
+			CameraProjection:             [3]f64,
+			RenderFilament:               bool,
+			ViewportRect:                 [4]i32,
+			ViewportRect_Host:            bool,
+			Cache2D:                      bool,
+			FrameLimitFPS:                proc(user_data: rawptr) -> int,
+			VSyncEnabled:                 proc(user_data: rawptr) -> bool,
+			PresentPolicy:                proc(user_data: rawptr) -> u32,
+			OverlayNeedsBackdrop:         proc(user_data: rawptr) -> bool,
+			ViewportBackdropNeedsCapture: proc(user_data: rawptr) -> bool,
+			Requested_Backend:            Backend,
+			Active_Backend:               Backend,
+			MouseScale:                   [2]f32,
+			CurrentEvent:                 ^sdl3.Event,
+			Window:                       ^sdl3.Window,
+			Compositor:                   ^kineffi.KineVulkanCompositor,
+			Window_Fullscreen:            bool,
+			Window_Borderless:            bool,
+			Window_Lock_Size:             bool,
+			UI_Scale_Override:            f32,
+		}
 	}
 
 
@@ -205,7 +210,13 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		_ = sdl3.ShowSimpleMessageBox(sdl3.MessageBoxFlags{.ERROR}, title, text, window)
 	}
 
-	init_gl :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject, quiet := false) -> bool {
+	init_gl :: proc(
+		windowName: string,
+		width: i32,
+		height: i32,
+		renderer: ^RendererObject,
+		quiet := false,
+	) -> bool {
 		width, height := width, height
 		startup_started := time.tick_now()
 		first_frame := true
@@ -218,17 +229,24 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 			return false
 		}
 		sdl3.Reset_UI_Scale()
+		if renderer.UI_Scale_Override > 0 {
+			sdl3.UI_Scale = clamp(renderer.UI_Scale_Override, f32(0.5), f32(3))
+		}
 		fmt.eprintln("Kinemium: UI scale ", sdl3.UI_Scale)
 		defer sdl3.Quit()
 
 
 		kineffi.Kine_GL_Compositor_SetDefaultAttributes()
 
+		window_flags := sdl3.WINDOW_OPENGL
+		if !renderer.Window_Lock_Size {window_flags |= sdl3.WINDOW_RESIZABLE}
+		if renderer.Window_Fullscreen {window_flags |= sdl3.WINDOW_FULLSCREEN}
+		if renderer.Window_Borderless {window_flags |= sdl3.WINDOW_BORDERLESS}
 		window := sdl3.CreateWindow(
 			strings.clone_to_cstring(windowName),
 			width,
 			height,
-			sdl3.WINDOW_OPENGL | sdl3.WINDOW_RESIZABLE,
+			window_flags,
 		)
 		if window == nil {
 			if quiet {
@@ -368,10 +386,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 				}
 				frame_interval = native_compositor.frame_interval_ns(fps)
 				if frame_interval > 0 {
-					wait_ns := native_compositor.frame_wait_ns(
-						sdl3.GetTicksNS(),
-						frame_deadline,
-					)
+					wait_ns := native_compositor.frame_wait_ns(sdl3.GetTicksNS(), frame_deadline)
 					if wait_ns > 0 {
 						if wait_ns > 1_000_000 {
 							sdl3.DelayPrecise(wait_ns - 500_000)
@@ -504,10 +519,9 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 					if needs_backdrop {
 						backdrop_source: ^kineffi.KineSkiaSurface
 						if rendered_3d {
-							backdrop_source =
-								cast(^kineffi.KineSkiaSurface)kineffi.Kine_GL_Compositor_BeginBackdrop(
-									compositor,
-								)
+							backdrop_source = cast(^kineffi.KineSkiaSurface)kineffi.Kine_GL_Compositor_BeginBackdrop(
+								compositor,
+							)
 						} else {
 							backdrop_source = cast(^kineffi.KineSkiaSurface)base_surface
 						}

@@ -263,7 +263,7 @@ Export_Web :: proc(
 		}
 	}
 	region, region_ok := Payload_Region(
-		Payload{
+		Payload {
 			mode = mode,
 			address = address,
 			port = port,
@@ -273,6 +273,27 @@ Export_Web :: proc(
 			max_fps = render.max_fps,
 			backend = render.backend,
 			potato = render.potato,
+			present = render.present,
+			swapchain_images = render.swapchain_images,
+			quality_preset = render.quality_preset,
+			render_scale = render.render_scale,
+			dynamic_res = render.dynamic_res,
+			aa_mode = render.aa_mode,
+			shadow_quality = render.shadow_quality,
+			bloom = render.bloom,
+			ambient_occlusion = render.ambient_occlusion,
+			screen_reflections = render.screen_reflections,
+			window_fullscreen = render.window_fullscreen,
+			window_borderless = render.window_borderless,
+			window_lock_size = render.window_lock_size,
+			window_width = render.window_width,
+			window_height = render.window_height,
+			ui_scale = render.ui_scale,
+			crash_reporting = render.crash_reporting,
+			audio_volume = render.audio_volume,
+			audio_muted = render.audio_muted,
+			physics_substeps = render.physics_substeps,
+			physics_max_dt = render.physics_max_dt,
 			render_given = true,
 		},
 	)

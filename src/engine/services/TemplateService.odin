@@ -702,7 +702,9 @@ ExportToExecutable :: proc(
 				return false, "Could not read the executable after applying the icon"
 			}
 		} else {
-			fmt.eprintln("[Export] Windows executable icons require the Windows editor; skipping icon")
+			fmt.eprintln(
+				"[Export] Windows executable icons require the Windows editor; skipping icon",
+			)
 		}
 	}
 	if p.format == .PE && console != .Template && !export_set_windows_console(template, console) {
@@ -721,6 +723,27 @@ ExportToExecutable :: proc(
 			max_fps = render.max_fps,
 			backend = render.backend,
 			potato = render.potato,
+			present = render.present,
+			swapchain_images = render.swapchain_images,
+			quality_preset = render.quality_preset,
+			render_scale = render.render_scale,
+			dynamic_res = render.dynamic_res,
+			aa_mode = render.aa_mode,
+			shadow_quality = render.shadow_quality,
+			bloom = render.bloom,
+			ambient_occlusion = render.ambient_occlusion,
+			screen_reflections = render.screen_reflections,
+			window_fullscreen = render.window_fullscreen,
+			window_borderless = render.window_borderless,
+			window_lock_size = render.window_lock_size,
+			window_width = render.window_width,
+			window_height = render.window_height,
+			ui_scale = render.ui_scale,
+			crash_reporting = render.crash_reporting,
+			audio_volume = render.audio_volume,
+			audio_muted = render.audio_muted,
+			physics_substeps = render.physics_substeps,
+			physics_max_dt = render.physics_max_dt,
 			render_given = true,
 		},
 	)
@@ -743,10 +766,11 @@ ExportToExecutable :: proc(
 		if icon_read_err == nil {
 			base := filepath.base(destination)
 			stem := strings.trim_suffix(base, filepath.ext(base))
-			sidecar := filepath.join(
-				[]string{filepath.dir(destination), fmt.tprintf("%s.png", stem)},
-				context.temp_allocator,
-			) or_else ""
+			sidecar :=
+				filepath.join(
+					[]string{filepath.dir(destination), fmt.tprintf("%s.png", stem)},
+					context.temp_allocator,
+				) or_else ""
 			if sidecar != "" && os.write_entire_file(sidecar, icon_bytes) != nil {
 				fmt.eprintf("[Export] could not write desktop icon sidecar %s\n", sidecar)
 			}
@@ -850,7 +874,12 @@ template_service_namecall :: proc(
 		) {
 			return vm.RaiseError(L, "Executable export requires Studio capability"), true
 		}
-		template_service_export_luau(L, Template_Kind.Server, target.Mode.Server, service.data_model.registry)
+		template_service_export_luau(
+			L,
+			Template_Kind.Server,
+			target.Mode.Server,
+			service.data_model.registry,
+		)
 
 		return 1, true
 	case "ExportClientExe":
@@ -860,7 +889,12 @@ template_service_namecall :: proc(
 		) {
 			return vm.RaiseError(L, "Executable export requires Studio capability"), true
 		}
-		template_service_export_luau(L, Template_Kind.Client, target.Mode.Client, service.data_model.registry)
+		template_service_export_luau(
+			L,
+			Template_Kind.Client,
+			target.Mode.Client,
+			service.data_model.registry,
+		)
 
 		return 1, true
 	case "ExportSinglePlayerExe":
@@ -870,7 +904,12 @@ template_service_namecall :: proc(
 		) {
 			return vm.RaiseError(L, "Executable export requires Studio capability"), true
 		}
-		template_service_export_luau(L, Template_Kind.Client, target.Mode.Singleplayer, service.data_model.registry)
+		template_service_export_luau(
+			L,
+			Template_Kind.Client,
+			target.Mode.Singleplayer,
+			service.data_model.registry,
+		)
 
 		return 1, true
 	}

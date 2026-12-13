@@ -63,6 +63,7 @@ Physics :: struct {
 	terrain_version:              u64,
 	terrain_triangles:            int,
 	collision_steps:              int,
+	step_clamp:                   f32,
 	broadphase_dirty:             bool,
 	weld_groups_dirty:            bool,
 	weld_groups:                  map[kineffi.JPH_BodyID]kineffi.JPH_BodyID,
@@ -168,6 +169,7 @@ physics_construct :: proc(
 	service.terrain_chunk_triangles = make(map[Terrain_Chunk_Key]int)
 	service.terrain_body_ids = make(map[kineffi.JPH_BodyID]bool)
 	service.collision_steps = DEFAULT_COLLISION_SUBSTEPS
+	service.step_clamp = 0.1
 	service.system, service.initialized = jolt.System_Create_3D()
 	if service.initialized {
 		physics_groups_apply(service)

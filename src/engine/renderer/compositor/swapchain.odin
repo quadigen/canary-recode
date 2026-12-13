@@ -138,10 +138,18 @@ select_swapchain :: proc(
 	return config, .SUCCESS
 }
 
+swapchain_images_requested: u32
+
+Set_Swapchain_Images :: proc(images: u32) {
+	if images == 0 || (images >= 2 && images <= 8) {
+		swapchain_images_requested = images
+	}
+}
+
 register_swapchain :: proc(window_id: u32, offscreen := false) -> bool {
 	mode, valid := parse_present_policy(os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator))
 	if !valid {fmt.eprintln("[Kine] Invalid Vulkan present mode; using FIFO")}
-	image_override: u32
+	image_override := swapchain_images_requested
 	images := os.get_env("KINE_VULKAN_IMAGES", context.temp_allocator)
 	if len(images) > 0 {
 		value, ok := strconv.parse_int(images)

@@ -2038,6 +2038,8 @@ def parse_rbxm(data, opts):
     for inst in insts.values():
         if "Color" in inst.props and "BrickColor" in inst.props:
             del inst.props["BrickColor"]
+        if inst.cls == "ScreenGui":
+            inst.props["RenderOnTop"] = enc_bool(True)
     roots = [i for i in insts.values() if i.parent is None]
     roots.sort(key=lambda i: i.ref)
     return roots
