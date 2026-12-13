@@ -165,6 +165,8 @@ Replication_Peer :: struct {
 	rpc_rate_bytes:            u32,
 	rpc_rate_warning_sent:     bool,
 	ownership_rate_count:      u32,
+	webrtc_offer_window:       u32,
+	webrtc_offer_count:        u32,
 	snapshot_clock_rate:       f32,
 	client_nonce:              u32,
 	server_nonce:              u32,
@@ -268,6 +270,10 @@ ReplicatorService :: struct {
 	handshake_elapsed:                      f32,
 	join_token:                             string,
 	require_join_token:                     bool,
+	schema_hash_cache:                      u64,
+	schema_hash_generation:                 u64,
+	schema_hash_class_count:                int,
+	schema_hash_cached:                     bool,
 	username:                               string,
 	join_address:                           string,
 	server_nonce:                           u32,
@@ -402,7 +408,7 @@ ReplicatorService :: struct {
 	rtt_ms:                                 f32,
 	rtt_measured:                           bool,
 	quantized_states_sent:                  u64,
-	quantized_bytes_sent:                  u64,
+	quantized_bytes_sent:                   u64,
 	join_zstd_batches:                      u64,
 	join_zstd_bytes_saved:                  u64,
 	join_dictionary:                        Replication_Join_Dictionary,
@@ -544,10 +550,11 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	for member in service.group_members {delete(member.name)}
 	delete(service.group_members)
 	service.group_members = nil
-	for pending in service.invoke_pending {
+	for &pending in service.invoke_pending {
 		if pending.thread_ref != 0 && L != nil {
 			vm.ReleaseValue(L, pending.thread_ref)
 		}
+		remote_invoke_pending_release(L, &pending)
 	}
 	delete(service.invoke_pending)
 	service.invoke_pending = nil
@@ -586,8 +593,16 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.server_nonce = 0
 	if L != nil {
 		local := replication_hosts_local_player(service)
-		vm.AddGlobal_Boolean(service.signal_registry.vm_state, "IsServer", target.is_server() || local)
-		vm.AddGlobal_Boolean(service.signal_registry.vm_state, "IsClient", target.is_client() || local)
+		vm.AddGlobal_Boolean(
+			service.signal_registry.vm_state,
+			"IsServer",
+			target.is_server() || local,
+		)
+		vm.AddGlobal_Boolean(
+			service.signal_registry.vm_state,
+			"IsClient",
+			target.is_client() || local,
+		)
 	}
 	service.elapsed = 0
 	service.pose_elapsed = 0
@@ -646,7 +661,8 @@ replication_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 	if service.disconnected_signal != nil {signals.Destroy(service.disconnected_signal)}
 	if service.reconnecting_signal != nil {signals.Destroy(service.reconnecting_signal)}
 	if service.reconnected_signal != nil {signals.Destroy(service.reconnected_signal)}
-	if service.remote_rate_limited_signal != nil {signals.Destroy(service.remote_rate_limited_signal)}
+	if service.remote_rate_limited_signal !=
+	   nil {signals.Destroy(service.remote_rate_limited_signal)}
 	classes.Object_Destroy(object)
 	free(service)
 }
@@ -926,7 +942,11 @@ replication_namecall :: proc(
 		Replication_Shutdown(service, L, reason)
 		return 0, true
 	case "GetConnectionStats":
-		return replication_push_connection_stats(service, L, collection_object_from_argument(L, 2)),
+		return replication_push_connection_stats(
+				service,
+				L,
+				collection_object_from_argument(L, 2),
+			),
 			true
 	case "StartP2PHost", "ConnectP2P", "StartSignalingServer":
 		return replication_p2p_namecall(service, L, object, method), true
@@ -1258,7 +1278,10 @@ replication_namecall :: proc(
 			f64(service.owned_states_rejected),
 		); vm.SetField(L, -2, "ownedStatesRejected")
 		vm.PushNumber(L, f64(service.sessions_resumed)); vm.SetField(L, -2, "sessionsResumed")
-		vm.PushNumber(L, f64(service.remote_calls_limited)); vm.SetField(L, -2, "remoteCallsLimited")
+		vm.PushNumber(
+			L,
+			f64(service.remote_calls_limited),
+		); vm.SetField(L, -2, "remoteCallsLimited")
 		vm.PushNumber(L, f64(service.players_kicked)); vm.SetField(L, -2, "playersKicked")
 		vm.PushNumber(
 			L,
@@ -1277,7 +1300,10 @@ replication_namecall :: proc(
 		for connection in service.peers {if connection.detached {detached += 1}}
 		vm.PushNumber(L, f64(detached)); vm.SetField(L, -2, "heldSessions")
 		vm.PushBoolean(L, service.reconnecting); vm.SetField(L, -2, "reconnecting")
-		vm.PushString(L, replication_disconnect_code_name(service.disconnect_code)); vm.SetField(L, -2, "disconnectCode")
+		vm.PushString(
+			L,
+			replication_disconnect_code_name(service.disconnect_code),
+		); vm.SetField(L, -2, "disconnectCode")
 		vm.PushString(L, service.disconnect_reason); vm.SetField(L, -2, "disconnectReason")
 		_ = replication_push_connection_list(service, L)
 		vm.SetField(L, -2, "connections")
@@ -1322,7 +1348,13 @@ Register_ReplicatorService_Class :: proc(registry: ^classes.Registry) {
 			"Reconnected",
 			"RemoteRateLimited",
 		},
-		events = []string{"EventReceived", "Disconnected", "Reconnecting", "Reconnected", "RemoteRateLimited"},
+		events = []string {
+			"EventReceived",
+			"Disconnected",
+			"Reconnecting",
+			"Reconnected",
+			"RemoteRateLimited",
+		},
 		methods = []string {
 			"StartServer",
 			"ConnectClient",

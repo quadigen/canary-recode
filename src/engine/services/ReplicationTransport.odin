@@ -29,6 +29,8 @@ REPLICATION_MAX_RPC_PACKETS_PER_SECOND :: 240
 REPLICATION_MAX_RPC_BYTES_PER_SECOND :: 2 * 1024 * 1024
 REPLICATION_MAX_CLIENT_BYTES_PER_SECOND :: 4 * 1024 * 1024
 REPLICATION_HANDSHAKE_TIMEOUT_MS :: 10000
+REPLICATION_MAX_EVENTS_PER_STEP :: 4096
+REPLICATION_MAX_ENTITIES :: 250000
 
 Replication_Capability_Ack_Tokens: u32 = 1 << 0
 Replication_Capability_Batch_Properties: u32 = 1 << 1
@@ -141,6 +143,7 @@ Replication_Kind_Disconnect :: u8(38)
 Replication_Kind_Join_Batch_Zstd :: u8(39)
 Replication_Kind_Webrtc_Signal :: u8(40)
 Replication_Kind_Scene_Teleport :: u8(45)
+Replication_Kind_Click_Detector :: u8(46)
 REPLICATION_DIAG_KINDS :: 48
 
 Replication_Deformable_Cloth :: u8(0)
@@ -185,6 +188,11 @@ replication_schema_hash :: proc(service: ^ReplicatorService) -> u64 {
 	   service.data_model.registry == nil ||
 	   service.data_model.registry.classes == nil {return hash}
 	registry := service.data_model.registry.classes
+	if service.schema_hash_cached &&
+	   service.schema_hash_generation == registry.schema_generation &&
+	   service.schema_hash_class_count == len(registry.classes) {
+		return service.schema_hash_cache
+	}
 
 
 	class_digests: [dynamic]u64
@@ -201,7 +209,6 @@ replication_schema_hash :: proc(service: ^ReplicatorService) -> u64 {
 
 
 		filtered: [dynamic]string
-		defer delete(filtered)
 		for property in properties {
 			switch property {
 			case "Parent",
@@ -229,7 +236,10 @@ replication_schema_hash :: proc(service: ^ReplicatorService) -> u64 {
 			append(&filtered, property)
 		}
 		delete(properties)
-		if len(filtered) == 0 {continue}
+		if len(filtered) == 0 {
+			delete(filtered)
+			continue
+		}
 
 
 		sort.quick_sort_proc(filtered[:], replication_string_compare)
@@ -244,9 +254,14 @@ replication_schema_hash :: proc(service: ^ReplicatorService) -> u64 {
 			digest = (digest ~ u64(len(property))) * FNV_PRIME
 		}
 		append(&class_digests, digest)
+		delete(filtered)
 	}
 	sort.quick_sort_proc(class_digests[:], replication_u64_compare)
 	for digest in class_digests {hash = (hash ~ digest) * FNV_PRIME}
+	service.schema_hash_cache = hash
+	service.schema_hash_generation = registry.schema_generation
+	service.schema_hash_class_count = len(registry.classes)
+	service.schema_hash_cached = true
 	return hash
 }
 
@@ -322,6 +337,12 @@ replication_send_welcome :: proc(
 	if status == Replication_Handshake_Ok &&
 	   (capabilities & Replication_Capability_Session_Resume) != 0 &&
 	   len(session_token) > 0 {
+		if peer_status, status_ok := transport_peer_status(peer);
+		   status_ok && !peer_status.encrypted {
+			fmt.eprintln(
+				"[Replication] WARNING: session token is being sent over an unencrypted transport; anyone who can observe the traffic can resume this session",
+			)
+		}
 		replication_put_string(&bytes, session_token)
 		append(&bytes, u8(1) if resumed else u8(0))
 	}
@@ -420,6 +441,25 @@ replication_receive_hello :: proc(
 	}
 
 
+	if (service.require_join_token && len(service.join_token) == 0) ||
+	   (len(service.join_token) > 0 && !replication_tokens_equal(token, service.join_token)) {
+		service.auth_failures += 1
+		service.handshake_rejections += 1
+		fmt.eprintln("[Replication] refused a client with an invalid join token")
+		replication_send_welcome(
+			service,
+			peer,
+			Replication_Handshake_Auth_Rejected,
+			0,
+			"",
+			service.server_capabilities,
+			0,
+			0,
+		)
+		transport_peer_disconnect_now(peer)
+		return
+	}
+
 	local_schema := replication_schema_hash(service)
 	if schema_hash != local_schema {
 		service.schema_mismatches += 1
@@ -443,25 +483,6 @@ replication_receive_hello :: proc(
 		return
 	}
 
-
-	if (service.require_join_token && len(service.join_token) == 0) ||
-	   (len(service.join_token) > 0 && !replication_tokens_equal(token, service.join_token)) {
-		service.auth_failures += 1
-		service.handshake_rejections += 1
-		fmt.eprintln("[Replication] refused a client with an invalid join token")
-		replication_send_welcome(
-			service,
-			peer,
-			Replication_Handshake_Auth_Rejected,
-			0,
-			"",
-			service.server_capabilities,
-			0,
-			0,
-		)
-		transport_peer_disconnect_now(peer)
-		return
-	}
 
 	welcome_capabilities := service.server_capabilities
 	if (capabilities & Replication_Capability_Snapshot_Clock) == 0 {
@@ -685,7 +706,8 @@ replication_receive_welcome :: proc(
 	fmt.printf("Network client connected as %s (user %d)\n", name, user_id)
 	if was_reconnecting && resumed {
 		fmt.println("[Replication] resumed the previous session")
-		if service.reconnected_signal != nil && L != nil {signals.Fire(L, service.reconnected_signal)}
+		if service.reconnected_signal != nil &&
+		   L != nil {signals.Fire(L, service.reconnected_signal)}
 	}
 	replication_webrtc_client_begin(service)
 }
@@ -811,7 +833,13 @@ replication_start :: proc(
 	mode: Replication_Mode,
 	username: string = "",
 ) -> bool {
+	replication_apply_env_join_token(service)
 	if mode == .Server && service.require_join_token && service.join_token == "" {return false}
+	if mode == .Server && len(service.join_token) == 0 {
+		fmt.eprintln(
+			"[Replication] WARNING: server is listening without a join token; any client that can reach the port may connect",
+		)
+	}
 	replication_stop(service)
 	if mode == .Client && (address == "" || address == "0.0.0.0") {
 		fmt.eprintln(
@@ -833,7 +861,11 @@ replication_start :: proc(
 	if mode == .Server {
 		service.host = transport_host_create_server(address, port, 32, 2)
 		if service.host != nil &&
-		   !transport_host_configure_tls(service.host, service.tls_certificate, service.tls_private_key) {
+		   !transport_host_configure_tls(
+				   service.host,
+				   service.tls_certificate,
+				   service.tls_private_key,
+			   ) {
 			fmt.eprintln("Could not load the WebSocket TLS certificate or private key")
 			replication_stop(service)
 			return false
@@ -1491,8 +1523,14 @@ replication_receive_terrain :: proc(
 
 	for cell in cells {
 		if service.terrain_receiving {
-			service.terrain_pending[Terrain_Voxel_Key{int(cell.x), int(cell.y), int(cell.z)}] =
-				cell
+			key := Terrain_Voxel_Key{int(cell.x), int(cell.y), int(cell.z)}
+			if _, exists := service.terrain_pending[key];
+			   !exists && len(service.terrain_pending) >= int(service.terrain_cells_declared) {
+				service.terrain_rejections += 1
+				reader.valid = false
+				return
+			}
+			service.terrain_pending[key] = cell
 			continue
 		}
 		terrain_set_cell(
@@ -1698,7 +1736,7 @@ replication_receive_asset :: proc(
 		service.asset_pending_kind = kind
 		service.asset_pending_total = total
 		service.asset_pending_next = 0
-		service.asset_pending_bytes = make([dynamic]u8, 0, int(total))
+		service.asset_pending_bytes = make([dynamic]u8, 0, min(int(total), 1024 * 1024))
 
 
 		if total == 0 {
@@ -1853,6 +1891,7 @@ replication_receive :: proc(
 			connection.rpc_rate_bytes = 0
 			connection.rpc_rate_warning_sent = false
 			connection.ownership_rate_count = 0
+			connection.webrtc_offer_count = 0
 			connection.receive_rate_count = 0
 			connection.receive_rate_bytes = 0
 		}
@@ -1865,7 +1904,13 @@ replication_receive :: proc(
 		connection.receive_rate_count += 1
 		connection.receive_rate_bytes += u32(len(data))
 		switch data[4] {
-		case 12, 16, 17, 18, Replication_Kind_Unreliable_Remote:
+		case 12,
+		     16,
+		     17,
+		     18,
+		     Replication_Kind_Unreliable_Remote,
+		     Replication_Kind_Webrtc_Signal,
+		     Replication_Kind_Click_Detector:
 			if connection.rpc_rate_count >= REPLICATION_MAX_RPC_PACKETS_PER_SECOND ||
 			   u32(len(data)) > REPLICATION_MAX_RPC_BYTES_PER_SECOND - connection.rpc_rate_bytes {
 				replication_warn_rpc_limit(connection)
@@ -1898,6 +1943,8 @@ replication_receive :: proc(
 		replication_receive_join_batch(service, L, peer, &reader)
 	case Replication_Kind_Model_Pivot:
 		replication_receive_model_pivot(service, peer, &reader)
+	case Replication_Kind_Click_Detector:
+		replication_receive_click_detector(service, L, peer, &reader)
 	case Replication_Kind_Disconnect:
 		replication_receive_disconnect(service, L, peer, &reader)
 	case Replication_Kind_Join_Batch_Zstd:
@@ -2054,7 +2101,7 @@ replication_receive :: proc(
 			   !replication_schema_has(schema, name) {reader.valid = false; break}
 			top := vm.StackTop(L)
 			previous := vm.GetThreadSecurityCapabilities(L)
-			vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+			vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 			defer vm.SetThreadSecurityCapabilities(L, previous)
 			defer vm.SetStackTop(L, top)
 			if name == "CFrame" || name == "Position" {
@@ -2128,8 +2175,7 @@ replication_receive :: proc(
 		compact := subtype == 3
 		quantized := subtype == REPLICATION_QUANT_SUBTYPE
 		if (subtype != 1 && !compact && !quantized) ||
-		   (quantized &&
-				   (reader.capabilities & Replication_Capability_Quantized_Physics) == 0) ||
+		   (quantized && (reader.capabilities & Replication_Capability_Quantized_Physics) == 0) ||
 		   !classes.Is_A(object, "Part") ||
 		   (compact &&
 				   (reader.capabilities & Replication_Capability_Compact_Physics) ==
@@ -2202,7 +2248,8 @@ replication_receive :: proc(
 						replication_vector3_finite(sample.angular_velocity)
 					if !sample.has_velocity {reader.valid = false; break}
 				}
-				if !reader.valid || len(reader.data) - reader.offset != 4 {reader.valid = false; break}
+				if !reader.valid ||
+				   len(reader.data) - reader.offset != 4 {reader.valid = false; break}
 			} else if remaining == 52 &&
 			   (service.client_capabilities &
 					   service.server_capabilities &
@@ -2363,7 +2410,8 @@ replication_receive :: proc(
 		if !reader.valid ||
 		   id == 0 ||
 		   replication_entity_object(service, id) != nil ||
-		   service.data_model == nil {break}
+		   service.data_model == nil ||
+		   len(service.entity_list) >= REPLICATION_MAX_ENTITIES {break}
 		if !replication_class_known(service, class_name) {break}
 		parent: ^classes.Object
 		if (root_name == "PlayerGui" || root_name == "Backpack" || root_name == "StarterGear") &&
@@ -2387,6 +2435,12 @@ replication_receive :: proc(
 			parent = replication_entity_object(service, parent_id)
 		}
 		if parent == nil || service.data_model.registry == nil {break}
+		depth := 0
+		for ancestor := parent; ancestor != nil; ancestor = ancestor.parent {
+			depth += 1
+			if depth > 256 {break}
+		}
+		if depth > 256 {break}
 
 
 		if classes.Is_A(parent, "StarterPlayer") {
@@ -2820,32 +2874,40 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 	if service.host == nil {return}
 	tracy.ZoneN("Replication Step")
 	remote_invoke_timeouts(service, L)
-	for {
+	events_processed := 0
+	for events_processed < REPLICATION_MAX_EVENTS_PER_STEP {
 		event, has_event := transport_host_service(service.host)
 		if !has_event {break}
+		events_processed += 1
 		switch event.type {
 		case .CONNECT:
 			if service.mode == .Server {
-
-
-				append(
-					&service.peers,
-					Replication_Peer {
-						peer = event.peer,
-						accepted_at_ms = transport_time_get(),
-						known = make(map[u32]u64),
-						initialized = make(map[u32]bool),
-						part_states = make(map[u32]Replication_Part_Send_State),
-						property_hashes = make(map[u32]u32),
-						extra_hashes = make(map[u32]u32),
-						acked_state = make(map[u32]u32),
-						acked_property = make(map[u32]u32),
-						acked_extra = make(map[u32]u32),
-						deformable = make(map[u32]u64),
-						cloth_states = make(map[u32]Replication_Cloth_Send_State),
-						attachment_generations = make(map[u32]u64),
-					},
-				)
+				live_peers := 0
+				for item in service.peers {
+					if item.peer != nil && !item.detached {live_peers += 1}
+				}
+				if live_peers >= 32 {
+					transport_peer_disconnect_now(event.peer)
+				} else {
+					append(
+						&service.peers,
+						Replication_Peer {
+							peer = event.peer,
+							accepted_at_ms = transport_time_get(),
+							known = make(map[u32]u64),
+							initialized = make(map[u32]bool),
+							part_states = make(map[u32]Replication_Part_Send_State),
+							property_hashes = make(map[u32]u32),
+							extra_hashes = make(map[u32]u32),
+							acked_state = make(map[u32]u32),
+							acked_property = make(map[u32]u32),
+							acked_extra = make(map[u32]u32),
+							deformable = make(map[u32]u64),
+							cloth_states = make(map[u32]Replication_Cloth_Send_State),
+							attachment_generations = make(map[u32]u64),
+						},
+					)
+				}
 			} else if event.peer == service.remote {
 				service.handshake_elapsed = 0
 				replication_send_hello(service)

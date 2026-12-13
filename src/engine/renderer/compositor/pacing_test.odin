@@ -48,6 +48,22 @@ frame_deadlines_advance_without_drift :: proc(t: ^testing.T) {
 }
 
 @(test)
+resize_settles_only_after_size_is_stable :: proc(t: ^testing.T) {
+	state: Resize_Settle_State
+	testing.expect(t, !resize_settled(&state, 800, 600, 1_000_000))
+	testing.expect(t, !resize_settled(&state, 800, 600, 1_000_000 + RESIZE_SETTLE_NS - 1))
+	testing.expect(t, resize_settled(&state, 800, 600, 1_000_000 + RESIZE_SETTLE_NS))
+	testing.expect(t, !resize_settled(&state, 1024, 768, 50_000_000))
+	testing.expect(t, !resize_settled(&state, 800, 600, 51_000_000))
+	testing.expect(t, resize_settled(&state, 800, 600, 51_000_000 + RESIZE_SETTLE_NS))
+	resize_restart(&state, 90_000_000)
+	testing.expect(t, !resize_settled(&state, 800, 600, 90_000_000 + RESIZE_SETTLE_NS - 1))
+	testing.expect(t, resize_settled(&state, 800, 600, 90_000_000 + RESIZE_SETTLE_NS))
+	testing.expect(t, !resize_settled(&state, 800, 600, 1_000))
+	testing.expect(t, resize_settled(&state, 800, 600, 1_000 + RESIZE_SETTLE_NS))
+}
+
+@(test)
 frame_waits_are_clamped_to_the_deadline :: proc(t: ^testing.T) {
 	testing.expect(t, frame_wait_ns(1_000, 1_000) == 0)
 	testing.expect(t, frame_wait_ns(1_001, 1_000) == 0)

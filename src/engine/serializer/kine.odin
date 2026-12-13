@@ -625,7 +625,14 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		}
 	case "Sky":
 		switch property {
-		case "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SunTextureId", "MoonTextureId":
+		case "SkyboxBk",
+		     "SkyboxDn",
+		     "SkyboxFt",
+		     "SkyboxLf",
+		     "SkyboxRt",
+		     "SkyboxUp",
+		     "SunTextureId",
+		     "MoonTextureId":
 			return .Texture, true
 		}
 	case "Sound":
@@ -1490,7 +1497,9 @@ read_datatype_value_record :: proc(
 		if !ok {
 			return false
 		}
-		if count < 2 || count > datatypes.SPLINE_MAX_POINTS || count > u32((len(r.data) - r.pos) / 12) {
+		if count < 2 ||
+		   count > datatypes.SPLINE_MAX_POINTS ||
+		   count > u32((len(r.data) - r.pos) / 12) {
 			return reader_fail(r, .Malformed_Record, "spline declares %d points", count)
 		}
 		points := make([]datatypes.Vector3, count)
@@ -2396,7 +2405,7 @@ Apply_Loaded_Service_Properties :: proc(
 	if len(properties) == 0 {return}
 	descriptor := classes.Find_Class(registry, target.class.name)
 	previous := vm.GetThreadSecurityCapabilities(L)
-	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 	defer vm.SetThreadSecurityCapabilities(L, previous)
 
 	for property in properties {
@@ -3409,7 +3418,19 @@ Serialize_Legacy :: proc(
 	[]u8,
 	Error,
 ) {
-	return serialize(registry, L, object, KINE_LEGACY_VERSION, exclude_child, nil, "", "", "", nil, "")
+	return serialize(
+		registry,
+		L,
+		object,
+		KINE_LEGACY_VERSION,
+		exclude_child,
+		nil,
+		"",
+		"",
+		"",
+		nil,
+		"",
+	)
 }
 
 serialize :: proc(
@@ -3448,7 +3469,7 @@ serialize :: proc(
 
 	base := vm.StackTop(L)
 	previous := vm.GetThreadSecurityCapabilities(L)
-	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 	defer vm.SetThreadSecurityCapabilities(L, previous)
 	defer vm.SetStackTop(L, base)
 
@@ -3689,7 +3710,7 @@ Deserialize :: proc(
 
 	base := vm.StackTop(L)
 	previous := vm.GetThreadSecurityCapabilities(L)
-	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 	defer vm.SetThreadSecurityCapabilities(L, previous)
 	defer vm.SetStackTop(L, base)
 

@@ -9,6 +9,7 @@ import "core:math"
 import "core:mem"
 import "core:net"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:thread"
 import "core:time"
@@ -89,6 +90,15 @@ http_service_construct :: proc(
 
 HTTP_SCRIPT_MAX_BODY :: 16 * 1024 * 1024
 HTTP_ASYNC_MAX_WORKERS :: 8
+
+http_service_header_allowed :: proc(key, value: string) -> bool {
+	if key == "" ||
+	   strings.contains(key, "\r") ||
+	   strings.contains(key, "\n") ||
+	   strings.contains(value, "\r") ||
+	   strings.contains(value, "\n") {return false}
+	return !strings.equal_fold(key, "host") && !strings.equal_fold(key, "content-length")
+}
 
 http_service_trusted :: proc(L: ^vm.State) -> bool {
 	return vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS)
@@ -281,13 +291,7 @@ http_service_queue_get :: proc(
 		for vm.Next(L, headers_index) {
 			key, key_ok := vm.ToString(L, -2)
 			value, value_ok := vm.ToString(L, -1)
-			if key_ok &&
-			   value_ok &&
-			   key != "" &&
-			   !strings.contains(key, "\r") &&
-			   !strings.contains(key, "\n") &&
-			   !strings.contains(value, "\r") &&
-			   !strings.contains(value, "\n") {
+			if key_ok && value_ok && http_service_header_allowed(key, value) {
 				owned_value := strings.clone(value, allocator)
 				owned_key := http.headers_set(&job.request.headers, key, owned_value)
 				append(&job.owned_header_keys, owned_key)
@@ -376,13 +380,7 @@ http_service_queue_request :: proc(
 		for vm.Next(L, headers_index) {
 			key, key_ok := vm.ToString(L, -2)
 			value, value_ok := vm.ToString(L, -1)
-			if key_ok &&
-			   value_ok &&
-			   key != "" &&
-			   !strings.contains(key, "\r") &&
-			   !strings.contains(key, "\n") &&
-			   !strings.contains(value, "\r") &&
-			   !strings.contains(value, "\n") {
+			if key_ok && value_ok && http_service_header_allowed(key, value) {
 				owned_value := strings.clone(value, allocator)
 				owned_key := http.headers_set(&job.request.headers, key, owned_value)
 				append(&job.owned_header_keys, owned_key)
@@ -529,7 +527,7 @@ http_service_apply_headers :: proc(
 		key, key_ok := vm.ToString(L, -2)
 		value, value_ok := vm.ToString(L, -1)
 
-		if key_ok && value_ok {
+		if key_ok && value_ok && http_service_header_allowed(key, value) {
 			allocated_key := http.headers_set(&req.headers, key, value)
 
 			append(allocated_keys, allocated_key)
@@ -543,6 +541,7 @@ HttpService_GetAsync :: proc(
 	service: ^HttpService,
 	url: string,
 	allocator := context.allocator,
+	max_length := -1,
 ) -> (
 	body: string,
 	ok: bool,
@@ -565,6 +564,7 @@ HttpService_GetAsync :: proc(
 
 	response_body, body_allocated, body_err := http_client.response_body(
 		&response,
+		max_length = max_length,
 		allocator = allocator,
 	)
 
@@ -769,6 +769,62 @@ http_service_loopback_url :: proc(url: string) -> bool {
 		}
 	}
 	return false
+}
+
+http_service_ws_private_url :: proc(url: string) -> bool {
+	authority := url
+	if strings.has_prefix(authority, "ws://") {
+		authority = authority[len("ws://"):]
+	} else if strings.has_prefix(authority, "wss://") {
+		authority = authority[len("wss://"):]
+	} else {
+		return false
+	}
+	for separator in ([3]u8{'/', '?', '#'}) {
+		if position := strings.index_byte(authority, separator); position >= 0 {
+			authority = authority[:position]
+		}
+	}
+	if at := strings.last_index_byte(authority, '@'); at >= 0 {
+		authority = authority[at + 1:]
+	}
+	if strings.has_prefix(authority, "[") {
+		end := strings.index_byte(authority, ']')
+		if end <= 0 {return true}
+		inner := authority[1:end]
+		return(
+			inner == "::1" ||
+			strings.has_prefix(inner, "fe8") ||
+			strings.has_prefix(inner, "fe9") ||
+			strings.has_prefix(inner, "fea") ||
+			strings.has_prefix(inner, "feb") ||
+			strings.has_prefix(inner, "fc") ||
+			strings.has_prefix(inner, "fd") \
+		)
+	}
+	host := authority
+	if colon := strings.index_byte(host, ':'); colon >= 0 {host = host[:colon]}
+	if strings.equal_fold(host, "localhost") {return true}
+	parts := strings.split(host, ".", context.temp_allocator)
+	defer delete(parts)
+	if len(parts) != 4 {return false}
+	nums: [4]int
+	for part, index in parts {
+		value, parsed := strconv.parse_int(part, 10)
+		if !parsed || value < 0 || value > 255 {return false}
+		nums[index] = value
+	}
+	a, b := nums[0], nums[1]
+	return(
+		a == 0 ||
+		a == 10 ||
+		a == 127 ||
+		a >= 224 ||
+		(a == 169 && b == 254) ||
+		(a == 172 && b >= 16 && b <= 31) ||
+		(a == 192 && b == 168) ||
+		(a == 100 && b >= 64 && b <= 127) \
+	)
 }
 
 http_service_send :: proc(

@@ -290,6 +290,21 @@ Update_Asset_Name :: proc(os_name, arch_name: string) -> string {
 	)
 }
 
+Update_Asset_Name_Matches :: proc(name, os_name, arch_name: string) -> bool {
+	expected := Update_Asset_Name(os_name, arch_name)
+	defer delete(expected)
+	if name == expected {
+		return true
+	}
+	if os_name != "windows" {
+		return false
+	}
+	stem := strings.trim_suffix(expected, UPDATE_ARCHIVE_EXT)
+	legacy := strings.concatenate({stem, ".exe", UPDATE_ARCHIVE_EXT}, context.allocator)
+	defer delete(legacy)
+	return name == legacy
+}
+
 update_strip_v :: proc(version: string) -> string {
 	if strings.has_prefix(version, "v") {
 		return strings.clone(version[1:])
@@ -565,11 +580,22 @@ update_pick_asset :: proc(
 	size: i64,
 	ok: bool,
 ) {
-	expected := Update_Asset_Name(update_os_tag(), update_arch_tag())
+	os_name := update_os_tag()
+	arch_name := update_arch_tag()
+	expected := Update_Asset_Name(os_name, arch_name)
 	defer delete(expected)
 
 	for asset in release.assets {
 		if asset.name == expected {
+			return strings.clone(asset.name),
+				strings.clone(asset.browser_download_url),
+				strings.clone(asset.digest),
+				asset.size,
+				true
+		}
+	}
+	for asset in release.assets {
+		if Update_Asset_Name_Matches(asset.name, os_name, arch_name) {
 			return strings.clone(asset.name),
 				strings.clone(asset.browser_download_url),
 				strings.clone(asset.digest),
@@ -799,6 +825,24 @@ update_read_asset_progress :: proc(
 	return strings.clone(bytes.buffer_to_string(&buffer)), true
 }
 
+update_download_url_allowed :: proc(url: string) -> bool {
+	if !strings.has_prefix(url, "https://") {return false}
+	rest := url[len("https://"):]
+	host_end := len(rest)
+	for byte_value, index in transmute([]u8)rest {
+		if byte_value == '/' || byte_value == ':' || byte_value == '?' || byte_value == '#' {
+			host_end = index
+			break
+		}
+	}
+	host := rest[:host_end]
+	return(
+		host == "github.com" ||
+		host == "objects.githubusercontent.com" ||
+		host == "release-assets.githubusercontent.com" \
+	)
+}
+
 update_download_asset :: proc(
 	url: string,
 	service: ^UpdateService = nil,
@@ -816,7 +860,7 @@ update_download_asset :: proc(
 	defer delete(current_url)
 
 	for hop in 0 ..< UPDATE_MAX_REDIRECTS {
-		if !strings.has_prefix(current_url, "https://") {return "", false}
+		if !update_download_url_allowed(current_url) {return "", false}
 		req: http_client.Request
 		http_client.request_init(&req, .Get)
 		defer http_client.request_destroy(&req)
@@ -1374,21 +1418,21 @@ update_service_cache_sync :: proc(service: ^UpdateService, force_recheck := fals
 	sync.mutex_lock(&service.cache_mutex)
 	defer sync.mutex_unlock(&service.cache_mutex)
 	if !force_recheck &&
-	   service.cached_valid &&
+	   service.cached_time != 0 &&
 	   time.to_unix_seconds(time.now()) - service.cached_time < UPDATE_CHECK_TTL_SECONDS {
-		return true
+		return service.cached_valid
 	}
 
 	fresh, ok := update_fetch_report()
 	if !ok {
-
+		service.cached_time = time.to_unix_seconds(time.now())
 		if service.cached_valid {
+			update_report_destroy(&fresh)
 			return true
 		}
 		update_report_destroy(&service.cached)
 		service.cached = fresh
 		service.cached_valid = false
-		service.cached_time = time.to_unix_seconds(time.now())
 		return false
 	}
 

@@ -302,6 +302,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		}
 
 		frame_width, frame_height := width, height
+		resize_state: native_compositor.Resize_Settle_State
 		previous_ticks := sdl3.GetTicksNS()
 		running := true
 		drawable := true
@@ -361,6 +362,15 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 			_ = sdl3.GetWindowSizeInPixels(window, &pixel_width, &pixel_height)
 			if pixel_width <= 0 || pixel_height <= 0 {sdl3.Delay(10); continue}
 			if pixel_width != frame_width || pixel_height != frame_height {
+				if !native_compositor.resize_settled(
+					&resize_state,
+					pixel_width,
+					pixel_height,
+					sdl3.GetTicksNS(),
+				) {
+					sdl3.Delay(2)
+					continue
+				}
 				size_changed := pixel_width != frame_width || pixel_height != frame_height
 
 				frame_width, frame_height = pixel_width, pixel_height

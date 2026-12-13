@@ -7,6 +7,7 @@ import "core:strings"
 
 Replication_Kind_Class_Schema :: u8(41)
 Replication_Kind_Class_Undefine :: u8(44)
+REPLICATION_MAX_CUSTOM_CLASSES :: 1024
 
 replication_class_known :: proc(service: ^ReplicatorService, class_name: string) -> bool {
 	if replication_builtin_class(class_name) {return true}
@@ -70,7 +71,12 @@ replication_send_custom_classes_for :: proc(
 	if service.data_model == nil ||
 	   service.data_model.registry == nil ||
 	   service.data_model.registry.vm_state == nil {return false}
-	return replication_send_custom_class(service, connection, custom, service.data_model.registry.vm_state.L)
+	return replication_send_custom_class(
+		service,
+		connection,
+		custom,
+		service.data_model.registry.vm_state.L,
+	)
 }
 
 replication_receive_class_schema :: proc(
@@ -97,7 +103,13 @@ replication_receive_class_schema :: proc(
 			replicate    = replication_read_u8(reader) != 0,
 		}
 		if replication_read_u8(reader) != 0 {
-			replication_decode_value(L, reader, service.data_model.registry.classes.datatypes, 1, service)
+			replication_decode_value(
+				L,
+				reader,
+				service.data_model.registry.classes.datatypes,
+				1,
+				service,
+			)
 		} else {
 			vm.PushNil(L)
 		}
@@ -115,6 +127,19 @@ replication_receive_class_schema :: proc(
 		classes.custom_spec_release(L, &spec)
 		return
 	}
+	custom_count := 0
+	for descriptor in registry.classes {
+		if descriptor != nil &&
+		   descriptor.info != nil &&
+		   classes.Custom_Class_Of_Info(descriptor.info) != nil {
+			custom_count += 1
+		}
+	}
+	if custom_count >= REPLICATION_MAX_CUSTOM_CLASSES {
+		fmt.eprintln("[replication] rejected class schema: replicated custom class limit reached")
+		classes.custom_spec_release(L, &spec)
+		return
+	}
 	custom, err := classes.Custom_Class_Define(registry, L, &spec, 0, vm.THREAD_SECURITY_NONE)
 	if custom == nil {
 		fmt.eprintf("[replication] rejected class schema %q: %s\n", spec.name, err)
@@ -125,7 +150,10 @@ replication_receive_class_schema :: proc(
 replication_custom_class_undefined :: proc(ctx: rawptr, name: string) {
 	registry := cast(^Registry)ctx
 	if registry == nil || registry.data_model == nil {return}
-	service := cast(^ReplicatorService)DataModel_Get_Service(registry.data_model, "ReplicatorService")
+	service := cast(^ReplicatorService)DataModel_Get_Service(
+		registry.data_model,
+		"ReplicatorService",
+	)
 	if service == nil {return}
 	replication_forget_schema(service, name)
 	if service.mode != .Server {return}
@@ -165,7 +193,8 @@ replication_receive_class_undefine :: proc(
 	if service.data_model == nil || service.data_model.registry == nil {return}
 	name := replication_read_string(reader)
 	if !reader.valid || reader.offset != len(reader.data) {return}
-	if err := classes.Custom_Class_Undefine_Name(service.data_model.registry.classes, L, name); err != "" {
+	if err := classes.Custom_Class_Undefine_Name(service.data_model.registry.classes, L, name);
+	   err != "" {
 		fmt.eprintf("[replication] couldn't undefine class %q: %s\n", name, err)
 	}
 }
@@ -173,7 +202,10 @@ replication_receive_class_undefine :: proc(
 replication_custom_class_adopted :: proc(ctx: rawptr, object: ^classes.Object) {
 	registry := cast(^Registry)ctx
 	if registry == nil || registry.data_model == nil || object == nil {return}
-	service := cast(^ReplicatorService)DataModel_Get_Service(registry.data_model, "ReplicatorService")
+	service := cast(^ReplicatorService)DataModel_Get_Service(
+		registry.data_model,
+		"ReplicatorService",
+	)
 	if service == nil || service.mode != .Server {return}
 	id := object.network_id
 	if id == 0 {return}

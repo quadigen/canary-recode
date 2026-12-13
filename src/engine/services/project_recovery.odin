@@ -282,7 +282,7 @@ Project_Autosave :: proc(registry: ^Registry, L: ^vm.State, dt: f32 = 0, closing
 	if !closing && (!ready || service.autosave_elapsed < interval) {return}
 	service.autosave_elapsed = 0
 	previous := vm.GetThreadSecurityCapabilities(L)
-	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 	defer vm.SetThreadSecurityCapabilities(L, previous)
 	if closing {
 		if !Project_Save_To_File(service) {fmt.eprintln("[Project] Automatic save failed")}

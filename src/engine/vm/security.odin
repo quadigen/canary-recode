@@ -14,7 +14,18 @@ Security_Requirement :: struct {
 }
 
 THREAD_SECURITY_NONE :: Thread_Security_Capabilities{}
-THREAD_SECURITY_ALL :: Thread_Security_Capabilities{~u64(0), ~(SANDBOX_ID_MASK | SANDBOX_FLAG_MASK)}
+THREAD_SECURITY_ALL :: Thread_Security_Capabilities {
+	~u64(0),
+	~(SANDBOX_ID_MASK | SANDBOX_FLAG_MASK),
+}
+THREAD_SECURITY_DATA :: Thread_Security_Capabilities {
+	bits_low  = ~u64(0),
+	bits_high = ~(SANDBOX_ID_MASK |
+		SANDBOX_FLAG_MASK |
+		(u64(1) << 56) |
+		(u64(1) << 61) |
+		(u64(1) << 63)),
+}
 SECURITY_REQUIREMENT_NONE :: Security_Requirement{}
 
 SecurityRequirementFromCapabilities :: proc(
@@ -249,7 +260,10 @@ NewSandboxId :: proc() -> (u16, bool) {
 
 CapabilitiesSandboxId :: proc(capabilities: Thread_Security_Capabilities) -> (u16, bool) {
 	if capabilities.bits_high & SANDBOX_FLAG_MASK == 0 {return 0, false}
-	return u16((capabilities.bits_high & SANDBOX_ID_MASK) >> u64(SANDBOX_ID_FIRST_CAPABILITY - 64)), true
+	return u16(
+			(capabilities.bits_high & SANDBOX_ID_MASK) >> u64(SANDBOX_ID_FIRST_CAPABILITY - 64),
+		),
+		true
 }
 
 ThreadSandboxId :: proc(L: ^State) -> (u16, bool) {

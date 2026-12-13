@@ -385,7 +385,6 @@ jobs:
 
 
           run_suite "Odin engine tests" odin-engine odin test src "$linker_flags"
-          run_suite "Asset store tests" asset-store odin test src/engine/assetstore "$linker_flags"
           run_suite "Serializer smoke tests" serializer just test-serializer
           run_suite "Replication smoke tests" replication just test-replication
           run_suite "Service smoke tests" services xvfb-run -a just test-services

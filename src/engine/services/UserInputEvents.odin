@@ -63,6 +63,9 @@ user_input_update_modifiers :: proc(service: ^UserInputService) {
 
 user_input_set_location :: proc(service: ^UserInputService, x, y: f32) {
 	service.mouse_location = {x, y}
+	if service.mouse == nil || service.mouse.destroyed {
+		service.mouse = User_Input_Service_Mouse(service)
+	}
 	Mouse_Set_Location(service.mouse, x, y)
 }
 
@@ -218,7 +221,7 @@ user_input_service_step :: proc(service: ^UserInputService, L: ^vm.State, event:
 		user_input_set_location(service, event.button.x, event.button.y)
 		service.last_input_type = input_type
 		Mouse_Handle_Button(L, service.mouse, input_type, is_down)
-		user_input_fire(
+		processed := user_input_fire(
 			L,
 			service,
 			is_down ? service.input_began : service.input_ended,
@@ -228,6 +231,15 @@ user_input_service_step :: proc(service: ^UserInputService, L: ^vm.State, event:
 				Position = {f64(event.button.x), f64(event.button.y), 0},
 			},
 		)
+		if is_down && !processed {
+			#partial switch input_type {
+			case .MouseButton1:
+				Click_Detector_Handle_Press(service, L, .MouseClick, true)
+			case .MouseButton2:
+				Click_Detector_Handle_Press(service, L, .RightMouseClick, true)
+			case:
+			}
+		}
 	case .MOUSE_MOTION:
 		delta := datatypes.Vector2 {
 			event.motion.xrel * service.mouse_delta_sensitivity,
@@ -304,7 +316,11 @@ user_input_handle_finger :: proc(L: ^vm.State, service: ^UserInputService, event
 		}
 		append(&service.touches, UserInputTouch{id = finger.fingerID, value = value})
 		service.last_input_type = .Touch
-		user_input_fire(L, service, service.input_began, value)
+		value_processed := user_input_fire(L, service, service.input_began, value)
+		if !value_processed {
+			user_input_set_location(service, x, y)
+			Click_Detector_Handle_Press(service, L, .MouseClick, false)
+		}
 	case .FINGER_MOTION:
 		index := user_input_touch_index(service, finger.fingerID)
 		if index < 0 {

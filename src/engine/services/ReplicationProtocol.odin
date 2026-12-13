@@ -196,6 +196,7 @@ Replication_Terrain_Subtype_End: u8 = 2
 
 
 Replication_Terrain_Max_Cells: u32 = 4096
+Replication_Terrain_Max_Total_Cells: u32 = 4 * 1024 * 1024
 
 
 Replication_Terrain_Max_Coordinate: i32 = 16000
@@ -282,7 +283,11 @@ decode_terrain_header :: proc(
 	if !reader.valid {return 0, 0, 0, 0, false}
 
 
-	if !(voxel_size > 0) || !(iso_level > 0) {return 0, 0, 0, 0, false}
+	if !physics_finite_f32(voxel_size) ||
+	   !physics_finite_f32(iso_level) ||
+	   voxel_size <= 0 ||
+	   iso_level <= 0 ||
+	   declared > Replication_Terrain_Max_Total_Cells {return 0, 0, 0, 0, false}
 	return voxel_size, iso_level, draw_version, declared, true
 }
 

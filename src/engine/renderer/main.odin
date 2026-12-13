@@ -398,6 +398,7 @@ when !#config(KINE_ANDROID, false) {
 		drawable := true
 		frame_width, frame_height := width, height
 		requested_width, requested_height := width, height
+		resize_state: native_compositor.Resize_Settle_State
 		previous_ticks := sdl3.GetTicksNS()
 		background_fps := 10
 		background_override := -1
@@ -581,6 +582,15 @@ when !#config(KINE_ANDROID, false) {
 			if pixel_width != requested_width ||
 			   pixel_height != requested_height ||
 			   kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {
+				if !native_compositor.resize_settled(
+					&resize_state,
+					pixel_width,
+					pixel_height,
+					sdl3.GetTicksNS(),
+				) {
+					sdl3.Delay(2)
+					continue
+				}
 				kineffi.Kine_Filament_Resize(filament, pixel_width, pixel_height)
 				if use_native_compositor &&
 				   kineffi.Kine_VulkanCompositor_UsesOdinBackend(compositor) == 0 {
@@ -594,6 +604,7 @@ when !#config(KINE_ANDROID, false) {
 						kineffi.Kine_VulkanCompositor_GetLastError(compositor),
 					)
 					previous_ticks = sdl3.GetTicksNS()
+					native_compositor.resize_restart(&resize_state, sdl3.GetTicksNS())
 					sdl3.Delay(10)
 					continue
 				}

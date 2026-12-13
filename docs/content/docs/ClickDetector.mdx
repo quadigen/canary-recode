@@ -1,0 +1,56 @@
+---
+title: ClickDetector
+description: Let a BasePart, Model, or Folder detect mouse hover and clicks.
+---
+
+`ClickDetector` provides pointer input on 3D objects. Parented to a `BasePart`, `Model`, or `Folder`, it reports when a player hovers over or clicks the thing it belongs to and can show a custom cursor icon during the hover.
+
+## Getting started
+
+```lua
+local part = Instance.new("Part")
+part.Parent = workspace
+
+local detector = Instance.new("ClickDetector", part)
+detector.CursorIcon = "kineassetid://123456789"
+
+detector.MouseClick:Connect(function(player)
+	print(player.Name .. " clicked me")
+end)
+
+detector.MouseHoverEnter:Connect(function(player)
+	print(player.Name .. " is hovering over me")
+end)
+```
+
+## Properties
+
+| Property | Type | Access | Default | Description |
+| --- | --- | --- | --- | --- |
+| `CursorIcon` | `string` | Read/write | `""` | Cursor icon shown while a player hovers over the detector's parent. Blank uses the default icon. |
+| `CursorIconContent` | `Content` | Read/write | Empty | Content form of `CursorIcon`; the two mirror each other. |
+| `MaxActivationDistance` | `number` | Read/write | `32` | Furthest distance, in studs, a player's character may be from the detector for hover and clicks to register. |
+
+## Events
+
+| Event | Arguments | Description |
+| --- | --- | --- |
+| `MouseClick` | `player` | Fires when a player left-clicks (or taps) the detector's parent within range. Also fires as the deprecated `mouseClick`. |
+| `RightMouseClick` | `player` | Fires when a player right-clicks the detector's parent within range. |
+| `MouseHoverEnter` | `player` | Fires when a player's cursor starts hovering over the detector's parent within range. |
+| `MouseHoverLeave` | `player` | Fires when a player's cursor stops hovering over the detector's parent, or the player leaves range. |
+
+## Notes
+
+- The detector only works under a `BasePart`, `Model`, or `Folder`. A detector parented to a `Model` or `Folder` applies to every `BasePart` inside it.
+- When detectors can all receive the same input, only the deepest one fires. Sibling detectors resolve in child order, first one first.
+- The player's character must be within `MaxActivationDistance` of the detector. Distances are measured from the character's root part to the detector's parent part (or the hovered part, for `Model` and `Folder` parents).
+- Events fire on the client that performed the input and replicate to the server with the acting `Player`. The server re-checks the activation distance before firing.
+- While a player hovers a detector with a non-blank `CursorIcon`, that image is drawn at the cursor and the system cursor is hidden. A blank icon shows the default pointer cursor.
+- `UserInputService.InputBegan` fires before `ClickDetector` events, and input already consumed by a bound context action or GUI does not reach the detector.
+- Cloning copies `CursorIcon`, `CursorIconContent`, and `MaxActivationDistance`.
+
+## See also
+
+- `BasePart` for the objects a detector usually belongs to.
+- `DragDetector` for dragging `BasePart`s and `Model`s with the pointer.

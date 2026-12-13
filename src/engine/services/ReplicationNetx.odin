@@ -15,8 +15,16 @@ replication_publish_mode :: proc(service: ^ReplicatorService, mode: Replication_
 	   service.data_model.registry.vm_state != nil &&
 	   service.data_model.registry.vm_state.L != nil {
 		local := replication_hosts_local_player(service)
-		vm.AddGlobal_Boolean(service.data_model.registry.vm_state, "IsServer", mode == .Server || local)
-		vm.AddGlobal_Boolean(service.data_model.registry.vm_state, "IsClient", mode == .Client || local)
+		vm.AddGlobal_Boolean(
+			service.data_model.registry.vm_state,
+			"IsServer",
+			mode == .Server || local,
+		)
+		vm.AddGlobal_Boolean(
+			service.data_model.registry.vm_state,
+			"IsClient",
+			mode == .Client || local,
+		)
 	}
 }
 
@@ -48,7 +56,11 @@ replication_option_string :: proc(L: ^vm.State, index: int, name: string) -> (st
 	return strings.clone(vm.ArgString(L, -1), context.temp_allocator), true
 }
 
-replication_read_server_options :: proc(L: ^vm.State, service: ^ReplicatorService, index: int) -> bool {
+replication_read_server_options :: proc(
+	L: ^vm.State,
+	service: ^ReplicatorService,
+	index: int,
+) -> bool {
 	certificate, ok_certificate := replication_option_string(L, index, "tlsCertificate")
 	key, ok_key := replication_option_string(L, index, "tlsPrivateKey")
 	ice, ok_ice := replication_option_string(L, index, "iceServers")
@@ -81,7 +93,10 @@ replication_receive_webrtc_signal :: proc(
 	}
 	kind := replication_read_u8(reader)
 	sdp := replication_read_string(reader)
-	if !reader.valid || reader.offset != len(reader.data) || kind > 1 || len(sdp) > REPLICATION_MAX_SDP {
+	if !reader.valid ||
+	   reader.offset != len(reader.data) ||
+	   kind > 1 ||
+	   len(sdp) > REPLICATION_MAX_SDP {
 		reader.valid = false
 		return
 	}
@@ -90,6 +105,16 @@ replication_receive_webrtc_signal :: proc(
 		if kind != 0 {reader.valid = false; return}
 		connection := replication_peer_of(service, peer)
 		if connection == nil || !connection.handshake_complete {return}
+		now_ms := transport_time_get()
+		if transmute(i32)(now_ms - connection.webrtc_offer_window) >= 1000 {
+			connection.webrtc_offer_window = now_ms
+			connection.webrtc_offer_count = 0
+		}
+		connection.webrtc_offer_count += 1
+		if connection.webrtc_offer_count > 8 {
+			fmt.eprintln("[WebRTC] rejecting offer flood from a connected peer")
+			return
+		}
 		if !transport_peer_accept_webrtc_offer(service.host, peer, sdp) {
 			fmt.eprintln("[WebRTC] could not accept an unreliable channel offer")
 		}
@@ -104,7 +129,9 @@ replication_update_connection_quality :: proc(service: ^ReplicatorService) {
 	switch service.mode {
 	case .Server:
 		for &connection in service.peers {
-			if connection.peer == nil || connection.player == nil || connection.player.destroyed {continue}
+			if connection.peer == nil ||
+			   connection.player == nil ||
+			   connection.player.destroyed {continue}
 			if status, ok := transport_peer_status(connection.peer); ok {
 				connection.ping_ms = status.ping_ms
 				connection.player.network_ping = f64(status.ping_ms) / 1000
@@ -181,7 +208,13 @@ replication_push_connection_list :: proc(service: ^ReplicatorService, L: ^vm.Sta
 	case .Server:
 		for &connection in service.peers {
 			if !connection.handshake_complete && !connection.detached {continue}
-			replication_push_status_table(service, L, connection.peer, connection.player, connection.detached)
+			replication_push_status_table(
+				service,
+				L,
+				connection.peer,
+				connection.player,
+				connection.detached,
+			)
 			vm.SetArrayValue(L, -2, index)
 			index += 1
 		}
@@ -211,7 +244,13 @@ replication_push_connection_stats :: proc(
 		}
 		for &connection in service.peers {
 			if connection.player == nil || &connection.player.object != target {continue}
-			replication_push_status_table(service, L, connection.peer, connection.player, connection.detached)
+			replication_push_status_table(
+				service,
+				L,
+				connection.peer,
+				connection.player,
+				connection.detached,
+			)
 			return 1
 		}
 	case .Client:
@@ -247,7 +286,10 @@ replication_p2p_namecall :: proc(
 			if service.p2p_signaling_server != nil {
 				replication_p2p_signaling_server_stop(service.p2p_signaling_server)
 			}
-			service.p2p_signaling_server = replication_p2p_signaling_server_start(address, u16(port))
+			service.p2p_signaling_server = replication_p2p_signaling_server_start(
+				address,
+				u16(port),
+			)
 			vm.PushBoolean(L, service.p2p_signaling_server != nil)
 			return 1
 		case "StartP2PHost", "ConnectP2P":

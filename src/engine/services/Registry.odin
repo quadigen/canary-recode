@@ -344,6 +344,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_ExporterService_Class(registry.classes) }
 	when ODIN_OS != .JS { Register_ExportService_Class(registry.classes) }
 	when ODIN_OS != .JS { Register_Filesystem_Class(registry.classes) }
+	when ODIN_OS != .JS { Register_GitService_Class(registry.classes) }
 	Register_GuiService_Class(registry.classes)
 	when ODIN_OS != .JS { Register_HttpService_Class(registry.classes) }
 	Register_IconService_Class(registry.classes)
@@ -447,6 +448,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Service(registry, "ExporterService", "ExporterService", "ExporterService") }
 	when ODIN_OS != .JS { Register_Service(registry, "ExportService", "ExportService", "ExportService") }
 	when ODIN_OS != .JS { Register_Service(registry, "Filesystem", "Filesystem", "Filesystem") }
+	when ODIN_OS != .JS { Register_Service(registry, "GitService", "GitService", "GitService") }
 	Register_Service(registry, "GuiService", "GuiService")
 	when ODIN_OS != .JS { Register_Service(registry, "HttpService", "HttpService") }
 	Register_Service(registry, "IconService", "IconService")
@@ -690,7 +692,11 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 		if user_input != nil && user_input.object != nil {
 			service := cast(^UserInputService)user_input.object
 			User_Input_Begin_Frame(service)
+			if service.mouse == nil || service.mouse.destroyed {
+				service.mouse = User_Input_Service_Mouse(service)
+			}
 			Mouse_Begin_Frame(service.mouse, L, delta_time)
+			Click_Detector_Update_Hover(service, L, service.mouse)
 		}
 	}
 	{

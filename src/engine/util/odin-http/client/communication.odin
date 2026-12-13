@@ -13,13 +13,7 @@ import "core:strings"
 import http ".."
 import openssl "../openssl"
 
-parse_endpoint :: proc(
-	target: string,
-) -> (
-	url: http.URL,
-	endpoint: net.Endpoint,
-	err: net.Network_Error,
-) {
+parse_endpoint :: proc(target: string) -> (url: http.URL, endpoint: net.Endpoint, err: net.Network_Error) {
 	url = http.url_parse(target)
 	host_or_endpoint := net.parse_hostname_or_endpoint(url.host) or_return
 
@@ -60,23 +54,12 @@ public_endpoint :: proc(endpoint: net.Endpoint) -> bool {
 		)
 	case net.IP6_Address:
 		a, b := u16(ip[0]), u16(ip[1])
-		return(
-			a >= 0x2000 &&
-			a <= 0x3fff &&
-			a != 0x2002 &&
-			!(a == 0x2001 && (b <= 0x01ff || b == 0x0db8)) \
-		)
+		return a >= 0x2000 && a <= 0x3fff && a != 0x2002 && !(a == 0x2001 && (b <= 0x01ff || b == 0x0db8))
 	}
 	return false
 }
 
-format_request :: proc(
-	target: http.URL,
-	request: ^Request,
-	allocator := context.allocator,
-) -> (
-	buf: bytes.Buffer,
-) {
+format_request :: proc(target: http.URL, request: ^Request, allocator := context.allocator) -> (buf: bytes.Buffer) {
 
 	bytes.buffer_init_allocator(&buf, 0, bytes.buffer_length(&request.body) + 100, allocator)
 
@@ -85,7 +68,7 @@ format_request :: proc(
 		{method = request.method, target = target, version = http.Version{1, 1}},
 	)
 
-	if !http.headers_has_unsafe(request.headers, "content-length") {
+	{
 		buf_len := bytes.buffer_length(&request.body)
 		if buf_len == 0 {
 			bytes.buffer_write_string(&buf, "content-length: 0\r\n")
@@ -113,13 +96,14 @@ format_request :: proc(
 		bytes.buffer_write_string(&buf, "user-agent: odin-http\r\n")
 	}
 
-	if !http.headers_has_unsafe(request.headers, "host") {
+	{
 		bytes.buffer_write_string(&buf, "host: ")
 		bytes.buffer_write_string(&buf, target.host)
 		bytes.buffer_write_string(&buf, "\r\n")
 	}
 
 	for header, value in request.headers._kv {
+		if strings.equal_fold(header, "host") || strings.equal_fold(header, "content-length") {continue}
 		bytes.buffer_write_string(&buf, header)
 		bytes.buffer_write_string(&buf, ": ")
 
@@ -165,13 +149,7 @@ Communication :: union {
 	SSL_Communication,
 }
 
-parse_response :: proc(
-	socket: Communication,
-	allocator := context.allocator,
-) -> (
-	res: Response,
-	err: Error,
-) {
+parse_response :: proc(socket: Communication, allocator := context.allocator) -> (res: Response, err: Error) {
 	res._socket = socket
 
 	stream: io.Stream

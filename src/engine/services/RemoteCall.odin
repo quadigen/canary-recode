@@ -14,12 +14,23 @@ REMOTE_CLIENT_RPC_EXPANDED_BYTES :: 1536 * 1024
 UNRELIABLE_REMOTE_MAX_PAYLOAD :: 1000
 
 Remote_Invoke_Pending :: struct {
-	entity_id:       u32,
-	request_user_id: u32,
-	invoke_id:       u32,
-	thread:          ^vm.State,
-	thread_ref:      i32,
-	deadline:        u32,
+	entity_id:             u32,
+	request_user_id:       u32,
+	invoke_id:             u32,
+	thread:                ^vm.State,
+	thread_ref:            i32,
+	deadline:              u32,
+	broadcast_recipients:  [dynamic]u32,
+	broadcast_responded:   [dynamic]u32,
+	broadcast_results_ref: i32,
+}
+
+remote_invoke_pending_release :: proc(L: ^vm.State, pending: ^Remote_Invoke_Pending) {
+	if pending.broadcast_results_ref != 0 && L != nil {
+		vm.ReleaseValue(L, pending.broadcast_results_ref)
+	}
+	delete(pending.broadcast_recipients)
+	delete(pending.broadcast_responded)
 }
 
 remote_find_player_peer :: proc(
@@ -209,21 +220,27 @@ remote_yield_for_invoke :: proc(
 	entity_id: u32,
 	invoke_id: u32,
 	request_user_id: u32 = 0,
+	broadcast_recipients: []u32 = nil,
 ) {
 	vm.PushCurrentThread(L)
 	thread_ref := vm.RetainValue(L)
 	vm.Pop(L)
-	append(
-		&service.invoke_pending,
-		Remote_Invoke_Pending {
-			entity_id = entity_id,
-			request_user_id = request_user_id,
-			invoke_id = invoke_id,
-			thread = L,
-			thread_ref = thread_ref,
-			deadline = transport_time_get() + REMOTE_FUNCTION_TIMEOUT_MS,
-		},
-	)
+	pending := Remote_Invoke_Pending {
+		entity_id       = entity_id,
+		request_user_id = request_user_id,
+		invoke_id       = invoke_id,
+		thread          = L,
+		thread_ref      = thread_ref,
+		deadline        = transport_time_get() + REMOTE_FUNCTION_TIMEOUT_MS,
+	}
+	if len(broadcast_recipients) > 0 {
+		pending.broadcast_recipients = make([dynamic]u32, 0, len(broadcast_recipients))
+		append(&pending.broadcast_recipients, ..broadcast_recipients)
+		vm.NewTable(L, len(broadcast_recipients), 0)
+		pending.broadcast_results_ref = vm.RetainValue(L)
+		vm.Pop(L)
+	}
+	append(&service.invoke_pending, pending)
 	service.next_invoke_id += 1
 }
 
@@ -472,6 +489,8 @@ remote_call_dispatch :: proc(
 				invoke_id := replicator.next_invoke_id
 				entity_id := replication_entity_id(replicator, instance)
 				sent := false
+				broadcast_user_ids: [dynamic]u32
+				defer delete(broadcast_user_ids)
 				if method == "InvokeClient" {
 					if peer != nil {
 						sent = remote_send_invoke_request(
@@ -485,15 +504,17 @@ remote_call_dispatch :: proc(
 				} else {
 					for &connection in replicator.peers {
 						if connection.peer != nil {
-							sent =
-								remote_send_invoke_request(
-									replicator,
-									connection.peer,
-									entity_id,
-									invoke_id,
-									bytes[:],
-								) ||
-								sent
+							request_sent := remote_send_invoke_request(
+								replicator,
+								connection.peer,
+								entity_id,
+								invoke_id,
+								bytes[:],
+							)
+							sent = request_sent || sent
+							if request_sent && connection.player != nil {
+								append(&broadcast_user_ids, connection.player.user_id)
+							}
 						}
 					}
 				}
@@ -506,6 +527,7 @@ remote_call_dispatch :: proc(
 					entity_id,
 					invoke_id,
 					(cast(^Player)target).user_id if target != nil else 0,
+					broadcast_user_ids[:] if method == "InvokeClients" else nil,
 				)
 				return vm.YieldThread(L), true
 			case .Client:
@@ -827,6 +849,18 @@ remote_receive_invoke_response :: proc(
 				   entity.object == nil ||
 				   connection.known[entity_id] == 0 ||
 				   !replication_visible(service, connection, entity.object) {continue}
+				if len(pending.broadcast_recipients) > 0 {
+					responder := connection.player.user_id
+					recipient_found := false
+					already_responded := false
+					for recipient in pending.broadcast_recipients {
+						if recipient == responder {recipient_found = true}
+					}
+					for respondent in pending.broadcast_responded {
+						if respondent == responder {already_responded = true}
+					}
+					if !recipient_found || already_responded {continue}
+				}
 			}
 			pending_index = index
 			break
@@ -837,7 +871,20 @@ remote_receive_invoke_response :: proc(
 		return
 	}
 	pending := service.invoke_pending[pending_index]
-	ordered_remove(&service.invoke_pending, pending_index)
+	is_broadcast := len(pending.broadcast_recipients) > 0
+	responder_user_id: u32 = 0
+	recipient_slot := 0
+	if service.mode == .Server {
+		if connection := replication_peer_of(service, peer);
+		   connection != nil && connection.player != nil {
+			responder_user_id = connection.player.user_id
+		}
+	}
+	if is_broadcast {
+		for recipient, slot in pending.broadcast_recipients {
+			if recipient == responder_user_id {recipient_slot = slot + 1}
+		}
+	}
 
 	top := vm.StackTop(L)
 	defer vm.SetStackTop(L, top)
@@ -866,12 +913,55 @@ remote_receive_invoke_response :: proc(
 		)
 		value_count = 2
 	}
+	stack_failed := false
 	if !vm.CheckStack(pending.thread, value_count) {
 		vm.SetStackTop(L, top)
 		vm.PushNil(L)
 		vm.PushString(L, "RemoteFunction response exceeds stack capacity")
 		value_count = 2
+		stack_failed = true
 	}
+	if is_broadcast {
+		if recipient_slot > 0 && status == 1 && reader.valid && !stack_failed {
+			if value_count == 1 {
+				vm.PushRegistryReference(L, pending.broadcast_results_ref)
+				vm.PushValue(L, top + 1)
+				vm.RawSetIndex(L, -2, recipient_slot)
+				vm.Pop(L)
+			} else if value_count > 1 {
+				vm.NewTable(L, value_count, 0)
+				entry_table := vm.StackTop(L)
+				for value_index in 1 ..= value_count {
+					vm.PushValue(L, top + value_index)
+					vm.RawSetIndex(L, entry_table, value_index)
+				}
+				vm.PushRegistryReference(L, pending.broadcast_results_ref)
+				vm.PushValue(L, entry_table)
+				vm.RawSetIndex(L, -2, recipient_slot)
+				vm.Pop(L)
+				vm.Pop(L)
+			}
+		}
+		append(&service.invoke_pending[pending_index].broadcast_responded, responder_user_id)
+		if len(service.invoke_pending[pending_index].broadcast_responded) <
+		   len(pending.broadcast_recipients) {return}
+		ordered_remove(&service.invoke_pending, pending_index)
+		if vm.CheckStack(pending.thread, 1) {
+			vm.PushRegistryReference(L, pending.broadcast_results_ref)
+		} else {
+			vm.PushNil(L)
+		}
+		vm.CopyValueToThread(L, pending.thread, -1)
+		_, _, err := vm.ResumeThread(pending.thread, L, 1)
+		if err != "" {
+			fmt.eprintf("[Replication] invoke resume failed: %s\n", err)
+			delete(err)
+		}
+		vm.ReleaseValue(L, pending.thread_ref)
+		remote_invoke_pending_release(L, &pending)
+		return
+	}
+	ordered_remove(&service.invoke_pending, pending_index)
 	for index := top + 1; index <= top + value_count; index += 1 {
 		vm.CopyValueToThread(L, pending.thread, index)
 	}
@@ -881,6 +971,7 @@ remote_receive_invoke_response :: proc(
 		delete(err)
 	}
 	vm.ReleaseValue(L, pending.thread_ref)
+	remote_invoke_pending_release(L, &pending)
 }
 
 remote_invoke_timeouts :: proc(service: ^ReplicatorService, L: ^vm.State) {
@@ -895,16 +986,31 @@ remote_invoke_timeouts :: proc(service: ^ReplicatorService, L: ^vm.State) {
 		}
 		ordered_remove(&service.invoke_pending, index)
 		top := vm.StackTop(L)
-		vm.PushNil(L)
-		vm.PushString(L, "RemoteFunction invocation timed out")
-		vm.CopyValueToThread(L, pending.thread, -2)
-		vm.CopyValueToThread(L, pending.thread, -1)
-		_, _, err := vm.ResumeThread(pending.thread, L, 2)
-		if err != "" {
-			fmt.eprintf("[Replication] invoke timeout resume failed: %s\n", err)
-			delete(err)
+		if len(pending.broadcast_recipients) > 0 {
+			if vm.CheckStack(pending.thread, 1) {
+				vm.PushRegistryReference(L, pending.broadcast_results_ref)
+			} else {
+				vm.PushNil(L)
+			}
+			vm.CopyValueToThread(L, pending.thread, -1)
+			_, _, err := vm.ResumeThread(pending.thread, L, 1)
+			if err != "" {
+				fmt.eprintf("[Replication] invoke timeout resume failed: %s\n", err)
+				delete(err)
+			}
+		} else {
+			vm.PushNil(L)
+			vm.PushString(L, "RemoteFunction invocation timed out")
+			vm.CopyValueToThread(L, pending.thread, -2)
+			vm.CopyValueToThread(L, pending.thread, -1)
+			_, _, err := vm.ResumeThread(pending.thread, L, 2)
+			if err != "" {
+				fmt.eprintf("[Replication] invoke timeout resume failed: %s\n", err)
+				delete(err)
+			}
 		}
 		vm.SetStackTop(L, top)
 		vm.ReleaseValue(L, pending.thread_ref)
+		remote_invoke_pending_release(L, &pending)
 	}
 }

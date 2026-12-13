@@ -152,7 +152,12 @@ custom_value_type_name :: proc(L: ^vm.State, index: int) -> string {
 	return vm.TypeName(L, index)
 }
 
-custom_value_matches :: proc(L: ^vm.State, registry: ^Registry, property: ^Custom_Property, index: int) -> bool {
+custom_value_matches :: proc(
+	L: ^vm.State,
+	registry: ^Registry,
+	property: ^Custom_Property,
+	index: int,
+) -> bool {
 	actual := custom_value_type_name(L, index)
 	if property.type_name == "Instance" {
 		if actual == "nil" {return true}
@@ -162,10 +167,15 @@ custom_value_matches :: proc(L: ^vm.State, registry: ^Registry, property: ^Custo
 		return property.class_filter == "" || Is_A(object, property.class_filter)
 	}
 	if strings.has_prefix(property.type_name, "Enum.") {
-		if registry == nil || registry.enums == nil ||
+		if registry == nil ||
+		   registry.enums == nil ||
 		   !vm.IsUserdataType(L, index, &registry.enums.item_binding) {return false}
 		item := cast(^enums.Enum_Item)vm.UserdataValue(L, index)
-		return item != nil && item.enum_type != nil && item.enum_type.name == property.type_name[5:]
+		return(
+			item != nil &&
+			item.enum_type != nil &&
+			item.enum_type.name == property.type_name[5:] \
+		)
 	}
 	return actual == property.type_name
 }
@@ -196,7 +206,10 @@ custom_valid_identifier :: proc(name: string) -> bool {
 	if len(name) == 0 || len(name) > CUSTOM_CLASS_MAX_NAME {return false}
 	if !(name[0] >= 'A' && name[0] <= 'Z') {return false}
 	for c in transmute([]u8)name {
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+		if !((c >= 'A' && c <= 'Z') ||
+			   (c >= 'a' && c <= 'z') ||
+			   (c >= '0' && c <= '9') ||
+			   c == '_') {
 			return false
 		}
 	}
@@ -243,7 +256,11 @@ custom_spec_release :: proc(L: ^vm.State, spec: ^Custom_Class_Spec) {
 	spec^ = {}
 }
 
-custom_spec_matches :: proc(L: ^vm.State, custom: ^Custom_Class, spec: ^Custom_Class_Spec) -> bool {
+custom_spec_matches :: proc(
+	L: ^vm.State,
+	custom: ^Custom_Class,
+	spec: ^Custom_Class_Spec,
+) -> bool {
 	if custom.base.info.name != spec.base ||
 	   len(custom.properties) != len(spec.properties) ||
 	   len(custom.events) != len(spec.events) {return false}
@@ -279,19 +296,26 @@ Custom_Class_Define :: proc(
 	has_hooks := custom_hook_refs_any(hooks)
 	if registry == nil || L == nil {return nil, "the class registry is unavailable"}
 	if !custom_valid_identifier(spec.name) {
-		return nil, "class names must start with an uppercase letter and use only letters, digits and underscores"
+		return nil,
+			"class names must start with an uppercase letter and use only letters, digits and underscores"
 	}
 	if existing := Find_Class(registry, spec.name); existing != nil {
 		custom := Custom_Class_Of_Info(existing.info)
 		if custom == nil {return nil, fmt.tprintf("%q is a built-in class", spec.name)}
 		if !custom_spec_matches(L, custom, spec) {
-			return nil, fmt.tprintf("class %q is already defined with a different schema", spec.name)
+			return nil, fmt.tprintf(
+				"class %q is already defined with a different schema",
+				spec.name,
+			)
 		}
 		if methods_ref > 0 || has_hooks {
 			if (custom.methods_ref > 0 || custom_hook_refs_any(custom.hooks)) &&
 			   !vm.CapabilitiesRevoked(custom.capabilities) &&
 			   !vm.ThreadTrustAtLeast(L, custom.capabilities) {
-				return nil, fmt.tprintf("class %q's methods were defined by a more trusted script", spec.name)
+				return nil, fmt.tprintf(
+					"class %q's methods were defined by a more trusted script",
+					spec.name,
+				)
 			}
 			if methods_ref > 0 {
 				if custom.methods_ref > 0 {vm.ReleaseValue(L, custom.methods_ref)}
@@ -328,11 +352,20 @@ Custom_Class_Define :: proc(
 		}
 		seen[property.name] = true
 		if !custom_type_supported(registry, property.type_name) {
-			return nil, fmt.tprintf("property %q has unsupported type %q", property.name, property.type_name)
+			return nil, fmt.tprintf(
+				"property %q has unsupported type %q",
+				property.name,
+				property.type_name,
+			)
 		}
 		if strings.has_prefix(property.type_name, "Enum.") {
-			if registry.enums == nil || enums.find_type(registry.enums, property.type_name[5:]) == nil {
-				return nil, fmt.tprintf("property %q uses unknown enum %q", property.name, property.type_name)
+			if registry.enums == nil ||
+			   enums.find_type(registry.enums, property.type_name[5:]) == nil {
+				return nil, fmt.tprintf(
+					"property %q uses unknown enum %q",
+					property.name,
+					property.type_name,
+				)
 			}
 		}
 		vm.PushRegistryReference(L, property.default_ref)
@@ -341,11 +374,17 @@ Custom_Class_Define :: proc(
 		vm.Pop(L)
 		if missing {return nil, fmt.tprintf("property %q needs a Default", property.name)}
 		if !matches {
-			return nil, fmt.tprintf("the Default of %q isn't a %s", property.name, property.type_name)
+			return nil, fmt.tprintf(
+				"the Default of %q isn't a %s",
+				property.name,
+				property.type_name,
+			)
 		}
 	}
 	for event in spec.events {
-		if !custom_valid_identifier(event) {return nil, fmt.tprintf("invalid event name %q", event)}
+		if !custom_valid_identifier(
+			event,
+		) {return nil, fmt.tprintf("invalid event name %q", event)}
 		if event in seen || custom_member_taken(registry, base, event) {
 			return nil, fmt.tprintf("event %q clashes with an existing member", event)
 		}
@@ -355,7 +394,8 @@ Custom_Class_Define :: proc(
 	custom := new(Custom_Class)
 	custom.base = base
 	custom.root = base
-	if parent_custom := Custom_Class_Of_Info(base.info); parent_custom != nil {custom.root = parent_custom.root}
+	if parent_custom := Custom_Class_Of_Info(base.info);
+	   parent_custom != nil {custom.root = parent_custom.root}
 	custom.properties = spec.properties
 	custom.events = spec.events
 	custom.methods_ref = methods_ref
@@ -433,7 +473,11 @@ custom_class_unbound :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> 
 	return nil
 }
 
-custom_class_create :: proc(ctx: rawptr, renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+custom_class_create :: proc(
+	ctx: rawptr,
+	renderer: ^Renderer_Object,
+	data_model: rawptr,
+) -> ^Object {
 	custom := cast(^Custom_Class)ctx
 	if custom == nil {return nil}
 	base := custom.base
@@ -491,7 +535,11 @@ custom_push_property :: proc(L: ^vm.State, object: ^Object, property: ^Custom_Pr
 	vm.PushRegistryReference(L, property.default_ref)
 }
 
-custom_event_signal :: proc(custom: ^Custom_Class, object: ^Object, name: string) -> ^signals.Signal {
+custom_event_signal :: proc(
+	custom: ^Custom_Class,
+	object: ^Object,
+	name: string,
+) -> ^signals.Signal {
 	if object.signal_registry == nil || object.signal_registry.signal_registry == nil {return nil}
 	if custom.signals == nil {custom.signals = make(map[^Object]map[string]^signals.Signal)}
 	events := custom.signals[object]
@@ -545,7 +593,13 @@ custom_class_set :: proc(
 		if !custom_value_matches(L, object.signal_registry, property, value_index) {
 			_ = vm.RaiseError(
 				L,
-				fmt.tprintf("%s.%s expects %s, got %s", object.class.name, key, property.type_name, custom_value_type_name(L, value_index)),
+				fmt.tprintf(
+					"%s.%s expects %s, got %s",
+					object.class.name,
+					key,
+					property.type_name,
+					custom_value_type_name(L, value_index),
+				),
 			)
 			return true
 		}
@@ -582,9 +636,15 @@ custom_class_namecall :: proc(
 		if vm.CapabilitiesRevoked(owner.capabilities) {
 			vm.Pop(L)
 			return vm.RaiseError(
-				L,
-				fmt.tprintf("%s:%s can't run because the mod that defined %s was unloaded", object.class.name, method, owner.info.name),
-			), true
+					L,
+					fmt.tprintf(
+						"%s:%s can't run because the mod that defined %s was unloaded",
+						object.class.name,
+						method,
+						owner.info.name,
+					),
+				),
+				true
 		}
 		for index in 1 ..= base {vm.PushValue(L, index)}
 		previous := vm.GetThreadSecurityCapabilities(L)
@@ -628,7 +688,14 @@ custom_class_parallel_set :: proc(
 ) -> bool {
 	custom := Custom_Class_Of(object)
 	if custom != nil && custom.root.parallel_set != nil {
-		return custom.root.parallel_set(L, object, datatype_registry, enum_registry, key, value_index)
+		return custom.root.parallel_set(
+			L,
+			object,
+			datatype_registry,
+			enum_registry,
+			key,
+			value_index,
+		)
 	}
 	return false
 }
@@ -767,9 +834,17 @@ custom_strip_instance :: proc(L: ^vm.State, custom: ^Custom_Class, object: ^Obje
 }
 
 Custom_Class_Undefine :: proc(registry: ^Registry, L: ^vm.State, custom: ^Custom_Class) -> string {
-	if registry == nil || L == nil || custom == nil || custom.undefined {return "the class isn't defined"}
+	if registry == nil ||
+	   L == nil ||
+	   custom == nil ||
+	   custom.undefined {return "the class isn't defined"}
 	if child := custom_extended_by(custom); child != nil {
-		return fmt.tprintf("class %q is extended by %q; undefine %q first", custom.info.name, child.info.name, child.info.name)
+		return fmt.tprintf(
+			"class %q is extended by %q; undefine %q first",
+			custom.info.name,
+			child.info.name,
+			child.info.name,
+		)
 	}
 	base := custom.base
 	descriptor := custom.descriptor
@@ -794,6 +869,7 @@ Custom_Class_Undefine :: proc(registry: ^Registry, L: ^vm.State, custom: ^Custom
 			break
 		}
 	}
+	registry.schema_generation += 1
 	if registry.classes_by_name[custom.info.name] == descriptor {
 		delete_key(&registry.classes_by_name, custom.info.name)
 	}
@@ -860,7 +936,8 @@ custom_invoke_hook :: proc(
 	ok, err := vm.ProtectedCall(L, argument_count, result_count)
 	vm.SetThreadSecurityCapabilities(L, previous)
 	depth := custom_hook_active[object] - 1
-	if depth <= 0 {delete_key(&custom_hook_active, object)} else {custom_hook_active[object] = depth}
+	if depth <=
+	   0 {delete_key(&custom_hook_active, object)} else {custom_hook_active[object] = depth}
 	if ok {return ""}
 	message := fmt.tprintf("%s.%s hook: %s", owner.info.name, CUSTOM_HOOK_NAMES[hook], err)
 	delete(err)
@@ -922,7 +999,14 @@ Custom_Hook_Get :: proc(L: ^vm.State, object: ^Object, key: string) -> bool {
 	return true
 }
 
-Custom_Hook_Set :: proc(L: ^vm.State, object: ^Object, key: string, value_index: int) -> (cancelled: bool) {
+Custom_Hook_Set :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	key: string,
+	value_index: int,
+) -> (
+	cancelled: bool,
+) {
 	owner, ref := custom_find_hook(object, .Set)
 	if ref <= 0 || custom_hook_busy(object) {return false}
 	top := vm.StackTop(L)
@@ -966,7 +1050,8 @@ Custom_Hook_Namecall :: proc(L: ^vm.State, object: ^Object, method: string) -> (
 	for index in 2 ..= top {vm.PushValue(L, index)}
 	argument_count := top + 1
 	if top < 1 {argument_count = 2}
-	if err := custom_invoke_hook(L, owner, object, .Namecall, argument_count, vm.MULTIPLE_RESULTS); err != "" {
+	if err := custom_invoke_hook(L, owner, object, .Namecall, argument_count, vm.MULTIPLE_RESULTS);
+	   err != "" {
 		vm.SetStackTop(L, top)
 		return vm.RaiseError(L, err), true
 	}
@@ -994,7 +1079,10 @@ classes_define :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	registry := cast(^Registry)vm.UpvaluePointer(L)
 	if vm.ThreadIsParallel(L) {
-		return vm.RaiseError(L, "Classes.define can't run in parallel; call task.synchronize() first")
+		return vm.RaiseError(
+			L,
+			"Classes.define can't run in parallel; call task.synchronize() first",
+		)
 	}
 	if denied := Sandbox_Check_Define(L); denied != "" {
 		return vm.RaiseError(L, denied)
@@ -1047,14 +1135,16 @@ classes_define :: proc "c" (L: ^vm.State) -> i32 {
 				property.class_filter = strings.clone(filter)
 			}
 			vm.Pop(L)
-			if vm.GetField(L, -1, "Replicate") == .Boolean {property.replicate = vm.ArgBoolean(L, -1)}
+			if vm.GetField(L, -1, "Replicate") ==
+			   .Boolean {property.replicate = vm.ArgBoolean(L, -1)}
 			vm.Pop(L)
 			_ = vm.GetField(L, -1, "Default")
 			property.default_ref = vm.RetainValue(L, -1)
 			vm.Pop(L)
 			vm.Pop(L)
 			append(&spec.properties, property)
-			if property.type_name == "" {failure = fmt.tprintf("property %q needs a Type", property_name)}
+			if property.type_name ==
+			   "" {failure = fmt.tprintf("property %q needs a Type", property_name)}
 		}
 	}
 	vm.Pop(L)
@@ -1154,7 +1244,9 @@ classes_define :: proc "c" (L: ^vm.State) -> i32 {
 			method_name, _ := vm.ToString(L, -2)
 			for &property in spec.properties {if property.name == method_name {clash = property.name}}
 			for event in spec.events {if event == method_name {clash = event}}
-			if base := Find_Class(registry, spec.base); base != nil && clash == "" &&
+			if base := Find_Class(registry, spec.base);
+			   base != nil &&
+			   clash == "" &&
 			   custom_member_taken(registry, base, method_name) {clash = method_name}
 			vm.Pop(L)
 		}
@@ -1163,7 +1255,10 @@ classes_define :: proc "c" (L: ^vm.State) -> i32 {
 			custom_spec_release(L, &spec)
 			custom_release_hook_refs(L, &hooks)
 			vm.ReleaseValue(L, methods_ref)
-			return vm.RaiseError(L, fmt.tprintf("method %q clashes with an existing member", clash))
+			return vm.RaiseError(
+				L,
+				fmt.tprintf("method %q clashes with an existing member", clash),
+			)
 		}
 	}
 
@@ -1224,7 +1319,8 @@ Push_Custom_Class_Schema :: proc(L: ^vm.State, custom: ^Custom_Class) {
 	vm.SetField(L, -2, "Events")
 	methods: [dynamic]string
 	defer delete(methods)
-	if custom.descriptor != nil {for method in custom.descriptor.methods {append(&methods, method)}}
+	if custom.descriptor !=
+	   nil {for method in custom.descriptor.methods {append(&methods, method)}}
 	custom_sort_strings(methods[:])
 	vm.NewTable(L, len(methods), 0)
 	for method, i in methods {
@@ -1260,7 +1356,10 @@ classes_undefine :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	registry := cast(^Registry)vm.UpvaluePointer(L)
 	if vm.ThreadIsParallel(L) {
-		return vm.RaiseError(L, "Classes.undefine can't run in parallel; call task.synchronize() first")
+		return vm.RaiseError(
+			L,
+			"Classes.undefine can't run in parallel; call task.synchronize() first",
+		)
 	}
 	if denied := Sandbox_Check_Define(L); denied != "" {
 		return vm.RaiseError(L, denied)
@@ -1269,7 +1368,8 @@ classes_undefine :: proc "c" (L: ^vm.State) -> i32 {
 	descriptor := Find_Class(registry, name)
 	custom := descriptor != nil ? Custom_Class_Of_Info(descriptor.info) : nil
 	if custom == nil {return vm.RaiseError(L, fmt.tprintf("%q isn't a custom class", name))}
-	if !vm.CapabilitiesRevoked(custom.capabilities) && !vm.ThreadTrustAtLeast(L, custom.capabilities) {
+	if !vm.CapabilitiesRevoked(custom.capabilities) &&
+	   !vm.ThreadTrustAtLeast(L, custom.capabilities) {
 		return vm.RaiseError(L, fmt.tprintf("class %q was defined by a more trusted script", name))
 	}
 	if err := Custom_Class_Undefine(registry, L, custom); err != "" {
@@ -1305,7 +1405,10 @@ classes_fire :: proc "c" (L: ^vm.State) -> i32 {
 		return vm.RaiseError(L, fmt.tprintf("%s has no custom event %q", object.class.name, name))
 	}
 	if !vm.ThreadTrustAtLeast(L, owner.capabilities) {
-		return vm.RaiseError(L, fmt.tprintf("this script can't fire %s.%s", object.class.name, name))
+		return vm.RaiseError(
+			L,
+			fmt.tprintf("this script can't fire %s.%s", object.class.name, name),
+		)
 	}
 	signal := custom_event_signal(owner, object, name)
 	if signal == nil {return 0}

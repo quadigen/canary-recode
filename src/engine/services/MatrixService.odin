@@ -157,7 +157,11 @@ matrix_session_persist :: proc(session: ^Matrix_Session) -> bool {
 	if marshal_err != nil {return false}
 	defer delete(data, context.temp_allocator)
 
-	return os.write_entire_file(path, data) == nil
+	if os.write_entire_file(path, data) != nil {return false}
+	when ODIN_OS != .Windows {
+		_ = os.chmod(path, transmute(os.Permissions)u32(0o600))
+	}
+	return true
 }
 
 matrix_session_load :: proc() -> ^Matrix_Session {

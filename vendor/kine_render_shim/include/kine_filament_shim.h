@@ -541,6 +541,15 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateMeshFromPathIndexed(
 	KineFilamentContext *ctx, const char *path, uint32_t meshIndex);
 KINE_API KineFilamentMesh *Kine_Filament_CreateMeshFromMemoryIndexed(
 	KineFilamentContext *ctx, const void *data, size_t dataSize, const char *formatHint, uint32_t meshIndex);
+typedef struct KineFilamentMeshBundle KineFilamentMeshBundle;
+KINE_API KineFilamentMeshBundle *Kine_Filament_CreateMeshBundleFromPath(KineFilamentContext *ctx, const char *path);
+KINE_API KineFilamentMeshBundle *Kine_Filament_CreateMeshBundleFromMemory(
+	KineFilamentContext *ctx, const void *data, size_t dataSize, const char *formatHint);
+KINE_API int Kine_Filament_GetMeshBundleCount(const KineFilamentMeshBundle *bundle);
+KINE_API bool Kine_Filament_MeshBundleIsEmpty(const KineFilamentMeshBundle *bundle);
+KINE_API KineFilamentMesh *Kine_Filament_TakeMeshBundleMesh(
+	KineFilamentContext *ctx, KineFilamentMeshBundle *bundle, uint32_t meshIndex);
+KINE_API void Kine_Filament_DestroyMeshBundle(KineFilamentContext *ctx, KineFilamentMeshBundle *bundle);
 KINE_API KineFilamentMeshData *Kine_Filament_LoadMeshDataFromMemoryIndexed(
 	const void *bytes, size_t length, const char *formatHint, uint32_t meshIndex);
 KINE_API KineFilamentMeshData *Kine_Filament_LoadMeshDataFromPathIndexed(const char *path, uint32_t meshIndex);

@@ -32,6 +32,24 @@ class PartialReleaseTests(unittest.TestCase):
             self.assertIn("linux_x86-64", (root / "dist" / "notes.md").read_text())
             self.assertNotIn("windows_x86-64", (root / "dist" / "notes.md").read_text())
 
+    def test_windows_editor_asset_name_has_no_exe_suffix(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            windows = root / "artifacts" / "windows_x86-64"
+            windows.mkdir(parents=True)
+            for name in ("kinemium.exe", "kinemium-server-windows-x86_64.exe",
+                         "kinemium-client-windows-x86_64.exe", "SDL3.dll"):
+                (windows / name).write_bytes(name.encode())
+            packages = partial_release.package(root / "artifacts", root / "dist", "a" * 40, "master")
+            self.assertEqual({p.name for p in packages}, {
+                "kinemium-windows-x86_64.zip",
+                "kinemium-server-windows-x86_64.exe.zip",
+                "kinemium-client-windows-x86_64.exe.zip",
+            })
+            with zipfile.ZipFile(root / "dist" / "kinemium-windows-x86_64.zip") as archive:
+                self.assertIn("kinemium.exe", archive.namelist())
+                self.assertIn("SDL3.dll", archive.namelist())
+
     def test_empty_artifacts_create_no_release(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

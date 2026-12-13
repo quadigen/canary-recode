@@ -38,14 +38,18 @@ def main() -> int:
     shutil.rmtree(OUTPUT, ignore_errors=True)
     linker = subprocess.run(["just", "--evaluate", "gns_linker"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     linker = linker.replace("${PWD}", str(ROOT))
-    fixture = subprocess.run(
-        ["odin", "run", "tests/web_export_fixture.odin", "-file", "-out:build/test-runners/web_export_fixture",
-         *shlex.split(linker), "--", str(OUTPUT)],
-        cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, KINEMIUM_LOCAL_TEMPLATES="1"))
-    if "WEB_EXPORT_FIXTURE_DONE" not in fixture.stdout:
-        print("FAIL: export fixture failed")
-        print(fixture.stdout[-3000:], fixture.stderr[-3000:])
-        return 1
+    fixture_bin = ROOT / "build" / "test-runners" / "web_export_fixture"
+    try:
+        fixture = subprocess.run(
+            ["odin", "run", "tests/web_export_fixture.odin", "-file", "-out:build/test-runners/web_export_fixture",
+             *shlex.split(linker), "--", str(OUTPUT)],
+            cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, KINEMIUM_LOCAL_TEMPLATES="1"))
+        if "WEB_EXPORT_FIXTURE_DONE" not in fixture.stdout:
+            print("FAIL: export fixture failed")
+            print(fixture.stdout[-3000:], fixture.stderr[-3000:])
+            return 1
+    finally:
+        fixture_bin.unlink(missing_ok=True)
 
     site = OUTPUT / "WebSmoke"
     failures: list[str] = []

@@ -446,7 +446,7 @@ def schema_enum_for(cls, prop):
 DEFAULT_CLASSES = """
 Instance ArcHandles Atmosphere BasePart BlurEffect BlurImageFilter BloomEffect
 BindableEvent BindableFunction BoolValue BrickColorValue Camera CFrameValue CharacterAnimator CharacterController
-CharacterInput CharacterModel CharacterMotor CollisionController Color3Value
+CharacterInput CharacterModel CharacterMotor ClickDetector CollisionController Color3Value
 ColorCorrectionEffect ColorSequenceValue Configuration Decal DepthOfFieldEffect DoubleConstrainedValue
 EditableMesh Folder Frame GroundDetector GuiButton GuiObject Handles Highlight Humanoid
 ImageButton ImageLabel InputObject IntConstrainedValue IntValue Light LocalScript

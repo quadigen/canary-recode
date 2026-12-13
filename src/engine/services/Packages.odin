@@ -1152,6 +1152,50 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 	return true
 }
 
+packages_find_sha256 :: proc(value: json.Value) -> (string, bool) {
+	#partial switch entry in value {
+	case json.Object:
+		for key, item in entry {
+			if strings.equal_fold(key, "sha256") {
+				if text, ok := item.(json.String); ok {return string(text), true}
+			}
+			if found, ok := packages_find_sha256(item); ok {return found, true}
+		}
+	case json.Array:
+		for item in entry {
+			if found, ok := packages_find_sha256(item); ok {return found, true}
+		}
+	}
+	return "", false
+}
+
+packages_expected_sha256 :: proc(base, token, namespace, name, version: string) -> (string, bool) {
+	path := strings.concatenate(
+		{
+			"/packages/",
+			kinemium_url_encode(namespace),
+			"/",
+			kinemium_url_encode(name),
+			"/versions/",
+			kinemium_url_encode(version),
+		},
+		context.temp_allocator,
+	)
+	options := kinemium_options_empty()
+	defer kinemium_options_destroy(options)
+	ok, data, body, meta := kinemium_call(base, token, "GET", path, options)
+	defer kinemium_call_destroy(data, body, meta)
+	if !ok || data == nil {return "", false}
+	digest, found := packages_find_sha256(data)
+	if !found {return "", false}
+	digest = strings.trim_space(digest)
+	if strings.has_prefix(digest, "sha256:") && len(digest) == 71 {
+		return strings.clone(digest), true
+	}
+	if len(digest) == 64 {return strings.concatenate({"sha256:", digest}), true}
+	return "", false
+}
+
 packages_download_package :: proc(L: ^vm.State, service: ^Packages) -> i32 {
 	namespace := vm.ArgString(L, 2)
 	name := vm.ArgString(L, 3)
@@ -1183,6 +1227,36 @@ packages_download_package :: proc(L: ^vm.State, service: ^Packages) -> i32 {
 	defer kinemium_call_destroy(data, body, meta)
 
 	if success && len(body) > 0 {
+		expected_digest, has_expected_digest := packages_expected_sha256(
+			base,
+			token,
+			namespace,
+			name,
+			version,
+		)
+		if has_expected_digest {
+			digest_ok := update_asset_digest_valid(body, expected_digest)
+			delete(expected_digest)
+			if !digest_ok {
+				fmt.eprintf(
+					"[Packages] sha256 mismatch for %s/%s@%s; refusing to install\n",
+					namespace,
+					name,
+					version,
+				)
+				vm.PushBoolean(L, false)
+				vm.PushString(L, "Package archive failed sha256 verification.")
+				kinemium_push_meta(L, Kinemium_Meta{})
+				return 3
+			}
+		} else {
+			fmt.eprintf(
+				"[Packages] no sha256 published for %s/%s@%s; installing unverified archive\n",
+				namespace,
+				name,
+				version,
+			)
+		}
 		if !packages_store_downloaded(base, token, namespace, name, version, body) {
 			fmt.eprintf(
 				"[Packages] downloaded %s/%s@%s but could not store it\n",
@@ -1247,6 +1321,32 @@ packages_async_download_worker :: proc(data: rawptr) {
 		)
 		job.success = false
 		return
+	}
+	expected_digest, has_expected_digest := packages_expected_sha256(
+		job.base,
+		job.token,
+		job.namespace,
+		job.name,
+		job.version,
+	)
+	if has_expected_digest {
+		digest_ok := update_asset_digest_valid(body, expected_digest)
+		delete(expected_digest, job.allocator)
+		if !digest_ok {
+			job.message = strings.clone(
+				"Package archive failed sha256 verification.",
+				job.allocator,
+			)
+			job.success = false
+			return
+		}
+	} else {
+		fmt.eprintf(
+			"[Packages] no sha256 published for %s/%s@%s; installing unverified archive\n",
+			job.namespace,
+			job.name,
+			job.version,
+		)
 	}
 	if !packages_store_downloaded(
 		job.base,

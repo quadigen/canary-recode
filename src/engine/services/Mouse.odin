@@ -50,33 +50,35 @@ MOUSE_EVENTS := []string {
 }
 
 Mouse :: struct {
-	using object:     classes.Object,
-	x:                f32,
-	y:                f32,
-	logical_x:        f32,
-	logical_y:        f32,
-	view_size_x:      f32,
-	view_size_y:      f32,
-	icon:             string,
-	icon_content:     datatypes.Content,
-	target_filter:    ^classes.Object,
-	filtered_against: ^classes.Object,
-	params:           datatypes.RaycastParams,
-	unit_ray:         datatypes.Ray,
-	hit:              datatypes.CFrame,
-	target:           ^classes.Object,
-	target_surface:   enums.NormalId,
-	idle_elapsed:     f32,
-	button1_down:     ^signals.Signal,
-	button1_up:       ^signals.Signal,
-	button2_down:     ^signals.Signal,
-	button2_up:       ^signals.Signal,
-	idle:             ^signals.Signal,
-	key_down:         ^signals.Signal,
-	key_up:           ^signals.Signal,
-	move:             ^signals.Signal,
-	wheel_backward:   ^signals.Signal,
-	wheel_forward:    ^signals.Signal,
+	using object:        classes.Object,
+	x:                   f32,
+	y:                   f32,
+	logical_x:           f32,
+	logical_y:           f32,
+	view_size_x:         f32,
+	view_size_y:         f32,
+	icon:                string,
+	icon_content:        datatypes.Content,
+	target_filter:       ^classes.Object,
+	filtered_against:    ^classes.Object,
+	params:              datatypes.RaycastParams,
+	unit_ray:            datatypes.Ray,
+	hit:                 datatypes.CFrame,
+	target:              ^classes.Object,
+	target_surface:      enums.NormalId,
+	click_hovered:       ^classes.ClickDetector,
+	click_cursor_hidden: bool,
+	idle_elapsed:        f32,
+	button1_down:        ^signals.Signal,
+	button1_up:          ^signals.Signal,
+	button2_down:        ^signals.Signal,
+	button2_up:          ^signals.Signal,
+	idle:                ^signals.Signal,
+	key_down:            ^signals.Signal,
+	key_up:              ^signals.Signal,
+	move:                ^signals.Signal,
+	wheel_backward:      ^signals.Signal,
+	wheel_forward:       ^signals.Signal,
 }
 
 mouse_construct :: proc(
@@ -112,6 +114,8 @@ mouse_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Objec
 	mouse.target_filter = nil
 	mouse.filtered_against = nil
 	mouse.target = nil
+	mouse.click_hovered = nil
+	mouse.click_cursor_hidden = false
 	classes.Object_Destroy(object)
 	free(mouse)
 }

@@ -33,3 +33,24 @@ frame_wait_ns :: proc(now, deadline: u64) -> u64 {
 	if deadline <= now {return 0}
 	return deadline - now
 }
+
+RESIZE_SETTLE_NS :: u64(32_000_000)
+
+Resize_Settle_State :: struct {
+	width, height: i32,
+	since:        u64,
+}
+
+resize_settled :: proc(state: ^Resize_Settle_State, width, height: i32, now_ns: u64) -> bool {
+	if state.width != width || state.height != height || now_ns < state.since {
+		state.width = width
+		state.height = height
+		state.since = now_ns
+		return false
+	}
+	return now_ns - state.since >= RESIZE_SETTLE_NS
+}
+
+resize_restart :: proc(state: ^Resize_Settle_State, now_ns: u64) {
+	state.since = now_ns
+}

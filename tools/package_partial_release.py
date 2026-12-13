@@ -32,7 +32,8 @@ def add_platform(src: Path, destination: Path, os_name: str, arch: str, extensio
             return []
     output = []
     for variant, name in variants:
-        target = destination / f"kinemium{variant}-{os_name}-{arch}{extension}.zip"
+        asset_extension = extension if variant else ""
+        target = destination / f"kinemium{variant}-{os_name}-{arch}{asset_extension}.zip"
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             archive.write(src / name, name)
             for library in libraries:

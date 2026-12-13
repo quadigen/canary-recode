@@ -382,34 +382,6 @@ Zip_Read_String :: proc(handle: ^Zip_Handle, path: string) -> (string, bool) {
 	return result, true
 }
 
-Zip_Extract :: proc(handle: ^Zip_Handle, archive_path: string, destination: string) -> bool {
-	if handle == nil || handle.mode != .Reader {
-		return false
-	}
-
-	c_archive_path, err := strings.clone_to_cstring(archive_path)
-	if err != nil {
-		return false
-	}
-	defer delete(c_archive_path)
-
-	c_destination, err2 := strings.clone_to_cstring(destination)
-	if err2 != nil {
-		return false
-	}
-	defer delete(c_destination)
-
-	return(
-		zip.mz_zip_reader_extract_file_to_file(
-			&handle.archive,
-			c_archive_path,
-			c_destination,
-			0,
-		) !=
-		zip.MZ_FALSE \
-	)
-}
-
 Zip_Create :: proc(path: string) -> (^Zip_Handle, bool) {
 	handle, alloc_err := mem.new(Zip_Handle)
 	if alloc_err != nil {

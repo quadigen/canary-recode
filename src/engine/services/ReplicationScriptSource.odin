@@ -171,6 +171,7 @@ replication_receive_script_source :: proc(
 	script := classes.Script_Common_Of(object)
 	if script == nil ||
 	   object.destroyed ||
+	   !Replication_Script_Source_Is_Client_Visible(object) ||
 	   len(chunk) > wire_size - offset ||
 	   (len(chunk) == 0 && wire_size != 0) {
 		reader.valid = false

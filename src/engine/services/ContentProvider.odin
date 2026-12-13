@@ -50,7 +50,7 @@ ContentProvider_DownloadZip :: proc(
 
 	http_service := cast(^HttpService)http_object
 
-	data, ok := HttpService_GetAsync(http_service, url)
+	data, ok := HttpService_GetAsync(http_service, url, context.allocator, 1024 * 1024 * 1024)
 
 	if !ok {
 		return false, "HTTP download failed"

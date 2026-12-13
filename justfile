@@ -165,6 +165,8 @@ tests_services := '''
     terrain_surface_jump_smoke
     character_push_smoke
     mouse_smoke
+    click_detector_smoke
+    click_detector_replication_smoke
     highlight_smoke
     outline_adornment_smoke
     handles_smoke
@@ -394,7 +396,6 @@ test:
     run_suite "Shader cache C++ unit test" just test-shader-cache
     run_suite "Skia RTL C++ smoke test" just test-skia-rtl
     run_suite "Odin root package tests" just test-odin-root-package
-    run_suite "Odin assetstore package tests" just test-assetstore-package
     run_suite "All Odin package unit tests" just _run-odin-package-tests
     run_suite "All standalone Odin smoke tests" just _run-all-smoke
     if command -v xvfb-run >/dev/null 2>&1; then
@@ -440,7 +441,6 @@ test:
     Invoke-TestSuite "Shader cache C++ unit test" { just test-shader-cache }
     Invoke-TestSuite "Skia RTL C++ smoke test" { just test-skia-rtl }
     Invoke-TestSuite "Odin root package tests" { just test-odin-root-package }
-    Invoke-TestSuite "Odin assetstore package tests" { just test-assetstore-package }
     Invoke-TestSuite "All Odin package unit tests" { just _run-odin-package-tests }
     Invoke-TestSuite "All standalone Odin smoke tests" { just _run-all-smoke }
     Invoke-TestSuite "Imported visual rendering tests" { just test-imported-visuals }
@@ -454,9 +454,6 @@ test:
 
 test-odin-root-package:
     odin test src {{gns_linker}}
-
-test-assetstore-package:
-    odin test src/engine/assetstore {{gns_linker}}
 
                                                                                  
 [windows]
@@ -589,6 +586,7 @@ _run-all-smoke:
             Write-Host $output
             $failed += $name
         }
+        Remove-Item -Force -ErrorAction SilentlyContinue "build/test-runners/$name{{exe}}"
     }
     if ($failed.Count -gt 0) {
         throw "Odin smoke tests failed: $($failed -join ', ')"
@@ -673,6 +671,7 @@ _run-all-smoke:
             echo "$output"
             failed+=("$name")
         fi
+        rm -f "build/test-runners/$name"
     done
     echo "Odin standalone tests: $((${#tests[@]} - ${#skipped[@]})) selected, ${#skipped[@]} skipped for external fixtures/special runners"
     if [ "${#failed[@]}" -gt 0 ]; then
@@ -826,6 +825,7 @@ test-odin-compositor:
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/native_compositor_lifecycle_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/odin_compositor_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
     odin build src {{odin_opt}} -out:build/kinemium-odin-release-verify -define:BUILD_TARGET=editor {{gns_linker}}
+    rm -f build/kinemium-odin-release-verify
 
 csg-bake: native-libs
     odin build tools/csg_bake -out:build/kine-csg-bake{{exe}} -thread-count:2

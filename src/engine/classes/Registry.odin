@@ -291,63 +291,68 @@ Part_Apply_Impulse_At_Position :: proc(
 }
 
 Registry :: struct {
-	gui_selected:            ^GuiObject,
-	input_modifiers:         bit_set[enums.ModifierKey],
-	gui_gamepad_pressed:     ^GuiObject,
-	gui_gamepad_owner:       u32,
-	gui_navigation_disabled: bool,
-	gui_gamepad_direction:   [2]i32,
-	classes:                 [dynamic]^Class_Descriptor,
-	classes_by_name:         map[string]^Class_Descriptor,
-	datatypes:               ^datatypes.Registry,
-	enums:                   ^enums.Registry,
-	renderer:                ^Renderer_Object,
-	data_model:              rawptr,
-	vm_state:                ^vm.VM,
-	signal_registry:         ^signals.Registry,
-	fallback_require_ref:    i32,
-	require_resolver:        Require_Resolver,
-	require_resolver_ctx:    rawptr,
-	require_frames:          map[^vm.State]^Require_Frame_Stack,
-	require_waiting:         map[^vm.State]^vm.State,
-	require_schedule_retry:  proc(ctx: rawptr, L: ^vm.State),
-	require_retry_ctx:       rawptr,
-	mode:                    target.Mode,
-	screen_gui_can_display:  proc(object: ^Object, data_model: rawptr) -> bool,
-	localize_text:           proc(data_model: rawptr, source: string, object: ^Object) -> string,
-	localization_revision:   u64,
-	render_static:           Render_Static_State,
-	pending_destroy:         [dynamic]Pending_Destroy,
-	step_snapshot:           class_step_snapshot,
-	tagged_objects:          map[^Object]bool,
-	tag_added_signals:       map[string]^signals.Signal,
-	tag_removed_signals:     map[string]^signals.Signal,
-	destroy_hook:            Destroy_Hook,
-	destroy_hook_ctx:        rawptr,
-	network_ownership:       Network_Ownership_Dispatch,
-	network_ownership_ctx:   rawptr,
-	model_pivoted:           proc(ctx: rawptr, model: ^Model),
-	billboard_occluded:      proc(
+	gui_selected:               ^GuiObject,
+	input_modifiers:            bit_set[enums.ModifierKey],
+	gui_gamepad_pressed:        ^GuiObject,
+	gui_gamepad_owner:          u32,
+	gui_navigation_disabled:    bool,
+	gui_gamepad_direction:      [2]i32,
+	classes:                    [dynamic]^Class_Descriptor,
+	classes_by_name:            map[string]^Class_Descriptor,
+	datatypes:                  ^datatypes.Registry,
+	enums:                      ^enums.Registry,
+	renderer:                   ^Renderer_Object,
+	data_model:                 rawptr,
+	vm_state:                   ^vm.VM,
+	signal_registry:            ^signals.Registry,
+	fallback_require_ref:       i32,
+	require_resolver:           Require_Resolver,
+	require_resolver_ctx:       rawptr,
+	require_frames:             map[^vm.State]^Require_Frame_Stack,
+	require_waiting:            map[^vm.State]^vm.State,
+	require_schedule_retry:     proc(ctx: rawptr, L: ^vm.State),
+	require_retry_ctx:          rawptr,
+	mode:                       target.Mode,
+	screen_gui_can_display:     proc(object: ^Object, data_model: rawptr) -> bool,
+	localize_text:              proc(
+		data_model: rawptr,
+		source: string,
+		object: ^Object,
+	) -> string,
+	localization_revision:      u64,
+	schema_generation:          u64,
+	render_static:              Render_Static_State,
+	pending_destroy:            [dynamic]Pending_Destroy,
+	step_snapshot:              class_step_snapshot,
+	tagged_objects:             map[^Object]bool,
+	tag_added_signals:          map[string]^signals.Signal,
+	tag_removed_signals:        map[string]^signals.Signal,
+	destroy_hook:               Destroy_Hook,
+	destroy_hook_ctx:           rawptr,
+	network_ownership:          Network_Ownership_Dispatch,
+	network_ownership_ctx:      rawptr,
+	model_pivoted:              proc(ctx: rawptr, model: ^Model),
+	billboard_occluded:         proc(
 		ctx: rawptr,
 		part: ^Object,
 		origin, target: datatypes.Vector3,
 	) -> bool,
-	camera_obstruction:      proc(
+	camera_obstruction:         proc(
 		ctx: rawptr,
 		camera: ^Camera,
 		target, desired: datatypes.Vector3,
 	) -> datatypes.Vector3,
-	remote_call:             Remote_Call_Dispatch,
-	remote_call_ctx:         rawptr,
-	part_body:               Part_Body_Access,
-	part_body_ctx:           rawptr,
-	mesh_triangles:          Mesh_Triangles_Proc,
-	mesh_triangles_ctx:      rawptr,
-	custom_class_adopted:    proc(ctx: rawptr, object: ^Object),
-	custom_class_adopted_ctx: rawptr,
-	custom_class_defined:    proc(ctx: rawptr, name: string),
-	custom_class_defined_ctx: rawptr,
-	custom_class_undefined:  proc(ctx: rawptr, name: string),
+	remote_call:                Remote_Call_Dispatch,
+	remote_call_ctx:            rawptr,
+	part_body:                  Part_Body_Access,
+	part_body_ctx:              rawptr,
+	mesh_triangles:             Mesh_Triangles_Proc,
+	mesh_triangles_ctx:         rawptr,
+	custom_class_adopted:       proc(ctx: rawptr, object: ^Object),
+	custom_class_adopted_ctx:   rawptr,
+	custom_class_defined:       proc(ctx: rawptr, name: string),
+	custom_class_defined_ctx:   rawptr,
+	custom_class_undefined:     proc(ctx: rawptr, name: string),
 	custom_class_undefined_ctx: rawptr,
 }
 
@@ -549,7 +554,12 @@ descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_inde
 	return true
 }
 
-descriptor_set_apply :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_index: int) -> bool {
+descriptor_set_apply :: proc(
+	L: ^vm.State,
+	value, ctx: rawptr,
+	key: string,
+	value_index: int,
+) -> bool {
 	descriptor := cast(^Class_Descriptor)ctx
 	object := cast(^Object)value
 	if object == nil {
@@ -1040,6 +1050,7 @@ Register_Class :: proc(
 	}
 
 	append(&registry.classes, descriptor)
+	registry.schema_generation += 1
 
 	if info.name not_in registry.classes_by_name {registry.classes_by_name[info.name] = descriptor}
 
@@ -1084,6 +1095,7 @@ Unregister_Class :: proc(registry: ^Registry, descriptor: ^Class_Descriptor) {
 			break
 		}
 	}
+	registry.schema_generation += 1
 	name := descriptor.info.name
 	if registry.classes_by_name[name] == descriptor {
 		delete_key(&registry.classes_by_name, name)
@@ -1237,7 +1249,10 @@ Flush_Pending_Destroy :: proc(registry: ^Registry) {
 		if registry.destroy_hook != nil {
 			registry.destroy_hook(object, registry.destroy_hook_ctx)
 		}
-		if Is_A_Class(object, &Part_Class) {ProjectedDecal_Forget_Part(registry, cast(^Part)object)}
+		if Is_A_Class(
+			object,
+			&Part_Class,
+		) {ProjectedDecal_Forget_Part(registry, cast(^Part)object)}
 		Custom_Class_Forget_Placeholder(object)
 		Sandbox_Forget_Object(object)
 
@@ -1883,6 +1898,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_CharacterMotor(registry)
 	Register_CharacterPhysicsSolver(registry)
 	Register_ChorusSoundEffect(registry)
+	Register_ClickDetector(registry)
 	Register_Cloth(registry)
 	Register_CollisionController(registry)
 	Register_Color3Value(registry)

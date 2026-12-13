@@ -73,6 +73,36 @@ update_asset_name_test :: proc(t: ^testing.T) {
 	name = services.Update_Asset_Name("linux", "x86_64")
 	expect(t, name == "kinemium-linux-x86_64.zip", "linux asset name")
 	delete(name)
+
+	expect(
+		t,
+		services.Update_Asset_Name_Matches("kinemium-windows-x86_64.zip", "windows", "x86_64"),
+		"windows canonical asset name matches",
+	)
+	expect(
+		t,
+		services.Update_Asset_Name_Matches("kinemium-windows-x86_64.exe.zip", "windows", "x86_64"),
+		"windows legacy asset name matches",
+	)
+	expect(
+		t,
+		!services.Update_Asset_Name_Matches("kinemium-windows-x86_64.exe.zip", "linux", "x86_64"),
+		"windows legacy name does not match linux",
+	)
+	expect(
+		t,
+		!services.Update_Asset_Name_Matches(
+			"kinemium-server-windows-x86_64.exe.zip",
+			"windows",
+			"x86_64",
+		),
+		"server asset does not match editor",
+	)
+	expect(
+		t,
+		services.Update_Asset_Name_Matches("kinemium-linux-x86_64.zip", "linux", "x86_64"),
+		"linux asset name matches",
+	)
 }
 
 @(test)

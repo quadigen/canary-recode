@@ -321,7 +321,8 @@ replication_schema :: proc(
 			continue
 		}
 		if class_name == "SoftBody" && property == "LastError" {continue}
-		if descriptor != nil && !classes.Custom_Property_Replicates(descriptor.info, property) {continue}
+		if descriptor != nil &&
+		   !classes.Custom_Property_Replicates(descriptor.info, property) {continue}
 		if class_name == "Sound" && property == "EditableSound" {continue}
 		if class_name == "Humanoid" && property == "SeatPart" {continue}
 		if (class_name == "Seat" || class_name == "VehicleSeat") &&
@@ -1195,7 +1196,7 @@ replication_encode_property_value :: proc(
 	if L == nil || object == nil || object.destroyed {return false}
 	top := vm.StackTop(L)
 	previous := vm.GetThreadSecurityCapabilities(L)
-	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 	defer vm.SetThreadSecurityCapabilities(L, previous)
 	defer vm.SetStackTop(L, top)
 	classes.Push_Object(L, object)
@@ -1282,7 +1283,7 @@ replication_send_property_batch :: proc(
 	{
 		top := vm.StackTop(L)
 		previous := vm.GetThreadSecurityCapabilities(L)
-		vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
+		vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 		defer vm.SetThreadSecurityCapabilities(L, previous)
 		defer vm.SetStackTop(L, top)
 		classes.Push_Object(L, item.object)
@@ -1862,7 +1863,9 @@ replication_sync :: proc(service: ^ReplicatorService) {
 		connection.bytes_this_tick = 0
 
 
-		if !connection.handshake_complete || connection.detached || connection.peer == nil {continue}
+		if !connection.handshake_complete ||
+		   connection.detached ||
+		   connection.peer == nil {continue}
 		if !replication_flush_join_batch(service, &connection) {continue}
 		replication_send_mods(service, &connection)
 		connection.join_batch_enabled =

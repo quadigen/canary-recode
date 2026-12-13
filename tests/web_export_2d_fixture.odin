@@ -1,0 +1,98 @@
+package main
+
+import classes "../src/engine/classes"
+import engine_runtime "../src/engine/runtime"
+import serializer "../src/engine/serializer"
+import services "../src/engine/services"
+import vm "../src/engine/vm"
+import "core:fmt"
+import "core:os"
+
+MARKER :: "KINEMIUM_WEB_2D_SMOKE_OK"
+
+main :: proc() {
+	if len(os.args) < 2 {
+		fmt.eprintln("usage: web2d_fixture <output folder>")
+		os.exit(2)
+	}
+	output := os.args[1]
+	source_vm := vm.New()
+	source: engine_runtime.Environment
+	engine_runtime.Environment_Init(&source, &source_vm)
+	ok, err := vm.Run(
+		&source_vm,
+		`
+workspace.Dimension = Enum.Dimension.D2
+local world = Instance.new("World2D", workspace)
+local floor = Instance.new("Part2D", world)
+floor.Name = "Floor"
+floor.Position = UDim2.fromOffset(0, 300)
+floor.Size = UDim2.fromOffset(800, 30)
+floor.BackgroundColor3 = Color3.new(0, 1, 0)
+local ball = Instance.new("Part2D", world)
+ball.Name = "Ball"
+ball.Position = UDim2.fromOffset(100, 30)
+ball.Size = UDim2.fromOffset(32, 32)
+ball.BackgroundColor3 = Color3.new(1, 0, 0)
+ball.IsBall = true
+ball.Anchored = false
+ball.Friction = 0.4
+ball.Elasticity = 0
+`,
+		"web2d_fixture_setup",
+	)
+	if !ok {fmt.eprintln(err); os.exit(1)}
+	script_object, script_ok := classes.Push_New(&source.classes, &source_vm, "Script")
+	assert(script_ok && script_object != nil)
+	classes.Set_Name(script_object, "SmokeScript")
+	classes.Script_Set_Source(
+		cast(^classes.Script)script_object,
+		`
+local ball = workspace.World2D.Ball
+local w2 = game:GetService("Workspace2D")
+print("` +
+		MARKER +
+		` START", ball.Position.Y.Offset, w2.BodyCount, workspace.Dimension)
+local frames = 0
+game:GetService("RunService").Heartbeat:Connect(function()
+	frames += 1
+	if frames == 180 then
+		print("` +
+		MARKER +
+		` DONE", ball.Position.Y.Offset, w2.BodyCount, workspace.Dimension)
+	end
+end)
+`,
+	)
+	classes.Set_Parent(
+		script_object,
+		services.Ensure_Service(&source.services, "ServerScriptService"),
+	)
+	vm.Pop(source_vm.L)
+	data, save_err := serializer.Serialize(
+		&source.classes,
+		source_vm.L,
+		&source.services.data_model.object,
+		services.export_content_service_filter,
+		nil,
+		"",
+		"Web2DSmoke.kine",
+		"",
+	)
+	serializer.Error_Print(save_err, "could not save the game: ")
+	assert(serializer.Error_Is_None(save_err))
+	web, web_ok := services.Template_Platform_From("web", "wasm32")
+	assert(web_ok)
+	exported, message := services.Exporter_Bake(
+		output,
+		"",
+		0,
+		"Web 2D Smoke",
+		data,
+		.Singleplayer,
+		web,
+		services.Exporter_Options{output_name = "Web2DSmoke"},
+	)
+	if !exported {fmt.eprintln("web export failed:", message); os.exit(1)}
+	fmt.println("WEB2D_FIXTURE_DONE")
+}

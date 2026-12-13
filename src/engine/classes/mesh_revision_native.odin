@@ -1,10 +1,10 @@
 #+build !js
-package services
+package classes
 
 import "core:os"
 import "core:time"
 
-workspace_mesh_file_revision :: proc(path: string) -> u64 {
+Mesh_File_Revision :: proc(path: string) -> u64 {
 	file, stat_err := os.stat(path, context.allocator)
 	if stat_err != nil {return 0}
 	defer os.file_info_delete(file, context.allocator)

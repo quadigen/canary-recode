@@ -177,10 +177,110 @@ jobs:
             lld \
             libwebkit2gtk-4.1-dev \
             ninja-build
+      - name: Resolve Homebrew versions (macOS Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        id: brew-versions
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          echo "HOMEBREW_NO_AUTO_UPDATE=1" >> "$GITHUB_ENV"
+          if ! brew info --json=v2 cmake ninja llvm openssl@3 protobuf abseil zstd z3 > "$RUNNER_TEMP/brew-info.json"; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 - "$RUNNER_TEMP/brew-info.json" > "$RUNNER_TEMP/brew-key.txt" <<'PY'
+          import hashlib
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              formulae = json.load(handle)["formulae"]
+          parts = [
+              "{}=={}+r{}".format(
+                  formula["name"], formula["versions"]["stable"], formula.get("revision", 0)
+              )
+              for formula in sorted(formulae, key=lambda item: item["name"])
+          ]
+          print(hashlib.sha256(",".join(parts).encode("utf-8")).hexdigest()[:16])
+          PY
+          key="$(cat "$RUNNER_TEMP/brew-key.txt")"
+          if [[ -z "$key" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore Homebrew dependencies (macOS Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-versions.outputs.enabled == 'true'
+        id: brew-intel
+        uses: actions/cache/restore@v5
+        with:
+          path: .cache/brew-macos-x86_64.tar.gz
+          key: brew-macos-x86_64-${{ steps.brew-versions.outputs.key }}
+      - name: Extract Homebrew dependencies (macOS Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-intel.outputs.cache-hit == 'true'
+        shell: bash
+        run: sudo tar -xzf .cache/brew-macos-x86_64.tar.gz -C /
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         shell: bash
         run: brew install cmake ninja llvm openssl@3 protobuf
+      - name: Package Homebrew dependencies (macOS Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-versions.outputs.enabled == 'true' && steps.brew-intel.outputs.cache-hit != 'true'
+        id: brew-package
+        continue-on-error: true
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          mkdir -p .cache
+          BREW_PREFIX="$(brew --prefix)" python3 - .cache/brew-macos-x86_64.tar.gz <<'PY'
+          import os
+          import sys
+          import tarfile
+
+          prefix = os.environ["BREW_PREFIX"]
+          formulae = ["cmake", "ninja", "llvm", "openssl@3", "protobuf", "abseil", "zstd", "z3"]
+          paths = []
+          for formula in formulae:
+              paths.append(os.path.join(prefix, "Cellar", formula))
+              paths.append(os.path.join(prefix, "opt", formula))
+          for directory in ("bin", "sbin", "lib", "include", "share", "etc"):
+              base = os.path.join(prefix, directory)
+              if not os.path.isdir(base):
+                  continue
+              for root, dirs, files in os.walk(base):
+                  for name in dirs + files:
+                      path = os.path.join(root, name)
+                      if not os.path.islink(path):
+                          continue
+                      target = os.path.realpath(path)
+                      if any(
+                          target.startswith(os.path.join(prefix, "Cellar", formula) + os.sep)
+                          for formula in formulae
+                      ):
+                          paths.append(path)
+          seen = set()
+          unique = []
+          for path in paths:
+              if path not in seen and os.path.lexists(path):
+                  seen.add(path)
+                  unique.append(path)
+          if not any(path.startswith(os.path.join(prefix, "Cellar")) for path in unique):
+              raise SystemExit("no Homebrew kegs found to package")
+          with tarfile.open(sys.argv[1], "w:gz", compresslevel=1) as archive:
+              for path in unique:
+                  archive.add(path, arcname=path.lstrip("/"))
+          print(f"packaged {len(unique)} paths")
+          PY
+          ls -lh .cache/brew-macos-x86_64.tar.gz
+      - name: Save Homebrew dependencies (macOS Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-versions.outputs.enabled == 'true' && steps.brew-intel.outputs.cache-hit != 'true' && steps.brew-package.outcome == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: .cache/brew-macos-x86_64.tar.gz
+          key: ${{ steps.brew-intel.outputs.cache-primary-key }}
       - name: Restore Filament SDK (macOS Intel)
         if: runner.os == 'macOS' && runner.arch == 'X64' && steps.native-cache.outputs.cache-hit != 'true'
         id: filament-intel

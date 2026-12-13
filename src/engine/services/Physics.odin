@@ -64,7 +64,6 @@ Physics :: struct {
 	terrain_triangles:            int,
 	collision_steps:              int,
 	step_clamp:                   f32,
-	broadphase_dirty:             bool,
 	weld_groups_dirty:            bool,
 	weld_groups:                  map[kineffi.JPH_BodyID]kineffi.JPH_BodyID,
 	scratch_parts:                [dynamic]^classes.Part,

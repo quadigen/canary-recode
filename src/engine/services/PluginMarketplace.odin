@@ -49,7 +49,7 @@ PluginMarketplace_Load_Image :: proc(
 
 	fmt.println("[Marketplace] fetching ", kind, ": ", url)
 
-	data, ok := HttpService_GetAsync(http_service, url, context.allocator)
+	data, ok := HttpService_GetAsync(http_service, url, context.allocator, 32 * 1024 * 1024)
 
 	fmt.println("[Marketplace] fetch returned: ok=", ok, " bytes=", len(data))
 
@@ -291,7 +291,12 @@ plugin_marketplace_namecall :: proc(
 			http_service_obj := Service_Get_Service(&service.service, "HttpService")
 			if http_service_obj != nil {
 				http_service := cast(^HttpService)(http_service_obj)
-				body, ok := HttpService_GetAsync(http_service, PLUGIN_MARKETPLACE_REGISTRY_URL)
+				body, ok := HttpService_GetAsync(
+					http_service,
+					PLUGIN_MARKETPLACE_REGISTRY_URL,
+					context.allocator,
+					32 * 1024 * 1024,
+				)
 				if ok {
 					service.registry_body = body
 				} else {

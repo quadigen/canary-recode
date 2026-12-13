@@ -1595,7 +1595,6 @@ class KineFilamentCompositorVulkanPlatform final : public KineFilamentVulkanPlat
 			fprintf(stderr,
 					"[Kine] compositor resize failed: %s\n",
 					error && error[0] ? error : "unknown error");
-			return nullptr;
 		}
 		return new KineFilamentCompositorSwapChain();
 	}
@@ -2000,6 +1999,10 @@ static void kine_restore_host_context(KineFilamentContext *ctx) {
 
 struct KineFilamentMeshList {
 	std::vector<std::string> names;
+};
+
+struct KineFilamentMeshBundle {
+	std::vector<KineMesh *> meshes;
 };
 
 namespace {
@@ -3045,6 +3048,42 @@ static void kine_add_vertex_influence(KineSkinVertex &skin, uint8_t joint, float
 	skin.weights[slot] = weight;
 }
 
+struct KineAssimpMeshCounts {
+	uint32_t vertices = 0;
+	uint32_t indices = 0;
+	uint32_t primitives = 0;
+	bool vertexColors = false;
+};
+
+static void kine_count_assimp_node(
+	const aiScene *scene,
+	aiNode *node,
+	uint32_t meshIndex,
+	uint32_t &ordinal,
+	KineAssimpMeshCounts *counts) {
+	if (!scene || !node)
+		return;
+	for (unsigned int i = 0; i < node->mNumMeshes; ++i) {
+		const unsigned int sceneMeshIndex = node->mMeshes[i];
+		if (sceneMeshIndex >= scene->mNumMeshes)
+			continue;
+		const aiMesh *src = scene->mMeshes[sceneMeshIndex];
+		if (!src || !src->HasPositions() || !src->HasFaces() ||
+			!(src->mPrimitiveTypes & aiPrimitiveType_TRIANGLE))
+			continue;
+		++ordinal;
+		if (!counts || (meshIndex != 0 && meshIndex != ordinal))
+			continue;
+		counts->vertices += src->mNumVertices;
+		counts->indices += src->mNumFaces * 3u;
+		counts->primitives += 1;
+		counts->vertexColors = counts->vertexColors || src->HasVertexColors(0);
+	}
+	for (unsigned int i = 0; i < node->mNumChildren; ++i) {
+		kine_count_assimp_node(scene, node->mChildren[i], meshIndex, ordinal, counts);
+	}
+}
+
 static bool kine_append_assimp_node(
 	KineMesh *out,
 	const aiScene *scene,
@@ -3085,21 +3124,23 @@ static bool kine_append_assimp_node(
 		if (sourceColors && out->vertexColors.size() < base)
 			out->vertexColors.resize(base, math::float4{1.0f, 1.0f, 1.0f, 1.0f});
 		const bool writeColors = sourceColors || !out->vertexColors.empty();
+		const aiVector3D *srcVertices = src->mVertices;
+		const aiVector3D *srcNormals = src->HasNormals() ? src->mNormals : nullptr;
+		const aiVector3D *srcUvs = src->HasTextureCoords(0) ? src->mTextureCoords[0] : nullptr;
+		const aiColor4D *srcColors = sourceColors ? src->mColors[0] : nullptr;
 		for (unsigned int i = 0; i < src->mNumVertices; ++i) {
 			if (writeColors) {
-				const aiColor4D c = sourceColors ? src->mColors[0][i] : aiColor4D(1.0f, 1.0f, 1.0f, 1.0f);
+				const aiColor4D c = srcColors ? srcColors[i] : aiColor4D(1.0f, 1.0f, 1.0f, 1.0f);
 				out->vertexColors.push_back({c.r, c.g, c.b, c.a});
 			}
-			aiVector3D p = src->mVertices[i];
-			aiVector3D n = src->HasNormals() ? src->mNormals[i] : aiVector3D(0.0f, 1.0f, 0.0f);
+			aiVector3D p = srcVertices[i];
+			aiVector3D n = srcNormals ? srcNormals[i] : aiVector3D(0.0f, 1.0f, 0.0f);
 			if (!skinnedModel) {
 				p = global * p;
 				n = normalMatrix * n;
 				n.Normalize();
 			}
-			const aiVector3D uv = src->HasTextureCoords(0)
-									  ? src->mTextureCoords[0][i]
-									  : aiVector3D(0.0f, 0.0f, 0.0f);
+			const aiVector3D uv = srcUvs ? srcUvs[i] : aiVector3D(0.0f, 0.0f, 0.0f);
 			out->vertices.push_back({p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y});
 			if (skinnedModel) {
 				KineSkinVertex skin;
@@ -3170,6 +3211,17 @@ static constexpr unsigned int KINE_ASSIMP_FLAGS =
 	aiProcess_ImproveCacheLocality |
 	aiProcess_RemoveRedundantMaterials |
 	aiProcess_SortByPType;
+
+static constexpr unsigned int KINE_ASSIMP_LIST_FLAGS =
+	aiProcess_Triangulate |
+	aiProcess_SortByPType;
+
+struct KineAssimpPrep {
+	bool ready = false;
+	std::unordered_map<std::string, int> boneIndices;
+	std::vector<KineBone> bones;
+	std::vector<KineAnimation> animations;
+};
 
 static bool kine_decode_image(const uint8_t *data, size_t size, KineImage &out) {
 	if (!data || size == 0 || size > (size_t)INT32_MAX)
@@ -3254,24 +3306,29 @@ static bool kine_load_assimp_texture(
 static KineMesh *buildMeshFromAssimpScene(
 	const aiScene *scene,
 	const char *sourceName,
-	const std::string &baseDir, bool loadMaterials, uint32_t meshIndex) {
+	const std::string &baseDir, bool loadMaterials, uint32_t meshIndex,
+	KineAssimpPrep *prep = nullptr) {
 	if (!scene || !scene->HasMeshes()) {
 		return nullptr;
 	}
 
-	fprintf(
-		stderr,
-		"[Kine] loading %s: %u meshes\n",
-		sourceName ? sourceName : "<memory>",
-		scene->mNumMeshes);
+	if (prep == nullptr || !prep->ready)
+		fprintf(
+			stderr,
+			"[Kine] loading %s: %u meshes\n",
+			sourceName ? sourceName : "<memory>",
+			scene->mNumMeshes);
 
 	auto *m = new KineMesh();
 	m->doubleSided = true;
 
 	std::unordered_map<std::string, int> boneIndices;
 	std::unordered_map<std::string, aiMatrix4x4> inverseBinds;
+	const bool usePrep = prep != nullptr && prep->ready;
+	if (usePrep)
+		boneIndices = prep->boneIndices;
 
-	for (unsigned int meshIndex = 0; meshIndex < scene->mNumMeshes; ++meshIndex) {
+	for (unsigned int meshIndex = 0; !usePrep && meshIndex < scene->mNumMeshes; ++meshIndex) {
 		const aiMesh *src = scene->mMeshes[meshIndex];
 		if (!src)
 			continue;
@@ -3304,17 +3361,21 @@ static KineMesh *buildMeshFromAssimpScene(
 
 	std::unordered_map<std::string, aiNode *> nodes;
 	std::unordered_map<aiNode *, aiMatrix4x4> globals;
+	aiMatrix4x4 rootInverse;
+	if (!usePrep && !boneIndices.empty()) {
+		kine_collect_assimp_nodes(
+			scene->mRootNode,
+			aiMatrix4x4(),
+			nodes,
+			globals);
+		rootInverse = scene->mRootNode->mTransformation;
+		rootInverse.Inverse();
+	}
 
-	kine_collect_assimp_nodes(
-		scene->mRootNode,
-		aiMatrix4x4(),
-		nodes,
-		globals);
-
-	aiMatrix4x4 rootInverse = scene->mRootNode->mTransformation;
-	rootInverse.Inverse();
-
-	m->bones.resize(boneIndices.size());
+	if (usePrep) {
+		m->bones = prep->bones;
+	} else {
+		m->bones.resize(boneIndices.size());
 
 	for (const auto &entry : boneIndices) {
 		const std::string &name = entry.first;
@@ -3387,6 +3448,20 @@ static KineMesh *buildMeshFromAssimpScene(
 		bone.bindLocal =
 			kine_from_assimp(local);
 	}
+	}
+
+	{
+		KineAssimpMeshCounts counts;
+		uint32_t countOrdinal = 0;
+		kine_count_assimp_node(scene, scene->mRootNode, meshIndex, countOrdinal, &counts);
+		m->vertices.reserve(counts.vertices);
+		m->indices.reserve(counts.indices);
+		m->primitives.reserve(counts.primitives);
+		if (!m->bones.empty())
+			m->skinVertices.reserve(counts.vertices);
+		if (counts.vertexColors)
+			m->vertexColors.reserve(counts.vertices);
+	}
 
 	uint32_t ordinal = 0;
 	if (!kine_append_assimp_node(
@@ -3431,7 +3506,7 @@ static KineMesh *buildMeshFromAssimpScene(
 	}
 
 	for (unsigned int animationIndex = 0;
-		 animationIndex < scene->mNumAnimations;
+		 animationIndex < (usePrep || boneIndices.empty() ? 0 : scene->mNumAnimations);
 		 ++animationIndex) {
 		const aiAnimation *sourceAnimation =
 			scene->mAnimations[animationIndex];
@@ -3531,6 +3606,15 @@ static KineMesh *buildMeshFromAssimpScene(
 			std::move(animation));
 	}
 
+	if (usePrep) {
+		m->animations = prep->animations;
+	} else if (prep != nullptr) {
+		prep->boneIndices = boneIndices;
+		prep->bones = m->bones;
+		prep->animations = m->animations;
+		prep->ready = true;
+	}
+
 	if (loadMaterials) {
 		m->materials.resize(scene->mNumMaterials);
 		for (unsigned int i = 0; i < scene->mNumMaterials; ++i) {
@@ -3619,6 +3703,82 @@ static KineMesh *loadMeshWithAssimpMemory(
 	return buildMeshFromAssimpScene(
 		scene,
 		hint ? hint : "<memory>", "", loadMaterials, meshIndex);
+}
+
+static std::vector<KineMesh *> buildMeshBundleFromAssimpScene(
+	const aiScene *scene,
+	const char *sourceName,
+	const std::string &baseDir) {
+	std::vector<KineMesh *> meshes;
+	if (!scene || !scene->HasMeshes() || !scene->mRootNode)
+		return meshes;
+	uint32_t count = 0;
+	kine_count_assimp_node(scene, scene->mRootNode, 0, count, nullptr);
+	meshes.assign(count, nullptr);
+	KineAssimpPrep prep;
+	for (uint32_t ordinal = 1; ordinal <= count; ++ordinal) {
+		meshes[ordinal - 1] = buildMeshFromAssimpScene(
+			scene, sourceName, baseDir, true, ordinal, &prep);
+	}
+	return meshes;
+}
+
+static std::vector<KineMesh *> loadMeshBundleWithAssimp(const char *path) {
+	std::vector<KineMesh *> meshes;
+	Assimp::Importer importer;
+
+	const aiScene *scene = importer.ReadFile(
+		path,
+		KINE_ASSIMP_FLAGS);
+
+	if (!scene || !scene->HasMeshes()) {
+		fprintf(
+			stderr,
+			"[Kine] Assimp failed to load mesh '%s': %s\n",
+			path,
+			importer.GetErrorString());
+		return meshes;
+	}
+
+	std::string baseDir = path;
+	const size_t slash = baseDir.find_last_of("/\\");
+	baseDir = (slash == std::string::npos) ? "" : baseDir.substr(0, slash + 1);
+	return buildMeshBundleFromAssimpScene(scene, path, baseDir);
+}
+
+static std::vector<KineMesh *> loadMeshBundleWithAssimpMemory(
+	const void *data,
+	size_t dataSize,
+	const char *formatHint) {
+	std::vector<KineMesh *> meshes;
+	if (!data || dataSize == 0) {
+		return meshes;
+	}
+
+	Assimp::Importer importer;
+
+	const char *hint =
+		(formatHint && formatHint[0] != '\0')
+			? formatHint
+			: nullptr;
+
+	const aiScene *scene = importer.ReadFileFromMemory(
+		data,
+		dataSize,
+		KINE_ASSIMP_FLAGS,
+		hint);
+
+	if (!scene || !scene->HasMeshes()) {
+		fprintf(
+			stderr,
+			"[Kine] Assimp failed to load mesh from memory: %s\n",
+			importer.GetErrorString());
+		return meshes;
+	}
+
+	return buildMeshBundleFromAssimpScene(
+		scene,
+		hint ? hint : "<memory>", "");
 }
 #endif
 
@@ -8576,8 +8736,8 @@ KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int heig
 
 #if KINE_FILAMENT_USE_VULKAN
 	if (!ctx->glEngine) {
-		ctx->view->clearFrameHistory(*ctx->engine);
-		ctx->renderer->skipFrame();
+		if (ctx->view) ctx->view->clearFrameHistory(*ctx->engine);
+		if (ctx->renderer) ctx->renderer->skipFrame();
 	}
 #endif
 	ctx->engine->flushAndWait();
@@ -8597,6 +8757,9 @@ KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int heig
 		fprintf(stderr, "[Kine] recreating Filament-owned compositor swapchain size=%dx%d\n",
 				width, height);
 		auto *platform = static_cast<KineFilamentCompositorVulkanPlatform *>(ctx->vulkanPlatform.get());
+		if (!platform || !platform->compositor()) {
+			return;
+		}
 		auto *compositor = platform->compositor();
 
 		ctx->engine->flushAndWait();
@@ -8625,7 +8788,9 @@ KINE_API void Kine_Filament_Resize(KineFilamentContext *ctx, int width, int heig
 	}
 	ctx->loggedFirstFrame = false;
 	ctx->swapchainRecreated = true;
-	ctx->camera->setProjection(60.0, double(width) / double(height), ctx->nearPlane, ctx->farPlane);
+	if (ctx->camera) {
+		ctx->camera->setProjection(60.0, double(width) / double(height), ctx->nearPlane, ctx->farPlane);
+	}
 	if (ctx->postProcessShader && !kine_build_post_process_pipeline(ctx)) {
 		fprintf(stderr, "[Kine] failed to rebuild custom post-process pipeline after resize\n");
 		ctx->postProcessShader = nullptr;
@@ -8665,7 +8830,9 @@ KINE_API void Kine_Filament_SetViewport(KineFilamentContext *ctx, int x, int y, 
 	ctx->viewportWidth = clampedWidth;
 	ctx->viewportHeight = clampedHeight;
 
-	ctx->camera->setProjection(60.0, double(clampedWidth) / double(clampedHeight), ctx->nearPlane, ctx->farPlane);
+	if (ctx->camera) {
+		ctx->camera->setProjection(60.0, double(clampedWidth) / double(clampedHeight), ctx->nearPlane, ctx->farPlane);
+	}
 
 	if (viewportChanged && (ctx->outlineView || ctx->outlineQueued)) {
 		if (!kine_build_outline_pipeline(ctx)) {
@@ -9897,7 +10064,7 @@ KINE_API KineFilamentMeshList *Kine_Filament_ListMeshes(const char *path) {
 	if (!path || !*path)
 		return nullptr;
 	Assimp::Importer importer;
-	const aiScene *scene = importer.ReadFile(path, KINE_ASSIMP_FLAGS);
+	const aiScene *scene = importer.ReadFile(path, KINE_ASSIMP_LIST_FLAGS);
 	if (!scene || !scene->HasMeshes() || !scene->mRootNode)
 		return nullptr;
 	auto *list = new KineFilamentMeshList();
@@ -9995,6 +10162,79 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateMeshFromMemoryIndexed(
 
 	return nullptr;
 #endif
+}
+
+KINE_API KineFilamentMeshBundle *Kine_Filament_CreateMeshBundleFromPath(KineFilamentContext *ctx, const char *path) {
+	if (!ctx || !ctx->engine || !path || path[0] == '\0')
+		return nullptr;
+
+#if KINE_WITH_ASSIMP
+	auto *bundle = new KineFilamentMeshBundle();
+	bundle->meshes = loadMeshBundleWithAssimp(path);
+	if (bundle->meshes.empty()) {
+		delete bundle;
+		return nullptr;
+	}
+	return bundle;
+#else
+	fprintf(stderr, "[Kine] CreateMeshBundleFromPath requires KINE_WITH_ASSIMP=ON and assimp::assimp at build time\n");
+	return nullptr;
+#endif
+}
+
+KINE_API KineFilamentMeshBundle *Kine_Filament_CreateMeshBundleFromMemory(KineFilamentContext *ctx, const void *data, size_t dataSize, const char *formatHint) {
+	if (!ctx || !ctx->engine || !data || dataSize == 0)
+		return nullptr;
+
+#if KINE_WITH_ASSIMP
+	auto *bundle = new KineFilamentMeshBundle();
+	bundle->meshes = loadMeshBundleWithAssimpMemory(data, dataSize, formatHint);
+	if (bundle->meshes.empty()) {
+		delete bundle;
+		return nullptr;
+	}
+	return bundle;
+#else
+	fprintf(stderr, "[Kine] CreateMeshBundleFromMemory requires KINE_WITH_ASSIMP=ON and assimp::assimp at build time\n");
+	return nullptr;
+#endif
+}
+
+KINE_API int Kine_Filament_GetMeshBundleCount(const KineFilamentMeshBundle *bundle) {
+	return bundle ? (int)bundle->meshes.size() : 0;
+}
+
+KINE_API bool Kine_Filament_MeshBundleIsEmpty(const KineFilamentMeshBundle *bundle) {
+	if (!bundle)
+		return true;
+	for (const KineMesh *mesh : bundle->meshes) {
+		if (mesh)
+			return false;
+	}
+	return true;
+}
+
+KINE_API KineFilamentMesh *Kine_Filament_TakeMeshBundleMesh(KineFilamentContext *ctx, KineFilamentMeshBundle *bundle, uint32_t meshIndex) {
+	if (!ctx || !ctx->engine || !bundle || meshIndex == 0 ||
+		meshIndex > bundle->meshes.size())
+		return nullptr;
+	KineMesh *m = bundle->meshes[meshIndex - 1];
+	bundle->meshes[meshIndex - 1] = nullptr;
+	if (!m)
+		return nullptr;
+	uploadMesh(m, ctx->engine);
+	kine_attach_mesh_texture(ctx, m);
+	return reinterpret_cast<KineFilamentMesh *>(m);
+}
+
+KINE_API void Kine_Filament_DestroyMeshBundle(KineFilamentContext *ctx, KineFilamentMeshBundle *bundle) {
+	if (!bundle)
+		return;
+	for (KineMesh *mesh : bundle->meshes) {
+		if (mesh)
+			Kine_Filament_DestroyMesh(ctx, reinterpret_cast<KineFilamentMesh *>(mesh));
+	}
+	delete bundle;
 }
 
 KINE_API int Kine_Filament_GetMeshBoneCount(const KineFilamentMesh *mesh) {

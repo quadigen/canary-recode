@@ -323,7 +323,7 @@ EditorService_Download_Blob :: proc(
 	defer delete(url)
 	fmt.eprintf("[EditorService] downloading editor archive: %s\n", url)
 
-	data, fetched := HttpService_GetAsync(http_service, url)
+	data, fetched := HttpService_GetAsync(http_service, url, context.allocator, 256 * 1024 * 1024)
 	if !fetched {
 		fmt.eprintf("[EditorService] editor archive request failed: %s\n", url)
 		return false

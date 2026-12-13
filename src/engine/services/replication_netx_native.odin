@@ -4,6 +4,7 @@ package services
 import kineffi "../bindings"
 import "core:fmt"
 import "core:net"
+import "core:os"
 import "core:strings"
 
 P2P_SIGNAL_LINE_MAX :: 64 * 1024 * 2 + 512
@@ -11,22 +12,23 @@ P2P_SIGNAL_QUEUE_MAX :: 1024 * 1024
 P2P_SIGNAL_MAX_CLIENTS :: 1024
 
 P2P_Signaling_Client :: struct {
-	socket:          net.TCP_Socket,
-	connected:       bool,
-	identity:        string,
-	address:         string,
-	port:            u16,
-	inbuf:           [dynamic]u8,
-	outbuf:          [dynamic]u8,
-	retry_at_ms:     u32,
+	socket:      net.TCP_Socket,
+	connected:   bool,
+	identity:    string,
+	address:     string,
+	port:        u16,
+	inbuf:       [dynamic]u8,
+	outbuf:      [dynamic]u8,
+	retry_at_ms: u32,
 }
 
 P2P_Signaling_Peer :: struct {
-	socket:   net.TCP_Socket,
-	identity: string,
-	inbuf:    [dynamic]u8,
-	outbuf:   [dynamic]u8,
-	closed:   bool,
+	socket:          net.TCP_Socket,
+	identity:        string,
+	inbuf:           [dynamic]u8,
+	outbuf:          [dynamic]u8,
+	closed:          bool,
+	connected_at_ms: u32,
 }
 
 P2P_Signaling_Server :: struct {
@@ -54,7 +56,21 @@ Replication_Transport_Status :: struct {
 	encrypted:          bool,
 }
 
-transport_peer_status :: proc(peer: ^Replication_Transport_Peer) -> (Replication_Transport_Status, bool) {
+replication_apply_env_join_token :: proc(service: ^ReplicatorService) {
+	if len(service.join_token) == 0 {
+		if env_token := os.get_env("KINEMIUM_JOIN_TOKEN", context.temp_allocator);
+		   env_token != "" {
+			replication_set_owned_string(&service.join_token, env_token)
+		}
+	}
+}
+
+transport_peer_status :: proc(
+	peer: ^Replication_Transport_Peer,
+) -> (
+	Replication_Transport_Status,
+	bool,
+) {
 	if peer == nil {return {}, false}
 	switch peer.kind {
 	case .SteamNetworkingSockets:
@@ -218,9 +234,17 @@ replication_p2p_configure :: proc(service: ^ReplicatorService) -> bool {
 		}
 	}
 	join :: proc(items: []string) -> cstring {
-		return strings.clone_to_cstring(strings.join(items, ",", context.temp_allocator), context.temp_allocator)
+		return strings.clone_to_cstring(
+			strings.join(items, ",", context.temp_allocator),
+			context.temp_allocator,
+		)
 	}
-	return kineffi.Kine_Gns_SetP2PConfig(join(stun[:]), join(turn[:]), join(users[:]), join(passwords[:]))
+	return kineffi.Kine_Gns_SetP2PConfig(
+		join(stun[:]),
+		join(turn[:]),
+		join(users[:]),
+		join(passwords[:]),
+	)
 }
 
 replication_p2p_signaling_open :: proc(
@@ -338,7 +362,12 @@ replication_p2p_signaling_pump :: proc(client: ^P2P_Signaling_Client) {
 	peer: [256]u8
 	data := make([]u8, 64 * 1024, context.temp_allocator)
 	for {
-		size := kineffi.Kine_Gns_PollSignal(raw_data(peer[:]), i32(len(peer)), raw_data(data), i32(len(data)))
+		size := kineffi.Kine_Gns_PollSignal(
+			raw_data(peer[:]),
+			i32(len(peer)),
+			raw_data(data),
+			i32(len(data)),
+		)
 		if size <= 0 {break}
 		name := string(cstring(raw_data(peer[:])))
 		if len(client.outbuf) + len(name) + int(size) * 2 + 2 > P2P_SIGNAL_QUEUE_MAX {continue}
@@ -354,7 +383,9 @@ replication_p2p_signaling_pump :: proc(client: ^P2P_Signaling_Client) {
 		}
 		if !client.connected {return}
 	}
-	alive := p2p_flush_socket(client.socket, &client.outbuf) && p2p_read_socket(client.socket, &client.inbuf)
+	alive :=
+		p2p_flush_socket(client.socket, &client.outbuf) &&
+		p2p_read_socket(client.socket, &client.inbuf)
 	for {
 		line, ok := p2p_take_line(&client.inbuf)
 		if !ok {break}
@@ -381,7 +412,10 @@ replication_p2p_signaling_pump :: proc(client: ^P2P_Signaling_Client) {
 	}
 }
 
-replication_p2p_signaling_server_start :: proc(address: string, port: u16) -> ^P2P_Signaling_Server {
+replication_p2p_signaling_server_start :: proc(
+	address: string,
+	port: u16,
+) -> ^P2P_Signaling_Server {
 	endpoint := net.Endpoint {
 		address = net.IP4_Any,
 		port    = int(port),
@@ -429,6 +463,7 @@ replication_p2p_signaling_server_pump :: proc(server: ^P2P_Signaling_Server) {
 		net.set_blocking(socket, false)
 		client := new(P2P_Signaling_Peer)
 		client.socket = socket
+		client.connected_at_ms = transport_time_get()
 		append(&server.clients, client)
 	}
 	for client in server.clients {
@@ -439,12 +474,20 @@ replication_p2p_signaling_server_pump :: proc(server: ^P2P_Signaling_Server) {
 			if !ok {break}
 			if len(client.identity) == 0 {
 				name := strings.trim_space(line)
-				if len(name) == 0 || len(name) > 128 || strings.contains(name, " ") {
+				if !replication_p2p_valid_name(strings.trim_prefix(name, "str:")) {
 					client.closed = true
 					break
 				}
+				identity_taken := false
 				for other in server.clients {
-					if other != client && other.identity == name {other.closed = true}
+					if other != client && !other.closed && other.identity == name {
+						identity_taken = true
+						break
+					}
+				}
+				if identity_taken {
+					client.closed = true
+					break
 				}
 				client.identity = strings.clone(name)
 				continue
@@ -454,18 +497,24 @@ replication_p2p_signaling_server_pump :: proc(server: ^P2P_Signaling_Server) {
 			destination := line[:space]
 			for other in server.clients {
 				if other.closed || other.identity != destination {continue}
-				if len(other.outbuf) + len(line) + len(client.identity) + 2 > P2P_SIGNAL_QUEUE_MAX {break}
+				if len(other.outbuf) + len(line) + len(client.identity) + 2 >
+				   P2P_SIGNAL_QUEUE_MAX {break}
 				append(&other.outbuf, ..transmute([]u8)client.identity)
 				append(&other.outbuf, ..transmute([]u8)line[space:])
 				append(&other.outbuf, '\n')
 				break
 			}
 		}
+		if len(client.identity) == 0 &&
+		   transmute(i32)(transport_time_get() - client.connected_at_ms) >= 10000 {
+			client.closed = true
+		}
 		if len(client.inbuf) > P2P_SIGNAL_LINE_MAX {client.closed = true}
 	}
 	for index := len(server.clients) - 1; index >= 0; index -= 1 {
 		client := server.clients[index]
-		if !client.closed && !p2p_flush_socket(client.socket, &client.outbuf) {client.closed = true}
+		if !client.closed &&
+		   !p2p_flush_socket(client.socket, &client.outbuf) {client.closed = true}
 		if !client.closed {continue}
 		net.close(client.socket)
 		delete(client.identity)
@@ -492,7 +541,13 @@ replication_p2p_step :: proc(service: ^ReplicatorService) {
 		bytes: [dynamic]u8
 		append(&bytes, 1)
 		replication_put_string(&bytes, sdp)
-		_ = replication_send(service, connection.peer, Replication_Kind_Webrtc_Signal, bytes[:], true)
+		_ = replication_send(
+			service,
+			connection.peer,
+			Replication_Kind_Webrtc_Signal,
+			bytes[:],
+			true,
+		)
 		delete(bytes)
 	}
 }
@@ -562,7 +617,11 @@ replication_p2p_begin :: proc(
 	replication_set_owned_string(&service.p2p_identity, identity)
 	replication_set_owned_string(&service.p2p_signaling_address, signaling_address)
 	service.p2p_signaling_port = signaling_port
-	service.p2p_signaling = replication_p2p_signaling_open(signaling_address, signaling_port, rendered)
+	service.p2p_signaling = replication_p2p_signaling_open(
+		signaling_address,
+		signaling_port,
+		rendered,
+	)
 	service.connect_kind = .P2p
 	service.session_ended = false
 	service.disconnect_code = .None
@@ -587,9 +646,20 @@ replication_p2p_begin :: proc(
 	service.mode = mode
 	replication_publish_mode(service, mode)
 	if mode == .Server {
-		fmt.printf("[P2P] hosting as %s via signaling %s:%d\n", identity, signaling_address, signaling_port)
+		fmt.printf(
+			"[P2P] hosting as %s via signaling %s:%d\n",
+			identity,
+			signaling_address,
+			signaling_port,
+		)
 	} else {
-		fmt.printf("[P2P] joining %s as %s via signaling %s:%d\n", identity, local, signaling_address, signaling_port)
+		fmt.printf(
+			"[P2P] joining %s as %s via signaling %s:%d\n",
+			identity,
+			local,
+			signaling_address,
+			signaling_port,
+		)
 	}
 	return true
 }

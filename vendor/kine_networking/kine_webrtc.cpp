@@ -2,6 +2,7 @@
 #include "kine_dynlib.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -99,31 +100,53 @@ struct KineRtcPeer {
     std::atomic<bool> gathered{false};
     std::atomic<bool> open{false};
     std::atomic<bool> failed{false};
+    std::atomic<bool> destroyed{false};
     std::mutex mutex;
     std::deque<std::vector<uint8_t>> inbox;
 };
+
+static std::mutex g_retired_mutex;
+static std::vector<std::pair<KineRtcPeer *, std::chrono::steady_clock::time_point>> g_retired_peers;
+
+static void sweep_retired_peers() {
+    std::vector<KineRtcPeer *> ready;
+    {
+        std::lock_guard<std::mutex> lock(g_retired_mutex);
+        auto now = std::chrono::steady_clock::now();
+        for (auto it = g_retired_peers.begin(); it != g_retired_peers.end();) {
+            if (now - it->second >= std::chrono::seconds(2)) {
+                ready.push_back(it->first);
+                it = g_retired_peers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto *peer : ready)
+        delete peer;
+}
 
 static void attach_channel(KineRtcPeer *peer, int dc);
 
 static void on_state(int, rtcState state, void *user) {
     auto *peer = static_cast<KineRtcPeer *>(user);
-    if (peer && (state == RTC_FAILED || state == RTC_CLOSED || state == RTC_DISCONNECTED))
+    if (peer && !peer->destroyed && (state == RTC_FAILED || state == RTC_CLOSED || state == RTC_DISCONNECTED))
         peer->failed = true;
 }
 
 static void on_gathering(int, rtcGatheringState state, void *user) {
     auto *peer = static_cast<KineRtcPeer *>(user);
-    if (peer && state == RTC_GATHERING_COMPLETE)
+    if (peer && !peer->destroyed && state == RTC_GATHERING_COMPLETE)
         peer->gathered = true;
 }
 
 static void on_open(int, void *user) {
-    if (auto *peer = static_cast<KineRtcPeer *>(user))
+    if (auto *peer = static_cast<KineRtcPeer *>(user); peer && !peer->destroyed)
         peer->open = true;
 }
 
 static void on_closed(int, void *user) {
-    if (auto *peer = static_cast<KineRtcPeer *>(user)) {
+    if (auto *peer = static_cast<KineRtcPeer *>(user); peer && !peer->destroyed) {
         peer->open = false;
         peer->failed = true;
     }
@@ -134,6 +157,8 @@ static void on_message(int, const char *message, int size, void *user) {
     if (!peer || !message || size <= 0 || size > kMaxMessageSize)
         return;
     std::lock_guard<std::mutex> lock(peer->mutex);
+    if (peer->destroyed)
+        return;
     if (peer->inbox.size() >= kMaxQueuedMessages)
         peer->inbox.pop_front();
     auto *bytes = reinterpret_cast<const uint8_t *>(message);
@@ -142,8 +167,11 @@ static void on_message(int, const char *message, int size, void *user) {
 
 static void on_channel(int, int dc, void *user) {
     auto *peer = static_cast<KineRtcPeer *>(user);
-    if (!peer)
+    if (!peer || peer->destroyed) {
+        if (peer)
+            g_rtc.DeleteDataChannel(dc);
         return;
+    }
     int expected = -1;
     if (!peer->dc.compare_exchange_strong(expected, dc)) {
         g_rtc.DeleteDataChannel(dc);
@@ -224,6 +252,11 @@ extern "C" KineRtcPeer *Kine_Rtc_Create(const char *ice_servers, bool offerer) {
 extern "C" void Kine_Rtc_Destroy(KineRtcPeer *peer) {
     if (!peer)
         return;
+    peer->destroyed = true;
+    {
+        std::lock_guard<std::mutex> lock(peer->mutex);
+        peer->inbox.clear();
+    }
     const int dc = peer->dc.exchange(-1);
     if (dc >= 0)
         g_rtc.DeleteDataChannel(dc);
@@ -231,7 +264,11 @@ extern "C" void Kine_Rtc_Destroy(KineRtcPeer *peer) {
         g_rtc.ClosePeerConnection(peer->pc);
         g_rtc.DeletePeerConnection(peer->pc);
     }
-    delete peer;
+    {
+        std::lock_guard<std::mutex> lock(g_retired_mutex);
+        g_retired_peers.emplace_back(peer, std::chrono::steady_clock::now());
+    }
+    sweep_retired_peers();
 }
 
 extern "C" int32_t Kine_Rtc_SetRemote(KineRtcPeer *peer, const char *sdp, const char *type) {
@@ -279,6 +316,7 @@ extern "C" int32_t Kine_Rtc_Buffered(KineRtcPeer *peer) {
 }
 
 extern "C" int32_t Kine_Rtc_MessageSize(KineRtcPeer *peer) {
+    sweep_retired_peers();
     if (!peer)
         return 0;
     std::lock_guard<std::mutex> lock(peer->mutex);

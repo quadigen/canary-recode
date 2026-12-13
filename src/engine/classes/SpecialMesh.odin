@@ -34,8 +34,7 @@ SpecialMesh_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) ->
 }
 special_mesh_release :: proc(m: ^SpecialMesh) {
 	if m.native_context != nil {
-		if m.native_mesh !=
-		   nil {kineffi.Kine_Filament_DestroyMesh(m.native_context, m.native_mesh)}
+		if m.native_mesh != nil {Shared_Mesh_Destroy(m.native_context, m.native_mesh)}
 		if m.native_texture !=
 		   nil {kineffi.Kine_Filament_DestroyTex(m.native_context, m.native_texture)}
 	}
@@ -136,7 +135,34 @@ SpecialMesh_Geometry :: proc(
 		m.attempted_mesh = true
 		hint := assetstore.Format_Hint(m.mesh_id)
 		defer delete(hint)
+		cache_source: string
+		cache_revision: u64
+		cache_embedded: bool
+		cache_ready := false
 		if hint != "gltf" {
+			if _, found := assetstore.Resolve_Bytes(m.mesh_id); found {
+				cache_source, cache_embedded, cache_ready = m.mesh_id, true, true
+			}
+		}
+		resolved_cache_path: cstring
+		if !cache_ready {
+			resolved_cache_path = assetstore.Resolve_C_Path(m.mesh_id)
+			defer delete(resolved_cache_path)
+			if resolved_cache_path != nil {
+				cache_source = string(resolved_cache_path)
+				cache_revision = Mesh_File_Revision(cache_source)
+				cache_ready = true
+			}
+		}
+		acquired_shared := false
+		if cache_ready {
+			if shared := Shared_Mesh_Acquire(ctx, cache_source, 0, cache_revision, cache_embedded);
+			   shared != nil {
+				m.native_mesh = shared
+				acquired_shared = true
+			}
+		}
+		if m.native_mesh == nil && hint != "gltf" {
 			if data, found := assetstore.Resolve_Bytes(m.mesh_id); found && len(data) > 0 {
 				c_hint := strings.clone_to_cstring("glb" if hint == "" else hint)
 				defer delete(c_hint)
@@ -156,7 +182,7 @@ SpecialMesh_Geometry :: proc(
 					assetstore.Report_Missing_Asset(m.mesh_id, "SpecialMesh mesh")
 				}
 			}
-		} else {
+		} else if m.native_mesh == nil {
 			path := assetstore.Resolve_C_Path(m.mesh_id)
 			defer delete(path)
 			if path != nil {
@@ -164,6 +190,19 @@ SpecialMesh_Geometry :: proc(
 			} else {
 				assetstore.Report_Missing_Asset(m.mesh_id, "SpecialMesh mesh")
 			}
+		}
+		if m.native_mesh != nil &&
+		   !acquired_shared &&
+		   cache_ready &&
+		   Shared_Mesh_Can_Share(m.native_mesh) {
+			m.native_mesh = Shared_Mesh_Register(
+				ctx,
+				cache_source,
+				0,
+				cache_revision,
+				cache_embedded,
+				m.native_mesh,
+			)
 		}
 	}
 	when ODIN_OS != .JS {

@@ -11,7 +11,8 @@ WS_HANDSHAKE_MAGIC :: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 WS_MAX_MESSAGE :: 1024 * 1024 + 5
 WS_MAX_SEND_QUEUE :: 8 * 1024 * 1024
 WS_MAX_HANDSHAKE :: 16 * 1024
-WS_MAX_CONNECTIONS :: 128
+WS_MAX_CONNECTIONS :: 32
+WS_MAX_READ_CHUNKS_PER_PUMP :: 32
 WS_HANDSHAKE_TIMEOUT_MS :: 5000
 WS_MAX_FRAME_BUFFER :: WS_MAX_MESSAGE + 14
 WS_OP_CONTINUATION :: 0x0
@@ -201,7 +202,9 @@ replication_ws_accept_bytes :: proc(
 
 replication_ws_read :: proc(host: ^Replication_Transport_Host, conn: ^Replication_Ws_Connection) {
 	buffer: [8192]u8
-	for {
+	chunks := 0
+	for chunks < WS_MAX_READ_CHUNKS_PER_PUMP {
+		chunks += 1
 		count, err := net.recv_tcp(conn.socket, buffer[:])
 		if count > 0 {
 			if !replication_ws_accept_bytes(host, conn, buffer[:count]) {
@@ -501,7 +504,8 @@ replication_ws_send :: proc(peer: ^Replication_Transport_Peer, data: []u8) -> bo
 	   peer.ws == nil ||
 	   peer.ws.closing ||
 	   len(data) > WS_MAX_MESSAGE ||
-	   len(data) + 14 > WS_MAX_SEND_QUEUE - len(peer.ws.write_buffer) - len(peer.ws.tls_out) {return false}
+	   len(data) + 14 >
+		   WS_MAX_SEND_QUEUE - len(peer.ws.write_buffer) - len(peer.ws.tls_out) {return false}
 	replication_ws_enqueue(peer.ws, WS_OP_BINARY, data)
 	return true
 }

@@ -20,6 +20,7 @@ Render_Binding :: struct {
 	name:         string,
 	priority:     i32,
 	callback_ref: i32,
+	capabilities: vm.Thread_Security_Capabilities,
 	session:      u32,
 }
 
@@ -175,6 +176,7 @@ run_service_namecall :: proc(
 			vm.ReleaseValue(L, service.callbacks[existing].callback_ref)
 			service.callbacks[existing].priority = priority
 			service.callbacks[existing].callback_ref = callback_ref
+			service.callbacks[existing].capabilities = vm.GetThreadSecurityCapabilities(L)
 			service.callbacks[existing].session = Scene_Thread_Session(service.data_model, L)
 		} else {
 			append(
@@ -183,6 +185,7 @@ run_service_namecall :: proc(
 					name = strings.clone(name),
 					priority = priority,
 					callback_ref = callback_ref,
+					capabilities = vm.GetThreadSecurityCapabilities(L),
 					session = Scene_Thread_Session(service.data_model, L),
 				},
 			)
@@ -237,32 +240,47 @@ Run_Service_Render_Step :: proc(service: ^RunService, L: ^vm.State, delta_time: 
 	if count > 0 {
 		top := vm.StackTop(L)
 		if count <= 256 && vm.CheckStack(L, count + 8) {
-			for callback in service.callbacks {vm.PushRegistryReference(L, callback.callback_ref)}
+			capabilities_snapshot := make([dynamic]vm.Thread_Security_Capabilities, 0, count)
+			defer delete(capabilities_snapshot)
+			for callback in service.callbacks {
+				vm.PushRegistryReference(L, callback.callback_ref)
+				append(&capabilities_snapshot, callback.capabilities)
+			}
 			for i in 0 ..< count {
+				if vm.CapabilitiesRevoked(capabilities_snapshot[i]) {continue}
 				vm.PushValue(L, top + i + 1)
+				previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+				vm.SetThreadSecurityCapabilities(L, capabilities_snapshot[i])
 				vm.PushNumber(L, f64(delta_time))
 				ok, err := vm.ProtectedCall(L, 1)
+				vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 				vm.SetStackTop(L, top + count)
 				if !ok {fmt.eprintf("Render step callback failed: %s\n", err); delete(err)}
 			}
 			vm.SetStackTop(L, top)
 		} else {
-
 			callback_refs := make([dynamic]i32, 0, count)
+			defer delete(callback_refs)
+			capabilities_snapshot := make([dynamic]vm.Thread_Security_Capabilities, 0, count)
+			defer delete(capabilities_snapshot)
 			for callback in service.callbacks {
 				vm.PushRegistryReference(L, callback.callback_ref)
 				append(&callback_refs, vm.RetainValue(L))
+				append(&capabilities_snapshot, callback.capabilities)
 				vm.Pop(L)
 			}
-			for callback_ref in callback_refs {
+			for callback_ref, index in callback_refs {
+				if vm.CapabilitiesRevoked(capabilities_snapshot[index]) {continue}
 				vm.PushRegistryReference(L, callback_ref)
+				previous_capabilities := vm.GetThreadSecurityCapabilities(L)
+				vm.SetThreadSecurityCapabilities(L, capabilities_snapshot[index])
 				vm.PushNumber(L, f64(delta_time))
 				ok, err := vm.ProtectedCall(L, 1)
+				vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 				vm.SetStackTop(L, top)
 				if !ok {fmt.eprintf("Render step callback failed: %s\n", err); delete(err)}
 			}
 			for callback_ref in callback_refs {vm.ReleaseValue(L, callback_ref)}
-			delete(callback_refs)
 		}
 	}
 

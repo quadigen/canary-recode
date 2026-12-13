@@ -176,6 +176,31 @@ workspace_water_mesh :: proc(
 	return mesh
 }
 
+workspace_meshpart_bundle_take :: proc(
+	part: ^classes.MeshPart,
+	ctx: ^kineffi.KineFilamentContext,
+	source: string,
+	revision: u64,
+	embedded: bool,
+	bundle: ^kineffi.KineFilamentMeshBundle,
+) -> (
+	^kineffi.KineFilamentMesh,
+	bool,
+) {
+	if bundle == nil {return nil, false}
+	mesh := classes.Shared_Mesh_Bundle_Take(ctx, source, revision, embedded, part.mesh_index)
+	if mesh == nil {
+		present := classes.Shared_Mesh_Bundle_Acquire(ctx, source, revision, embedded) != nil
+		return nil, present
+	}
+	if classes.Shared_Mesh_Can_Share(mesh) {
+		mesh = classes.Shared_Mesh_Register(ctx, source, part.mesh_index, revision, embedded, mesh)
+	}
+	part.native_mesh = mesh
+	part.native_context = ctx
+	return mesh, true
+}
+
 workspace_meshpart_mesh :: proc(
 	part: ^classes.MeshPart,
 	ctx: ^kineffi.KineFilamentContext,
@@ -217,6 +242,36 @@ workspace_meshpart_mesh :: proc(
 				part.native_context = ctx
 				return shared
 			}
+			if part.mesh_index != 0 {
+				bundle := classes.Shared_Mesh_Bundle_Acquire(ctx, mesh_path, 0, true)
+				if bundle == nil {
+					bundle_hint: cstring = "glb"
+					if hint != "" {
+						bundle_hint = strings.clone_to_cstring(hint)
+						defer delete(bundle_hint)
+					}
+					bundle = kineffi.Kine_Filament_CreateMeshBundleFromMemory(
+						ctx,
+						raw_data(data),
+						uintptr(len(data)),
+						bundle_hint,
+					)
+					if bundle != nil {
+						classes.Shared_Mesh_Bundle_Store(ctx, mesh_path, 0, true, bundle)
+						bundle = classes.Shared_Mesh_Bundle_Acquire(ctx, mesh_path, 0, true)
+					}
+				}
+				if mesh, bundled := workspace_meshpart_bundle_take(
+					part,
+					ctx,
+					mesh_path,
+					0,
+					true,
+					bundle,
+				); bundled {
+					return mesh
+				}
+			}
 			c_hint := hint == "" ? "glb" : strings.clone_to_cstring(hint)
 			defer delete(c_hint)
 			loaded := kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
@@ -254,13 +309,36 @@ workspace_meshpart_mesh :: proc(
 	if resolved == "" {return nil}
 
 
-	revision := workspace_mesh_file_revision(resolved)
+	revision := classes.Mesh_File_Revision(resolved)
 
 	if shared := classes.Shared_Mesh_Acquire(ctx, resolved, part.mesh_index, revision, false);
 	   shared != nil {
 		part.native_mesh = shared
 		part.native_context = ctx
 		return shared
+	}
+
+	if part.mesh_index != 0 {
+		bundle := classes.Shared_Mesh_Bundle_Acquire(ctx, resolved, revision, false)
+		if bundle == nil {
+			bundle_path := strings.clone_to_cstring(resolved)
+			bundle = kineffi.Kine_Filament_CreateMeshBundleFromPath(ctx, bundle_path)
+			delete(bundle_path)
+			if bundle != nil {
+				classes.Shared_Mesh_Bundle_Store(ctx, resolved, revision, false, bundle)
+				bundle = classes.Shared_Mesh_Bundle_Acquire(ctx, resolved, revision, false)
+			}
+		}
+		if mesh, bundled := workspace_meshpart_bundle_take(
+			part,
+			ctx,
+			resolved,
+			revision,
+			false,
+			bundle,
+		); bundled {
+			return mesh
+		}
 	}
 
 	c_path := strings.clone_to_cstring(resolved)
@@ -887,9 +965,7 @@ workspace_part_item :: proc(
 			param3 = -0.25
 		}
 	} else {
-		if surface_default &&
-		   state.render_material.texture != nil &&
-		   mesh_texture == nil {
+		if surface_default && state.render_material.texture != nil && mesh_texture == nil {
 			param3 = f32(max(1.0, max(size.x, max(size.y, size.z)) / 4.0))
 		}
 	}

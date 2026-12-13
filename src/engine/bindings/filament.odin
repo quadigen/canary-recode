@@ -94,6 +94,7 @@ KineFilamentMeshData :: struct {}
 
 
 KineFilamentMeshList :: struct {}
+KineFilamentMeshBundle :: struct {}
 
 
 KineFilamentTex :: struct {}
@@ -519,6 +520,18 @@ foreign kine_filament {
 
 
 	Kine_Filament_CreateMeshFromMemoryIndexed :: proc(ctx: ^KineFilamentContext, data: rawptr, data_size: uintptr, format_hint: cstring, mesh_index: u32) -> ^KineFilamentMesh ---
+
+	Kine_Filament_CreateMeshBundleFromPath :: proc(ctx: ^KineFilamentContext, path: cstring) -> ^KineFilamentMeshBundle ---
+
+	Kine_Filament_CreateMeshBundleFromMemory :: proc(ctx: ^KineFilamentContext, data: rawptr, data_size: uintptr, format_hint: cstring) -> ^KineFilamentMeshBundle ---
+
+	Kine_Filament_GetMeshBundleCount :: proc(bundle: ^KineFilamentMeshBundle) -> i32 ---
+
+	Kine_Filament_MeshBundleIsEmpty :: proc(bundle: ^KineFilamentMeshBundle) -> bool ---
+
+	Kine_Filament_TakeMeshBundleMesh :: proc(ctx: ^KineFilamentContext, bundle: ^KineFilamentMeshBundle, mesh_index: u32) -> ^KineFilamentMesh ---
+
+	Kine_Filament_DestroyMeshBundle :: proc(ctx: ^KineFilamentContext, bundle: ^KineFilamentMeshBundle) ---
 
 
 	Kine_Filament_LoadMeshDataFromPathIndexed :: proc(path: cstring, mesh_index: u32) -> ^KineFilamentMeshData ---

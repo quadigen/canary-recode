@@ -152,6 +152,12 @@ Window_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Context) {
 }
 
 window_set_resolution :: proc(window: ^sdl3.Window, width, height: i32) -> bool {
+	if .MAXIMIZED not_in sdl3.GetWindowFlags(window) {
+		current_width, current_height: i32
+		if sdl3.GetWindowSize(window, &current_width, &current_height) &&
+		   current_width == width &&
+		   current_height == height {return true}
+	}
 	if .MAXIMIZED in sdl3.GetWindowFlags(window) {
 		_ = sdl3.RestoreWindow(window)
 	}

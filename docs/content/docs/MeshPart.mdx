@@ -40,7 +40,9 @@ meshPart.MeshId = ""
 meshPart.MeshContent = someContent
 ```
 
-`MeshIndex` picks one mesh out of an asset that contains several. Assigning a negative or non-numeric index is ignored, and the previous index stays.
+`MeshIndex` picks one mesh out of an asset that contains several. Index `0` means the whole asset with every object merged into one mesh. Index `1`, `2`, and so on pick a single object from the asset, in the order the objects appear in the file. Assigning a negative or non-numeric index is ignored, and the previous index stays.
+
+When several `MeshPart`s point at different objects of the same multi-object asset, for example one `MeshPart` per object after importing the file, the asset is parsed once and each part takes only its own object out of that single parse.
 
 ### Collision fidelity
 

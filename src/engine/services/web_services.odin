@@ -6,6 +6,7 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import serializer "../serializer"
+import target "../target"
 import vm "../vm"
 import "core:crypto/sha2"
 import "core:encoding/json"
@@ -225,7 +226,10 @@ web_project_load :: proc(service: ^Web_Project_Service) {
 web_project_create :: proc(
 	service: ^Web_Project_Service,
 	name, folder_path, description, icon: string,
-) -> (bool, string) {
+) -> (
+	bool,
+	string,
+) {
 	if message, valid := Project_Name_Validation_Error(name); !valid {
 		return false, message
 	}
@@ -1089,8 +1093,18 @@ Web_PlaytestService_Class := classes.Class_Info {
 }
 
 Web_PlaytestService :: struct {
-	using service: Service,
+	using service:      Service,
+	running:            bool,
+	last_error:         string,
+	snapshot:           []u8,
+	saved_mode:         target.Mode,
+	saved_scene_active: string,
+	saved_scene_main:   []u8,
+	saved_scene_start:  string,
+	saved_scenes:       [dynamic]serializer.Kine_Scene,
 }
+
+WEB_PLAYTEST_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_CONTEXT
 
 web_playtest_construct :: proc(
 	renderer: ^classes.Renderer_Object,
@@ -1101,6 +1115,195 @@ web_playtest_construct :: proc(
 	return &service.object
 }
 
+web_playtest_set_error :: proc(service: ^Web_PlaytestService, value: string) {
+	delete(service.last_error)
+	service.last_error = strings.clone(value)
+}
+
+web_playtest_clone_bytes :: proc(data: []u8) -> []u8 {
+	if len(data) == 0 {return nil}
+	out := make([]u8, len(data))
+	copy(out, data)
+	return out
+}
+
+web_playtest_clear_saved :: proc(service: ^Web_PlaytestService) {
+	delete(service.snapshot)
+	service.snapshot = nil
+	delete(service.saved_scene_active)
+	service.saved_scene_active = ""
+	delete(service.saved_scene_main)
+	service.saved_scene_main = nil
+	delete(service.saved_scene_start)
+	service.saved_scene_start = ""
+	serializer.Kine_Scenes_Destroy(&service.saved_scenes)
+}
+
+web_playtest_save_scenes :: proc(service: ^Web_PlaytestService, registry: ^Registry) {
+	scenes := Scene_Service_Of(registry)
+	if scenes == nil {return}
+	service.saved_scene_active = strings.clone(scenes.active)
+	service.saved_scene_start = strings.clone(scenes.start)
+	service.saved_scene_main = web_playtest_clone_bytes(scenes.main_data)
+	for scene in scenes.scenes {
+		append(
+			&service.saved_scenes,
+			serializer.Kine_Scene {
+				name = strings.clone(scene.name),
+				data = web_playtest_clone_bytes(scene.data),
+			},
+		)
+	}
+}
+
+web_playtest_restore_scenes :: proc(
+	service: ^Web_PlaytestService,
+	registry: ^Registry,
+	L: ^vm.State,
+) {
+	scenes := Scene_Service_Of(registry)
+	if scenes == nil {return}
+	scene_release_ref(L, &scenes.pending_data_ref)
+	scene_release_ref(L, &scenes.arrival_data_ref)
+	delete(scenes.pending)
+	scenes.pending = ""
+	scenes.pending_set = false
+	serializer.Kine_Scenes_Destroy(&scenes.scenes)
+	scenes.scenes = service.saved_scenes
+	service.saved_scenes = nil
+	delete(scenes.main_data)
+	scenes.main_data = service.saved_scene_main
+	service.saved_scene_main = nil
+	delete(scenes.active)
+	scenes.active = service.saved_scene_active
+	service.saved_scene_active = ""
+	delete(scenes.start)
+	scenes.start = service.saved_scene_start
+	service.saved_scene_start = ""
+	scene_touch(scenes)
+}
+
+web_playtest_stop_running :: proc(service: ^Web_PlaytestService) -> bool {
+	if service == nil || !service.running {return false}
+	model := cast(^DataModel)service.data_model
+	if model == nil || model.registry == nil {
+		service.running = false
+		web_playtest_clear_saved(service)
+		return false
+	}
+	registry := model.registry
+	L := registry.vm_state.L if registry.vm_state != nil else nil
+	script_context := ScriptContext_From_Registry(registry)
+	ScriptContext_Stop_All(script_context)
+	cancel_all_tasks(script_context_task_scheduler(script_context))
+	ok := true
+	if L != nil && len(service.snapshot) > 0 {
+		ok = Restore_Map(
+			registry,
+			L,
+			service.snapshot,
+			"playtest.kine",
+			clear_assets = false,
+			keep_scenes = true,
+		)
+	}
+	web_playtest_restore_scenes(service, registry, L)
+	registry.mode = service.saved_mode
+	classes.Set_Mode(registry.classes, service.saved_mode)
+	service.running = false
+	web_playtest_clear_saved(service)
+	if !ok {web_playtest_set_error(service, "playtest could not restore the editor scene")}
+	if ok {fmt.println("[Playtest] stopped singleplayer playtest")}
+	return ok
+}
+
+web_playtest_start_running :: proc(service: ^Web_PlaytestService) -> bool {
+	model := cast(^DataModel)service.data_model
+	if model == nil || model.registry == nil {
+		web_playtest_set_error(service, "PlaytestService has no DataModel registry")
+		return false
+	}
+	registry := model.registry
+	L := registry.vm_state.L if registry.vm_state != nil else nil
+	if L == nil {
+		web_playtest_set_error(service, "PlaytestService has no VM state")
+		return false
+	}
+	if service.running {_ = web_playtest_stop_running(service)}
+	data, err := web_datamodel_stream(model, L, "playtest.kine", nil, "")
+	if !serializer.Error_Is_None(err) {
+		message := serializer.Error_String(err)
+		web_playtest_set_error(service, message)
+		delete(message)
+		serializer.Error_Delete(&err)
+		return false
+	}
+	serializer.Error_Delete(&err)
+	service.snapshot = data
+	web_playtest_save_scenes(service, registry)
+	service.saved_mode = registry.mode
+	registry.mode = .Singleplayer
+	classes.Set_Mode(registry.classes, .Singleplayer)
+	service.running = true
+	if workspace_descriptor := Find_Service(registry, "Workspace");
+	   workspace_descriptor != nil && workspace_descriptor.object != nil {
+		(cast(^Workspace)workspace_descriptor.object).simulate_physics = true
+	}
+	if !Scene_Start_In(registry, L, Scene_Start_Name(registry)) {
+		_ = web_playtest_stop_running(service)
+		web_playtest_set_error(service, "playtest could not load the start scene")
+		return false
+	}
+	if players_object := Ensure_Service(registry, "Players"); players_object != nil {
+		players := cast(^Players)players_object
+		if players.local_player == nil {
+			players.local_player = Players_Add(players, L, 1, "")
+		}
+	}
+	script_context := ScriptContext_From_Registry(registry)
+	if ScriptContext_Runs_Server_Scripts(script_context) {
+		if server_scripts := Ensure_Service(registry, "ServerScriptService");
+		   server_scripts != nil {
+			ServerScriptService_RunScripts(registry.classes.renderer, model, server_scripts)
+		}
+	}
+	CharacterService_Load_Local_Player(registry)
+	web_playtest_set_error(service, "")
+	fmt.println("[Playtest] started singleplayer playtest")
+	return true
+}
+
+web_playtest_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	service := cast(^Web_PlaytestService)object
+	if service.running {_ = web_playtest_stop_running(service)}
+	web_playtest_clear_saved(service)
+	delete(service.last_error)
+	classes.Object_Destroy(object)
+	free(service)
+}
+
+web_playtest_is_tree_method :: proc(key: string) -> bool {
+	switch key {
+	case "GetGameTree",
+	     "RequestProfilerStats",
+	     "RequestCopyInstance",
+	     "RequestGameTree",
+	     "GetInstanceProperties",
+	     "RequestInstanceProperties",
+	     "GetInstanceProperty",
+	     "SetInstanceProperty",
+	     "RequestSetInstanceProperty",
+	     "CreateInstance",
+	     "DestroyInstance",
+	     "ReparentInstance",
+	     "SetInstanceReference",
+	     "RequestSetInstanceReference",
+	     "PollTreeRequest":
+		return true
+	}
+	return false
+}
+
 web_playtest_get :: proc(
 	L: ^vm.State,
 	object: ^classes.Object,
@@ -1108,11 +1311,29 @@ web_playtest_get :: proc(
 	enums: ^enums.Registry,
 	key: string,
 ) -> bool {
+	service := cast(^Web_PlaytestService)object
 	switch key {
-	case "Start", "Stop", "StartSinglePlayer":
+	case "IsRunning":
+		vm.PushBoolean(L, service.running)
+	case "IsSingleplayer":
+		vm.PushBoolean(L, service.running)
+	case "ProcessId":
+		vm.PushNumber(L, service.running ? 1 : 0)
+	case "ServerProcessId":
+		vm.PushNumber(L, 0)
+	case "ClientProcessId":
+		vm.PushNumber(L, service.running ? 1 : 0)
+	case "LastExitCode":
+		vm.PushNumber(L, 0)
+	case "LastError":
+		vm.PushString(L, service.last_error)
+	case "MapPath":
+		vm.PushString(L, "")
+	case "Start", "StartServer", "StartClient", "StartSinglePlayer", "Stop":
 		vm.PushUserdataMethod(L, key)
 	case:
-		return false
+		if !web_playtest_is_tree_method(key) {return false}
+		vm.PushUserdataMethod(L, key)
 	}
 	return true
 }
@@ -1127,9 +1348,35 @@ web_playtest_namecall :: proc(
 	i32,
 	bool,
 ) {
+	service := cast(^Web_PlaytestService)object
 	switch method {
-	case "Start", "Stop", "StartSinglePlayer":
-		return 0, true
+	case "Start", "StartServer", "StartClient", "StartSinglePlayer", "Stop":
+		if !vm.ThreadHasSecurityCapability(L, WEB_PLAYTEST_CAPABILITY) {
+			return vm.RaiseError(L, "Playtest process control requires Internals capability"), true
+		}
+	case:
+		if web_playtest_is_tree_method(method) {
+			vm.PushNil(L)
+			vm.PushString(L, "playtest tree inspection is not available in the browser editor")
+			return 2, true
+		}
+		return 0, false
+	}
+	switch method {
+	case "Start", "StartSinglePlayer":
+		vm.PushBoolean(L, web_playtest_start_running(service))
+		return 1, true
+	case "StartServer", "StartClient":
+		message := fmt.tprintf(
+			"PlaytestService:%s is not available in the browser editor; use singleplayer playtest",
+			method,
+		)
+		web_playtest_set_error(service, message)
+		vm.PushBoolean(L, false)
+		return 1, true
+	case "Stop":
+		vm.PushBoolean(L, web_playtest_stop_running(service))
+		return 1, true
 	}
 	return 0, false
 }
@@ -1259,7 +1506,14 @@ web_datamodel_stream :: proc(
 	)
 }
 
-web_datamodel_snapshot :: proc(model: ^DataModel, L: ^vm.State, name: string) -> ([]u8, serializer.Error) {
+web_datamodel_snapshot :: proc(
+	model: ^DataModel,
+	L: ^vm.State,
+	name: string,
+) -> (
+	[]u8,
+	serializer.Error,
+) {
 	scenes := Scene_Service_Of(model.registry)
 	if scenes == nil || scenes.active == "" {
 		return web_datamodel_stream(model, L, name, Scene_Entries(scenes), Scene_Start(scenes))
@@ -1568,7 +1822,7 @@ Register_Web_Service_Classes :: proc(registry: ^classes.Registry) {
 		registry,
 		&Web_PlaytestService_Class,
 		web_playtest_construct,
-		web_service_destroy,
+		web_playtest_destroy,
 		creatable = false,
 		get = web_playtest_get,
 		namecall = web_playtest_namecall,

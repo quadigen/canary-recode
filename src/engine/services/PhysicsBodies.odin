@@ -709,6 +709,7 @@ physics_create_body :: proc(
 ) {
 	if part == nil {return Physics_Body{}, false}
 	if part.material == .Water {return Physics_Body{}, false}
+	if !physics_valid_cframe(part.cframe) {return Physics_Body{}, false}
 	if part_in_character_model(part) {return Physics_Body{}, false}
 
 
@@ -1119,9 +1120,6 @@ physics_refresh_part :: proc(service: ^Physics, part: ^classes.Part) {
 
 
 	classes.Hierarchy_Touched()
-
-
-	service.broadphase_dirty = true
 }
 
 
@@ -1223,7 +1221,6 @@ physics_forget_part :: proc(service: ^Physics, part: ^classes.Part) {
 			service.body_ids[index] = moved.body_id
 		}
 	}
-	service.broadphase_dirty = true
 }
 
 physics_part_for_body :: proc(service: ^Physics, body_id: kineffi.JPH_BodyID) -> ^classes.Part {
@@ -1331,14 +1328,6 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 	Physics_Synchronize_Terrain(service)
 
 	if !Physics_Sync_Needed(service) && service.scratch_parts_workspace == workspace {
-
-
-		if service.broadphase_dirty {
-			tracy.ZoneNC("Jolt Optimize Broad Phase", 0xE06C75)
-
-			kineffi.JPH_PhysicsSystem_OptimizeBroadPhase(service.system.handle)
-			service.broadphase_dirty = false
-		}
 		return
 	}
 	sync_epoch := service.sync_epoch
@@ -1474,7 +1463,6 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 				layer,
 			)
 			body.layer = layer
-			service.broadphase_dirty = true
 		}
 		physics_update_body_material(service, body, part)
 		if body.can_collide != part.can_collide {
@@ -1489,7 +1477,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 			}
 		}
 
-		if body.last_cframe != part.cframe {
+		if body.last_cframe != part.cframe && physics_valid_cframe(part.cframe) {
 			position := kineffi.JPH_RVec3 {
 				f64(part.cframe.x),
 				f64(part.cframe.y),
@@ -1551,15 +1539,6 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 	if topology_changed {
 		Physics_Reindex_Bodies(service)
 	}
-
-
-	tracy.ZoneNC("Jolt Optimize Broad Phase 2", 0xE06C75)
-
-	if topology_changed || service.broadphase_dirty {
-		kineffi.JPH_PhysicsSystem_OptimizeBroadPhase(service.system.handle)
-		service.broadphase_dirty = false
-	}
-
 
 	tracy.ZoneNC("Jolt Sync Complete", 0xE06C75)
 

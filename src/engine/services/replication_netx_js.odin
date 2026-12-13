@@ -25,11 +25,21 @@ Replication_Transport_Status :: struct {
 	encrypted:          bool,
 }
 
-transport_peer_status :: proc(peer: ^Replication_Transport_Peer) -> (Replication_Transport_Status, bool) {
+replication_apply_env_join_token :: proc(service: ^ReplicatorService) {}
+
+transport_peer_status :: proc(
+	peer: ^Replication_Transport_Peer,
+) -> (
+	Replication_Transport_Status,
+	bool,
+) {
 	return {}, false
 }
 
-transport_host_configure_tls :: proc(host: ^Replication_Transport_Host, certificate, private_key: string) -> bool {
+transport_host_configure_tls :: proc(
+	host: ^Replication_Transport_Host,
+	certificate, private_key: string,
+) -> bool {
 	return len(certificate) == 0 && len(private_key) == 0
 }
 
@@ -46,7 +56,10 @@ transport_peer_accept_webrtc_offer :: proc(
 replication_webrtc_client_begin :: proc(service: ^ReplicatorService) {
 	if service.remote == nil ||
 	   service.webrtc_signal_sent ||
-	   (service.server_capabilities & service.client_capabilities & Replication_Capability_Webrtc) == 0 {return}
+	   (service.server_capabilities &
+			   service.client_capabilities &
+			   Replication_Capability_Webrtc) ==
+		   0 {return}
 	servers := strings.clone_to_cstring(service.ice_servers, context.temp_allocator)
 	_ = host_net_rtc_begin(service.remote.handle, servers)
 }
@@ -73,10 +86,15 @@ replication_webrtc_client_step :: proc(service: ^ReplicatorService) {
 
 replication_webrtc_client_answer :: proc(service: ^ReplicatorService, sdp: string) {
 	if service.remote == nil {return}
-	_ = host_net_rtc_answer(service.remote.handle, strings.clone_to_cstring(sdp, context.temp_allocator))
+	_ = host_net_rtc_answer(
+		service.remote.handle,
+		strings.clone_to_cstring(sdp, context.temp_allocator),
+	)
 }
 
-replication_p2p_connect :: proc(service: ^ReplicatorService) -> ^Replication_Transport_Peer {return nil}
+replication_p2p_connect :: proc(
+	service: ^ReplicatorService,
+) -> ^Replication_Transport_Peer {return nil}
 replication_p2p_step :: proc(service: ^ReplicatorService) {}
 replication_p2p_stop :: proc(service: ^ReplicatorService) {}
 replication_p2p_signaling_server_step :: proc(service: ^ReplicatorService) {}

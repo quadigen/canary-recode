@@ -207,6 +207,11 @@ http_service_create_web_stream :: proc(
 	   strings.index_byte(url, 0) >= 0 {
 		return vm.RaiseError(L, "WebSocket URL must use ws:// or wss://")
 	}
+	if !service.allow_private_network &&
+	   !http_service_trusted(L) &&
+	   http_service_ws_private_url(url) {
+		return vm.RaiseError(L, "WebSocket URL may not target a private or loopback address")
+	}
 	if len(service.web_streams) >=
 	   WEB_STREAM_CLIENT_LIMIT {return vm.RaiseError(L, "too many open WebSockets")}
 	sync.once_do(&web_stream_curl_init, web_stream_init_curl)
