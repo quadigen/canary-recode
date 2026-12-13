@@ -307,19 +307,24 @@ ScriptContext_Forget_Script :: proc(script_context: ^ScriptContext, object: ^cla
 		return
 	}
 
+	thread := common.thread
+	thread_ref := common.thread_ref
+	common.thread = nil
+	common.thread_ref = -1
+	common.execution_state = .Stopped
+
 	if scheduler := script_context_task_scheduler(script_context); scheduler != nil {
-		TaskScheduler_Cancel_Thread(scheduler, common.thread)
+		TaskScheduler_Cancel_Thread(scheduler, thread)
 	}
 
 	if vm.Is_Closing() {
-		classes.Require_Forget_Thread(script_context.object_registry, common.thread)
-		classes.Script_Release_Thread(nil, common)
+		classes.Require_Forget_Thread(script_context.object_registry, thread)
 	} else if script_context.vm_state != nil && script_context.vm_state.L != nil {
-		vm.Debugger_ForgetThread(common.thread)
-		classes.Require_Forget_Thread(script_context.object_registry, common.thread)
-		classes.Script_Release_Thread(script_context.vm_state.L, common)
+		L := script_context.vm_state.L
+		vm.Debugger_ForgetThread(thread)
+		classes.Require_Forget_Thread(script_context.object_registry, thread)
+		vm.ReleaseValue(L, thread_ref)
 	}
-	common.execution_state = .Stopped
 	script_context_forget_thread(script_context, object)
 }
 
@@ -334,7 +339,14 @@ ScriptContext_Stop_All :: proc(script_context: ^ScriptContext) {
 	}
 	scheduler := script_context_task_scheduler(script_context)
 
-	for entry in script_context.threads {
+	entries := make([]Script_Thread, len(script_context.threads))
+	copy(entries, script_context.threads[:])
+	defer delete(entries)
+	clear(&script_context.threads)
+	clear(&script_context.thread_descriptions)
+	clear(&script_context.thread_objects)
+
+	for entry in entries {
 		if scheduler != nil {
 			TaskScheduler_Cancel_Thread(scheduler, entry.thread)
 		}
@@ -352,17 +364,17 @@ ScriptContext_Stop_All :: proc(script_context: ^ScriptContext) {
 		}
 		common.execution_state = .Stopped
 	}
-	for entry in script_context.threads {
+	for entry in entries {
 		delete(entry.description)
 	}
-	clear(&script_context.threads)
-	clear(&script_context.thread_descriptions)
-	clear(&script_context.thread_objects)
-	for held in script_context.debug_source_threads {
+	held_threads := make([]Script_Debug_Source_Thread, len(script_context.debug_source_threads))
+	copy(held_threads, script_context.debug_source_threads[:])
+	defer delete(held_threads)
+	clear(&script_context.debug_source_threads)
+	for held in held_threads {
 		vm.Debugger_ForgetThread(held.thread)
 		if L != nil {vm.ReleaseValue(L, held.reference)}
 	}
-	clear(&script_context.debug_source_threads)
 }
 
 script_context_fail_script :: proc(

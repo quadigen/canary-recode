@@ -18,54 +18,43 @@ Compile_Options :: struct {
 	type_info_level:    i32,
 	coverage_level:     i32,
 	vector_precision:   i32,
-	// Compile loaded chunks to machine code when the platform supports it.
 	native_code:        bool,
 }
 
 VM :: struct {
-	L:               ^State,
-	compile_options: Compile_Options,
-	// The Luau native code generator was created for this state.
+	L:                     ^State,
+	compile_options:       Compile_Options,
 	native_code_available: bool,
-	// Thread used to load script chunks against stable globals; see
-	// prepare_import_environment.
 	loader:                ^State,
 	loader_ref:            i32,
 }
 
-// Vector3 values are native Luau vectors, so Vector3.new can compile to the
-// vector constructor builtin and Vector3 annotations count as vector types.
+
 VECTOR_LIBRARY :: cstring("Vector3")
 VECTOR_CONSTRUCTOR :: cstring("new")
 VECTOR_TYPE :: cstring("Vector3")
 
-// Globals that per-script environments add after loading, or whose members
-// change. Reads like script.Parent must not be cached as import chains.
-ALWAYS_MUTABLE_GLOBALS := [?]cstring{"script", "plugin", "shared", "game", "workspace", "Game", "Workspace"}
 
-// In a safe environment Luau resolves a chunk's global reads (imports) once,
-// at load, from the loading thread's globals, and reuses those values. Script
-// chunks are therefore loaded on a dedicated thread whose globals hold only
-// values that stay fixed: functions, read-only library tables and engine
-// objects such as game. Anything else (numbers, strings, writable tables)
-// resolves to nil at load, which makes the VM look it up live every time, so
-// values a plugin or the engine updates later are never stale.
-//
-// Import chains (workspace.Gravity) are only valid when every link is
-// immutable, so globals whose members can change are passed to the compiler
-// as mutable, which disables chains through them.
-//
-// Leaves the loader thread's globals set to the filtered table and returns the
-// null-terminated mutable global list (temp allocated).
+ALWAYS_MUTABLE_GLOBALS := [?]cstring {
+	"script",
+	"plugin",
+	"shared",
+	"game",
+	"workspace",
+	"Game",
+	"Workspace",
+}
+
+
 prepare_import_environment :: proc(vm: ^VM) -> [^]cstring {
 	loader := vm.loader
 	names := make([dynamic]cstring, 0, 64, context.temp_allocator)
 	for name in ALWAYS_MUTABLE_GLOBALS {append(&names, name)}
 
 	luauh.lua_settop(loader, 0)
-	luauh.lua_pushthread(loader) // 1: loader thread
-	luauh.lua_createtable(loader, 0, 128) // 2: filtered globals
-	luauh.lua_xpush(vm.L, loader, luauh.LUA_GLOBALSINDEX) // 3: host globals
+	luauh.lua_pushthread(loader)
+	luauh.lua_createtable(loader, 0, 128)
+	luauh.lua_xpush(vm.L, loader, luauh.LUA_GLOBALSINDEX)
 	luauh.lua_pushnil(loader)
 	for luauh.lua_next(loader, 3) != 0 {
 		if Value_Type(luauh.lua_type(loader, -2)) == .String {
@@ -99,14 +88,13 @@ prepare_import_environment :: proc(vm: ^VM) -> [^]cstring {
 	}
 	luauh.lua_settop(loader, 2)
 	luauh.lua_setsafeenv(loader, 2, 1)
-	_ = luauh.lua_setfenv(loader, 1) // loader globals = filtered table
+	_ = luauh.lua_setfenv(loader, 1)
 	luauh.lua_settop(loader, 0)
 	append(&names, nil)
 	return raw_data(names)
 }
 
-// Marks the table at `index` as an environment whose globals are the
-// engine's originals, enabling builtin fastcalls and cached imports.
+
 SetSafeEnvironment :: proc(L: ^State, index: int, enabled: bool) {
 	luauh.lua_setsafeenv(L, i32(index), enabled ? 1 : 0)
 }
@@ -277,9 +265,8 @@ New :: proc(open_libraries := true) -> VM {
 }
 
 install_shared_script_globals :: proc(L: ^State) {
-	// Keep _G as a shared, writable data table without making the VM's actual
-	// global environment writable from script threads. Missing keys fall back
-	// to the engine globals, while assignments stay in this shared table.
+
+
 	luauh.lua_createtable(L, 0, 0)
 	luauh.lua_createtable(L, 0, 2)
 	luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
@@ -781,13 +768,10 @@ NewThread :: proc(L: ^State) -> ^State {
 	if thread != nil {
 
 
-		// Each script thread gets an isolated writable environment and _G.
-		// Coroutines inherit the same environment, while separate script
-		// threads cannot mutate one another's globals.
-		luauh.lua_createtable(L, 0, 1) // thread environment
-		luauh.lua_createtable(L, 0, 2) // environment metatable
-		luauh.lua_createtable(L, 0, 0) // private _G
-		luauh.lua_createtable(L, 0, 2) // _G metatable
+		luauh.lua_createtable(L, 0, 1)
+		luauh.lua_createtable(L, 0, 2)
+		luauh.lua_createtable(L, 0, 0)
+		luauh.lua_createtable(L, 0, 2)
 		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
 		luauh.lua_setfield(L, -2, "__index")
 		luauh.lua_pushboolean(L, 0)
@@ -795,7 +779,7 @@ NewThread :: proc(L: ^State) -> ^State {
 		luauh.lua_setreadonly(L, -1, 1)
 		_ = luauh.lua_setmetatable(L, -2)
 
-		// Unresolved globals fall through the private _G to host globals.
+
 		luauh.lua_pushvalue(L, -1)
 		luauh.lua_setfield(L, -3, "__index")
 		luauh.lua_setfield(L, -3, "_G")
@@ -803,11 +787,8 @@ NewThread :: proc(L: ^State) -> ^State {
 		luauh.lua_setfield(L, -2, "__metatable")
 		luauh.lua_setreadonly(L, -1, 1)
 		_ = luauh.lua_setmetatable(L, -2)
-		// Script environments are safe: builtin fastcalls and cached imports
-		// such as math.floor. Globals a script writes are assigned in its own
-		// code, so the compiler never caches them; getfenv/setfenv clear the
-		// flag. The shared host table stays unsafe because engine code and
-		// callbacks mutate it while chunks run.
+
+
 		luauh.lua_setsafeenv(L, -1, 1)
 		_ = luauh.lua_setfenv(L, -2)
 	}
@@ -1538,18 +1519,19 @@ userdata_destroy :: proc "c" (L: ^State, userdata: rawptr) {
 	   header.binding != nil &&
 	   header.binding.destroy != nil &&
 	   header.value != nil {
-		header.binding.destroy(header.value, header.binding.ctx)
+		value := header.value
 		header.value = nil
+		header.binding.destroy(value, header.binding.ctx)
 	}
 }
 
 
 DetachBinding :: proc(binding: ^Userdata_Binding) {
 	for header in binding.values {
-		if header.value != nil &&
-		   binding.destroy != nil {binding.destroy(header.value, binding.ctx)}
+		value := header.value
 		header.value = nil
 		header.binding = nil
+		if value != nil && binding.destroy != nil {binding.destroy(value, binding.ctx)}
 	}
 	delete(binding.values)
 	binding.values = nil
@@ -1658,9 +1640,7 @@ LoadSource :: proc(
 
 	bytecode_size: uintptr
 
-	// Script threads load through the loader thread so imports only cache
-	// stable values. The main state and custom environments keep loading in
-	// place; their environments are not marked safe, so nothing is cached.
+
 	use_loader := environment == 0 && L != vm.L && vm.loader != nil
 	mutable_globals: [^]cstring = nil
 	if use_loader {
@@ -1699,8 +1679,8 @@ LoadSource :: proc(
 			luauh.lua_settop(loader, 0)
 			return false, err
 		}
-		// Hand the function to the script thread and give it that thread's
-		// environment in place of the filtered import table.
+
+
 		luauh.lua_xpush(loader, L, -1)
 		luauh.lua_settop(loader, 0)
 		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
@@ -1714,8 +1694,8 @@ LoadSource :: proc(
 		}
 	}
 	when ODIN_OS != .JS {
-		// Native code does not run the single-step hook, so code loaded while
-		// debugging stays interpreted.
+
+
 		if vm.native_code_available && vm.compile_options.native_code && !Debugger_Enabled(L) {
 			luauh.luau_codegen_compile(L, -1)
 		}

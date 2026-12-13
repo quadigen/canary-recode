@@ -98,15 +98,18 @@ queue_task :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task) {
 
 cancel_all_tasks :: proc(scheduler: ^TaskScheduler) {
 	if scheduler == nil {return}
+	tasks := make([]Scheduled_Task, len(scheduler.tasks))
+	copy(tasks, scheduler.tasks[:])
+	defer delete(tasks)
+	clear(&scheduler.tasks)
+	scheduler.next_wake_time = 0
 	if scheduler.L != nil {
-		for task in scheduler.tasks {
+		for task in tasks {
 			vm.Debugger_ForgetThread(task.thread)
 			classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
 			vm.ReleaseValue(scheduler.L, task.thread_ref)
 		}
 	}
-	clear(&scheduler.tasks)
-	scheduler.next_wake_time = 0
 }
 
 TaskScheduler_Owns_Thread :: proc(scheduler: ^TaskScheduler, thread: ^vm.State) -> bool {
@@ -129,11 +132,14 @@ TaskScheduler_Cancel_Thread :: proc(scheduler: ^TaskScheduler, thread: ^vm.State
 	cancelled := false
 	for index := len(scheduler.tasks) - 1; index >= 0; index -= 1 {
 		if scheduler.tasks[index].thread == thread {
+			// Remove before releasing: the releases below can run GC
+			// finalizers that re-enter this scheduler and mutate tasks.
+			thread_ref := scheduler.tasks[index].thread_ref
+			ordered_remove(&scheduler.tasks, index)
 			if !vm.Is_Closing() {
 				vm.Debugger_ForgetThread(thread)
-				vm.ReleaseValue(scheduler.L, scheduler.tasks[index].thread_ref)
+				vm.ReleaseValue(scheduler.L, thread_ref)
 			}
-			ordered_remove(&scheduler.tasks, index)
 			cancelled = true
 		}
 	}
@@ -538,7 +544,8 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.State) {
 	tracy.ZoneNC("Scheduled Task Resume", 0xD19A66)
 	actor := vm.ThreadActor(task.thread)
-	if vm.CapabilitiesRevoked(task.capabilities) || (actor != 0 && !classes.Actor_Is_Alive(actor)) {
+	if vm.CapabilitiesRevoked(task.capabilities) ||
+	   (actor != 0 && !classes.Actor_Is_Alive(actor)) {
 		classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
 		vm.ReleaseValue(scheduler.L, task.thread_ref)
 		return

@@ -315,11 +315,15 @@ Debugger_ForgetThread :: proc(L: ^State) {
 	if closing {return}
 	dbg := debugger_for(L)
 	if dbg == nil {return}
+	references := make([dynamic]i32, context.temp_allocator)
 	for i := len(dbg.closures) - 1; i >= 0; i -= 1 {
 		if dbg.closures[i].thread != L {continue}
-		ReleaseValue(dbg.root, dbg.closures[i].reference)
+		append(&references, dbg.closures[i].reference)
 		delete(dbg.closures[i].source)
 		ordered_remove(&dbg.closures, i)
+	}
+	for reference in references {
+		ReleaseValue(dbg.root, reference)
 	}
 	for item, i in dbg.threads {
 		if item.thread != L {continue}

@@ -102,22 +102,27 @@ Script_Release_Module :: proc(L: ^vm.State, common: ^Script_Common) {
 	if common == nil {
 		return
 	}
-	if L != nil {
-		vm.ReleaseValue(L, common.module_ref)
-	}
+	module_ref := common.module_ref
 	common.module_ref = -1
 	common.module_state = .Unloaded
+	if L != nil {
+		vm.ReleaseValue(L, module_ref)
+	}
 }
 
 Script_Release_Thread :: proc(L: ^vm.State, common: ^Script_Common) {
 	if common == nil {
 		return
 	}
-	if L != nil {
-		vm.ReleaseValue(L, common.thread_ref)
-	}
+	// Detach before releasing for the same reason as Script_Release_Module:
+	// the release can GC the script userdata, whose destroy hook calls
+	// ScriptContext_Forget_Script while this call is still on the stack.
 	common.thread = nil
+	thread_ref := common.thread_ref
 	common.thread_ref = -1
+	if L != nil {
+		vm.ReleaseValue(L, thread_ref)
+	}
 }
 
 Script_Reset :: proc(L: ^vm.State, common: ^Script_Common) {

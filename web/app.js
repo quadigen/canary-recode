@@ -1134,6 +1134,16 @@
 
                                                                                    
                                                                         
+  const safeDelete = obj => { try { obj?.delete?.(); } catch { /* already deleted */ } };
+  const readSurfacePixels = (s, x, y, w, h) => {
+    const info = { width: w, height: h, colorType: CanvasKit.ColorType.RGBA_8888,
+      alphaType: CanvasKit.AlphaType.Premul, colorSpace: CanvasKit.ColorSpace.SRGB };
+    try {
+      if (typeof s.canvas?.readPixels === "function") return s.canvas.readPixels(x, y, info);
+      if (typeof s.surface?.readPixels === "function") return s.surface.readPixels(info, null, x, y);
+    } catch (error) { console.warn("Surface readPixels", error); }
+    return null;
+  };
   const captureBackdrop = s => {
     if (s.backdrop || s.backdropSource == null) return s.backdrop;
     const source = surf(s.backdropSource);
@@ -1157,9 +1167,9 @@
     } catch (error) {
       console.warn("Backdrop capture", error);
     } finally {
-      worldImage?.delete?.();
-      sourceImage?.delete?.();
-      temporarySurface?.delete?.();
+      safeDelete(worldImage);
+      safeDelete(sourceImage);
+      safeDelete(temporarySurface);
     }
     return s.backdrop;
   };
@@ -1175,7 +1185,7 @@
                                                                     
     Kine_Skia_Surface_Create: (w, h) => { const s = CanvasKit.MakeSurface(Math.max(1, w), Math.max(1, h)); if (!s) return 0;
       stats.surfaces++; return handle(surfaces, { surface: s, canvas: s.getCanvas(), el: null, w, h }); },
-    Kine_Skia_Surface_Destroy: id => { const s = surf(id); if (s) { s.backdrop?.delete?.(); s.surface.delete(); if (s.pixels) wasm.kine_heap_free?.(s.pixels); surfaces.delete(id); } },
+    Kine_Skia_Surface_Destroy: id => { const s = surf(id); if (s) { const backdrop = s.backdrop; s.backdrop = null; safeDelete(backdrop); safeDelete(s.surface); if (s.pixels) wasm.kine_heap_free?.(s.pixels); surfaces.delete(id); } },
     Kine_Skia_Surface_GetWidth: id => surf(id)?.w || 0, Kine_Skia_Surface_GetHeight: id => surf(id)?.h || 0,
                                                                               
                                                                              
@@ -1183,13 +1193,14 @@
     Kine_Skia_Surface_SetBackdropFromSurface: (id, sourceId) => {
       const s = surf(id);
       if (!s) return;
-      s.backdrop?.delete?.();
+      const backdrop = s.backdrop;
       s.backdrop = null;
+      safeDelete(backdrop);
       s.backdropSource = sourceId;
     },
     Kine_Skia_Surface_ClearBackdrop: id => {
       const s = surf(id);
-      if (s) { s.backdrop?.delete?.(); s.backdrop = null; s.backdropSource = null; }
+      if (s) { const backdrop = s.backdrop; s.backdrop = null; safeDelete(backdrop); s.backdropSource = null; }
     },
                                                                               
                                                                             
@@ -1202,8 +1213,7 @@
       if (!s.pixels) { s.pixels = wasm.kine_heap_alloc(size, 16); s.pixelsStale = true; }
       if (!s.pixels) return 0;
       if (s.pixelsStale) {
-        const data = s.canvas.readPixels(0, 0, { width: s.w, height: s.h, colorType: CanvasKit.ColorType.RGBA_8888,
-          alphaType: CanvasKit.AlphaType.Premul, colorSpace: CanvasKit.ColorSpace.SRGB });
+        const data = readSurfacePixels(s, 0, 0, s.w, s.h);
         if (!data) return 0;
         heap8().set(data.subarray(0, size), s.pixels);
         s.pixelsStale = false;
@@ -1445,7 +1455,7 @@
         s.canvas.drawImageRectOptions(image, rect(0, 0, w, h), rect(x, y, dstW, dstH), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
         p.delete(); image.delete(); stats.pixelUploads = (stats.pixelUploads || 0) + 1;
       }
-    }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const data = surf(id)?.canvas.readPixels(x, y, { width: 1, height: 1 }); if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
+    }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const s = surf(id); const data = s ? readSurfacePixels(s, x, y, 1, 1) : null; if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
     Kine_Skia_RuntimeShader_Create: src => handle(shaders, { source: cstr(src) }), Kine_Skia_RuntimeShader_Destroy: id => shaders.delete(id), Kine_Skia_RuntimeShader_SetUniform: () => 1,
     Kine_Skia_RuntimeShader_GetLastError: () => 0, Kine_Skia_Surface_DrawRuntimeShaderRect: () => { }
   };
