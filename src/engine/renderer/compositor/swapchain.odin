@@ -146,8 +146,20 @@ Set_Swapchain_Images :: proc(images: u32) {
 	}
 }
 
+swapchain_policy_requested: Present_Policy
+swapchain_policy_requested_set: bool
+
+Set_Swapchain_Present_Policy :: proc(policy: Present_Policy) {
+	swapchain_policy_requested = policy
+	swapchain_policy_requested_set = true
+}
+
 register_swapchain :: proc(window_id: u32, offscreen := false) -> bool {
 	mode, valid := parse_present_policy(os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator))
+	if swapchain_policy_requested_set {
+		mode = swapchain_policy_requested
+		valid = true
+	}
 	if !valid {fmt.eprintln("[Kine] Invalid Vulkan present mode; using FIFO")}
 	image_override := swapchain_images_requested
 	images := os.get_env("KINE_VULKAN_IMAGES", context.temp_allocator)

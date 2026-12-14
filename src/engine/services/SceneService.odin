@@ -56,7 +56,9 @@ scene_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Render
 }
 
 scene_service_state :: proc(service: ^SceneService) -> ^vm.State {
-	if service == nil || service.data_model == nil || service.data_model.registry == nil {return nil}
+	if service == nil ||
+	   service.data_model == nil ||
+	   service.data_model.registry == nil {return nil}
 	if service.data_model.registry.vm_state == nil {return nil}
 	return service.data_model.registry.vm_state.L
 }
@@ -74,7 +76,9 @@ Scene_Service_Of :: proc(registry: ^Registry) -> ^SceneService {
 
 Scene_Service_Find :: proc(registry: ^Registry) -> ^SceneService {
 	descriptor := Find_Service(registry, "SceneService")
-	if descriptor == nil || descriptor.object == nil || descriptor.object.class != &SceneService_Class {
+	if descriptor == nil ||
+	   descriptor.object == nil ||
+	   descriptor.object.class != &SceneService_Class {
 		return nil
 	}
 	return cast(^SceneService)descriptor.object
@@ -174,12 +178,21 @@ Scene_Compose :: proc(service: ^SceneService, current: []u8) -> ([]u8, serialize
 		return nil, serializer.Error_Make(.Invalid_Argument, -1, "the main scene is open")
 	}
 	if len(service.main_data) == 0 {
-		return nil, serializer.Error_Make(.Internal, -1, "the main scene was not kept while another scene is open")
+		return nil, serializer.Error_Make(
+			.Internal,
+			-1,
+			"the main scene was not kept while another scene is open",
+		)
 	}
 	scenes := slice.clone(service.scenes[:], context.temp_allocator)
 	index := scene_find(service, service.active)
 	if index < 0 {
-		return nil, serializer.Error_Make(.Internal, -1, "the open scene %q is missing", service.active)
+		return nil, serializer.Error_Make(
+			.Internal,
+			-1,
+			"the open scene %q is missing",
+			service.active,
+		)
 	}
 	scenes[index].data = current
 	return serializer.Replace_Scenes(service.main_data, scenes, service.start)
@@ -251,7 +264,8 @@ Scene_Create :: proc(service: ^SceneService, name: string) -> string {
 		return "scene names use letters, digits, '-', '_' and '.', up to 64 characters"
 	}
 	if scene_exists(service, name) {return fmt.tprintf("a scene named %q already exists", name)}
-	if len(service.scenes) >= serializer.KINE_MAX_SCENE_COUNT {return "this project has too many scenes"}
+	if len(service.scenes) >=
+	   serializer.KINE_MAX_SCENE_COUNT {return "this project has too many scenes"}
 	append(&service.scenes, serializer.Kine_Scene{name = strings.clone(name)})
 	scene_touch(service)
 	return ""
@@ -326,7 +340,9 @@ Scene_Duplicate :: proc(service: ^SceneService, L: ^vm.State, name, new_name: st
 	} else if serializer.Scene_Name_Is_Main(name) {
 		service.scenes[copy_index].data = slice.clone(service.main_data)
 	} else {
-		service.scenes[copy_index].data = slice.clone(service.scenes[scene_find(service, name)].data)
+		service.scenes[copy_index].data = slice.clone(
+			service.scenes[scene_find(service, name)].data,
+		)
 	}
 	return ""
 }
@@ -334,7 +350,8 @@ Scene_Duplicate :: proc(service: ^SceneService, L: ^vm.State, name, new_name: st
 scene_replicator :: proc(registry: ^Registry) -> ^ReplicatorService {
 	if registry == nil {return nil}
 	descriptor := Find_Service(registry, "ReplicatorService")
-	if descriptor == nil || descriptor.object == nil ||
+	if descriptor == nil ||
+	   descriptor.object == nil ||
 	   descriptor.object.class != &ReplicatorService_Class {
 		return nil
 	}
@@ -361,13 +378,20 @@ scene_resolve_target :: proc(service: ^SceneService, target: string) -> (string,
 	return service.scenes[scene_find(service, name)].name, ""
 }
 
-Scene_Request_Teleport :: proc(registry: ^Registry, L: ^vm.State, id: string, data_index: int) -> string {
+Scene_Request_Teleport :: proc(
+	registry: ^Registry,
+	L: ^vm.State,
+	id: string,
+	data_index: int,
+) -> string {
 	switch registry.mode {
 	case .Standalone, .Singleplayer:
 	case .Editor:
 		return "TeleportService cannot teleport in the editor; start a playtest first"
 	case .Client:
-		return "scene teleports are server-authoritative; call Player:Teleport(scene) from a server script"
+		return(
+			"scene teleports are server-authoritative; call Player:Teleport(scene) from a server script" \
+		)
 	case .Server:
 		return "use Player:Teleport(scene) on the server to teleport players between scenes"
 	}
@@ -401,10 +425,14 @@ Scene_Request_Player_Teleport :: proc(
 	case .Editor:
 		return "Player:Teleport(scene) cannot teleport in the editor; start a playtest first"
 	case .Client:
-		return "scene teleports are server-authoritative; call Player:Teleport(scene) from a server script"
+		return(
+			"scene teleports are server-authoritative; call Player:Teleport(scene) from a server script" \
+		)
 	}
 	if replicator := scene_replicator(registry); replicator != nil && replicator.mode == .Client {
-		return "scene teleports are server-authoritative; call Player:Teleport(scene) from a server script"
+		return(
+			"scene teleports are server-authoritative; call Player:Teleport(scene) from a server script" \
+		)
 	}
 	service := Scene_Service_Of(registry)
 	if service == nil {return "SceneService is unavailable"}
@@ -437,7 +465,8 @@ scene_expire_callbacks :: proc(registry: ^Registry, L: ^vm.State) {
 		}
 		resize(&run.callbacks, write)
 	}
-	if object := Find_Service(registry, "ContextActionService"); object != nil && object.object != nil {
+	if object := Find_Service(registry, "ContextActionService");
+	   object != nil && object.object != nil {
 		actions := cast(^ContextActionService)object.object
 		write := 0
 		for action in actions.actions {
@@ -546,7 +575,10 @@ scene_process_multiplayer_teleport :: proc(
 		delete(service.active)
 		service.active = serializer.Scene_Name_Is_Main(name) ? "" : strings.clone(name)
 	} else {
-		fmt.eprintf("[SceneService] could not load %s; the teleport was abandoned\n", Scene_Id(name))
+		fmt.eprintf(
+			"[SceneService] could not load %s; the teleport was abandoned\n",
+			Scene_Id(name),
+		)
 		scene_release_ref(L, &data_ref)
 	}
 	scene_touch(service)
@@ -561,7 +593,9 @@ scene_process_multiplayer_teleport :: proc(
 
 	data_stored := false
 	for &connection in replicator.peers {
-		if !connection.handshake_complete || connection.detached || connection.peer == nil {continue}
+		if !connection.handshake_complete ||
+		   connection.detached ||
+		   connection.peer == nil {continue}
 		replication_reset_peer_for_scene(replicator, &connection)
 		payload: [dynamic]u8
 		replication_put_string(&payload, name)
@@ -600,8 +634,13 @@ scene_process_multiplayer_teleport :: proc(
 	}
 
 	if ScriptContext_Runs_Server_Scripts(script_context) {
-		if server_scripts := Ensure_Service(registry, "ServerScriptService"); server_scripts != nil {
-			ServerScriptService_RunScripts(registry.classes.renderer, registry.data_model, server_scripts)
+		if server_scripts := Ensure_Service(registry, "ServerScriptService");
+		   server_scripts != nil {
+			ServerScriptService_RunScripts(
+				registry.classes.renderer,
+				registry.data_model,
+				server_scripts,
+			)
 		}
 	}
 	if players != nil && characters != nil {
@@ -667,18 +706,39 @@ Scene_Process_Pending :: proc(registry: ^Registry, L: ^vm.State) {
 		delete(service.active)
 		service.active = serializer.Scene_Name_Is_Main(name) ? "" : strings.clone(name)
 	} else {
-		fmt.eprintf("[SceneService] could not load %s; the teleport was abandoned\n", Scene_Id(name))
+		fmt.eprintf(
+			"[SceneService] could not load %s; the teleport was abandoned\n",
+			Scene_Id(name),
+		)
 	}
 	scene_release_ref(L, &service.arrival_data_ref)
 	service.arrival_data_ref = data_ref
 	scene_touch(service)
 
 	if ScriptContext_Runs_Server_Scripts(script_context) {
-		if server_scripts := Ensure_Service(registry, "ServerScriptService"); server_scripts != nil {
-			ServerScriptService_RunScripts(registry.classes.renderer, registry.data_model, server_scripts)
+		if server_scripts := Ensure_Service(registry, "ServerScriptService");
+		   server_scripts != nil {
+			ServerScriptService_RunScripts(
+				registry.classes.renderer,
+				registry.data_model,
+				server_scripts,
+			)
 		}
 	}
 	CharacterService_Load_Local_Player(registry)
+
+	if players := cast(^Players)Ensure_Service(registry, "Players");
+	   players != nil && players.local_player != nil && players.local_player.character != nil {
+		character := players.local_player.character
+		if !character.destroyed {
+			if workspace := cast(^Workspace)Ensure_Service(registry, "Workspace");
+			   workspace != nil && workspace.current_camera != nil {
+				workspace.current_camera.CameraSubject = &character.object
+				classes.Camera_Reset_To_Subject(workspace.current_camera)
+			}
+		}
+	}
+
 	fmt.printf("[SceneService] teleported to %s\n", Scene_Id(name))
 }
 
@@ -709,7 +769,13 @@ Scene_Start_In :: proc(registry: ^Registry, L: ^vm.State, name: string) -> bool 
 
 scene_push_list :: proc(L: ^vm.State, service: ^SceneService) {
 	vm.NewTable(L, len(service.scenes) + 1)
-	scene_push_entry(L, serializer.KINE_MAIN_SCENE, true, service.active == "", service.start == "")
+	scene_push_entry(
+		L,
+		serializer.KINE_MAIN_SCENE,
+		true,
+		service.active == "",
+		service.start == "",
+	)
 	vm.SetArrayValue(L, -2, 1)
 	for scene, index in service.scenes {
 		scene_push_entry(
@@ -753,7 +819,10 @@ scene_service_get :: proc(
 	case "StartScene":
 		vm.PushString(L, service.start == "" ? serializer.KINE_MAIN_SCENE : service.start)
 	case "StartSceneId":
-		vm.PushString(L, Scene_Id(service.start == "" ? serializer.KINE_MAIN_SCENE : service.start))
+		vm.PushString(
+			L,
+			Scene_Id(service.start == "" ? serializer.KINE_MAIN_SCENE : service.start),
+		)
 	case "Revision":
 		vm.PushNumber(L, f64(service.revision))
 	case "GetScenes",
@@ -784,7 +853,11 @@ scene_service_namecall :: proc(
 ) {
 	service := cast(^SceneService)object
 	editor_only :: proc(service: ^SceneService) -> bool {
-		return service.data_model != nil && service.data_model.registry != nil && service.data_model.registry.mode == .Editor
+		return(
+			service.data_model != nil &&
+			service.data_model.registry != nil &&
+			service.data_model.registry.mode == .Editor \
+		)
 	}
 	message := ""
 	switch method {
@@ -800,19 +873,29 @@ scene_service_namecall :: proc(
 	case "OpenScene":
 		message = Scene_Open(service, L, vm.ArgString(L, 2))
 	case "CreateScene":
-		if !editor_only(service) {return vm.RaiseError(L, "SceneService:CreateScene is only available in the editor"), true}
+		if !editor_only(
+			service,
+		) {return vm.RaiseError(L, "SceneService:CreateScene is only available in the editor"), true}
 		message = Scene_Create(service, vm.ArgString(L, 2))
 	case "RenameScene":
-		if !editor_only(service) {return vm.RaiseError(L, "SceneService:RenameScene is only available in the editor"), true}
+		if !editor_only(
+			service,
+		) {return vm.RaiseError(L, "SceneService:RenameScene is only available in the editor"), true}
 		message = Scene_Rename(service, vm.ArgString(L, 2), vm.ArgString(L, 3))
 	case "DeleteScene":
-		if !editor_only(service) {return vm.RaiseError(L, "SceneService:DeleteScene is only available in the editor"), true}
+		if !editor_only(
+			service,
+		) {return vm.RaiseError(L, "SceneService:DeleteScene is only available in the editor"), true}
 		message = Scene_Delete(service, vm.ArgString(L, 2))
 	case "DuplicateScene":
-		if !editor_only(service) {return vm.RaiseError(L, "SceneService:DuplicateScene is only available in the editor"), true}
+		if !editor_only(
+			service,
+		) {return vm.RaiseError(L, "SceneService:DuplicateScene is only available in the editor"), true}
 		message = Scene_Duplicate(service, L, vm.ArgString(L, 2), vm.ArgString(L, 3))
 	case "SetStartScene":
-		if !editor_only(service) {return vm.RaiseError(L, "SceneService:SetStartScene is only available in the editor"), true}
+		if !editor_only(
+			service,
+		) {return vm.RaiseError(L, "SceneService:SetStartScene is only available in the editor"), true}
 		message = Scene_Set_Start(service, vm.ArgString(L, 2))
 	case:
 		return 0, false
@@ -833,7 +916,14 @@ Register_SceneService_Class :: proc(registry: ^classes.Registry) {
 		creatable = false,
 		get = scene_service_get,
 		namecall = scene_service_namecall,
-		properties = []string{"ActiveScene", "CurrentScene", "ActiveSceneId", "StartScene", "StartSceneId", "Revision"},
+		properties = []string {
+			"ActiveScene",
+			"CurrentScene",
+			"ActiveSceneId",
+			"StartScene",
+			"StartSceneId",
+			"Revision",
+		},
 		methods = []string {
 			"GetScenes",
 			"GetSceneId",

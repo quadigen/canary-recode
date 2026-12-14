@@ -306,6 +306,18 @@ when !#config(KINE_ANDROID, false) {
 
 		use_native_compositor := !#config(KINE_ANDROID, false)
 		window_id := u32(sdl3.GetWindowID(window))
+		if renderer.PresentPolicy != nil {
+			native_compositor.Set_Swapchain_Present_Policy(
+				native_compositor.Present_Policy(renderer.PresentPolicy(renderer.UserData)),
+			)
+		} else if env_present := os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator);
+		   env_present != "" {
+			if env_policy, env_ok := native_compositor.parse_present_policy(env_present); env_ok {
+				native_compositor.Set_Swapchain_Present_Policy(env_policy)
+			}
+		} else if renderer.VSyncEnabled != nil && renderer.VSyncEnabled(renderer.UserData) {
+			native_compositor.Set_Swapchain_Present_Policy(.Fifo)
+		}
 		native_swapchain_registered :=
 			use_native_compositor &&
 			native_compositor.register_swapchain(
@@ -518,9 +530,7 @@ when !#config(KINE_ANDROID, false) {
 					}
 				}
 				if !vsync_applied {
-					applied_policy, _ = native_compositor.parse_present_policy(
-						os.get_env("KINE_VULKAN_PRESENT", context.temp_allocator),
-					)
+					applied_policy = desired_policy
 					vsync_applied = true
 				}
 				if desired_policy != applied_policy {

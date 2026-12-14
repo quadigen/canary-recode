@@ -152,6 +152,7 @@ tests_services := '''
     task_scheduler_sleep_perf_smoke
     parallel_luau_smoke
     character_controller_smoke
+    camera_startercharacter_follow_smoke
     seat_backpack_smoke
     seat_contact_smoke
     character_tuning_smoke

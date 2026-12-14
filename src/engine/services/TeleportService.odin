@@ -92,13 +92,11 @@ teleport_collect_players :: proc(
 		}
 		return
 	}
-	if method == "TeleportAsync" && vm.IsNoneOrNil(L, player_index) {
+	if (method == "TeleportAsync" || method == "Teleport") && vm.IsNoneOrNil(L, player_index) {
 		if descriptor := Find_Service(registry, "Players");
 		   descriptor != nil && descriptor.object != nil {
 			for child in (cast(^Players)descriptor.object).children {
-				if child != nil &&
-				   !child.destroyed &&
-				   child.class == &Player_Class {
+				if child != nil && !child.destroyed && child.class == &Player_Class {
 					append(players, cast(^Player)child)
 				}
 			}
@@ -122,9 +120,13 @@ teleport_service_namecall :: proc(
 		id, is_string := vm.ToString(L, 2)
 		if !is_string {
 			return vm.RaiseError(
-				L,
-				fmt.tprintf("TeleportService:%s expects a scene name such as \"main\"", method),
-			), true
+					L,
+					fmt.tprintf(
+						"TeleportService:%s expects a scene name such as \"main\"",
+						method,
+					),
+				),
+				true
 		}
 		registry := service.data_model.registry
 		target := strings.clone(id, context.temp_allocator)
@@ -134,14 +136,25 @@ teleport_service_namecall :: proc(
 			defer delete(players)
 			teleport_collect_players(L, method, registry, &players)
 			for player in players {
-				if message := Scene_Request_Player_Teleport(registry, L, player, target, data_index); message != "" {
-					return vm.RaiseError(L, fmt.tprintf("TeleportService:%s: %s", method, message)), true
+				if message := Scene_Request_Player_Teleport(
+					registry,
+					L,
+					player,
+					target,
+					data_index,
+				); message != "" {
+					return vm.RaiseError(
+							L,
+							fmt.tprintf("TeleportService:%s: %s", method, message),
+						),
+						true
 				}
 			}
 			return 0, true
 		}
 		message := Scene_Request_Teleport(registry, L, target, data_index)
-		if message != "" {return vm.RaiseError(L, fmt.tprintf("TeleportService:%s: %s", method, message)), true}
+		if message !=
+		   "" {return vm.RaiseError(L, fmt.tprintf("TeleportService:%s: %s", method, message)), true}
 		return 0, true
 	case "GetLocalPlayerTeleportData":
 		Scene_Push_Arrival_Data(service.data_model.registry, L)

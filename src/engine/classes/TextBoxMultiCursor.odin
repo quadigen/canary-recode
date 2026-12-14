@@ -893,9 +893,9 @@ text_box_is_multi_cursor_method :: proc(method: string) -> bool {
 
 text_box_push_cursor_table :: proc(L: ^vm.State, box: ^TextBox, cursor: Text_Cursor) {
 	vm.NewTable(L, 0, 2)
-	vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, cursor.cursor) + 1))
+	vm.PushNumber(L, f64(text_box_utf8_index_cached(box, cursor.cursor) + 1))
 	vm.SetField(L, -2, "Position")
-	vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, cursor.anchor) + 1))
+	vm.PushNumber(L, f64(text_box_utf8_index_cached(box, cursor.anchor) + 1))
 	vm.SetField(L, -2, "Anchor")
 }
 

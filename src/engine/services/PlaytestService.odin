@@ -35,23 +35,25 @@ Playtest_Warning :: struct {
 }
 
 PlaytestService :: struct {
-	using service:      Service,
-	server_process:     os.Process,
-	client_process:     os.Process,
-	server_output:      Playtest_Output,
-	client_output:      Playtest_Output,
-	forwarding_output:  bool,
-	running:            bool,
-	singleplayer:       bool,
-	android_session:    bool,
-	last_exit_code:     int,
-	last_error:         string,
-	map_path:           string,
-	temp_map_dir:       string,
-	temp_extension_dir: string,
-	tree_dir:           string,
-	tree_sequence:      u32,
-	tree_pending:       [2]Playtest_Tree_Pending,
+	using service:          Service,
+	server_process:         os.Process,
+	client_process:         os.Process,
+	extra_client_processes: [dynamic]os.Process,
+	extra_client_stderrs:   [dynamic]^os.File,
+	server_output:          Playtest_Output,
+	client_output:          Playtest_Output,
+	forwarding_output:      bool,
+	running:                bool,
+	singleplayer:           bool,
+	android_session:        bool,
+	last_exit_code:         int,
+	last_error:             string,
+	map_path:               string,
+	temp_map_dir:           string,
+	temp_extension_dir:     string,
+	tree_dir:               string,
+	tree_sequence:          u32,
+	tree_pending:           [2]Playtest_Tree_Pending,
 }
 
 PLAYTEST_ADDRESS :: "127.0.0.1"
@@ -259,6 +261,7 @@ playtest_refresh :: proc(service: ^PlaytestService) {
 	if service == nil || !service.running || service.forwarding_output {return}
 
 	playtest_pump_outputs(service)
+	playtest_poll_extra_clients(service)
 
 	server_started := playtest_process_active(service.server_process)
 	client_started := playtest_process_active(service.client_process)
@@ -294,6 +297,7 @@ playtest_refresh :: proc(service: ^PlaytestService) {
 	}
 
 	playtest_pump_outputs(service)
+	playtest_clear_extra_clients(service)
 
 	service.last_exit_code = client_exit != 0 ? client_exit : server_exit
 	if service.last_exit_code != 0 {
@@ -352,6 +356,7 @@ playtest_stop :: proc(service: ^PlaytestService) -> bool {
 	}
 
 	playtest_pump_outputs(service)
+	playtest_clear_extra_clients(service)
 
 	service.running = false
 	service.singleplayer = false
@@ -383,6 +388,8 @@ playtest_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Ob
 	playtest_close_output(&service.server_output)
 	playtest_close_output(&service.client_output)
 	playtest_cleanup_temp_map(service)
+	delete(service.extra_client_processes)
+	delete(service.extra_client_stderrs)
 	delete(service.last_error)
 	delete(service.map_path)
 	classes.Object_Destroy(object)
@@ -413,6 +420,13 @@ playtest_get :: proc(
 		vm.PushNumber(L, server_pid)
 	case "ClientProcessId":
 		vm.PushNumber(L, service.running ? f64(service.client_process.pid) : 0)
+	case "ClientCount":
+		count := 0
+		if service.running {
+			if playtest_process_active(service.client_process) {count += 1}
+			count += len(service.extra_client_processes)
+		}
+		vm.PushNumber(L, f64(count))
 	case "LastExitCode":
 		vm.PushNumber(L, f64(service.last_exit_code))
 	case "LastError":
@@ -443,6 +457,7 @@ Playtest_Launch :: struct {
 	map_path:                string,
 	address:                 string,
 	port:                    u16,
+	client_count:            int,
 	headless:                bool,
 	client_headless:         bool,
 	pause_on_error:          bool,
@@ -506,12 +521,18 @@ playtest_default_launch :: proc(mode: Playtest_Session_Mode) -> Playtest_Launch 
 		mode = mode,
 		address = PLAYTEST_ADDRESS,
 		port = PLAYTEST_PORT,
+		client_count = 1,
 		headless = mode == .Server_Only,
 	}
 }
 
 
-playtest_command :: proc(args: []string, launch: Playtest_Launch, client := true) -> []string {
+playtest_command :: proc(
+	args: []string,
+	launch: Playtest_Launch,
+	client := true,
+	tree_role := "",
+) -> []string {
 	command := args
 	if client && launch.client_headless {
 		command = slice.concatenate([][]string{command, {"--headless"}}, context.temp_allocator)
@@ -523,7 +544,8 @@ playtest_command :: proc(args: []string, launch: Playtest_Launch, client := true
 		)
 	}
 	if launch.tree_dir != "" {
-		role := "Client" if client else "Server"
+		role := tree_role
+		if role == "" {role = "Client" if client else "Server"}
 		command = slice.concatenate(
 			[][]string{command, {"--playtest-tree-dir", pt_path(launch.tree_dir, role)}},
 			context.temp_allocator,
@@ -1033,6 +1055,47 @@ playtest_record :: proc(
 	playtest_set_error(service, "")
 }
 
+playtest_record_extra_client :: proc(
+	service: ^PlaytestService,
+	process: os.Process,
+	stderr_pipe: ^os.File,
+) {
+	append(&service.extra_client_processes, process)
+	append(&service.extra_client_stderrs, stderr_pipe)
+}
+
+playtest_clear_extra_clients :: proc(service: ^PlaytestService) {
+	for process in service.extra_client_processes {
+		if playtest_process_active(process) {_ = playtest_reap(process)}
+	}
+	for stderr_pipe in service.extra_client_stderrs {
+		if stderr_pipe != nil {_ = os.close(stderr_pipe)}
+	}
+	clear(&service.extra_client_processes)
+	clear(&service.extra_client_stderrs)
+}
+
+playtest_poll_extra_clients :: proc(service: ^PlaytestService) {
+	for index := len(service.extra_client_processes) - 1; index >= 0; index -= 1 {
+		process := service.extra_client_processes[index]
+		if !playtest_process_active(process) {continue}
+		state, wait_err := os.process_wait(process, timeout = 0)
+		if wait_err != nil || !state.exited {continue}
+		if state.exit_code != 0 {
+			service.last_exit_code = state.exit_code
+			playtest_set_error(
+				service,
+				fmt.tprintf("Playtest client exited with status %d", state.exit_code),
+			)
+		}
+		if service.extra_client_stderrs[index] != nil {
+			_ = os.close(service.extra_client_stderrs[index])
+		}
+		ordered_remove(&service.extra_client_processes, index)
+		ordered_remove(&service.extra_client_stderrs, index)
+	}
+}
+
 
 playtest_launch :: proc(
 	L: ^vm.State,
@@ -1043,6 +1106,8 @@ playtest_launch :: proc(
 	bool,
 ) {
 	launch := requested
+	if launch.client_count < 1 {launch.client_count = 1}
+	if launch.client_count > 8 {launch.client_count = 8}
 	if service.forwarding_output {
 		vm.PushBoolean(L, false)
 		return 1, true
@@ -1174,6 +1239,18 @@ playtest_launch :: proc(
 			return 1, true
 		}
 	}
+	for client_index in 2 ..= launch.client_count {
+		if os.make_directory(
+			   pt_path(tree_dir, fmt.tprintf("Client%d", client_index)),
+			   os.Permissions{.Read_User, .Write_User, .Execute_User},
+		   ) !=
+		   nil {
+			playtest_abandon_map(service, path, map_owned)
+			playtest_set_error(service, "could not create playtest tree endpoint")
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+	}
 	playtest_append_loaded_native_extensions(service, &launch.native_extensions)
 	extension_dir, extensions_ok, extensions_error := playtest_stage_native_extensions(
 		launch.native_extensions[:],
@@ -1249,27 +1326,44 @@ playtest_launch :: proc(
 		playtest_record(service, process, stderr_pipe, {}, nil, path, .Server_Only)
 
 	case .Client_Only:
-		process, stderr_pipe, failure, failed := playtest_spawn(
-			playtest_command(
-				[]string {
-					executable,
-					"--client",
-					"--playtest-host",
-					"--address",
-					launch.address,
-					"--port",
-					port,
-				},
-				launch,
-			),
-		)
-		if failed {
-			playtest_abandon_map(service, path, map_owned)
-			playtest_set_error(service, failure)
-			vm.PushBoolean(L, false)
-			return 1, true
+		first_process: os.Process
+		first_stderr: ^os.File
+		for client_index in 1 ..= launch.client_count {
+			role_name := ""
+			if client_index > 1 {role_name = fmt.tprintf("Client%d", client_index)}
+			process, stderr_pipe, failure, failed := playtest_spawn(
+				playtest_command(
+					[]string {
+						executable,
+						"--client",
+						"--playtest-host",
+						"--address",
+						launch.address,
+						"--port",
+						port,
+					},
+					launch,
+					true,
+					role_name,
+				),
+			)
+			if failed {
+				if playtest_process_active(first_process) {_ = playtest_reap(first_process)}
+				if first_stderr != nil {_ = os.close(first_stderr)}
+				playtest_clear_extra_clients(service)
+				playtest_abandon_map(service, path, map_owned)
+				playtest_set_error(service, failure)
+				vm.PushBoolean(L, false)
+				return 1, true
+			}
+			if client_index == 1 {
+				first_process = process
+				first_stderr = stderr_pipe
+			} else {
+				playtest_record_extra_client(service, process, stderr_pipe)
+			}
 		}
-		playtest_record(service, {}, nil, process, stderr_pipe, "", .Client_Only)
+		playtest_record(service, {}, nil, first_process, first_stderr, "", .Client_Only)
 
 	case .Pair:
 		server_command := []string {
@@ -1318,6 +1412,36 @@ playtest_launch :: proc(
 			playtest_set_error(service, client_failure)
 			vm.PushBoolean(L, false)
 			return 1, true
+		}
+		for client_index in 2 ..= launch.client_count {
+			extra_process, extra_stderr, extra_failure, extra_failed := playtest_spawn(
+				playtest_command(
+					[]string {
+						executable,
+						"--client",
+						"--playtest-host",
+						"--address",
+						launch.address,
+						"--port",
+						port,
+					},
+					launch,
+					true,
+					fmt.tprintf("Client%d", client_index),
+				),
+			)
+			if extra_failed {
+				_ = playtest_reap(server_process)
+				_ = playtest_reap(client_process)
+				if server_stderr != nil {_ = os.close(server_stderr)}
+				if client_stderr != nil {_ = os.close(client_stderr)}
+				playtest_clear_extra_clients(service)
+				playtest_abandon_map(service, path, map_owned)
+				playtest_set_error(service, extra_failure)
+				vm.PushBoolean(L, false)
+				return 1, true
+			}
+			playtest_record_extra_client(service, extra_process, extra_stderr)
 		}
 		playtest_record(
 			service,
@@ -1456,6 +1580,7 @@ playtest_namecall :: proc(
 		launch.native_extensions, valid_extensions = playtest_parse_native_extensions(L, 7)
 		if !valid_extensions {return vm.RaiseError(L, "PlaytestService nativeExtensions must be an array of at most 128 archive paths"), true}
 		defer playtest_native_extensions_destroy(&launch.native_extensions)
+		launch.client_count = int(vm.ArgOptionalNumber(L, 8, 1))
 		if !playtest_check_map_path(L, method, launch.map_path) {return 1, true}
 		return playtest_launch(L, service, launch)
 
@@ -1489,6 +1614,7 @@ playtest_namecall :: proc(
 		launch.native_extensions, valid_extensions = playtest_parse_native_extensions(L, 6)
 		if !valid_extensions {return vm.RaiseError(L, "PlaytestService nativeExtensions must be an array of at most 128 archive paths"), true}
 		defer playtest_native_extensions_destroy(&launch.native_extensions)
+		launch.client_count = int(vm.ArgOptionalNumber(L, 7, 1))
 		return playtest_launch(L, service, launch)
 
 	case "StartSinglePlayer":

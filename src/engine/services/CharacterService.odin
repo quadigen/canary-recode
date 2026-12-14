@@ -105,7 +105,10 @@ character_service_is_spawn_candidate :: proc(object: ^classes.Object) -> bool {
 	return object.name == "Spawn" && classes.Is_A(object, "Part")
 }
 
-character_service_collect_spawns :: proc(object: ^classes.Object, spawns: ^[dynamic]^classes.Part) {
+character_service_collect_spawns :: proc(
+	object: ^classes.Object,
+	spawns: ^[dynamic]^classes.Part,
+) {
 	for child in object.children {
 		if child == nil || child.destroyed {continue}
 		if character_service_is_spawn_candidate(child) {
@@ -275,6 +278,23 @@ character_service_install_starter_character_scripts :: proc(
 	)
 }
 
+character_service_bind_local_camera :: proc(
+	service: ^CharacterService,
+	player: ^Player,
+	model: ^classes.CharacterModel,
+) {
+	if service == nil || player == nil || model == nil || model.destroyed {return}
+
+	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
+	if players == nil || player != players.local_player {return}
+
+	workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace")
+	if workspace == nil || workspace.current_camera == nil {return}
+
+	workspace.current_camera.CameraSubject = &model.object
+	classes.Camera_Reset_To_Subject(workspace.current_camera)
+}
+
 CharacterService_Load :: proc(
 	service: ^CharacterService,
 	player: ^Player,
@@ -285,7 +305,10 @@ CharacterService_Load :: proc(
 	   player.destroyed ||
 	   service.data_model == nil ||
 	   service.data_model.registry == nil {return nil}
-	if player.character != nil && !player.character.destroyed {return player.character}
+	if player.character != nil && !player.character.destroyed {
+		character_service_bind_local_camera(service, player, player.character)
+		return player.character
+	}
 
 
 	singleplayer := character_service_singleplayer(service.data_model)
@@ -382,13 +405,7 @@ CharacterService_Load :: proc(
 	} else {
 
 
-		players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
-		if player == players.local_player {
-			workspace_service := cast(^Workspace)workspace
-			if workspace_service != nil && workspace_service.current_camera != nil {
-				workspace_service.current_camera.CameraSubject = &model.object
-			}
-		}
+		character_service_bind_local_camera(service, player, model)
 	}
 	when !#config(FORCE_LEGACY_CHARACTERS, false) {
 		classes.CharacterController_Build(
@@ -423,6 +440,17 @@ CharacterService_Unload :: proc(service: ^CharacterService, player: ^Player) -> 
 		}
 	}
 	Player_Set_Character(player, service.data_model.registry.vm_state.L, nil)
+
+	if players := cast(^Players)DataModel_Get_Service(service.data_model, "Players");
+	   players != nil && player == players.local_player {
+		workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace")
+		if workspace != nil &&
+		   workspace.current_camera != nil &&
+		   workspace.current_camera.CameraSubject == &model.object {
+			workspace.current_camera.CameraSubject = nil
+		}
+	}
+
 	if !model.destroyed {classes.Destroy_Hierarchy(&model.object)}
 	return true
 }
@@ -456,9 +484,11 @@ character_service_bind_ready :: proc(
 	root := classes.CharacterModel_Root(model)
 	if root != nil {player.ground_y = f32(root.cframe.y)}
 	if player == players.local_player {
-		workspace := cast(^Workspace)DataModel_Get_Service(data_model, "Workspace")
-		if workspace != nil && workspace.current_camera != nil {
-			workspace.current_camera.CameraSubject = &model.object
+		if service := cast(^CharacterService)Ensure_Service(
+			   data_model.registry,
+			   "CharacterService",
+		   ); service != nil {
+			character_service_bind_local_camera(service, player, model)
 		}
 		service := cast(^CharacterService)Ensure_Service(data_model.registry, "CharacterService")
 		if service != nil {
@@ -640,6 +670,13 @@ CharacterService_Load_Local_Player :: proc(registry: ^Registry) {
 	if players == nil || players.local_player == nil {return}
 	characters := cast(^CharacterService)Ensure_Service(registry, "CharacterService")
 	_ = CharacterService_Auto_Load(characters, players.local_player)
+	if characters != nil && players.local_player.character != nil {
+		character_service_bind_local_camera(
+			characters,
+			players.local_player,
+			players.local_player.character,
+		)
+	}
 }
 
 character_service_namecall :: proc(

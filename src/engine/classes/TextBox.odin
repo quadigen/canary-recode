@@ -56,6 +56,16 @@ TextBox :: struct {
 	line_index_ready:              bool,
 	line_widths:                   [dynamic]f32,
 	line_widths_valid:             bool,
+	utf8_cache_byte:               int,
+	utf8_cache_char:               int,
+	utf8_cache_valid:              bool,
+	prefix_anchor_byte:            int,
+	prefix_anchor_start:           int,
+	prefix_anchor_width:           f32,
+	prefix_anchor_size:            f32,
+	prefix_anchor_tab:             int,
+	prefix_anchor_typeface:        ^kineffi.KineSkiaTypeface,
+	prefix_anchor_valid:           bool,
 	bracket_cache_valid:           bool,
 	bracket_cache_cursor:          int,
 	bracket_cache_revision:        u64,
@@ -567,11 +577,13 @@ text_box_buffer_set :: proc(box: ^TextBox, value: string) {
 	source := strings.clone(value)
 	defer {if len(source) > 0 {delete(source)}}
 	text_box_buffer_reserve(box, len(source))
-	for c, i in transmute([]u8)source {box.text_buffer[i] = c}
+	copy(box.text_buffer, source)
 	box.text = ""
 	if len(source) > 0 {box.text = transmute(string)box.text_buffer[:len(source)]}
 	box.line_index_ready = false
 	box.line_widths_valid = false
+	box.utf8_cache_valid = false
+	box.prefix_anchor_valid = false
 	text_box_after_buffer_edit(box)
 }
 
@@ -596,7 +608,36 @@ text_box_buffer_replace :: proc(box: ^TextBox, first, last: int, replacement: st
 	change_width: f32 = 0
 	if !box.code_editor && (cached_full || cached_prefix || cached_draw || box.line_widths_valid) {
 		change_width =
-			text_box_measure_text(box, inserted) - text_box_measure_range(box, start, finish)
+			text_box_measure_text(box, inserted) - text_box_measure_text(box, box.text[start:finish])
+	}
+	if box.utf8_cache_valid {
+		if finish <= box.utf8_cache_byte {
+			removed_chars := 0
+			scan_index := start
+			for scan_index < finish {
+				scan_index = text_box_utf8_next_boundary(box.text, scan_index)
+				removed_chars += 1
+			}
+			box.utf8_cache_byte += delta
+			box.utf8_cache_char += text_box_utf8_count(inserted) - removed_chars
+		} else if start < box.utf8_cache_byte {
+			box.utf8_cache_valid = false
+		}
+	}
+	if box.prefix_anchor_valid {
+		anchor_start := box.prefix_anchor_start
+		anchor_byte := box.prefix_anchor_byte
+		if finish <= anchor_start {
+			box.prefix_anchor_start = anchor_start + delta
+			box.prefix_anchor_byte = anchor_byte + delta
+		} else if start >= anchor_byte {
+		} else if start >= anchor_start && finish <= anchor_byte {
+			change := text_box_measure_text(box, inserted) - text_box_measure_text(box, box.text[start:finish])
+			box.prefix_anchor_width = max(box.prefix_anchor_width + change, f32(0))
+			box.prefix_anchor_byte = anchor_byte + delta
+		} else {
+			box.prefix_anchor_valid = false
+		}
 	}
 	text_box_record_edit(box, start, finish, len(inserted))
 	text_box_line_index_ensure(box)
@@ -605,13 +646,9 @@ text_box_buffer_replace :: proc(box: ^TextBox, first, last: int, replacement: st
 	text_box_line_index_replace(box, start, finish, inserted)
 	text_box_buffer_reserve(box, new_length)
 	if delta > 0 {
-		for i := old_length; i > finish; i -= 1 {
-			box.text_buffer[i - 1 + delta] = box.text_buffer[i - 1]
-		}
+		copy(box.text_buffer[finish + delta:old_length + delta], box.text_buffer[finish:old_length])
 	} else if delta < 0 {
-		for i := finish; i < old_length; i += 1 {
-			box.text_buffer[i + delta] = box.text_buffer[i]
-		}
+		copy(box.text_buffer[start:start + (old_length - finish)], box.text_buffer[finish:old_length])
 	}
 	for c, i in transmute([]u8)inserted {box.text_buffer[start + i] = c}
 	box.text = ""
@@ -950,7 +987,38 @@ text_box_measure_range :: proc(box: ^TextBox, start: int, finish: int) -> f32 {
 		return 0
 	}
 
-	return text_box_measure_text(box, box.text[a:b])
+	if box.prefix_anchor_valid && a == box.prefix_anchor_start &&
+	   box.prefix_anchor_size == box.text_size && box.prefix_anchor_tab == box.tab_size &&
+	   box.prefix_anchor_typeface == box.stored_typeface {
+		if b >= box.prefix_anchor_byte {
+			segment := box.text[box.prefix_anchor_byte:b]
+			if !strings.contains(segment, "\t") {
+				result := box.prefix_anchor_width + text_box_measure_text(box, segment)
+				box.prefix_anchor_byte = b
+				box.prefix_anchor_width = max(result, f32(0))
+				return box.prefix_anchor_width
+			}
+		} else {
+			segment := box.text[b:box.prefix_anchor_byte]
+			if !strings.contains(segment, "\t") {
+				result := box.prefix_anchor_width - text_box_measure_text(box, segment)
+				box.prefix_anchor_byte = b
+				box.prefix_anchor_width = max(result, f32(0))
+				return box.prefix_anchor_width
+			}
+		}
+	}
+
+	result := text_box_measure_text(box, box.text[a:b])
+	box.prefix_anchor_start = a
+	box.prefix_anchor_byte = b
+	box.prefix_anchor_width = result
+	box.prefix_anchor_size = box.text_size
+	box.prefix_anchor_tab = box.tab_size
+	box.prefix_anchor_typeface = box.stored_typeface
+	box.prefix_anchor_valid = true
+
+	return result
 }
 
 text_box_apply_text_size :: proc(box: ^TextBox, size: f32) {
@@ -2695,6 +2763,61 @@ text_box_utf8_index_at :: proc(text: string, byte_index: int) -> int {
 }
 
 
+text_box_utf8_index_cached :: proc(box: ^TextBox, byte_index: int) -> int {
+	target := clamp(byte_index, 0, len(box.text))
+
+	if box.utf8_cache_valid && target >= box.utf8_cache_byte {
+		count := box.utf8_cache_char
+		index := box.utf8_cache_byte
+
+		for index < target {
+			index = text_box_utf8_next_boundary(box.text, index)
+			count += 1
+		}
+
+		box.utf8_cache_byte = target
+		box.utf8_cache_char = count
+
+		return count
+	}
+
+	count := text_box_utf8_index_at(box.text, target)
+	box.utf8_cache_byte = target
+	box.utf8_cache_char = count
+	box.utf8_cache_valid = true
+
+	return count
+}
+
+text_box_utf8_prefix_bytes_cached :: proc(box: ^TextBox, character_count: int) -> int {
+	if character_count <= 0 {
+		return 0
+	}
+
+	if box.utf8_cache_valid && character_count >= box.utf8_cache_char {
+		index := box.utf8_cache_byte
+		count := box.utf8_cache_char
+
+		for index < len(box.text) && count < character_count {
+			index = text_box_utf8_next_boundary(box.text, index)
+			count += 1
+		}
+
+		box.utf8_cache_byte = index
+		box.utf8_cache_char = count
+
+		return index
+	}
+
+	index := text_box_utf8_prefix_bytes(box.text, character_count)
+	count := text_box_utf8_index_at(box.text, index)
+	box.utf8_cache_byte = index
+	box.utf8_cache_char = count
+	box.utf8_cache_valid = true
+
+	return index
+}
+
 text_box_is_word_at :: proc(text: string, index: int) -> bool {
 	if index < 0 || index >= len(text) {
 		return false
@@ -2705,7 +2828,7 @@ text_box_is_word_at :: proc(text: string, index: int) -> bool {
 
 
 text_box_character_offset :: proc(box: ^TextBox, position: f64) -> int {
-	return text_box_utf8_prefix_bytes(box.text, max(int(position) - 1, 0))
+	return text_box_utf8_prefix_bytes_cached(box, max(int(position) - 1, 0))
 }
 
 
@@ -4028,7 +4151,7 @@ TextBox_get :: proc(
 		return true
 
 	case "CursorPosition":
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, box.cursor_byte) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, box.cursor_byte) + 1))
 		return true
 
 	case "SelectionStart":
@@ -4040,7 +4163,7 @@ TextBox_get :: proc(
 			start = box.cursor_byte
 		}
 
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, start) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, start) + 1))
 		return true
 
 	case "SelectionEnd":
@@ -4052,7 +4175,7 @@ TextBox_get :: proc(
 
 		_ = start
 
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, finish) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, finish) + 1))
 		return true
 
 	case "TextXAlignment":
@@ -5041,7 +5164,7 @@ TextBox_namecall :: proc(
 		y := box.absolute_position.Y + f32(vm.ArgNumber(L, 3))
 		vm.PushNumber(
 			L,
-			f64(text_box_utf8_index_at(box.text, text_box_cursor_from_point(box, x, y, true)) + 1),
+			f64(text_box_utf8_index_cached(box, text_box_cursor_from_point(box, x, y, true)) + 1),
 		)
 		return 1, true
 
@@ -5101,9 +5224,9 @@ TextBox_namecall :: proc(
 		start, finish := text_box_word_range_at(box.text, box.cursor_byte)
 
 		vm.NewTable(L, 2, 0)
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, start) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, start) + 1))
 		vm.SetField(L, -2, "start")
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, finish) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, finish) + 1))
 		vm.SetField(L, -2, "finish")
 		vm.PushString(L, box.text[start:finish])
 		vm.SetField(L, -2, "text")
@@ -5120,10 +5243,10 @@ TextBox_namecall :: proc(
 		vm.PushNumber(L, f64(text_box_cached_line_number(box, box.cursor_byte)))
 		vm.SetField(L, -2, "line")
 
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, start) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, start) + 1))
 		vm.SetField(L, -2, "start")
 
-		vm.PushNumber(L, f64(text_box_utf8_index_at(box.text, finish) + 1))
+		vm.PushNumber(L, f64(text_box_utf8_index_cached(box, finish) + 1))
 		vm.SetField(L, -2, "finish")
 
 		vm.PushString(L, box.text[start:finish])

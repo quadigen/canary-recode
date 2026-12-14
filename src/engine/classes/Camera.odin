@@ -194,6 +194,26 @@ Camera_Add_Scroll :: proc(camera: ^Camera, steps: f32) {
 	camera.pending_scroll += steps
 }
 
+camera_find_named_part :: proc(object: ^Object, name: string) -> ^Part {
+	if object == nil || object.destroyed {
+		return nil
+	}
+
+	if object.name == name && Is_A(object, "Part") {
+		return cast(^Part)object
+	}
+
+	for child in object.children {
+		part := camera_find_named_part(child, name)
+
+		if part != nil {
+			return part
+		}
+	}
+
+	return nil
+}
+
 Camera_Find_Subject_Part :: proc(object: ^Object) -> ^Part {
 	if object == nil || object.destroyed {
 		return nil
@@ -201,6 +221,16 @@ Camera_Find_Subject_Part :: proc(object: ^Object) -> ^Part {
 
 	if Is_A(object, "Part") {
 		return cast(^Part)object
+	}
+
+	if Is_A(object, "CharacterModel") {
+		if part := CharacterModel_Root(cast(^CharacterModel)object); part != nil {
+			return part
+		}
+	}
+
+	if part := camera_find_named_part(object, "HumanoidRootPart"); part != nil {
+		return part
 	}
 
 	for child in object.children {
@@ -215,7 +245,11 @@ Camera_Find_Subject_Part :: proc(object: ^Object) -> ^Part {
 }
 
 Camera_Get_Subject_Position :: proc(camera: ^Camera) -> (position: datatypes.Vector3, ok: bool) {
-	if camera == nil || camera.CameraSubject == nil || camera.CameraSubject.destroyed {
+	if camera == nil || camera.CameraSubject == nil {
+		return datatypes.Vector3{}, false
+	}
+	if camera.CameraSubject.destroyed {
+		camera.CameraSubject = nil
 		return datatypes.Vector3{}, false
 	}
 
@@ -247,6 +281,27 @@ camera_subject_humanoid :: proc(subject: ^Object) -> ^Humanoid {
 
 Camera_Update_Focus :: proc(camera: ^Camera, position: datatypes.Vector3) {
 	camera.Focus = datatypes.CFrame_New_Position(position)
+}
+
+Camera_Reset_To_Subject :: proc(camera: ^Camera) {
+	if camera == nil || camera.CameraSubject == nil || camera.CameraSubject.destroyed {
+		return
+	}
+
+	position, ok := Camera_Get_Subject_Position(camera)
+	if !ok {
+		return
+	}
+
+	if part := Camera_Find_Subject_Part(camera.CameraSubject); part != nil {
+		look := datatypes.CFrame_LookVector(part.cframe)
+		camera.yaw = f32(math.atan2(-look.x, -look.z))
+	}
+
+	camera.pitch = 0.12
+	if camera.orbit_distance < 1 {camera.orbit_distance = 12}
+
+	Camera_Subject_Orbit_Step(camera, position, camera.CameraType)
 }
 
 Camera_Set_Position :: proc(camera: ^Camera, position: datatypes.Vector3) {
@@ -529,11 +584,6 @@ Camera_Step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	)
 
 	Camera_Sync_Viewport(camera, ctx.renderer)
-
-	if ctx.renderer.Filament == nil {
-		return
-	}
-
 
 	if camera.CameraType == .Scriptable || !camera.input_enabled {
 		Camera_Release_Mouse(camera)
