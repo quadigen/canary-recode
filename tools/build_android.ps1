@@ -317,7 +317,25 @@ foreach ($abi in $Abis) {
     & odin build (Join-Path $repo "src") -o:aggressive -no-bounds-check -source-code-locations:none -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjectsForward/kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi compilation failed" }
     $odinObjectFiles = @(Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File)
-    if ($odinObjectFiles.Count -eq 0) { throw "Odin Android $abi produced no objects in $odinObjects" }
+    if ($odinObjectFiles.Count -eq 0) {
+        $searchRoots = @((Join-Path $odinObjects "kinemium.o"), $repo)
+        foreach ($searchRoot in $searchRoots) {
+            if (-not (Test-Path -LiteralPath $searchRoot)) { continue }
+            $foundObjects = @(Get-ChildItem -LiteralPath $searchRoot -Filter "kinemium-*.o" -File -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+                Where-Object { -not $_.FullName.StartsWith($odinObjects) })
+            foreach ($foundObject in $foundObjects) {
+                Move-Item -LiteralPath $foundObject.FullName -Destination $odinObjects -Force
+                Write-Host "Moved Odin object $($foundObject.FullName) into $odinObjects"
+            }
+            if ($foundObjects.Count -gt 0) { break }
+        }
+        $odinObjectFiles = @(Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File)
+    }
+    if ($odinObjectFiles.Count -eq 0) {
+        $listing = @(Get-ChildItem -LiteralPath $odinObjects -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ","
+        $rootObjects = @(Get-ChildItem -LiteralPath $repo -Filter "*.o" -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ","
+        throw "Odin Android $abi produced no objects in $odinObjects; dir=[$listing]; repo-root-objects=[$rootObjects]"
+    }
     Write-Host "Odin Android $abi objects: $($odinObjectFiles.Count) files in $odinObjects"
 
     # ---- Link libmain.so (per ABI) ----
