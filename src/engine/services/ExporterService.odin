@@ -30,6 +30,7 @@ Export_Bake_Job :: struct {
 	game_file:   string,
 	compression: Exporter_Compression,
 	map_bytes:   []u8,
+	preloaded:   bool,
 	kind:        Exporter_Kind,
 	platform:    Target_Platform,
 	options:     Exporter_Options,
@@ -57,13 +58,20 @@ Exporter_Compression :: enum {
 
 
 exporter_job_load_game :: proc(job: ^Export_Bake_Job) -> (ok: bool, message: string) {
-	data, read_err := os.read_entire_file_from_path(job.game_file, context.allocator)
-	if read_err != nil {
-		return false, "could not read the exported kine file"
-	}
-	if job.compression == .Keep {
-		job.map_bytes = data
-		return true, ""
+	data: []u8
+	if job.preloaded {
+		data = job.map_bytes
+		job.map_bytes = nil
+	} else {
+		file_data, read_err := os.read_entire_file_from_path(job.game_file, context.allocator)
+		if read_err != nil {
+			return false, "could not read the exported kine file"
+		}
+		data = file_data
+		if job.compression == .Keep {
+			job.map_bytes = data
+			return true, ""
+		}
 	}
 	if job.progress < 0.02 {job.progress = 0.02}
 	repacked, repack_err := serializer.Repack_File_Data(
@@ -932,6 +940,7 @@ exporter_service_namecall :: proc(
 		options: Exporter_Options
 		defer exporter_native_extensions_destroy(&options.native_extensions)
 		compression := Exporter_Compression.Keep
+		optimized := true
 		if vm.IsTable(L, 9) {
 			options.output_name = exporter_string_option(L, "outputName")
 			options.icon_path = exporter_string_option(L, "icon")
@@ -963,6 +972,10 @@ exporter_service_namecall :: proc(
 			case "Best":
 				compression = .Best
 			}
+			if vm.GetField(L, 9, "optimized") == .Boolean {
+				optimized = vm.ArgBoolean(L, -1)
+			}
+			vm.Pop(L, 1)
 		}
 		// Bake the active project's render defaults into the payload;
 		// explicit vsync/maxFPS options win over the project values.
@@ -1108,6 +1121,42 @@ exporter_service_namecall :: proc(
 		if service.worker != nil {
 			return vm.RaiseError(L, "ExporterService:ExportExecutable is already running"), true
 		}
+		optimized_data: []u8
+		if optimized {
+			model := service.data_model
+			if model == nil || model.registry == nil || model.registry.classes == nil {
+				return vm.RaiseError(
+						L,
+						"ExporterService:ExportExecutable could not optimize the game without a DataModel registry",
+					),
+					true
+			}
+			raw_game, read_err := os.read_entire_file_from_path(game_file, context.allocator)
+			if read_err != nil {
+				return vm.RaiseError(
+						L,
+						"ExporterService:ExportExecutable could not read the exported kine file",
+					),
+					true
+			}
+			converted_game, convert_err := serializer.Convert_To_Exported(
+				model.registry.classes,
+				L,
+				raw_game,
+			)
+			delete(raw_game)
+			if !serializer.Error_Is_None(convert_err) {
+				detail := serializer.Error_String(convert_err)
+				serializer.Error_Delete(&convert_err)
+				message := fmt.tprintf(
+					"ExporterService:ExportExecutable could not optimize the game: %s",
+					detail,
+				)
+				delete(detail)
+				return vm.RaiseError(L, message), true
+			}
+			optimized_data = converted_game
+		}
 		job := new(Export_Bake_Job)
 		job.folder = strings.clone(folder)
 		job.address = strings.clone(address)
@@ -1115,6 +1164,8 @@ exporter_service_namecall :: proc(
 		job.game_name = strings.clone(game_name)
 		job.game_file = strings.clone(game_file)
 		job.compression = compression
+		job.map_bytes = optimized_data
+		job.preloaded = optimized_data != nil
 		job.kind = kind
 		job.platform = platform
 

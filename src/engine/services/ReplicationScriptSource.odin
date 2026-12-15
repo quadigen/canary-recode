@@ -74,6 +74,13 @@ replication_send_script_source :: proc(
 ) -> bool {
 	revision := script.source_revision + 1
 	if connection.script_sources[item.id] == revision {return true}
+	if len(script.source) == 0 && len(script.bytecode) > 0 {
+		connection.script_sources[item.id] = revision
+		if connection.script_send.id == item.id {
+			replication_clear_script_send(&connection.script_send)
+		}
+		return true
+	}
 	if len(script.source) == 0 &&
 	   revision == 1 &&
 	   item.id not_in connection.script_sources {return true}

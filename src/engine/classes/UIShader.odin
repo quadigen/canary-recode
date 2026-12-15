@@ -319,6 +319,30 @@ UIShader_Prepare :: proc(shader: ^UIShader) -> bool {
 	return true
 }
 
+UIShader_subtree_extent :: proc(
+	object: ^Object,
+	ctx: ^Class_Step_Context,
+	rect: guilib.Rect,
+	extent: ^f32,
+) {
+	for child in object.children {
+		if child == nil || child.destroyed {continue}
+		if Is_A_Class(child, &GuiObject_Class) {
+			gui := cast(^GuiObject)child
+			if GuiObject_effectively_visible(gui) {
+				x, y, width, height := GuiObject_get_absolute_transform(child, ctx)
+				extent^ = max(
+					extent^,
+					rect.x - x,
+					rect.y - y,
+					x + width - (rect.x + rect.width),
+					y + height - (rect.y + rect.height),
+				)
+			}
+		}
+		UIShader_subtree_extent(child, ctx, rect, extent)
+	}
+}
 UIShader_Push_Transform :: proc(
 	shader: ^UIShader,
 	surface: ^kineffi.KineSkiaSurface,
@@ -359,6 +383,9 @@ UIShader_Apply :: proc(
 					rect.width * sx,
 					rect.height * sy,
 				)
+				if shader.object.parent != nil && ctx != nil {
+					UIShader_subtree_extent(shader.object.parent, ctx, rect, &sample_radius)
+				}
 			}
 			return kineffi.Kine_Skia_Surface_BeginUIShaderScaled(
 				surface,

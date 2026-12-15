@@ -524,7 +524,10 @@ packages_find_plugin_script :: proc(object: ^classes.Object) -> ^classes.Object 
 
 	if common := classes.Script_Common_Of(object); common != nil {
 		kind, ok := classes.Script_Kind_Of(object)
-		if ok && kind != .ModuleScript && common.enabled && len(common.source) > 0 {
+		if ok &&
+		   kind != .ModuleScript &&
+		   common.enabled &&
+		   classes.Script_Common_Has_Code(common) {
 			return object
 		}
 	}

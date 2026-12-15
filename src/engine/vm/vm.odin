@@ -1619,6 +1619,124 @@ PushUserdata :: proc(vm: ^VM, value: rawptr, binding: ^Userdata_Binding) {
 	if binding.track_values {append(&binding.values, header)}
 }
 
+Compile_To_Bytecode :: proc(
+	vm_instance: ^VM,
+	L: ^State,
+	source: string,
+	chunk_name: string = "Kinemium",
+	options_override: ^Compile_Options = nil,
+) -> (
+	bytecode: []u8,
+	err: string,
+) {
+	assert_open(vm_instance)
+	assert(L != nil)
+
+	c_source := strings.clone_to_cstring(source)
+	defer delete(c_source)
+
+	c_chunk := strings.clone_to_cstring(chunk_name)
+	defer delete(c_chunk)
+
+	mutable_globals: [^]cstring = nil
+	if vm_instance.loader != nil {
+		mutable_globals = prepare_import_environment(vm_instance)
+	}
+
+	resolved := vm_instance.compile_options
+	if options_override != nil {
+		resolved = options_override^
+	}
+
+	options := luauh.lua_CompileOptions {
+		optimizationLevel         = resolved.optimization_level,
+		debugLevel                = resolved.debug_level,
+		typeInfoLevel             = resolved.type_info_level,
+		coverageLevel             = resolved.coverage_level,
+		vectorPrecision           = resolved.vector_precision,
+		vectorLib                 = VECTOR_LIBRARY,
+		vectorCtor                = VECTOR_CONSTRUCTOR,
+		vectorType                = VECTOR_TYPE,
+		mutableGlobals            = mutable_globals,
+		userdataTypes             = nil,
+		librariesWithKnownMembers = nil,
+		libraryMemberTypeCb       = nil,
+		libraryMemberConstantCb   = nil,
+		disabledBuiltins          = nil,
+	}
+
+	bytecode_size: uintptr
+	compiled := luauh.luau_compile(c_source, uintptr(len(source)), &options, &bytecode_size)
+	if compiled == nil {
+		return nil, strings.clone("luau_compile returned nil")
+	}
+	defer luauh.luau_free(cast(rawptr)compiled)
+
+	probe := luauh.luaL_newstate()
+	if probe == nil {
+		return nil, strings.clone("could not create a Luau state to validate the bytecode")
+	}
+	defer luauh.lua_close(probe)
+	if luauh.luau_load(probe, c_chunk, compiled, bytecode_size, 0) != 0 {
+		return nil, get_stack_error(probe)
+	}
+
+	result := make([]u8, int(bytecode_size))
+	src := cast([^]u8)compiled
+	copy(result, src[:int(bytecode_size)])
+	return result, ""
+}
+
+load_bytecode_into :: proc(
+	vm_instance: ^VM,
+	L: ^State,
+	bytecode: cstring,
+	bytecode_size: uintptr,
+	chunk_name: string,
+	environment: int,
+	loader_prepared := false,
+) -> (
+	ok: bool,
+	err: string,
+) {
+	c_chunk := strings.clone_to_cstring(chunk_name)
+	defer delete(c_chunk)
+
+	use_loader := environment == 0 && L != vm_instance.L && vm_instance.loader != nil
+	if use_loader {
+		if !loader_prepared {
+			prepare_import_environment(vm_instance)
+		}
+		loader := vm_instance.loader
+		if luauh.luau_load(loader, c_chunk, bytecode, bytecode_size, 0) != 0 {
+			err = get_stack_error(loader)
+			luauh.lua_settop(loader, 0)
+			return false, err
+		}
+
+		luauh.lua_xpush(loader, L, -1)
+		luauh.lua_settop(loader, 0)
+		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
+		_ = luauh.lua_setfenv(L, -2)
+	} else {
+		status := luauh.luau_load(L, c_chunk, bytecode, bytecode_size, i32(environment))
+		if status != 0 {
+			err = get_stack_error(L)
+			luauh.lua_settop(L, -2)
+			return false, err
+		}
+	}
+	when ODIN_OS != .JS {
+		if vm_instance.native_code_available &&
+		   vm_instance.compile_options.native_code &&
+		   !Debugger_Enabled(L) {
+			luauh.luau_codegen_compile(L, -1)
+		}
+	}
+	Debugger_ApplyBreakpoints(L, chunk_name)
+	return true, ""
+}
+
 LoadSource :: proc(
 	vm: ^VM,
 	L: ^State,
@@ -1639,7 +1757,6 @@ LoadSource :: proc(
 	defer delete(c_chunk)
 
 	bytecode_size: uintptr
-
 
 	use_loader := environment == 0 && L != vm.L && vm.loader != nil
 	mutable_globals: [^]cstring = nil
@@ -1672,36 +1789,32 @@ LoadSource :: proc(
 
 	defer luauh.luau_free(cast(rawptr)bytecode)
 
-	if use_loader {
-		loader := vm.loader
-		if luauh.luau_load(loader, c_chunk, bytecode, bytecode_size, 0) != 0 {
-			err = get_stack_error(loader)
-			luauh.lua_settop(loader, 0)
-			return false, err
-		}
+	return load_bytecode_into(vm, L, bytecode, bytecode_size, chunk_name, environment, use_loader)
+}
 
-
-		luauh.lua_xpush(loader, L, -1)
-		luauh.lua_settop(loader, 0)
-		luauh.lua_pushvalue(L, luauh.LUA_GLOBALSINDEX)
-		_ = luauh.lua_setfenv(L, -2)
-	} else {
-		status := luauh.luau_load(L, c_chunk, bytecode, bytecode_size, i32(environment))
-		if status != 0 {
-			err = get_stack_error(L)
-			luauh.lua_settop(L, -2)
-			return false, err
-		}
+LoadBytecode :: proc(
+	vm_instance: ^VM,
+	L: ^State,
+	bytecode: []u8,
+	chunk_name: string = "Kinemium",
+	environment: int = 0,
+) -> (
+	ok: bool,
+	err: string,
+) {
+	assert_open(vm_instance)
+	assert(L != nil)
+	if len(bytecode) == 0 {
+		return false, strings.clone("cannot load empty bytecode")
 	}
-	when ODIN_OS != .JS {
-
-
-		if vm.native_code_available && vm.compile_options.native_code && !Debugger_Enabled(L) {
-			luauh.luau_codegen_compile(L, -1)
-		}
-	}
-	Debugger_ApplyBreakpoints(L, chunk_name)
-	return true, ""
+	return load_bytecode_into(
+		vm_instance,
+		L,
+		cstring(raw_data(bytecode)),
+		uintptr(len(bytecode)),
+		chunk_name,
+		environment,
+	)
 }
 
 Run :: proc(vm: ^VM, source: string, chunk_name: string = "Kinemium") -> (ok: bool, err: string) {

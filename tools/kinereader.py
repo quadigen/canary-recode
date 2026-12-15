@@ -2,7 +2,7 @@
 """
 kine.py - browse Kinemium .kine save files.
 
-Reads format versions 2 through 12 (see engine/serializer/kine.odin) and lets you walk the
+Reads format versions 2 through 17 (see engine/serializer/kine.odin) and lets you walk the
 DataModel tree, read instance properties and attributes, search, inspect the
 embedded asset table and terrain section, extract assets, and export JSON.
 
@@ -42,16 +42,22 @@ import sys
 sys.setrecursionlimit(20000)
 
 MAGIC = b"KINE"
-MIN_VERSION, MAX_VERSION = 2, 12
+MIN_VERSION, MAX_VERSION = 2, 17
+COMPACT_VERSION = 16
+EXPORT_VERSIONS = (13, 15, 17)
 ZSTD_MAGIC = bytes.fromhex("28b52ffd")
 MAX_DECOMPRESSED_SIZE = 512 * 1024 * 1024
 MAX_SYMBOLS = 1 << 20
 MAX_STRING = 64 * 1024 * 1024
 MAX_FONT_BYTES = 32 * 1024 * 1024
 TERRAIN_CELL_BYTES = 17
+TERRAIN_CELL_BYTES_VARIANT = 18
+TERRAIN_CELL_BYTES_COMPACT = 12
 
 TAG_NIL, TAG_BOOL, TAG_NUMBER, TAG_INTEGER, TAG_STRING = 0, 1, 2, 3, 4
 TAG_VECTOR3, TAG_USERDATA, TAG_ENUM, TAG_EXTENSION, TAG_INSTANCE_REF = 5, 6, 7, 18, 19
+TAG_SCRIPT_BYTECODE = 20
+TAG_COMPACT_NUMBER = 21
 
 
 class KineError(Exception):
@@ -98,6 +104,19 @@ class ExtensionValue:
                 f"wire {self.wire_version}, {len(self.payload)} bytes>")
 
 
+class ScriptBytecode:
+    """Precompiled Luau bytecode for a script in an exported (v13) file."""
+    __slots__ = ("index", "data")
+
+    def __init__(self, index, data):
+        self.index, self.data = index, data
+
+    def __repr__(self):
+        if self.index is None:
+            return "<empty script>"
+        return f"<script bytecode #{self.index} ({len(self.data)} bytes)>"
+
+
 class InstanceRef:
     """Reference to another instance by preorder index (1 = root, 0 = nil)."""
     __slots__ = ("index", "target")
@@ -142,6 +161,8 @@ def type_name(v):
         return v.type
     if isinstance(v, EnumItem):
         return "EnumItem"
+    if isinstance(v, ScriptBytecode):
+        return {"$bytecode": v.index, "bytes": len(v.data)}
     if isinstance(v, InstanceRef):
         return "Instance"
     if isinstance(v, ExtensionValue):
@@ -280,6 +301,7 @@ class Reader:
         self.pos = 0
         self.version = 0
         self.symbols = []
+        self.strings = []
 
     def take(self, n):
         if n < 0 or self.pos + n > len(self.data):
@@ -316,6 +338,46 @@ class Reader:
             if not b & 0x80:
                 return value
         raise KineError("varuint did not terminate within 5 bytes", self.pos)
+
+    def varuint64(self):
+        value = 0
+        for shift in range(0, 70, 7):
+            b = self.u8()
+            if shift == 63 and b > 1:
+                raise KineError("varuint is longer than 64 bits", self.pos - 1)
+            value |= (b & 0x7F) << shift
+            if not b & 0x80:
+                return value
+        raise KineError("varuint did not terminate within 10 bytes", self.pos)
+
+    def varint(self):
+        u = self.varuint64()
+        return (u >> 1) ^ -(u & 1)
+
+    def count(self):
+        return self.varuint() if self.version >= COMPACT_VERSION else self.u32()
+
+    def pooled_string(self):
+        at = self.pos
+        code = self.varuint()
+        if code == 0xFFFFFFFF:
+            return self.string()
+        if code & 1:
+            idx = code >> 1
+            if idx >= len(self.strings):
+                raise KineError(f"undefined pooled string #{idx}", at)
+            return self.strings[idx]
+        length = code >> 1
+        if length > MAX_STRING or len(self.strings) >= MAX_SYMBOLS:
+            raise KineError("pooled string length/count exceeds limit", at)
+        value = self.take(length).decode("utf-8", errors="replace")
+        self.strings.append(value)
+        return value
+
+    def coords(self, n):
+        mask = self.take((n + 7) // 8)
+        return [self.f32() if (mask[i // 8] >> (i % 8)) & 1 else self.f64()
+                for i in range(n)]
 
     def symbol(self):
         if self.version < 11:
@@ -375,6 +437,7 @@ class KineFile:
         self.root = None
         self.all = []  # preorder instances
         self.terrain = None
+        self.bytecode_pool = []
         self.version = 0
         self.terrain_present = False
         self._parse()
@@ -400,6 +463,8 @@ class KineFile:
             self._read_assets(r)
         if self.version >= 12:
             self._read_scenes(r)
+        if self.version in EXPORT_VERSIONS:
+            self._read_bytecode_pool(r)
         self.root = self._read_instance(r, None)
         if self.version >= 4:
             self._read_terrain(r)
@@ -415,8 +480,18 @@ class KineFile:
                             raise KineError(f"instance reference #{v.index} is outside the tree")
                         v.target = self.all[v.index - 1]
 
+    def _read_bytecode_pool(self, r):
+        count = r.count()
+        if count > len(r.data) - r.pos:
+            raise KineError(f"script bytecode pool count {count} is bogus", r.pos)
+        for i in range(count):
+            length = r.varuint()
+            if length > MAX_STRING:
+                raise KineError(f"script bytecode pool entry {i} is too large", r.pos)
+            self.bytecode_pool.append(r.take(length))
+
     def _read_assets(self, r):
-        count = r.u32()
+        count = r.count()
         for i in range(count):
             aid = r.string()
             path = r.string()
@@ -431,7 +506,7 @@ class KineFile:
     def _read_scenes(self, r):
         def read_table(legacy):
             start = "main" if legacy else (r.string() or "main")
-            count = r.u32()
+            count = r.count()
             if count > 1024:
                 raise KineError(f"scene count {count} is over the limit", r.pos)
             entries = []
@@ -468,27 +543,41 @@ class KineFile:
         cls = r.symbol()
         name = r.symbol()
         archivable = bool(r.u8())
-        uid = (r.i64(), r.u32(), r.u32())
+        uid = (r.i64(), r.u32(), r.u32()) if r.version < COMPACT_VERSION else (0, 0, 0)
         inst = Instance(cls, name, archivable, uid, parent)
         self.all.append(inst)
         if parent is not None:
             parent.children.append(inst)
         try:
-            for _ in range(r.u32()):
+            for _ in range(r.count()):
                 key = r.symbol()
                 start = r.pos
-                value = self._read_value(r)
+                if key == "ControlPoints" and cls == "Path2D":
+                    r.u8()
+                    nbytes = r.varuint()
+                    vals = struct.unpack(f"<{nbytes // 4}f", r.take(nbytes)) if nbytes % 4 == 0 else ()
+                    value = Datatype("Path2DControlPoints",
+                                     {"Points": [vals[i:i + 12] for i in range(0, len(vals), 12)]})
+                elif key == "Points" and cls == "Shape2D":
+                    r.u8()
+                    nbytes = r.varuint()
+                    vals = struct.unpack(f"<{nbytes // 4}f", r.take(nbytes)) if nbytes % 4 == 0 else ()
+                    value = Datatype("Shape2DPoints",
+                                     {"Points": [(vals[i], vals[i + 1])
+                                                 for i in range(0, len(vals) - 1, 2)]})
+                else:
+                    value = self._read_value(r)
                 inst.property_spans[key] = (start, r.pos)
                 if key == "Tags" and isinstance(value, str):
                     inst.tags.extend(tag for tag in value.split("\0") if tag)
                 else:
                     inst.properties[key] = value
-            for _ in range(r.u32()):
+            for _ in range(r.count()):
                 key = r.symbol()
                 start = r.pos
                 inst.attributes[key] = self._read_value(r)
                 inst.attribute_spans[key] = (start, r.pos)
-            n = r.u32()
+            n = r.count()
             if n > len(r.data) - r.pos:
                 raise KineError(f"child count {n} exceeds remaining bytes", r.pos)
             for _ in range(n):
@@ -506,14 +595,22 @@ class KineFile:
         if tag == TAG_NUMBER:
             return r.f64()
         if tag == TAG_INTEGER:
-            return r.i64()
+            return r.varint() if r.version >= COMPACT_VERSION else r.i64()
+        if tag == TAG_COMPACT_NUMBER:
+            if r.version < COMPACT_VERSION:
+                raise KineError("compact number in a pre-compact stream", r.pos - 1)
+            return float(r.varint())
         if tag == TAG_STRING:
-            return r.string()
+            return r.pooled_string() if r.version >= COMPACT_VERSION else r.string()
         if tag == TAG_VECTOR3:
+            if r.version >= COMPACT_VERSION:
+                return Datatype("Vector3", dict(zip("xyz", r.coords(3))))
             return Datatype("Vector3", dict(zip("xyz", r.unpack("<3d" if r.version >= 9 else "<3f"))))
         if tag == TAG_USERDATA:
-            return self._read_datatype(r, r.u16())
+            return self._read_datatype(r, r.varuint() if r.version >= COMPACT_VERSION else r.u16())
         if tag == TAG_ENUM:
+            if r.version >= COMPACT_VERSION:
+                return EnumItem(r.symbol(), r.varint())
             return EnumItem(r.string(), r.i64())
         if tag == TAG_EXTENSION:
             ext, tname, wire, size = r.string(), r.string(), r.u32(), r.varuint()
@@ -522,9 +619,94 @@ class KineFile:
             return ExtensionValue(ext, tname, wire, r.take(size))
         if tag == TAG_INSTANCE_REF:
             return InstanceRef(r.u32())
+        if tag == TAG_SCRIPT_BYTECODE:
+            index = r.varuint()
+            if index == 0xFFFFFFFF:
+                return ScriptBytecode(None, b"")
+            if index >= len(self.bytecode_pool):
+                raise KineError(f"script bytecode index {index} is outside the pool", r.pos)
+            return ScriptBytecode(index, self.bytecode_pool[index])
         raise KineError(f"unknown value tag {tag}", r.pos - 1)
 
+    def _read_datatype_compact(self, r, dt):
+        if dt == 0:
+            flags = r.u8()
+            return Datatype("Axes", {"X": bool(flags & 1), "Y": bool(flags & 2),
+                                      "Z": bool(flags & 4)})
+        if dt == 1:
+            return Datatype("BrickColor", {"Number": r.varint()})
+        if dt == 2:
+            names = SIMPLE_DATATYPES[2][2]
+            return Datatype("CFrame", dict(zip(names, r.coords(12))))
+        if dt == DT_COLOR_SEQUENCE:
+            n = r.count()
+            if n > len(r.data):
+                raise KineError("colour sequence keypoint count is bogus", r.pos)
+            kps = [r.unpack("<4f") for _ in range(n)]
+            return Datatype("ColorSequence",
+                            {"Keypoints": [(t, (R, G, B)) for t, R, G, B in kps]})
+        if dt == DT_CONTENT:
+            f = {"uri": r.string()}
+            f["object_id"] = r.count()
+            f["object_kind"] = r.u8()
+            return Datatype("Content", f)
+        if dt == 7:
+            flags = r.u8()
+            names = ("Top", "Bottom", "Left", "Right", "Front", "Back")
+            return Datatype("Faces", {name: bool(flags >> i & 1)
+                                       for i, name in enumerate(names)})
+        if dt == DT_FONT:
+            f = {"Family": r.string(), "Weight": r.varint(), "Style": r.varint()}
+            if r.u8():
+                n = r.varuint()
+                if n > MAX_FONT_BYTES:
+                    raise KineError(f"font declares {n} face bytes, over the limit", r.pos)
+                f["Data"] = r.take(n)
+            return Datatype("Font", f)
+        if dt == DT_NUMBER_SEQUENCE:
+            n = r.count()
+            if n > len(r.data):
+                raise KineError("number sequence keypoint count is bogus", r.pos)
+            return Datatype("NumberSequence", {"Keypoints": [r.unpack("<3f") for _ in range(n)]})
+        if dt == DT_PATH_WAYPOINT:
+            x, y, z = r.coords(3)
+            return Datatype("PathWaypoint",
+                            {"Position": (x, y, z), "Action": r.varint(),
+                             "Label": r.string()})
+        if dt == 14:
+            names = ("MinX", "MinY", "MinZ", "MaxX", "MaxY", "MaxZ")
+            return Datatype("Region3", dict(zip(names, r.coords(6))))
+        if dt == 17:
+            time = r.f32()
+            style = r.varint()
+            direction = r.varint()
+            repeat = r.varint()
+            reverses = bool(r.u8())
+            delay = r.f32()
+            return Datatype("TweenInfo",
+                            {"Time": time, "EasingStyle": style,
+                             "EasingDirection": direction, "RepeatCount": repeat,
+                             "Reverses": reverses, "DelayTime": delay})
+        if dt == 20:
+            return Datatype("UniqueId", {"Random": r.varint(), "Time": r.count(),
+                                          "Index": r.count()})
+        if dt == 23:
+            return Datatype("Vector3", dict(zip("xyz", r.coords(3))))
+        if dt == 27:
+            flags = r.u8()
+            n = r.count()
+            if n > len(r.data):
+                raise KineError("spline point count is bogus", r.pos)
+            points = [tuple(r.coords(3)) for _ in range(n)]
+            return Datatype("Spline", {"Closed": bool(flags & 1),
+                                        "Linear": bool(flags & 2), "Points": points})
+        return None
+
     def _read_datatype(self, r, dt):
+        if r.version >= COMPACT_VERSION:
+            compact = self._read_datatype_compact(r, dt)
+            if compact is not None:
+                return compact
         if dt in SIMPLE_DATATYPES:
             name, f, names, bools = SIMPLE_DATATYPES[dt]
             if r.version >= 9 and dt in (2, 14, 23):
@@ -577,16 +759,30 @@ class KineFile:
          wr, wg, wb) = r.unpack("<10f")
         t.water_color = (wr, wg, wb)
         t.material_variant = r.string() if r.version >= 7 else ""
+        t.variant_name = r.string() if r.version >= 14 else ""
         t.material_colours = {}
-        for _ in range(r.u32()):
-            m = r.u32()
+        for _ in range(r.count()):
+            m = r.count()
             t.material_colours[m] = r.unpack("<3f")
-        count = r.u32()
-        if count * TERRAIN_CELL_BYTES > len(r.data) - r.pos:
+        count = r.count()
+        if r.version >= COMPACT_VERSION:
+            stride = TERRAIN_CELL_BYTES_COMPACT
+        elif r.version >= 14:
+            stride = TERRAIN_CELL_BYTES_VARIANT
+        else:
+            stride = TERRAIN_CELL_BYTES
+        if count * stride > len(r.data) - r.pos:
             raise KineError(f"terrain claims {count} cells but the stream is too short", r.pos)
-        raw = r.take(count * TERRAIN_CELL_BYTES)
-        t.cells = [(x, y, z, m, o / 65535.0, w / 65535.0)
-                   for x, y, z, m, o, w in struct.iter_unpack("<iiiBHH", raw)]
+        raw = r.take(count * stride)
+        if stride == TERRAIN_CELL_BYTES_COMPACT:
+            t.cells = [(x, y, z, m, o / 65535.0, w / 65535.0, v)
+                       for x, y, z, m, o, w, v in struct.iter_unpack("<hhhBHHB", raw)]
+        elif stride == TERRAIN_CELL_BYTES_VARIANT:
+            t.cells = [(x, y, z, m, o / 65535.0, w / 65535.0, v)
+                       for x, y, z, m, o, w, v in struct.iter_unpack("<iiiBHHB", raw)]
+        else:
+            t.cells = [(x, y, z, m, o / 65535.0, w / 65535.0, 0)
+                       for x, y, z, m, o, w in struct.iter_unpack("<iiiBHH", raw)]
         self.terrain = t
 
     # -- navigation --------------------------------------------------------
@@ -1161,10 +1357,10 @@ class Syncback:
             "waterWaveSize": _n(t.water_wave_size), "waterWaveSpeed": _n(t.water_wave_speed),
             "materialVariant": t.material_variant,
             "materialColours": {str(m): [_n(x) for x in c] for m, c in sorted(t.material_colours.items())},
-            "cellsFile": "terrain.cells.json", "cellFormat": ["x", "y", "z", "material", "occupancy", "water"],
+            "cellsFile": "terrain.cells.json", "cellFormat": ["x", "y", "z", "material", "occupancy", "water", "variant"],
         })
         self._write_json(os.path.join(self.out, "terrain.cells.json"),
-                         [[x, y, z, m, round(o, 5), round(w, 5)] for x, y, z, m, o, w in t.cells],
+                         [[x, y, z, m, round(o, 5), round(w, 5), v] for x, y, z, m, o, w, v in t.cells],
                          indent=None)
         return len(t.cells)
 
@@ -1229,7 +1425,11 @@ def patch_script_source(doc, node, new_source, output):
     contents = new_source.encode("utf-8")
     if len(contents) > MAX_STRING:
         raise KineError("script source exceeds the engine string limit")
-    replacement = bytes([TAG_STRING]) + _varuint_bytes(len(contents)) + contents
+    if doc.version >= COMPACT_VERSION:
+        replacement = (bytes([TAG_STRING]) + _varuint_bytes(0xFFFFFFFF)
+                       + _varuint_bytes(len(contents)) + contents)
+    else:
+        replacement = bytes([TAG_STRING]) + _varuint_bytes(len(contents)) + contents
     payload = doc.data[:start] + replacement + doc.data[end:]
     if doc.compressed:
         try:

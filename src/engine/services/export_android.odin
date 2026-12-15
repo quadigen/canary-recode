@@ -834,7 +834,12 @@ Export_Android :: proc(
 	if read_err !=
 	   nil {return false, fmt.tprintf("Could not read the Android template %s", template_path)}
 	defer delete(template)
-	if !template_supports_export(template, mode, serializer.Has_Path_Assets(map_bytes)) ||
+	if !template_supports_export(
+		   template,
+		   mode,
+		   serializer.Has_Path_Assets(map_bytes),
+		   serializer.Is_Export_Format(map_bytes),
+	   ) ||
 	   !strings.contains(string(template), ANDROID_APK_PAYLOAD_MARKER) {
 		return false, "This export requires an updated Android runtime template"
 	}

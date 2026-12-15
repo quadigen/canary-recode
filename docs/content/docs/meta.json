@@ -175,6 +175,8 @@
     "---Services---",
     "services",
     "---Native development---",
-    "native-sdk"
+    "native-sdk",
+    "---Engine development---",
+    "engine-development"
   ]
 }

@@ -25,6 +25,7 @@ main :: proc() {
 	append(&template, 0x7f, 'E', 'L', 'F')
 	append(&template, ..transmute([]u8)string(services.SINGLEPLAYER_EXPORT_MARKER))
 	append(&template, ..transmute([]u8)string(services.PROJECT_ASSET_EXPORT_MARKER))
+	append(&template, ..transmute([]u8)string(services.EXPORT_FORMAT_MARKER))
 	resize(&template, 1_200_000)
 	assert(
 		os.write_entire_file(ROOT + "/templates/kinemium-client-linux-x86_64", template[:]) == nil,
@@ -74,7 +75,7 @@ exporter:ExportExecutable("Singleplayer", "` +
 		`/out", "", 0, "` +
 		ROOT +
 		`/game.kine", "linux", "x86_64",
-	{ outputName = "AsyncGame", compression = "Best", title = "Async Game" })
+	{ outputName = "AsyncGame", compression = "Best", title = "Async Game", optimized = false })
 assert(exporter:IsExporting(), "the export finished before ExportExecutable returned")
 `,
 		internals,

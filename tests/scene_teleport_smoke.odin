@@ -19,7 +19,11 @@ expect_ok :: proc(err: serializer.Error, what: string) {
 }
 
 @(private = "file")
-add_part :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM, name: string) -> ^classes.Object {
+add_part :: proc(
+	environment: ^engine_runtime.Environment,
+	script_vm: ^vm.VM,
+	name: string,
+) -> ^classes.Object {
 	part, ok := classes.Push_New(&environment.classes, script_vm, "Part")
 	assert(ok && part != nil)
 	classes.Set_Name(part, name)
@@ -60,7 +64,13 @@ main :: proc() {
 	lobby := add_part(&source, &source_vm, "LobbyMarker")
 	project_dir := "build/scene-smoke-project"
 	os.make_directory(project_dir)
-	assert(os.write_entire_file("build/scene-smoke-project/notes.txt", transmute([]u8)string("scene notes")) == nil)
+	assert(
+		os.write_entire_file(
+			"build/scene-smoke-project/notes.txt",
+			transmute([]u8)string("scene notes"),
+		) ==
+		nil,
+	)
 	lobby_data, lobby_err := serializer.Serialize(
 		&source.classes,
 		source_vm.L,
@@ -71,7 +81,10 @@ main :: proc() {
 		"build/scene-smoke-export.kine",
 	)
 	expect_ok(lobby_err, "serialize the lobby scene")
-	assert(serializer.Has_Path_Assets(lobby_data), "the lobby stream should carry the bundled project file")
+	assert(
+		serializer.Has_Path_Assets(lobby_data),
+		"the lobby stream should carry the bundled project file",
+	)
 	classes.Destroy_Hierarchy(lobby)
 	add_part(&source, &source_vm, "MainMarker")
 
@@ -82,7 +95,10 @@ main :: proc() {
 		&source.services.data_model.object,
 	)
 	expect_ok(main_only_err, "serialize the main scene alone")
-	assert(!serializer.Has_Path_Assets(main_only), "the main stream has no project files of its own")
+	assert(
+		!serializer.Has_Path_Assets(main_only),
+		"the main stream has no project files of its own",
+	)
 	delete(main_only)
 	file_data, file_err := serializer.Serialize(
 		&source.classes,
@@ -92,7 +108,10 @@ main :: proc() {
 	)
 	expect_ok(file_err, "serialize the main scene with its scenes")
 	assert(file_data[4] == serializer.KINE_VERSION)
-	assert(serializer.Has_Path_Assets(file_data), "project files inside a scene stream must be found")
+	assert(
+		serializer.Has_Path_Assets(file_data),
+		"project files inside a scene stream must be found",
+	)
 
 	read_back: [dynamic]serializer.Kine_Scene
 	start_back: string
@@ -136,7 +155,12 @@ main :: proc() {
 		format_version = serializer.KINE_SYMBOL_VERSION,
 	)
 	expect_ok(legacy_err, "serialize a version 11 stream")
-	legacy_root, legacy_load_err := serializer.Deserialize(&source.classes, source_vm.L, nil, legacy)
+	legacy_root, legacy_load_err := serializer.Deserialize(
+		&source.classes,
+		source_vm.L,
+		nil,
+		legacy,
+	)
 	expect_ok(legacy_load_err, "load a version 11 stream")
 	classes.Destroy_Hierarchy(legacy_root)
 	delete(legacy)
@@ -214,7 +238,10 @@ assert(p:Teleport("subplace-1", { coins = 9 }))
 		"player teleport request",
 	)
 	services.Scene_Process_Pending(&game.services, game_vm.L)
-	assert(workspace_has(&game, "LobbyMarker"), "Player:Teleport(scene) should load the lobby scene")
+	assert(
+		workspace_has(&game, "LobbyMarker"),
+		"Player:Teleport(scene) should load the lobby scene",
+	)
 	run(
 		&game_vm,
 		`
@@ -226,7 +253,10 @@ assert(p:Teleport("main"))
 		"player teleport arrived",
 	)
 	services.Scene_Process_Pending(&game.services, game_vm.L)
-	assert(workspace_has(&game, "MainMarker"), "Player:Teleport(scene) should load the main scene again")
+	assert(
+		workspace_has(&game, "MainMarker"),
+		"Player:Teleport(scene) should load the main scene again",
+	)
 
 	start_vm := vm.New()
 	start_game: engine_runtime.Environment
@@ -234,10 +264,20 @@ assert(p:Teleport("main"))
 	engine_runtime.Environment_Set_Mode(&start_game, target.Mode.Standalone)
 	assert(engine_runtime.Load_Map_From_Data(&start_game, &start_vm, started, "started.kine"))
 	assert(services.Scene_Start_Name(&start_game.services) == "subplace-1")
-	assert(services.Scene_Start_In(&start_game.services, start_vm.L, services.Scene_Start_Name(&start_game.services)))
+	assert(
+		services.Scene_Start_In(
+			&start_game.services,
+			start_vm.L,
+			services.Scene_Start_Name(&start_game.services),
+		),
+	)
 	assert(workspace_has(&start_game, "LobbyMarker"), "the game should boot into its start scene")
 	assert(!workspace_has(&start_game, "MainMarker"))
-	run(&start_vm, `assert(game.PlaceId == 0 and game.CurrentScene == "subplace-1")`, "start scene id")
+	run(
+		&start_vm,
+		`assert(game.PlaceId == 0 and game.CurrentScene == "subplace-1")`,
+		"start scene id",
+	)
 	delete(started)
 
 	name_at := -1
@@ -248,9 +288,13 @@ assert(p:Teleport("main"))
 		}
 	}
 	assert(name_at > 6, "the scene entry name should be in the scene table")
-	table_start := name_at - 6
+	compact := file_data[4] >= u8(serializer.KINE_COMPACT_VERSION)
+	table_start := name_at - (compact ? 3 : 6)
 	assert(file_data[table_start] == 0, "the current layout starts with an empty start scene")
-	assert(file_data[table_start + 1] == 1 && file_data[table_start + 5] == u8(len("subplace-1")))
+	assert(
+		file_data[table_start + 1] == 1 &&
+		file_data[table_start + (compact ? 2 : 5)] == u8(len("subplace-1")),
+	)
 	legacy_data: [dynamic]u8
 	reserve(&legacy_data, len(file_data) - 1)
 	append(&legacy_data, ..file_data[:table_start])
@@ -268,13 +312,21 @@ assert(p:Teleport("main"))
 	delete(legacy_start)
 	serializer.Kine_Scenes_Destroy(&legacy_scenes)
 
-	legacy_scene_root, legacy_scene_err := serializer.Deserialize(&source.classes, source_vm.L, nil, legacy_data[:])
+	legacy_scene_root, legacy_scene_err := serializer.Deserialize(
+		&source.classes,
+		source_vm.L,
+		nil,
+		legacy_data[:],
+	)
 	expect_ok(legacy_scene_err, "load a stream with a legacy scene table")
 	classes.Destroy_Hierarchy(legacy_scene_root)
 
 	upgraded, upgraded_err := serializer.Replace_Scenes(legacy_data[:], scenes, "subplace-1")
 	expect_ok(upgraded_err, "rewrite a legacy scene table")
-	expect_ok(serializer.Read_Scenes(upgraded, &legacy_scenes, &legacy_start), "read the upgraded table")
+	expect_ok(
+		serializer.Read_Scenes(upgraded, &legacy_scenes, &legacy_start),
+		"read the upgraded table",
+	)
 	assert(len(legacy_scenes) == 1 && legacy_start == "subplace-1")
 	delete(legacy_start)
 	serializer.Kine_Scenes_Destroy(&legacy_scenes)

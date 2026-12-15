@@ -126,6 +126,28 @@ Terrain:FillBall(Vector3.new(20, 30, 0), 12, Enum.Material.Rock)
 
 `FillBlock()` raises an error when the shape exceeds terrain bounds or the voxel limit at the current `VoxelSize`. The other fill methods don't report that failure, so check the result visually or by reading cells back.
 
+Any `Enum.Material` can be used as a voxel material. Materials render through the terrain layer textures (grass, sand, rock, concrete, smooth, wood, and sandstone each have a dedicated layer); the rest share the smooth layer and keep their own material color for `GetMaterialColor()` and physics.
+
+A voxel can also carry a custom material variant that blends smoothly with neighboring materials. Point the terrain at a `MaterialVariant` instance (its `ColorMap` becomes the variant layer texture), then mark voxels with variant `1`:
+
+```lua
+local variant = Instance.new("MaterialVariant")
+variant.Name = "MossyStone"
+variant.ColorMap = "assets/mossy-stone.png" -- a texture asset path or embedded asset uri
+variant.Parent = game:GetService("ServerScriptService")
+
+Terrain:SetVariant(variant) -- or Terrain:SetVariant("MossyStone")
+print(Terrain:GetVariant()) --> "MossyStone"
+
+Terrain:SetVoxel(10, 20, 10, 1, Enum.Material.Rock, 1)
+Terrain:FillBlock(CFrame.new(0, 10, 0), Vector3.new(40, 4, 40), Enum.Material.Rock, 1)
+
+local cell = Terrain:GetVoxel(10, 20, 10)
+print(cell.variant) --> 1
+```
+
+The fill methods and `SetVoxel()` take the variant as a trailing argument (`1` for variant voxels, `0` or omitted for none). `WriteVoxels()` accepts an optional sixth argument with a variant grid matching the material and occupancy tables, and `ReadVoxelVariants(region, resolution)` returns that grid as numbers. Variant assignments save with the map (KINE version 14 and up) and replicate to clients. In raymarched terrain, variant voxels render with their base material layer instead of the variant texture.
+
 Carve with occupancy `0`:
 
 ```lua

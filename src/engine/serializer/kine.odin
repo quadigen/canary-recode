@@ -18,7 +18,23 @@ import "core:strings"
 KINE_MAGIC :: "KINE"
 
 
-KINE_VERSION :: 12
+KINE_VERSION :: 16
+KINE_TERRAIN_VARIANT_VERSION :: 14
+KINE_EXPORT_VERSION :: 17
+KINE_MAX_VERSION :: 17
+KINE_EXPORT_VERSION_LEGACY :: 13
+KINE_EXPORT_VERSION_PREVIOUS :: 15
+KINE_COMPACT_VERSION :: 16
+
+is_export_version :: proc(version: u8) -> bool {
+	return(
+		version == u8(KINE_EXPORT_VERSION_LEGACY) ||
+		version == u8(KINE_EXPORT_VERSION_PREVIOUS) ||
+		version == u8(KINE_EXPORT_VERSION) \
+	)
+}
+
+KINE_POOL_STRING_MAX :: 256
 KINE_SCENE_VERSION :: 12
 KINE_SYMBOL_VERSION :: 11
 KINE_TERRAIN_RAYMARCH_VERSION :: 10
@@ -84,6 +100,8 @@ Value_Tag :: enum u8 {
 	EnumItem,
 	ExtensionDatatype = 18,
 	InstanceReference = 19,
+	ScriptBytecode = 20,
+	CompactNumber = 21,
 }
 
 Datatype_Id :: enum u16 {
@@ -196,8 +214,14 @@ Writer :: struct {
 	version:            u8,
 	replicated_value:   bool,
 	warn:               string,
+	fatal:              Error,
 	instance_indices:   map[^classes.Object]u32,
 	instance_patches:   [dynamic]Instance_Reference_Patch,
+	bytecode_pool:      [dynamic][]u8,
+	bytecode_indices:   map[string]u32,
+	strings:            [dynamic]string,
+	string_indices:     map[string]u32,
+	pool_strings:       bool,
 }
 
 Instance_Reference_Patch :: struct {
@@ -241,6 +265,8 @@ Reader :: struct {
 	instance_references: [dynamic]Pending_Instance_Reference,
 	service_properties:  ^Loaded_Service_Properties,
 	symbols:             [dynamic]string,
+	bytecode_pool:       [dynamic][]u8,
+	strings:             [dynamic]string,
 }
 
 
@@ -265,6 +291,46 @@ write_var_u32 :: proc(w: ^Writer, value: u32) {
 		remaining >>= 7
 	}
 	write_u8(w, u8(remaining))
+}
+
+write_var_u64 :: proc(w: ^Writer, value: u64) {
+	remaining := value
+	for remaining >= 0x80 {
+		write_u8(w, u8(remaining) | 0x80)
+		remaining >>= 7
+	}
+	write_u8(w, u8(remaining))
+}
+
+write_var_i64 :: proc(w: ^Writer, value: i64) {
+	bits := transmute(u64)value
+	sign: u64 = 0
+	if bits >> 63 != 0 {sign = max(u64)}
+	write_var_u64(w, (bits << 1) ~ sign)
+}
+
+write_packed_u32 :: proc(w: ^Writer, value: u32) {
+	if w.version >= KINE_COMPACT_VERSION {
+		write_var_u32(w, value)
+	} else {
+		write_u32(w, value)
+	}
+}
+
+write_packed_i64 :: proc(w: ^Writer, value: i64) {
+	if w.version >= KINE_COMPACT_VERSION {
+		write_var_i64(w, value)
+	} else {
+		write_i64(w, value)
+	}
+}
+
+write_packed_i32 :: proc(w: ^Writer, value: i32) {
+	if w.version >= KINE_COMPACT_VERSION {
+		write_var_i64(w, i64(value))
+	} else {
+		write_i32(w, value)
+	}
 }
 
 write_u64 :: proc(w: ^Writer, value: u64) {
@@ -322,7 +388,7 @@ write_symbol :: proc(w: ^Writer, value: string) {
 }
 
 
-rollback_symbols :: proc(w: ^Writer, data_offset, symbol_count: int) {
+rollback_write :: proc(w: ^Writer, data_offset, symbol_count, string_count, patch_count: int) {
 	resize(&w.data, data_offset)
 	for len(w.symbols) > symbol_count {
 		last := len(w.symbols) - 1
@@ -331,6 +397,70 @@ rollback_symbols :: proc(w: ^Writer, data_offset, symbol_count: int) {
 		delete(value)
 		resize(&w.symbols, last)
 	}
+	for len(w.strings) > string_count {
+		last := len(w.strings) - 1
+		value := w.strings[last]
+		delete_key(&w.string_indices, value)
+		delete(value)
+		resize(&w.strings, last)
+	}
+	resize(&w.instance_patches, patch_count)
+}
+
+write_string_pooled :: proc(w: ^Writer, value: string) {
+	if w.version < KINE_COMPACT_VERSION {
+		write_string(w, value)
+		return
+	}
+	if !w.pool_strings ||
+	   len(value) > KINE_POOL_STRING_MAX ||
+	   len(w.strings) >= KINE_MAX_SYMBOL_COUNT {
+		write_var_u32(w, max(u32))
+		write_string(w, value)
+		return
+	}
+	if w.string_indices == nil {
+		w.string_indices = make(map[string]u32)
+	}
+	if index, exists := w.string_indices[value]; exists {
+		write_var_u32(w, index * 2 + 1)
+		return
+	}
+	write_var_u32(w, u32(len(value)) * 2)
+	append(&w.data, ..transmute([]u8)value)
+	owned := strings.clone(value)
+	w.string_indices[owned] = u32(len(w.strings))
+	append(&w.strings, owned)
+}
+
+insert_bytes_at :: proc(w: ^Writer, pos: int, data: []u8) {
+	count := len(data)
+	if count == 0 {return}
+	old_len := len(w.data)
+	resize(&w.data, old_len + count)
+	for i := old_len - 1; i >= pos; i -= 1 {
+		w.data[i + count] = w.data[i]
+	}
+	copy(w.data[pos:pos + count], data)
+	for patch_index := len(w.instance_patches) - 1; patch_index >= 0; patch_index -= 1 {
+		patch := &w.instance_patches[patch_index]
+		if patch.offset < pos {break}
+		patch.offset += count
+	}
+}
+
+insert_packed_u32 :: proc(w: ^Writer, pos: int, value: u32) {
+	encoded: [5]u8
+	n := 0
+	remaining := value
+	for remaining >= 0x80 {
+		encoded[n] = u8(remaining) | 0x80
+		n += 1
+		remaining >>= 7
+	}
+	encoded[n] = u8(remaining)
+	n += 1
+	insert_bytes_at(w, pos, encoded[:n])
 }
 
 
@@ -405,6 +535,50 @@ read_var_u32 :: proc(r: ^Reader) -> (u32, bool) {
 		if byte & 0x80 == 0 {return value, true}
 	}
 	return 0, reader_fail(r, .Malformed_Record, "varuint did not terminate within 5 bytes")
+}
+
+read_var_u64 :: proc(r: ^Reader) -> (u64, bool) {
+	value: u64
+	for shift: u64 = 0; shift < 70; shift += 7 {
+		byte, ok := read_u8(r)
+		if !ok {return 0, false}
+		if shift == 63 && byte > 1 {
+			return 0, reader_fail(r, .Malformed_Record, "varuint is longer than 64 bits")
+		}
+		value |= u64(byte & 0x7f) << shift
+		if byte & 0x80 == 0 {return value, true}
+	}
+	return 0, reader_fail(r, .Malformed_Record, "varuint did not terminate within 10 bytes")
+}
+
+read_var_i64 :: proc(r: ^Reader) -> (i64, bool) {
+	value, ok := read_var_u64(r)
+	if !ok {return 0, false}
+	decoded := value >> 1
+	if value & 1 != 0 {decoded = ~decoded}
+	return transmute(i64)decoded, true
+}
+
+read_packed_u32 :: proc(r: ^Reader) -> (u32, bool) {
+	if r.version >= KINE_COMPACT_VERSION {return read_var_u32(r)}
+	return read_u32(r)
+}
+
+read_packed_i64 :: proc(r: ^Reader) -> (i64, bool) {
+	if r.version >= KINE_COMPACT_VERSION {return read_var_i64(r)}
+	return read_i64(r)
+}
+
+read_packed_i32 :: proc(r: ^Reader) -> (i32, bool) {
+	if r.version >= KINE_COMPACT_VERSION {
+		value, ok := read_var_i64(r)
+		if !ok {return 0, false}
+		if value < i64(min(i32)) || value > i64(max(i32)) {
+			return 0, reader_fail(r, .Malformed_Record, "packed integer is out of range")
+		}
+		return i32(value), true
+	}
+	return read_i32(r)
 }
 
 read_u64 :: proc(r: ^Reader) -> (u64, bool) {
@@ -567,6 +741,53 @@ read_symbol :: proc(r: ^Reader) -> (string, bool) {
 	if !valid {return "", false}
 	value := string(bytes)
 	append(&r.symbols, value)
+	return value, true
+}
+
+read_pooled_string :: proc(r: ^Reader) -> (string, bool) {
+	start := r.pos
+	code, ok := read_var_u32(r)
+	if !ok {return "", false}
+	if code == max(u32) {
+		return read_string_view(r)
+	}
+	if code & 1 != 0 {
+		index := int(code >> 1)
+		if index >= len(r.strings) {
+			return "", reader_fail_at(
+				r,
+				.Malformed_Record,
+				start,
+				"pooled string index %d is undefined (only %d strings precede it)",
+				index,
+				len(r.strings),
+			)
+		}
+		return r.strings[index], true
+	}
+	length := int(code >> 1)
+	if length > KINE_MAX_STRING_LENGTH {
+		return "", reader_fail_at(
+			r,
+			.Malformed_Record,
+			start,
+			"pooled string exceeds the %d byte string limit",
+			KINE_MAX_STRING_LENGTH,
+		)
+	}
+	if len(r.strings) >= KINE_MAX_SYMBOL_COUNT {
+		return "", reader_fail_at(
+			r,
+			.Malformed_Record,
+			start,
+			"string pool exceeds %d entries",
+			KINE_MAX_SYMBOL_COUNT,
+		)
+	}
+	bytes, valid := read_bytes(r, length)
+	if !valid {return "", false}
+	value := string(bytes)
+	append(&r.strings, value)
 	return value, true
 }
 
@@ -874,26 +1095,39 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 	switch id {
 	case .Axes:
 		value := cast(^datatypes.Axes)ptr
-		write_u8(w, value.X ? 1 : 0)
-		write_u8(w, value.Y ? 1 : 0)
-		write_u8(w, value.Z ? 1 : 0)
+		if w.version >= KINE_COMPACT_VERSION {
+			flags: u8 = 0
+			if value.X {flags |= 1}
+			if value.Y {flags |= 2}
+			if value.Z {flags |= 4}
+			write_u8(w, flags)
+		} else {
+			write_u8(w, value.X ? 1 : 0)
+			write_u8(w, value.Y ? 1 : 0)
+			write_u8(w, value.Z ? 1 : 0)
+		}
 	case .BrickColor:
 		value := cast(^datatypes.BrickColor)ptr
-		write_i32(w, value.number)
+		write_packed_i32(w, value.number)
 	case .CFrame:
 		value := cast(^datatypes.CFrame)ptr
-		write_coordinate(w, value.x)
-		write_coordinate(w, value.y)
-		write_coordinate(w, value.z)
-		write_coordinate(w, value.r00)
-		write_coordinate(w, value.r01)
-		write_coordinate(w, value.r02)
-		write_coordinate(w, value.r10)
-		write_coordinate(w, value.r11)
-		write_coordinate(w, value.r12)
-		write_coordinate(w, value.r20)
-		write_coordinate(w, value.r21)
-		write_coordinate(w, value.r22)
+		write_coordinates(
+			w,
+			[]f64 {
+				value.x,
+				value.y,
+				value.z,
+				value.r00,
+				value.r01,
+				value.r02,
+				value.r10,
+				value.r11,
+				value.r12,
+				value.r20,
+				value.r21,
+				value.r22,
+			},
+		)
 	case .Color3:
 		value := cast(^datatypes.Color3)ptr
 		write_f32(w, value.R)
@@ -901,7 +1135,7 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_f32(w, value.B)
 	case .ColorSequence:
 		value := cast(^datatypes.ColorSequence)ptr
-		write_u32(w, u32(len(value.Keypoints)))
+		write_packed_u32(w, u32(len(value.Keypoints)))
 		for keypoint in value.Keypoints {
 			write_f32(w, keypoint.Time)
 			write_f32(w, keypoint.Value.R)
@@ -925,10 +1159,10 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		if w.version >= 3 {
 
 			if value.object_kind == 2 {
-				write_u32(w, 0)
+				write_packed_u32(w, 0)
 				write_u8(w, 0)
 			} else {
-				write_u32(w, value.object_id)
+				write_packed_u32(w, value.object_id)
 				write_u8(w, value.object_kind)
 			}
 		}
@@ -937,12 +1171,23 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_f64(w, value.UnixTimestampMillis)
 	case .Faces:
 		value := cast(^datatypes.Faces)ptr
-		write_u8(w, value.Top ? 1 : 0)
-		write_u8(w, value.Bottom ? 1 : 0)
-		write_u8(w, value.Left ? 1 : 0)
-		write_u8(w, value.Right ? 1 : 0)
-		write_u8(w, value.Front ? 1 : 0)
-		write_u8(w, value.Back ? 1 : 0)
+		if w.version >= KINE_COMPACT_VERSION {
+			flags: u8 = 0
+			if value.Top {flags |= 1}
+			if value.Bottom {flags |= 2}
+			if value.Left {flags |= 4}
+			if value.Right {flags |= 8}
+			if value.Front {flags |= 16}
+			if value.Back {flags |= 32}
+			write_u8(w, flags)
+		} else {
+			write_u8(w, value.Top ? 1 : 0)
+			write_u8(w, value.Bottom ? 1 : 0)
+			write_u8(w, value.Left ? 1 : 0)
+			write_u8(w, value.Right ? 1 : 0)
+			write_u8(w, value.Front ? 1 : 0)
+			write_u8(w, value.Back ? 1 : 0)
+		}
 	case .Font:
 		value := cast(^datatypes.Font)ptr
 		has_face_bytes := datatypes.Font_Has_Memory(value^)
@@ -952,8 +1197,8 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		}
 		defer if !has_face_bytes {delete(family)}
 		write_string(w, family)
-		write_i64(w, i64(value.Weight))
-		write_i64(w, i64(value.Style))
+		write_packed_i64(w, i64(value.Weight))
+		write_packed_i64(w, i64(value.Style))
 
 
 		if w.version >= KINE_FONT_VERSION {
@@ -973,15 +1218,13 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		if value.Closed {flags |= 1}
 		if value.Linear {flags |= 2}
 		write_u8(w, flags)
-		write_u32(w, u32(len(value.Points)))
+		write_packed_u32(w, u32(len(value.Points)))
 		for point in value.Points {
-			write_coordinate(w, point.x)
-			write_coordinate(w, point.y)
-			write_coordinate(w, point.z)
+			write_coordinates(w, []f64{point.x, point.y, point.z})
 		}
 	case .NumberSequence:
 		value := cast(^datatypes.NumberSequence)ptr
-		write_u32(w, u32(len(value.Keypoints)))
+		write_packed_u32(w, u32(len(value.Keypoints)))
 		for keypoint in value.Keypoints {
 			write_f32(w, keypoint.Time)
 			write_f32(w, keypoint.Value)
@@ -989,10 +1232,8 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		}
 	case .PathWaypoint:
 		value := cast(^datatypes.PathWaypoint)ptr
-		write_coordinate(w, value.Position.x)
-		write_coordinate(w, value.Position.y)
-		write_coordinate(w, value.Position.z)
-		write_i64(w, i64(value.Action))
+		write_coordinates(w, []f64{value.Position.x, value.Position.y, value.Position.z})
+		write_packed_i64(w, i64(value.Action))
 		write_string(w, value.Label)
 	case .PhysicalProperties:
 		value := cast(^datatypes.PhysicalProperties)ptr
@@ -1009,12 +1250,10 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_f32(w, value.W)
 	case .Region3:
 		value := cast(^datatypes.Region3)ptr
-		write_coordinate(w, value.Min.x)
-		write_coordinate(w, value.Min.y)
-		write_coordinate(w, value.Min.z)
-		write_coordinate(w, value.Max.x)
-		write_coordinate(w, value.Max.y)
-		write_coordinate(w, value.Max.z)
+		write_coordinates(
+			w,
+			[]f64{value.Min.x, value.Min.y, value.Min.z, value.Max.x, value.Max.y, value.Max.z},
+		)
 	case .Region3int16:
 		value := cast(^datatypes.Region3int16)ptr
 		write_i16(w, value.Min.X)
@@ -1030,9 +1269,9 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 	case .TweenInfo:
 		value := cast(^datatypes.TweenInfo)ptr
 		write_f32(w, value.Time)
-		write_i64(w, i64(value.EasingStyle))
-		write_i64(w, i64(value.EasingDirection))
-		write_i32(w, value.RepeatCount)
+		write_packed_i64(w, i64(value.EasingStyle))
+		write_packed_i64(w, i64(value.EasingDirection))
+		write_packed_i32(w, value.RepeatCount)
 		write_u8(w, value.Reverses ? 1 : 0)
 		write_f32(w, value.DelayTime)
 	case .UDim:
@@ -1047,9 +1286,9 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_f32(w, value.Y_Offset)
 	case .UniqueId:
 		value := cast(^datatypes.UniqueId)ptr
-		write_i64(w, value.Random)
-		write_u32(w, value.Time)
-		write_u32(w, value.Index)
+		write_packed_i64(w, value.Random)
+		write_packed_u32(w, value.Time)
+		write_packed_u32(w, value.Index)
 	case .Vector2:
 		value := cast(^datatypes.Vector2)ptr
 		write_f32(w, value.X)
@@ -1060,9 +1299,7 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_i16(w, value.Y)
 	case .Vector3:
 		value := cast(^datatypes.Vector3)ptr
-		write_coordinate(w, value.x)
-		write_coordinate(w, value.y)
-		write_coordinate(w, value.z)
+		write_coordinates(w, []f64{value.x, value.y, value.z})
 	case .Vector3int16:
 		value := cast(^datatypes.Vector3int16)ptr
 		write_i16(w, value.X)
@@ -1100,23 +1337,33 @@ write_value :: proc(
 		write_u8(w, vm.ArgBoolean(L, value_index) ? 1 : 0)
 		return true
 	case .Number:
+		number := vm.ArgNumber(L, value_index)
+		if w.version >= KINE_COMPACT_VERSION &&
+		   number == math.trunc(number) &&
+		   number >= -9223372036854775808.0 &&
+		   number < 9223372036854775808.0 {
+			integer := i64(number)
+			if f64(integer) == number {
+				write_u8(w, u8(Value_Tag.CompactNumber))
+				write_var_i64(w, integer)
+				return true
+			}
+		}
 		write_u8(w, u8(Value_Tag.Number))
-		write_f64(w, vm.ArgNumber(L, value_index))
+		write_f64(w, number)
 		return true
 	case .Integer:
 		write_u8(w, u8(Value_Tag.Integer))
-		write_i64(w, vm.ArgInteger(L, value_index))
+		write_packed_i64(w, vm.ArgInteger(L, value_index))
 		return true
 	case .String:
 		write_u8(w, u8(Value_Tag.String))
-		write_string(w, vm.ArgString(L, value_index))
+		write_string_pooled(w, vm.ArgString(L, value_index))
 		return true
 	case .Vector:
 		write_u8(w, u8(Value_Tag.Vector3))
 		x, y, z := vm.ArgVector3(L, value_index)
-		write_coordinate(w, x)
-		write_coordinate(w, y)
-		write_coordinate(w, z)
+		write_coordinates(w, []f64{x, y, z})
 		return true
 	case .Userdata:
 		binding := vm.UserdataBindingOf(L, value_index)
@@ -1129,8 +1376,12 @@ write_value :: proc(
 				return writer_skip(w, "an EnumItem with no enum behind it")
 			}
 			write_u8(w, u8(Value_Tag.EnumItem))
-			write_string(w, item.enum_type.name)
-			write_i64(w, item.value)
+			if w.version >= KINE_COMPACT_VERSION {
+				write_symbol(w, item.enum_type.name)
+			} else {
+				write_string(w, item.enum_type.name)
+			}
+			write_packed_i64(w, item.value)
 			return true
 		}
 		if codec := datatypes.Find_Native_Codec_By_Binding(registry.datatypes, binding);
@@ -1184,7 +1435,11 @@ write_value :: proc(
 			return writer_skip(w, "%s has no serialized layout", binding.name)
 		}
 		write_u8(w, u8(Value_Tag.Userdata))
-		write_u16(w, u16(id))
+		if w.version >= KINE_COMPACT_VERSION {
+			write_var_u32(w, u32(id))
+		} else {
+			write_u16(w, u16(id))
+		}
 		return write_datatype_value(w, L, id, value_index)
 	case:
 		return writer_skip(w, "a value of Lua type %v", vm.TypeName(L, value_index))
@@ -1258,6 +1513,16 @@ read_datatype_value_record :: proc(
 ) -> bool {
 	switch id {
 	case .Axes:
+		if r.version >= KINE_COMPACT_VERSION {
+			flags, flags_ok := read_u8(r)
+			if !flags_ok {return false}
+			datatypes.Push_Axes(
+				L,
+				registry,
+				datatypes.Axes{X = flags & 1 != 0, Y = flags & 2 != 0, Z = flags & 4 != 0},
+			)
+			break
+		}
 		x, o1 := read_u8(r)
 		y, o2 := read_u8(r)
 		z, o3 := read_u8(r)
@@ -1266,7 +1531,7 @@ read_datatype_value_record :: proc(
 		}
 		datatypes.Push_Axes(L, registry, datatypes.Axes{X = x != 0, Y = y != 0, Z = z != 0})
 	case .BrickColor:
-		value, ok := read_i32(r)
+		value, ok := read_packed_i32(r)
 		if !ok {
 			return false
 		}
@@ -1305,7 +1570,7 @@ read_datatype_value_record :: proc(
 			datatypes.Color3{R = values[0], G = values[1], B = values[2]},
 		)
 	case .ColorSequence:
-		count, ok := read_u32(r)
+		count, ok := read_packed_u32(r)
 		if !ok {
 			return false
 		}
@@ -1345,7 +1610,7 @@ read_datatype_value_record :: proc(
 			uri = uri,
 		}
 		if r.version >= 3 {
-			object_id, id_ok := read_u32(r)
+			object_id, id_ok := read_packed_u32(r)
 			object_kind, kind_ok := read_u8(r)
 			if !id_ok || !kind_ok {
 				delete(uri)
@@ -1364,12 +1629,29 @@ read_datatype_value_record :: proc(
 		}
 		datatypes.Push_Content(L, registry, content)
 	case .DateTime:
-		millis, ok := read_i64(r)
+		millis, ok := read_f64(r)
 		if !ok {
 			return false
 		}
-		datatypes.Push_DateTime(L, registry, datatypes.DateTime{UnixTimestampMillis = f64(millis)})
+		datatypes.Push_DateTime(L, registry, datatypes.DateTime{UnixTimestampMillis = millis})
 	case .Faces:
+		if r.version >= KINE_COMPACT_VERSION {
+			flags, flags_ok := read_u8(r)
+			if !flags_ok {return false}
+			datatypes.Push_Faces(
+				L,
+				registry,
+				datatypes.Faces {
+					Top = flags & 1 != 0,
+					Bottom = flags & 2 != 0,
+					Left = flags & 4 != 0,
+					Right = flags & 8 != 0,
+					Front = flags & 16 != 0,
+					Back = flags & 32 != 0,
+				},
+			)
+			break
+		}
 		top, o1 := read_u8(r)
 		bottom, o2 := read_u8(r)
 		left, o3 := read_u8(r)
@@ -1396,8 +1678,8 @@ read_datatype_value_record :: proc(
 		if !ok {
 			return false
 		}
-		weight, o1 := read_i64(r)
-		style, o2 := read_i64(r)
+		weight, o1 := read_packed_i64(r)
+		style, o2 := read_packed_i64(r)
 		if !o1 || !o2 {
 			delete(family)
 			return false
@@ -1460,7 +1742,7 @@ read_datatype_value_record :: proc(
 			datatypes.NumberRange{Min = minimum, Max = maximum},
 		)
 	case .NumberSequence:
-		count, ok := read_u32(r)
+		count, ok := read_packed_u32(r)
 		if !ok {
 			return false
 		}
@@ -1493,7 +1775,7 @@ read_datatype_value_record :: proc(
 		if !flags_ok {
 			return false
 		}
-		count, ok := read_u32(r)
+		count, ok := read_packed_u32(r)
 		if !ok {
 			return false
 		}
@@ -1522,7 +1804,7 @@ read_datatype_value_record :: proc(
 		if !read_coordinates(r, values[:]) {
 			return false
 		}
-		action, o1 := read_i64(r)
+		action, o1 := read_packed_i64(r)
 		label, o2 := read_string(r)
 		if !o1 || !o2 {
 			return false
@@ -1613,9 +1895,9 @@ read_datatype_value_record :: proc(
 		)
 	case .TweenInfo:
 		time, o1 := read_f32(r)
-		style, o2 := read_i64(r)
-		direction, o3 := read_i64(r)
-		repeat, o4 := read_i32(r)
+		style, o2 := read_packed_i64(r)
+		direction, o3 := read_packed_i64(r)
+		repeat, o4 := read_packed_i32(r)
 		reverses, o5 := read_u8(r)
 		delay, o6 := read_f32(r)
 		if !o1 || !o2 || !o3 || !o4 || !o5 || !o6 {
@@ -1656,9 +1938,9 @@ read_datatype_value_record :: proc(
 			},
 		)
 	case .UniqueId:
-		random, o1 := read_i64(r)
-		time, o2 := read_u32(r)
-		index, o3 := read_u32(r)
+		random, o1 := read_packed_i64(r)
+		time, o2 := read_packed_u32(r)
+		index, o3 := read_packed_u32(r)
 		if !o1 || !o2 || !o3 {
 			return false
 		}
@@ -1744,7 +2026,7 @@ value_tag_name :: proc(tag_byte: u8) -> string {
 		return "nil"
 	case .Boolean:
 		return "Boolean"
-	case .Number:
+	case .Number, .CompactNumber:
 		return "number"
 	case .Integer:
 		return "integer"
@@ -1760,6 +2042,8 @@ value_tag_name :: proc(tag_byte: u8) -> string {
 		return "extension datatype"
 	case .InstanceReference:
 		return "instance reference"
+	case .ScriptBytecode:
+		return "script bytecode"
 	}
 	return fmt.tprintf("unknown tag %d", int(tag_byte))
 }
@@ -1789,13 +2073,36 @@ read_value_record :: proc(
 		vm.PushNumber(L, value)
 		return true
 	case .Integer:
-		value, ok := read_i64(r)
+		value, ok := read_packed_i64(r)
 		if !ok {
 			return false
 		}
 		vm.PushInteger(L, value)
 		return true
+	case .CompactNumber:
+		if r.version < KINE_COMPACT_VERSION {
+			return reader_fail(
+				r,
+				.Unknown_Value_Tag,
+				"compact numbers need KINE version %d",
+				KINE_COMPACT_VERSION,
+			)
+		}
+		value, ok := read_var_i64(r)
+		if !ok {
+			return false
+		}
+		vm.PushNumber(L, f64(value))
+		return true
 	case .String:
+		if r.version >= KINE_COMPACT_VERSION {
+			value, ok := read_pooled_string(r)
+			if !ok {
+				return false
+			}
+			vm.PushString(L, value)
+			return true
+		}
 		value, ok := read_string(r)
 		if !ok {
 			return false
@@ -1804,15 +2111,20 @@ read_value_record :: proc(
 		delete(value)
 		return true
 	case .Vector3:
-		x, o1 := read_coordinate(r)
-		y, o2 := read_coordinate(r)
-		z, o3 := read_coordinate(r)
-		if !o1 || !o2 || !o3 {
+		values := [3]f64{}
+		if !read_coordinates(r, values[:]) {
 			return false
 		}
-		vm.PushVector3(L, f64(x), f64(y), f64(z))
+		vm.PushVector3(L, values[0], values[1], values[2])
 		return true
 	case .Userdata:
+		if r.version >= KINE_COMPACT_VERSION {
+			id, ok := read_var_u32(r)
+			if !ok {
+				return false
+			}
+			return read_datatype_value(r, L, registry.datatypes, Datatype_Id(id))
+		}
 		id, ok := read_u16(r)
 		if !ok {
 			return false
@@ -1868,6 +2180,18 @@ read_value_record :: proc(
 		delete(type_name)
 		return true
 	case .EnumItem:
+		if r.version >= KINE_COMPACT_VERSION {
+			enum_name, ok := read_symbol(r)
+			if !ok {
+				return false
+			}
+			value, value_ok := read_packed_i64(r)
+			if !value_ok {
+				return false
+			}
+			_ = enums.Push_Item_By_Value(L, registry.enums, enum_name, value)
+			return true
+		}
 		enum_name, ok := read_string(r)
 		if !ok {
 			return false
@@ -1886,6 +2210,12 @@ read_value_record :: proc(
 			r,
 			.Unknown_Value_Tag,
 			"instance references are only supported on reference properties",
+		)
+	case .ScriptBytecode:
+		return reader_fail(
+			r,
+			.Unknown_Value_Tag,
+			"script bytecode is only supported on script Source properties",
 		)
 	case:
 		return reader_fail(
@@ -1985,6 +2315,8 @@ read_class_property :: proc(
 	}
 	offset := len(w.data)
 	symbol_count := len(w.symbols)
+	string_count := len(w.strings)
+	patch_count := len(w.instance_patches)
 	write_symbol(w, property)
 	if w.version >= KINE_REFERENCE_VERSION && property_is_instance_reference(object, property) {
 		if target := classes.Object_From_Argument(L, base + 1); target != nil {
@@ -1995,8 +2327,12 @@ read_class_property :: proc(
 			return true
 		}
 	}
-	if !write_value(w, L, registry, base + 1) {
-		rollback_symbols(w, offset, symbol_count)
+	pooling := w.pool_strings
+	if property == "Source" {w.pool_strings = false}
+	wrote_value := write_value(w, L, registry, base + 1)
+	w.pool_strings = pooling
+	if !wrote_value {
+		rollback_write(w, offset, symbol_count, string_count, patch_count)
 		vm.SetStackTop(L, base)
 		return writer_skip_context(w, "property %s", property)
 	}
@@ -2075,6 +2411,140 @@ report_skip :: proc(w: ^Writer, object: ^classes.Object, format: string, args: .
 	fmt.eprintf("[kine] skipped %s of %s: %s\n", what, label, warning)
 }
 
+write_script_source_exported :: proc(
+	w: ^Writer,
+	L: ^vm.State,
+	registry: ^classes.Registry,
+	object: ^classes.Object,
+) -> bool {
+	common := classes.Script_Common_Of(object)
+	if common == nil {
+		return writer_fatal(
+			w,
+			.Script_Compile_Failed,
+			"script %s has no script state to export",
+			classes.Get_Full_Name(object),
+		)
+	}
+	if w.embed_assets && len(common.source) > 0 {
+		luauh.luau_visit_string_literals(
+			raw_data(common.source),
+			uintptr(len(common.source)),
+			serialize_script_asset,
+			w,
+		)
+	}
+	write_symbol(w, "Source")
+	write_u8(w, u8(Value_Tag.ScriptBytecode))
+	if len(common.bytecode) > 0 {
+		write_var_u32(w, writer_intern_bytecode(w, common.bytecode))
+		return true
+	}
+	if len(common.source) == 0 {
+		write_var_u32(w, max(u32))
+		return true
+	}
+	vm_state := registry.vm_state
+	if vm_state == nil {
+		return writer_fatal(
+			w,
+			.Script_Compile_Failed,
+			"script %s has no script VM to compile with",
+			classes.Get_Full_Name(object),
+		)
+	}
+	options := vm_state.compile_options
+	options.optimization_level = 2
+	options.debug_level = 0
+	options.coverage_level = 0
+	bytecode, err := vm.Compile_To_Bytecode(
+		vm_state,
+		L,
+		common.source,
+		classes.Get_Full_Name(object),
+		&options,
+	)
+	if err != "" || bytecode == nil {
+		detail := err
+		if detail == "" {
+			detail = "luau_compile returned nil"
+		}
+		failed := writer_fatal(
+			w,
+			.Script_Compile_Failed,
+			"could not compile script %s for export: %s",
+			classes.Get_Full_Name(object),
+			detail,
+		)
+		if err != "" {delete(err)}
+		delete(bytecode)
+		return failed
+	}
+	defer delete(err)
+	write_var_u32(w, writer_intern_bytecode(w, bytecode))
+	delete(bytecode)
+	return true
+}
+
+writer_intern_bytecode :: proc(w: ^Writer, payload: []u8) -> u32 {
+	if w.bytecode_indices == nil {
+		w.bytecode_indices = make(map[string]u32)
+	}
+	if index, exists := w.bytecode_indices[string(payload)]; exists {
+		return index
+	}
+	owned := make([]u8, len(payload))
+	copy(owned, payload)
+	index := u32(len(w.bytecode_pool))
+	append(&w.bytecode_pool, owned)
+	w.bytecode_indices[string(owned)] = index
+	return index
+}
+
+write_bytecode_pool :: proc(w: ^Writer) {
+	write_packed_u32(w, u32(len(w.bytecode_pool)))
+	for entry in w.bytecode_pool {
+		write_var_u32(w, u32(len(entry)))
+		append(&w.data, ..entry[:])
+	}
+}
+
+read_bytecode_pool :: proc(r: ^Reader) -> bool {
+	count, ok := read_packed_u32(r)
+	if !ok {
+		return reader_context(r, "while reading the script bytecode pool count")
+	}
+	if u64(count) > u64(len(r.data) - r.pos) {
+		return reader_fail(
+			r,
+			.Malformed_Record,
+			"script bytecode pool declares %d entries but only %d bytes remain",
+			int(count),
+			len(r.data) - r.pos,
+		)
+	}
+	for i in 0 ..< int(count) {
+		length, length_ok := read_var_u32(r)
+		if !length_ok || length > KINE_MAX_STRING_LENGTH {
+			return reader_fail(
+				r,
+				.Malformed_Record,
+				"script bytecode pool entry %d declares %d bytes",
+				i,
+				int(length),
+			)
+		}
+		bytes, bytes_ok := read_bytes(r, int(length))
+		if !bytes_ok {
+			return reader_context(r, "while reading script bytecode pool entry %d", i)
+		}
+		owned := make([]u8, len(bytes))
+		copy(owned, bytes)
+		append(&r.bytecode_pool, owned)
+	}
+	return true
+}
+
 write_instance :: proc(
 	w: ^Writer,
 	L: ^vm.State,
@@ -2104,9 +2574,17 @@ write_instance :: proc(
 	}
 	write_symbol(w, object.name)
 	write_u8(w, object.archivable ? 1 : 0)
-	write_i64(w, object.unique_id.Random)
-	write_u32(w, object.unique_id.Time)
-	write_u32(w, object.unique_id.Index)
+	if w.version < KINE_COMPACT_VERSION {
+		if is_export_version(w.version) {
+			write_i64(w, 0)
+			write_u32(w, 0)
+			write_u32(w, 0)
+		} else {
+			write_i64(w, object.unique_id.Random)
+			write_u32(w, object.unique_id.Time)
+			write_u32(w, object.unique_id.Index)
+		}
+	}
 
 	properties, cached := w.class_properties[object.class]
 	if !cached {
@@ -2115,15 +2593,15 @@ write_instance :: proc(
 	}
 
 
-	write_u32(w, 0)
-	property_count_offset := len(w.data) - 4
+	property_section := len(w.data)
+	if w.version < KINE_COMPACT_VERSION {write_u32(w, 0)}
 	property_count: u32 = 0
 
 	if len(object.tags) > 0 {
 		tags := strings.join(object.tags[:], "\x00")
 		write_symbol(w, "Tags")
 		write_u8(w, u8(Value_Tag.String))
-		write_string(w, tags)
+		write_string_pooled(w, tags)
 		delete(tags)
 		property_count += 1
 	}
@@ -2222,6 +2700,15 @@ write_instance :: proc(
 		   (property == "Active" || property == "CurrentPosition") {
 			continue
 		}
+		if is_export_version(w.version) && property == "Source" {
+			if _, is_script := classes.Script_Kind_Of(object); is_script {
+				if write_script_source_exported(w, L, registry, object) {
+					property_count += 1
+					continue
+				}
+				return false
+			}
+		}
 		if read_class_property(w, L, registry, object, descriptor, object.class.name, property) {
 			property_count += 1
 			continue
@@ -2275,6 +2762,8 @@ write_instance :: proc(
 		vm.PushRegistryReference(L, ref)
 		offset := len(w.data)
 		symbol_count := len(w.symbols)
+		string_count := len(w.strings)
+		patch_count := len(w.instance_patches)
 		write_symbol(w, key)
 		target := classes.Object_From_Argument(L, base + 1)
 		if w.version >= KINE_REFERENCE_VERSION && target != nil {
@@ -2285,17 +2774,21 @@ write_instance :: proc(
 		} else if write_value(w, L, registry, base + 1) {
 			property_count += 1
 		} else {
-			rollback_symbols(w, offset, symbol_count)
+			rollback_write(w, offset, symbol_count, string_count, patch_count)
 			report_skip(w, object, "property %q", key)
 		}
 		vm.SetStackTop(L, base)
 	}
 	delete(extras)
-	patch_u32(w, property_count_offset, property_count)
+	if w.version >= KINE_COMPACT_VERSION {
+		insert_packed_u32(w, property_section, property_count)
+	} else {
+		patch_u32(w, property_section, property_count)
+	}
 
 
-	write_u32(w, 0)
-	attribute_count_offset := len(w.data) - 4
+	attribute_section := len(w.data)
+	if w.version < KINE_COMPACT_VERSION {write_u32(w, 0)}
 	attribute_count: u32 = 0
 	for attribute in object.attributes {
 		base := vm.StackTop(L)
@@ -2303,22 +2796,28 @@ write_instance :: proc(
 
 		offset := len(w.data)
 		symbol_count := len(w.symbols)
+		string_count := len(w.strings)
+		patch_count := len(w.instance_patches)
 		write_symbol(w, attribute.name)
 		if write_value(w, L, registry, base + 1) {
 			attribute_count += 1
 			vm.SetStackTop(L, base)
 			continue
 		}
-		rollback_symbols(w, offset, symbol_count)
+		rollback_write(w, offset, symbol_count, string_count, patch_count)
 		vm.SetStackTop(L, base)
 		writer_skip_context(w, "%s", instance_label(object))
 		report_skip(w, object, "attribute %q", attribute.name)
 	}
-	patch_u32(w, attribute_count_offset, attribute_count)
+	if w.version >= KINE_COMPACT_VERSION {
+		insert_packed_u32(w, attribute_section, attribute_count)
+	} else {
+		patch_u32(w, attribute_section, attribute_count)
+	}
 
 
-	write_u32(w, 0)
-	child_count_offset := len(w.data) - 4
+	child_section := len(w.data)
+	if w.version < KINE_COMPACT_VERSION {write_u32(w, 0)}
 	child_count: u32 = 0
 	for child in object.children {
 		if child == nil || child == object || !child.archivable {
@@ -2329,15 +2828,22 @@ write_instance :: proc(
 		}
 		offset := len(w.data)
 		symbol_count := len(w.symbols)
+		string_count := len(w.strings)
+		patch_count := len(w.instance_patches)
 		if write_instance(w, L, registry, child) {
 			child_count += 1
 			continue
 		}
-		rollback_symbols(w, offset, symbol_count)
+		if writer_has_fatal(w) {return false}
+		rollback_write(w, offset, symbol_count, string_count, patch_count)
 		writer_skip_context(w, "%s", instance_label(child))
 		report_skip(w, object, "child")
 	}
-	patch_u32(w, child_count_offset, child_count)
+	if w.version >= KINE_COMPACT_VERSION {
+		insert_packed_u32(w, child_section, child_count)
+	} else {
+		patch_u32(w, child_section, child_count)
+	}
 
 	return true
 }
@@ -2592,23 +3098,25 @@ read_instance :: proc(
 	}
 	object.archivable = archivable != 0
 
-	random, o1 := read_i64(r)
-	time, o2 := read_u32(r)
-	index, o3 := read_u32(r)
-	if !o1 || !o2 || !o3 {
-		classes.Destroy_Hierarchy(object)
-		return nil, reader_context(
-			r,
-			"while reading the unique id of %s %q",
-			class_name,
-			object.name,
-		)
-	}
-	if !r.fresh_unique_ids {
-		object.unique_id = datatypes.UniqueId {
-			Random = random,
-			Time   = time,
-			Index  = index,
+	if r.version < KINE_COMPACT_VERSION {
+		random, o1 := read_i64(r)
+		time, o2 := read_u32(r)
+		index, o3 := read_u32(r)
+		if !o1 || !o2 || !o3 {
+			classes.Destroy_Hierarchy(object)
+			return nil, reader_context(
+				r,
+				"while reading the unique id of %s %q",
+				class_name,
+				object.name,
+			)
+		}
+		if !r.fresh_unique_ids && !is_export_version(r.version) {
+			object.unique_id = datatypes.UniqueId {
+				Random = random,
+				Time   = time,
+				Index  = index,
+			}
 		}
 	}
 
@@ -2628,7 +3136,7 @@ read_instance :: proc(
 		parent.parent == nil &&
 		classes.Is_A(parent, "DataModel") &&
 		classes.Is_A(object, "Service")
-	property_count, property_count_ok := read_u32(r)
+	property_count, property_count_ok := read_packed_u32(r)
 	if !property_count_ok {
 		classes.Destroy_Hierarchy(object)
 		return nil, reader_context(
@@ -2652,7 +3160,15 @@ read_instance :: proc(
 		}
 		if key == "Tags" && r.pos < len(r.data) && r.data[r.pos] == u8(Value_Tag.String) {
 			r.pos += 1
-			tags, tags_ok := read_string(r)
+			tags: string
+			tags_owned := false
+			tags_ok: bool
+			if r.version >= KINE_COMPACT_VERSION {
+				tags, tags_ok = read_pooled_string(r)
+			} else {
+				tags, tags_ok = read_string(r)
+				tags_owned = true
+			}
 			if !tags_ok {
 				classes.Destroy_Hierarchy(object)
 				return nil, reader_context(
@@ -2667,7 +3183,44 @@ read_instance :: proc(
 				tag, _ := strings.split_iterator(&remaining, "\x00")
 				if classes.Tag_Name_Is_Valid(tag) {classes.Object_Add_Tag(object, tag)}
 			}
-			delete(tags)
+			if tags_owned {delete(tags)}
+			continue
+		}
+		if key == "Source" &&
+		   is_export_version(r.version) &&
+		   r.pos < len(r.data) &&
+		   r.data[r.pos] == u8(Value_Tag.ScriptBytecode) {
+			r.pos += 1
+			index, index_ok := read_var_u32(r)
+			if !index_ok {
+				classes.Destroy_Hierarchy(object)
+				return nil, reader_context(
+					r,
+					"while reading the bytecode index of %s %q",
+					class_name,
+					object.name,
+				)
+			}
+			if index == max(u32) {
+				continue
+			}
+			if int(index) >= len(r.bytecode_pool) {
+				classes.Destroy_Hierarchy(object)
+				return nil, reader_fail(
+					r,
+					.Malformed_Record,
+					"script bytecode index %d of %s %q is outside the pool of %d entries",
+					int(index),
+					class_name,
+					object.name,
+					len(r.bytecode_pool),
+				)
+			}
+			if unsupported_class == "" {
+				if common := classes.Script_Common_Of(object); common != nil {
+					classes.Script_Common_Set_Bytecode(L, common, r.bytecode_pool[index], false)
+				}
+			}
 			continue
 		}
 		if unsupported_class != "" &&
@@ -2810,7 +3363,7 @@ read_instance :: proc(
 	}
 
 
-	attribute_count, attribute_count_ok := read_u32(r)
+	attribute_count, attribute_count_ok := read_packed_u32(r)
 	if !attribute_count_ok {
 		classes.Destroy_Hierarchy(object)
 		return nil, reader_context(
@@ -2860,7 +3413,7 @@ read_instance :: proc(
 	}
 
 
-	child_count, child_count_ok := read_u32(r)
+	child_count, child_count_ok := read_packed_u32(r)
 	if !child_count_ok {
 		classes.Destroy_Hierarchy(object)
 		return nil, reader_context(
@@ -2871,7 +3424,9 @@ read_instance :: proc(
 		)
 	}
 	remaining_bytes := len(r.data) - r.pos
-	if u64(child_count) > u64(remaining_bytes) / KINE_MIN_INSTANCE_RECORD_BYTES {
+	min_record := KINE_MIN_INSTANCE_RECORD_BYTES
+	if r.version >= KINE_COMPACT_VERSION {min_record = 6}
+	if u64(child_count) > u64(remaining_bytes) / u64(min_record) {
 		classes.Destroy_Hierarchy(object)
 		return nil, reader_fail(
 			r,
@@ -2949,11 +3504,15 @@ write_asset_table :: proc(w: ^Writer) -> bool {
 		}
 	}
 
-	write_u32(w, u32(count))
+	write_packed_u32(w, u32(count))
 	for id in w.used_ids {
 		entry, _ := writer_find_asset(w, id)
 		write_string(w, entry.id)
-		write_string(w, entry.path)
+		if is_export_version(w.version) && entry.kind != .Path_File {
+			write_string(w, "")
+		} else {
+			write_string(w, entry.path)
+		}
 		write_u8(w, u8(entry.kind))
 		write_var_u32(w, u32(len(entry.bytes)))
 		append(&w.data, ..entry.bytes)
@@ -2963,7 +3522,7 @@ write_asset_table :: proc(w: ^Writer) -> bool {
 
 
 read_asset_table :: proc(r: ^Reader) -> bool {
-	count, ok := read_u32(r)
+	count, ok := read_packed_u32(r)
 	if !ok {
 		return reader_context(r, "while reading the asset count")
 	}
@@ -3053,6 +3612,8 @@ KINE_TERRAIN_MAX_COORDINATE :: 16000
 KINE_TERRAIN_MAX_MATERIAL_COLOURS :: 4096
 
 KINE_TERRAIN_CELL_BYTES :: 17
+KINE_TERRAIN_CELL_BYTES_VARIANT :: 18
+KINE_TERRAIN_CELL_BYTES_COMPACT :: 12
 
 
 KINE_TERRAIN_HEADER_BYTES :: 45
@@ -3062,6 +3623,7 @@ Kine_Terrain_Cell :: struct {
 	material:  u32,
 	occupancy: f32,
 	water:     f32,
+	variant:   u8,
 }
 
 
@@ -3079,6 +3641,7 @@ Kine_Terrain :: struct {
 	water_wave_size:    f32,
 	water_wave_speed:   f32,
 	material_colours:   map[u32]datatypes.Color3,
+	variant_name:       string,
 }
 
 
@@ -3089,6 +3652,7 @@ Kine_Terrain_Destroy :: proc(terrain: ^Kine_Terrain) {
 	delete(terrain.cells)
 	delete(terrain.material_colours)
 	delete(terrain.material_variant)
+	delete(terrain.variant_name)
 	terrain^ = Kine_Terrain{}
 }
 
@@ -3128,6 +3692,9 @@ write_terrain_table :: proc(w: ^Writer, terrain: ^Kine_Terrain) -> bool {
 	write_f32(w, terrain.water_color.G)
 	write_f32(w, terrain.water_color.B)
 	if w.version >= 7 {write_string(w, terrain.material_variant)}
+	if w.version >= KINE_TERRAIN_VARIANT_VERSION {
+		write_string(w, terrain.variant_name)
+	}
 
 	colour_count: u32 = 0
 	if terrain.material_colours != nil {
@@ -3135,7 +3702,7 @@ write_terrain_table :: proc(w: ^Writer, terrain: ^Kine_Terrain) -> bool {
 			colour_count += 1
 		}
 	}
-	write_u32(w, colour_count)
+	write_packed_u32(w, colour_count)
 	if colour_count > 0 {
 
 
@@ -3151,21 +3718,45 @@ write_terrain_table :: proc(w: ^Writer, terrain: ^Kine_Terrain) -> bool {
 		})
 		for material in keys {
 			colour := terrain.material_colours[material]
-			write_u32(w, material)
+			write_packed_u32(w, material)
 			write_f32(w, colour.R)
 			write_f32(w, colour.G)
 			write_f32(w, colour.B)
 		}
 	}
 
-	write_u32(w, u32(len(terrain.cells)))
-	for cell in terrain.cells {
-		write_i32(w, cell.x)
-		write_i32(w, cell.y)
-		write_i32(w, cell.z)
+	write_packed_u32(w, u32(len(terrain.cells)))
+	sorted_cells := make([]Kine_Terrain_Cell, len(terrain.cells))
+	copy(sorted_cells, terrain.cells[:])
+	defer delete(sorted_cells)
+	sort.quick_sort_proc(sorted_cells, proc(a, b: Kine_Terrain_Cell) -> int {
+		if a.x != b.x {return -1 if a.x < b.x else 1}
+		if a.y != b.y {return -1 if a.y < b.y else 1}
+		if a.z != b.z {return -1 if a.z < b.z else 1}
+		return 0
+	})
+	for cell in sorted_cells {
+		if w.version >= KINE_COMPACT_VERSION {
+			if cell.x < i32(min(i16)) ||
+			   cell.x > i32(max(i16)) ||
+			   cell.y < i32(min(i16)) ||
+			   cell.y > i32(max(i16)) ||
+			   cell.z < i32(min(i16)) ||
+			   cell.z > i32(max(i16)) {
+				return writer_skip(w, "terrain cell coordinates are out of range")
+			}
+			write_i16(w, i16(cell.x))
+			write_i16(w, i16(cell.y))
+			write_i16(w, i16(cell.z))
+		} else {
+			write_i32(w, cell.x)
+			write_i32(w, cell.y)
+			write_i32(w, cell.z)
+		}
 		write_u8(w, u8(cell.material))
 		kine_write_fixed16(w, cell.occupancy)
 		kine_write_fixed16(w, cell.water)
+		if w.version >= KINE_TERRAIN_VARIANT_VERSION {write_u8(w, cell.variant)}
 	}
 	return true
 }
@@ -3256,8 +3847,15 @@ read_terrain_table :: proc(r: ^Reader, out: ^Kine_Terrain) -> bool {
 		if !variant_ok {return reader_context(r, "while reading the terrain material variant")}
 		table.material_variant = variant
 	}
+	if r.version >= KINE_TERRAIN_VARIANT_VERSION {
+		variant_name, variant_name_ok := read_string(r)
+		if !variant_name_ok {
+			return reader_context(r, "while reading the terrain variant name")
+		}
+		table.variant_name = variant_name
+	}
 
-	colour_count, colour_count_ok := read_u32(r)
+	colour_count, colour_count_ok := read_packed_u32(r)
 	if !colour_count_ok {
 		return reader_context(r, "while reading the terrain material colour count")
 	}
@@ -3271,7 +3869,7 @@ read_terrain_table :: proc(r: ^Reader, out: ^Kine_Terrain) -> bool {
 		)
 	}
 	for i in 0 ..< int(colour_count) {
-		material, material_ok := read_u32(r)
+		material, material_ok := read_packed_u32(r)
 		if !material_ok {
 			return reader_context(r, "while reading material colour %d", i)
 		}
@@ -3285,7 +3883,7 @@ read_terrain_table :: proc(r: ^Reader, out: ^Kine_Terrain) -> bool {
 	}
 
 	count_offset := r.pos
-	count, count_ok := read_u32(r)
+	count, count_ok := read_packed_u32(r)
 	if !count_ok {
 		return reader_context(r, "while reading the terrain cell count")
 	}
@@ -3301,30 +3899,64 @@ read_terrain_table :: proc(r: ^Reader, out: ^Kine_Terrain) -> bool {
 	}
 
 
+	cell_stride := KINE_TERRAIN_CELL_BYTES
+	if r.version >= KINE_TERRAIN_VARIANT_VERSION {cell_stride = KINE_TERRAIN_CELL_BYTES_VARIANT}
+	if r.version >= KINE_COMPACT_VERSION {cell_stride = KINE_TERRAIN_CELL_BYTES_COMPACT}
+	coord_size := 4
+	if cell_stride == KINE_TERRAIN_CELL_BYTES_COMPACT {coord_size = 2}
 	available := len(r.data) - r.pos
-	if i64(count) * KINE_TERRAIN_CELL_BYTES > i64(available) {
+	if i64(count) * i64(cell_stride) > i64(available) {
 		return reader_fail_at(
 			r,
 			.Terrain_Cell_Count_Exceeded,
 			count_offset,
 			"terrain claims %d cells needing %d bytes but only %d remain",
 			count,
-			int(i64(count) * KINE_TERRAIN_CELL_BYTES),
+			int(i64(count) * i64(cell_stride)),
 			available,
 		)
 	}
 
 	table.cells = make([dynamic]Kine_Terrain_Cell, 0, int(count))
+	resize(&table.cells, int(count))
+	cell_bytes := r.data[r.pos:r.pos + int(count) * cell_stride]
 	for i in 0 ..< int(count) {
-		x, x_ok := read_i32(r)
-		y, y_ok := read_i32(r)
-		z, z_ok := read_i32(r)
-		material, material_ok := read_u8(r)
-		occupancy, occupancy_ok := kine_read_fixed16(r)
-		water, water_ok := kine_read_fixed16(r)
-		if !x_ok || !y_ok || !z_ok || !material_ok || !occupancy_ok || !water_ok {
-			return reader_context(r, "while reading terrain cell %d of %d", i, count)
+		base := i * cell_stride
+		x: i32
+		y: i32
+		z: i32
+		if coord_size == 2 {
+			x = i32(transmute(i16)[2]u8{cell_bytes[base], cell_bytes[base + 1]})
+			y = i32(transmute(i16)[2]u8{cell_bytes[base + 2], cell_bytes[base + 3]})
+			z = i32(transmute(i16)[2]u8{cell_bytes[base + 4], cell_bytes[base + 5]})
+		} else {
+			x = transmute(i32)[4]u8 {
+				cell_bytes[base],
+				cell_bytes[base + 1],
+				cell_bytes[base + 2],
+				cell_bytes[base + 3],
+			}
+			y = transmute(i32)[4]u8 {
+				cell_bytes[base + 4],
+				cell_bytes[base + 5],
+				cell_bytes[base + 6],
+				cell_bytes[base + 7],
+			}
+			z = transmute(i32)[4]u8 {
+				cell_bytes[base + 8],
+				cell_bytes[base + 9],
+				cell_bytes[base + 10],
+				cell_bytes[base + 11],
+			}
 		}
+		fields_at := base + 3 * coord_size
+		material := cell_bytes[fields_at]
+		occupancy :=
+			f32(transmute(u16)[2]u8{cell_bytes[fields_at + 1], cell_bytes[fields_at + 2]}) /
+			65535.0
+		water :=
+			f32(transmute(u16)[2]u8{cell_bytes[fields_at + 3], cell_bytes[fields_at + 4]}) /
+			65535.0
 		if x < -KINE_TERRAIN_MAX_COORDINATE ||
 		   x > KINE_TERRAIN_MAX_COORDINATE ||
 		   y < -KINE_TERRAIN_MAX_COORDINATE ||
@@ -3343,18 +3975,19 @@ read_terrain_table :: proc(r: ^Reader, out: ^Kine_Terrain) -> bool {
 				KINE_TERRAIN_MAX_COORDINATE,
 			)
 		}
-		append(
-			&table.cells,
-			Kine_Terrain_Cell {
-				x = x,
-				y = y,
-				z = z,
-				material = u32(material),
-				occupancy = occupancy,
-				water = water,
-			},
-		)
+		variant: u8 = 0
+		if cell_stride > fields_at - base + 5 {variant = cell_bytes[fields_at + 5]}
+		table.cells[i] = Kine_Terrain_Cell {
+			x         = x,
+			y         = y,
+			z         = z,
+			material  = u32(material),
+			occupancy = occupancy,
+			water     = water,
+			variant   = variant,
+		}
 	}
+	r.pos += int(count) * cell_stride
 
 
 	if out != nil {
@@ -3362,6 +3995,7 @@ read_terrain_table :: proc(r: ^Reader, out: ^Kine_Terrain) -> bool {
 		table.cells = nil
 		table.material_colours = nil
 		table.material_variant = ""
+		table.variant_name = ""
 	}
 	return true
 }
@@ -3383,14 +4017,14 @@ Serialize :: proc(
 	[]u8,
 	Error,
 ) {
-	if format_version < KINE_LEGACY_VERSION || format_version > KINE_VERSION {
+	if format_version < KINE_LEGACY_VERSION || format_version > KINE_MAX_VERSION {
 		return nil, Error_Make(
 			.Unsupported_Version,
 			-1,
 			"cannot save KINE version %d (supported versions %d through %d)",
 			format_version,
 			KINE_LEGACY_VERSION,
-			KINE_VERSION,
+			KINE_MAX_VERSION,
 		)
 	}
 	return serialize(
@@ -3457,6 +4091,22 @@ serialize :: proc(
 		)
 	}
 	if err := scene_table_validate(scenes, start_scene); !Error_Is_None(err) {return nil, err}
+	if is_export_version(version) {
+		for scene in scenes {
+			if len(scene.data) >= 5 &&
+			   string(scene.data[:4]) == KINE_MAGIC &&
+			   !is_export_version(scene.data[4]) {
+				return nil, Error_Make(
+					.Unsupported_Version,
+					-1,
+					"scene %q is KINE version %d; an exported game needs every scene at version %d",
+					scene.name,
+					int(scene.data[4]),
+					KINE_EXPORT_VERSION,
+				)
+			}
+		}
+	}
 	if registry == nil {
 		return nil, Error_Make(.Invalid_Argument, -1, "the class registry is nil")
 	}
@@ -3482,6 +4132,8 @@ serialize :: proc(
 		version           = version,
 		class_properties  = make(map[^classes.Class_Info][dynamic]string),
 		symbol_indices    = make(map[string]u32),
+		bytecode_indices  = make(map[string]u32),
+		pool_strings      = true,
 	}
 
 
@@ -3505,11 +4157,18 @@ serialize :: proc(
 		}
 		delete(tree.path_assets)
 		delete(tree.warn)
+		Error_Delete(&tree.fatal)
 		delete(tree.instance_indices)
 		delete(tree.instance_patches)
 		for symbol in tree.symbols {delete(symbol)}
 		delete(tree.symbols)
 		delete(tree.symbol_indices)
+		for entry in tree.bytecode_pool {delete(entry)}
+		delete(tree.bytecode_pool)
+		delete(tree.bytecode_indices)
+		for value in tree.strings {delete(value)}
+		delete(tree.strings)
+		delete(tree.string_indices)
 	}
 
 	if script_asset_root != "" && project_output_file != "" {
@@ -3534,8 +4193,10 @@ serialize :: proc(
 	{
 		tracy.ZoneNC("KINE Encode Instance Tree", 0xD19A66)
 		if !write_instance(&tree, L, registry, object) {
+			if writer_has_fatal(&tree) {return nil, Error_Take(&tree.fatal)}
 			return nil, writer_error(&tree, .Internal, "could not write the root instance record")
 		}
+		if writer_has_fatal(&tree) {return nil, Error_Take(&tree.fatal)}
 	}
 	for patch in tree.instance_patches {
 		patch_u32(&tree, patch.offset, tree.instance_indices[patch.target])
@@ -3556,6 +4217,9 @@ serialize :: proc(
 		delete(writer.used_ids)
 		delete(writer.used_seen)
 		delete(writer.warn)
+		for entry in writer.bytecode_pool {delete(entry)}
+		delete(writer.bytecode_pool)
+		delete(writer.bytecode_indices)
 	}
 
 
@@ -3564,6 +4228,10 @@ serialize :: proc(
 	writer.used_seen = tree.used_seen
 	tree.used_ids = nil
 	tree.used_seen = nil
+	writer.bytecode_pool = tree.bytecode_pool
+	tree.bytecode_pool = nil
+	writer.bytecode_indices = tree.bytecode_indices
+	tree.bytecode_indices = nil
 
 	append(&writer.data, u8('K'), u8('I'), u8('N'), u8('E'), version)
 	if version >= KINE_ASSET_VERSION {
@@ -3574,6 +4242,9 @@ serialize :: proc(
 	}
 	if version >= KINE_SCENE_VERSION {
 		write_scene_table(&writer, scenes, start_scene)
+	}
+	if is_export_version(version) {
+		write_bytecode_pool(&writer)
 	}
 
 
@@ -3650,17 +4321,7 @@ read_kine_header :: proc(reader: ^Reader) -> bool {
 	reader.version = version
 
 
-	if version != KINE_VERSION &&
-	   version != KINE_SYMBOL_VERSION &&
-	   version != KINE_TERRAIN_RAYMARCH_VERSION &&
-	   version != KINE_DOUBLE_COORDINATE_VERSION &&
-	   version != KINE_REFERENCE_VERSION &&
-	   version != KINE_MATERIAL_VARIANT_VERSION &&
-	   version != KINE_EXTENSION_VERSION &&
-	   version != KINE_FONT_VERSION &&
-	   version != KINE_TERRAIN_VERSION &&
-	   version != KINE_ASSET_VERSION &&
-	   version != KINE_LEGACY_VERSION {
+	if version < KINE_LEGACY_VERSION || version > KINE_MAX_VERSION {
 		Error_Set(
 			&reader.err,
 			.Unsupported_Version,
@@ -3668,7 +4329,7 @@ read_kine_header :: proc(reader: ^Reader) -> bool {
 			"the file is version %d; this build reads %d through %d",
 			version,
 			KINE_LEGACY_VERSION,
-			KINE_VERSION,
+			KINE_MAX_VERSION,
 		)
 		return false
 	}
@@ -3722,6 +4383,11 @@ Deserialize :: proc(
 	defer Error_Delete(&reader.err)
 
 	defer delete(reader.symbols)
+	defer delete(reader.strings)
+	defer {
+		for entry in reader.bytecode_pool {delete(entry)}
+		delete(reader.bytecode_pool)
+	}
 
 	if !read_kine_header(&reader) {return nil, reader_take(&reader)}
 	version := reader.version
@@ -3731,6 +4397,10 @@ Deserialize :: proc(
 		return nil, reader_take(&reader)
 	}
 	if version >= KINE_SCENE_VERSION && !read_scene_table(&reader, scenes, start_scene) {
+		if scenes != nil {Kine_Scenes_Destroy(scenes)}
+		return nil, reader_take(&reader)
+	}
+	if is_export_version(version) && !read_bytecode_pool(&reader) {
 		if scenes != nil {Kine_Scenes_Destroy(scenes)}
 		return nil, reader_take(&reader)
 	}
@@ -3803,16 +4473,50 @@ write_coordinate :: proc(w: ^Writer, value: f64) {
 	if w.version >=
 	   KINE_DOUBLE_COORDINATE_VERSION {write_f64(w, value)} else {write_f32(w, f32(value))}
 }
+write_coordinates :: proc(w: ^Writer, values: []f64) {
+	if w.version < KINE_COMPACT_VERSION {
+		for value in values {write_coordinate(w, value)}
+		return
+	}
+	mask_len := (len(values) + 7) / 8
+	mask_at := len(w.data)
+	resize(&w.data, mask_at + mask_len)
+	for i in 0 ..< mask_len {w.data[mask_at + i] = 0}
+	for value, i in values {
+		if f64(f32(value)) == value {
+			w.data[mask_at + i / 8] |= 1 << (uint(i) % 8)
+			write_f32(w, f32(value))
+		} else {
+			write_f64(w, value)
+		}
+	}
+}
 read_coordinate :: proc(r: ^Reader) -> (f64, bool) {
 	if r.version >= KINE_DOUBLE_COORDINATE_VERSION {return read_f64(r)}
 	v, ok := read_f32(r)
 	return f64(v), ok
 }
 read_coordinates :: proc(r: ^Reader, values: []f64) -> bool {
-	for &v in values {
-		value, ok := read_coordinate(r)
-		if !ok {return false}
-		v = value
+	if r.version < KINE_COMPACT_VERSION {
+		for &v in values {
+			value, ok := read_coordinate(r)
+			if !ok {return false}
+			v = value
+		}
+		return true
+	}
+	mask, mask_ok := read_bytes(r, (len(values) + 7) / 8)
+	if !mask_ok {return false}
+	for &value, i in values {
+		if mask[i / 8] & (1 << (uint(i) % 8)) != 0 {
+			short, ok := read_f32(r)
+			if !ok {return false}
+			value = f64(short)
+		} else {
+			long, ok := read_f64(r)
+			if !ok {return false}
+			value = long
+		}
 	}
 	return true
 }

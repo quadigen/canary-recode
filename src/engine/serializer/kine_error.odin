@@ -32,6 +32,7 @@ Error_Kind :: enum {
 
 	// A property held a value the format has no record for, so it was skipped.
 	Unsupported_Value,
+	Script_Compile_Failed,
 
 	// The class exists but the object could not be constructed.
 	Object_Create_Failed,
@@ -190,6 +191,8 @@ Error_Kind_Name :: proc(kind: Error_Kind) -> string {
 		return "property rejected"
 	case .Unsupported_Value:
 		return "unsupported value"
+	case .Script_Compile_Failed:
+		return "script compile failed"
 	case .Object_Create_Failed:
 		return "object create failed"
 	case .Asset_Count_Exceeded:
@@ -367,6 +370,18 @@ writer_discard_warning :: proc(w: ^Writer) {
 	}
 	delete(w.warn)
 	w.warn = ""
+}
+
+writer_fatal :: proc(w: ^Writer, kind: Error_Kind, format: string, args: ..any) -> bool {
+	if w == nil {
+		return false
+	}
+	Error_Set(&w.fatal, kind, -1, format, ..args)
+	return false
+}
+
+writer_has_fatal :: proc(w: ^Writer) -> bool {
+	return w != nil && w.fatal.kind != .None
 }
 
 // writer_error turns a pending skip detail into a fatal Error, for the write

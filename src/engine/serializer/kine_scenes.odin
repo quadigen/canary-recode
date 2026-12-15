@@ -64,7 +64,12 @@ scene_table_validate :: proc(scenes: []Kine_Scene, start_scene: string) -> Error
 			if scene.name == start_scene {found = true}
 		}
 		if !found {
-			return Error_Make(.Invalid_Argument, -1, "the start scene %q is not one of the scenes", start_scene)
+			return Error_Make(
+				.Invalid_Argument,
+				-1,
+				"the start scene %q is not one of the scenes",
+				start_scene,
+			)
 		}
 	}
 	if len(scenes) > KINE_MAX_SCENE_COUNT {
@@ -78,7 +83,13 @@ scene_table_validate :: proc(scenes: []Kine_Scene, start_scene: string) -> Error
 	}
 	for scene, index in scenes {
 		if !Scene_Name_Is_Valid(scene.name) || Scene_Name_Is_Main(scene.name) {
-			return Error_Make(.Invalid_Argument, -1, "scene %d has the invalid name %q", index, scene.name)
+			return Error_Make(
+				.Invalid_Argument,
+				-1,
+				"scene %d has the invalid name %q",
+				index,
+				scene.name,
+			)
 		}
 		for other in scenes[:index] {
 			if strings.equal_fold(other.name, scene.name) {
@@ -101,7 +112,7 @@ scene_table_validate :: proc(scenes: []Kine_Scene, start_scene: string) -> Error
 
 write_scene_table :: proc(w: ^Writer, scenes: []Kine_Scene, start_scene: string) {
 	write_string(w, start_scene)
-	write_u32(w, u32(len(scenes)))
+	write_packed_u32(w, u32(len(scenes)))
 	for scene in scenes {
 		write_string(w, scene.name)
 		write_var_u32(w, u32(len(scene.data)))
@@ -125,7 +136,7 @@ read_scene_table_layout :: proc(
 		}
 	}
 	start_found := start == ""
-	count, ok := read_u32(r)
+	count, ok := read_packed_u32(r)
 	if !ok {return reader_context(r, "while reading the scene count")}
 	if count > KINE_MAX_SCENE_COUNT {
 		return reader_fail(
@@ -140,17 +151,32 @@ read_scene_table_layout :: proc(
 		name, name_ok := read_string_view(r)
 		if !name_ok {return reader_context(r, "while reading the name of scene %d", index)}
 		if !Scene_Name_Is_Valid(name) || Scene_Name_Is_Main(name) {
-			return reader_fail(r, .Malformed_Record, "scene %d has the invalid name %q", index, name)
+			return reader_fail(
+				r,
+				.Malformed_Record,
+				"scene %d has the invalid name %q",
+				index,
+				name,
+			)
 		}
 		length, length_ok := read_var_u32(r)
 		if !length_ok {return reader_context(r, "while reading the size of scene %q", name)}
 		data, data_ok := read_bytes(r, int(length))
 		if !data_ok {return reader_context(r, "while reading the data of scene %q", name)}
 		if len(data) > 0 &&
-		   (len(data) < 5 || data[0] != 'K' || data[1] != 'I' || data[2] != 'N' || data[3] != 'E' ||
-			   data[4] < 2 ||
-			   data[4] > u8(KINE_VERSION)) {
-			return reader_fail(r, .Malformed_Record, "scene %q does not contain a KINE stream", name)
+		   (len(data) < 5 ||
+				   data[0] != 'K' ||
+				   data[1] != 'I' ||
+				   data[2] != 'N' ||
+				   data[3] != 'E' ||
+				   data[4] < 2 ||
+				   data[4] > u8(KINE_MAX_VERSION)) {
+			return reader_fail(
+				r,
+				.Malformed_Record,
+				"scene %q does not contain a KINE stream",
+				name,
+			)
 		}
 		if name == start {start_found = true}
 		if out == nil {continue}
@@ -162,7 +188,12 @@ read_scene_table_layout :: proc(
 		append(out, Kine_Scene{name = strings.clone(name), data = clone_bytes(data)})
 	}
 	if !start_found {
-		return reader_fail(r, .Malformed_Record, "the start scene %q is not one of the scenes", start)
+		return reader_fail(
+			r,
+			.Malformed_Record,
+			"the start scene %q is not one of the scenes",
+			start,
+		)
 	}
 	if start_out != nil {
 		delete(start_out^)
@@ -202,7 +233,7 @@ clone_bytes :: proc(data: []u8) -> []u8 {
 }
 
 skip_asset_table :: proc(r: ^Reader) -> bool {
-	count, ok := read_u32(r)
+	count, ok := read_packed_u32(r)
 	if !ok {return reader_context(r, "while reading the asset count")}
 	if count > u32(assetstore.MAX_ASSET_COUNT) {
 		return reader_fail(r, .Asset_Count_Exceeded, "asset count %d is over the limit", count)
@@ -271,7 +302,8 @@ Replace_Scenes :: proc(data: []u8, scenes: []Kine_Scene, start_scene := "") -> (
 	table_end := reader.pos
 
 	table := Writer {
-		data = make([dynamic]u8, 0, 64),
+		data    = make([dynamic]u8, 0, 64),
+		version = reader.version,
 	}
 	defer delete(table.data)
 	write_scene_table(&table, scenes, start_scene)
@@ -307,7 +339,7 @@ Load_Embedded_Path_Assets :: proc(data: []u8) -> Error {
 	defer Error_Delete(&reader.err)
 	if !read_kine_header(&reader) {return Error_Take(&reader.err)}
 	if reader.version < KINE_ASSET_VERSION {return Error_None}
-	count, ok := read_u32(&reader)
+	count, ok := read_packed_u32(&reader)
 	if !ok || count > u32(assetstore.MAX_ASSET_COUNT) {
 		return Error_Make(.Asset_Count_Exceeded, reader.pos, "the asset table is malformed")
 	}
@@ -321,7 +353,12 @@ Load_Embedded_Path_Assets :: proc(data: []u8) -> Error {
 		if !bytes_ok {return reader_take(&reader)}
 		if assetstore.Asset_Kind(kind) != .Path_File {continue}
 		if !assetstore.Register_As(id, clone_bytes(bytes), path, .Path_File) {
-			return Error_Make(.Asset_Corrupt, reader.pos, "project file %q could not be registered", path)
+			return Error_Make(
+				.Asset_Corrupt,
+				reader.pos,
+				"project file %q could not be registered",
+				path,
+			)
 		}
 	}
 	return Error_None

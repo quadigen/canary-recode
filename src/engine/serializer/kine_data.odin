@@ -7,6 +7,7 @@ import vm "../vm"
 import "core:c"
 
 KINE_ZSTD_LEVEL :: kineffi.ZSTD_CLEVEL_DEFAULT
+KINE_EXPORT_ZSTD_LEVEL :: c.int(19)
 
 
 is_zstd_frame :: proc(data: []u8) -> bool {
@@ -100,7 +101,7 @@ Has_Path_Assets :: proc(data: []u8) -> bool {
 	}
 	defer Error_Delete(&reader.err)
 	if !read_kine_header(&reader) || reader.version < KINE_ASSET_VERSION {return false}
-	count, ok := read_u32(&reader)
+	count, ok := read_packed_u32(&reader)
 	if !ok || count > u32(assetstore.MAX_ASSET_COUNT) {return false}
 	for _ in 0 ..< count {
 		for _ in 0 ..< 2 {
@@ -117,7 +118,7 @@ Has_Path_Assets :: proc(data: []u8) -> bool {
 	}
 	if reader.version < KINE_SCENE_VERSION {return false}
 	if _, start_ok := read_string_view(&reader); !start_ok {return false}
-	scene_count, scene_count_ok := read_u32(&reader)
+	scene_count, scene_count_ok := read_packed_u32(&reader)
 	if !scene_count_ok || scene_count > KINE_MAX_SCENE_COUNT {return false}
 	for _ in 0 ..< scene_count {
 		if _, name_ok := read_string_view(&reader); !name_ok {return false}
@@ -199,8 +200,28 @@ Deserialize_From_Data :: proc(
 		}
 		defer delete(decompressed)
 
-		return Deserialize(registry, L, parent, decompressed, terrain, service_properties, false, scenes, start_scene)
+		return Deserialize(
+			registry,
+			L,
+			parent,
+			decompressed,
+			terrain,
+			service_properties,
+			false,
+			scenes,
+			start_scene,
+		)
 	}
 
-	return Deserialize(registry, L, parent, data, terrain, service_properties, false, scenes, start_scene)
+	return Deserialize(
+		registry,
+		L,
+		parent,
+		data,
+		terrain,
+		service_properties,
+		false,
+		scenes,
+		start_scene,
+	)
 }

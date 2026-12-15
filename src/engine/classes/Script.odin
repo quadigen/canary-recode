@@ -135,7 +135,9 @@ script_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	Script_Release_Thread(L, &script.common)
 	Script_Common_Clear_Plugin_Context(&script.common)
 	delete(script.source)
+	delete(script.bytecode)
 	script.source = ""
+	script.bytecode = nil
 	Object_Destroy(object)
 	free(script)
 }
@@ -149,7 +151,10 @@ script_clone :: proc(source: ^Object, destination: ^Object) {
 	Script_Release_Thread(L, &dst.common)
 
 	delete(dst.source)
+	delete(dst.bytecode)
 	dst.source = strings.clone(src.source)
+	dst.bytecode = make([]u8, len(src.bytecode))
+	copy(dst.bytecode, src.bytecode)
 	Script_Common_Copy_Plugin_Context(&dst.common, &src.common)
 	dst.enabled = src.enabled
 	dst.run_context = src.run_context

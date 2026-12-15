@@ -1308,6 +1308,7 @@ replication_send_terrain :: proc(service: ^ReplicatorService, connection: ^Repli
 					occupancy = entry.cell.occupancy,
 					water = entry.cell.water,
 					material = entry.cell.material,
+					variant = entry.cell.variant,
 				},
 			)
 		}
@@ -1499,6 +1500,7 @@ replication_receive_terrain :: proc(
 				cell.occupancy,
 				cell.water,
 				cell.material,
+				cell.variant,
 			)
 		}
 		delete(service.terrain_pending)
@@ -1541,6 +1543,7 @@ replication_receive_terrain :: proc(
 			cell.occupancy,
 			cell.water,
 			cell.material,
+			cell.variant,
 		)
 	}
 

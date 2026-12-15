@@ -125,6 +125,7 @@ export_datamodel_to_file :: proc(
 	L: ^vm.State,
 	path: string,
 	output_directory := "",
+	exported := false,
 ) -> serializer.Error {
 	if path == "" {
 		return serializer.Error_Make(
@@ -137,7 +138,7 @@ export_datamodel_to_file :: proc(
 	if service.worker != nil {
 		return serializer.Error_Make(.Invalid_Argument, -1, "an export is already running")
 	}
-	data, err := export_datamodel_snapshot(service, L, path, output_directory)
+	data, err := export_datamodel_snapshot(service, L, path, output_directory, exported)
 	if !serializer.Error_Is_None(err) {return err}
 	defer delete(data)
 	tracy.ZoneNC("KINE Compress and Write", 0xD19A66)
@@ -149,6 +150,7 @@ export_datamodel_to_file_async :: proc(
 	L: ^vm.State,
 	path: string,
 	output_directory := "",
+	exported := false,
 ) -> serializer.Error {
 	if path == "" {
 		return serializer.Error_Make(
@@ -161,7 +163,7 @@ export_datamodel_to_file_async :: proc(
 	if service.worker != nil {
 		return serializer.Error_Make(.Invalid_Argument, -1, "an export is already running")
 	}
-	data, err := export_datamodel_snapshot(service, L, path, output_directory)
+	data, err := export_datamodel_snapshot(service, L, path, output_directory, exported)
 	if !serializer.Error_Is_None(err) {return err}
 	job := new(Export_Job)
 	job.path = strings.clone(path)
@@ -197,14 +199,18 @@ export_datamodel_snapshot :: proc(
 	L: ^vm.State,
 	output_file := "",
 	output_directory := "",
+	exported := false,
 ) -> (
 	[]u8,
 	serializer.Error,
 ) {
 	scenes: ^SceneService
-	if service != nil && service.data_model != nil {scenes = Scene_Service_Of(service.data_model.registry)}
+	if service != nil &&
+	   service.data_model != nil {scenes = Scene_Service_Of(service.data_model.registry)}
+	data: []u8
+	err: serializer.Error
 	if scenes == nil || scenes.active == "" {
-		return export_datamodel_stream(
+		data, err = export_datamodel_stream(
 			service,
 			L,
 			output_file,
@@ -212,11 +218,41 @@ export_datamodel_snapshot :: proc(
 			Scene_Entries(scenes),
 			Scene_Start(scenes),
 		)
+	} else {
+		current: []u8
+		current, err = export_datamodel_stream(service, L, output_file, output_directory, nil, "")
+		if serializer.Error_Is_None(err) {
+			defer delete(current)
+			data, err = Scene_Compose(scenes, current)
+		}
 	}
-	current, err := export_datamodel_stream(service, L, output_file, output_directory, nil, "")
-	if !serializer.Error_Is_None(err) {return nil, err}
-	defer delete(current)
-	return Scene_Compose(scenes, current)
+	if !serializer.Error_Is_None(err) {
+		delete(data)
+		return nil, err
+	}
+	if !exported {
+		return data, serializer.Error_None
+	}
+	model := service.data_model
+	if model == nil || model.registry == nil || model.registry.classes == nil {
+		delete(data)
+		return nil, serializer.Error_Make(
+			.Invalid_Argument,
+			-1,
+			"the ExportService has no DataModel registry",
+		)
+	}
+	converted, convert_err := serializer.Convert_To_Exported(model.registry.classes, L, data)
+	delete(data)
+	if !serializer.Error_Is_None(convert_err) {return nil, convert_err}
+	return converted, serializer.Error_None
+}
+
+export_service_exported_arg :: proc(L: ^vm.State) -> bool {
+	if !vm.IsTable(L, 4) {return false}
+	exported := vm.GetField(L, 4, "exported") == .Boolean && vm.ArgBoolean(L, -1)
+	vm.Pop(L, 1)
+	return exported
 }
 
 export_datamodel_stream :: proc(
@@ -392,7 +428,13 @@ export_service_namecall :: proc(
 		if path == "" {
 			return vm.RaiseError(L, "ExportService:ExportToFileSync expects a file path"), true
 		}
-		err := export_datamodel_to_file(service, L, path, vm.ArgString(L, 3))
+		err := export_datamodel_to_file(
+			service,
+			L,
+			path,
+			vm.ArgString(L, 3),
+			export_service_exported_arg(L),
+		)
 		if !serializer.Error_Is_None(err) {
 			return export_raise(L, method, &err)
 		}
@@ -404,7 +446,13 @@ export_service_namecall :: proc(
 		if path == "" {
 			return vm.RaiseError(L, "ExportService:ExportToFile expects a file path"), true
 		}
-		err := export_datamodel_to_file_async(service, L, path, vm.ArgString(L, 3))
+		err := export_datamodel_to_file_async(
+			service,
+			L,
+			path,
+			vm.ArgString(L, 3),
+			export_service_exported_arg(L),
+		)
 		if !serializer.Error_Is_None(err) {
 			return export_raise(L, method, &err)
 		}

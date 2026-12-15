@@ -58,7 +58,11 @@ Write_File_Data_Progress :: proc(
 ) -> Error {
 	if path == "" {return Error_Make(.Invalid_Argument, -1, "the destination path is empty")}
 	kine_write_progress(progress, callback, userdata, 0.1)
-	compressed, compress_err := compress_kine(data)
+	zstd_level: c.int = KINE_ZSTD_LEVEL
+	if len(data) >= 5 && string(data[:4]) == KINE_MAGIC && is_export_version(data[4]) {
+		zstd_level = KINE_EXPORT_ZSTD_LEVEL
+	}
+	compressed, compress_err := compress_kine(data, zstd_level)
 	defer Error_Delete(&compress_err)
 	defer delete(compressed)
 	payload := data
@@ -204,7 +208,7 @@ Deserialize_From_File :: proc(
 	defer delete(data)
 	read := 0
 	for read < len(data) {
-		count, read_err := os.read(file, data[read:read + min(len(data) - read, 64 * 1024)])
+		count, read_err := os.read(file, data[read:read + min(len(data) - read, 1 << 20)])
 		if read_err != nil || count <= 0 {
 			return nil, Error_Make(
 				.File_Read_Failed,

@@ -449,7 +449,12 @@ script_context_start :: proc(
 
 	chunk_name := classes.Get_Full_Name(object)
 
-	ok, load_error := vm.LoadSource(script_context.vm_state, thread, common.source, chunk_name)
+	ok, load_error := classes.Script_Common_Load(
+		script_context.vm_state,
+		thread,
+		common,
+		chunk_name,
+	)
 	if !ok {
 		if len(load_error) > 0 {
 			script_context_report_error(script_context, object, load_error, "")
@@ -681,7 +686,7 @@ ScriptContext_Run_Script :: proc(script_context: ^ScriptContext, object: ^classe
 	if !common.enabled || common.execution_state != .NotStarted {
 		return false
 	}
-	if len(common.source) == 0 {
+	if !classes.Script_Common_Has_Code(common) {
 		return false
 	}
 	if !script_context_should_run(script_context, ScriptContext_Mode(script_context), object) {
@@ -778,7 +783,7 @@ ScriptContext_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Con
 			if common.restart_requested {
 				common.restart_requested = false
 				script_context_restart_script(script_context, instance, common)
-				if len(common.source) > 0 && script_context_is_active(instance) {
+				if classes.Script_Common_Has_Code(common) && script_context_is_active(instance) {
 					script_context_start(script_context, instance, common)
 				}
 				continue
@@ -786,7 +791,7 @@ ScriptContext_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Con
 
 			switch common.execution_state {
 			case .NotStarted:
-				if len(common.source) == 0 || !script_context_is_active(instance) {
+				if !classes.Script_Common_Has_Code(common) || !script_context_is_active(instance) {
 					continue
 				}
 				script_context_start(script_context, instance, common)

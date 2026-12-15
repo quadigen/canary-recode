@@ -855,6 +855,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		title = "Kinemium Singleplayer"
 		if payload, ok := self_payload(); ok && payload.mode == .Singleplayer {
 			fmt.println(services.SINGLEPLAYER_EXPORT_MARKER)
+			fmt.println(services.EXPORT_FORMAT_MARKER)
 			if payload.name != "" {
 				title = payload.name
 			}

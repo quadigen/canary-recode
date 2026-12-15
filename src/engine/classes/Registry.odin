@@ -1802,7 +1802,7 @@ require_script_body :: proc(L: ^vm.State, registry: ^Registry) -> i32 {
 
 	chunk_name := Get_Full_Name(object)
 
-	ok, err := vm.LoadSource(registry.vm_state, L, common.source, chunk_name)
+	ok, err := Script_Common_Load(registry.vm_state, L, common, chunk_name)
 	if !ok {
 		common.module_state = .Unloaded
 		return vm.RaiseOwnedError(L, &err)

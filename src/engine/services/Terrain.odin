@@ -1,6 +1,7 @@
 package services
 // wire:service global="terrain"
 
+import assetstore "../assetstore"
 import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
@@ -15,6 +16,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import image "vendor:stb/image"
 
 TERRAIN_CACHE_PAD :: 2
 TERRAIN_CACHE_DIM :: TERRAIN_CHUNK_SIZE + 1 + 2 * TERRAIN_CACHE_PAD
@@ -152,10 +154,11 @@ Terrain_Chunk_Key :: struct {
 }
 
 Terrain_Density_Cache :: struct {
-	ox, oy, oz:      int,
-	data:            [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]f32,
-	material_layers: [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]u8,
-	material_ids:    [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]u8,
+	ox, oy, oz:        int,
+	data:              [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]f32,
+	material_layers:   [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]u8,
+	material_ids:      [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]u8,
+	material_variants: [TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM * TERRAIN_CACHE_DIM]u8,
 }
 
 
@@ -163,6 +166,7 @@ Terrain_Cell :: struct {
 	occupancy: f32,
 	water:     f32,
 	material:  enums.Material,
+	variant:   u8,
 }
 
 
@@ -170,6 +174,7 @@ Terrain_Chunk_Data :: struct {
 	occupancy: [TERRAIN_CHUNK_VOXELS]f32,
 	water:     [TERRAIN_CHUNK_VOXELS]f32,
 	material:  [TERRAIN_CHUNK_VOXELS]enums.Material,
+	variant:   [TERRAIN_CHUNK_VOXELS]u8,
 	present:   int,
 	solid:     int,
 	surface:   int,
@@ -216,6 +221,7 @@ Terrain_Cell_Record :: struct {
 	occupancy: f32,
 	water:     f32,
 	material:  enums.Material,
+	variant:   u8,
 }
 
 
@@ -267,6 +273,9 @@ Terrain :: struct {
 	water_wave_speed:      f32,
 	material_colors:       map[enums.Material]datatypes.Color3,
 	material_variant:      string,
+	variant_name:          string,
+	variant_uri:           string,
+	variant_texture:       ^kineffi.KineFilamentTex,
 	shader_revision:       u64,
 	texture_set:           ^kineffi.KineFilamentTex,
 	texture_context:       ^kineffi.KineFilamentContext,
@@ -474,8 +483,10 @@ terrain_material_layer :: proc(material: enums.Material) -> int {
 	#partial switch material {
 	case .Grass, .LeafyGrass, .Ground, .Mud:
 		return 0
-	case .Sand, .Sandstone, .Salt:
+	case .Sand, .Salt:
 		return 1
+	case .Sandstone:
+		return 7
 	case .Slate, .Glass, .Basalt, .Rock, .Granite, .Pebble, .CrackedLava:
 		return 2
 	case .Concrete, .Brick, .Limestone, .Pavement, .Cobblestone, .Asphalt:
@@ -535,6 +546,11 @@ terrain_material_color :: proc(service: ^Terrain, material: enums.Material) -> d
 		return color
 	}
 	return terrain_default_material_color(material)
+}
+
+terrain_arg_variant :: proc(L: ^vm.State, index: int) -> u8 {
+	if vm.IsNoneOrNil(L, index) {return 0}
+	return vm.ArgOptionalNumber(L, index, 0) > 0 ? 1 : 0
 }
 
 terrain_arg_material :: proc(
@@ -619,7 +635,13 @@ terrain_get_cell :: proc(service: ^Terrain, x, y, z: int) -> (Terrain_Cell, bool
 	if occ <= 0 && wat <= 0 {
 		return {}, false
 	}
-	return Terrain_Cell{occupancy = occ, water = wat, material = data.material[index]}, true
+	return Terrain_Cell {
+			occupancy = occ,
+			water = wat,
+			material = data.material[index],
+			variant = data.variant[index],
+		},
+		true
 }
 
 terrain_cell_present :: proc(cell: Terrain_Cell) -> bool {
@@ -661,13 +683,14 @@ terrain_erase_cell_data :: proc(service: ^Terrain, x, y, z: int) -> bool {
 	data.occupancy[index] = 0
 	data.water[index] = 0
 	data.material[index] = .Air
+	data.variant[index] = 0
 	data.present -= 1
 	return true
 }
 
 terrain_erase_cell :: proc(service: ^Terrain, x, y, z: int) {
 	if terrain_erase_cell_data(service, x, y, z) {
-		terrain_note_change(service, x, y, z, 0, 0, .Air)
+		terrain_note_change(service, x, y, z, 0, 0, .Air, 0)
 		terrain_mark_voxel_dirty(service, x, y, z)
 	}
 }
@@ -678,6 +701,7 @@ terrain_store_cell :: proc(
 	x, y, z: int,
 	occupancy, water: f32,
 	material: enums.Material,
+	variant: u8 = 0,
 ) -> bool {
 	occ := clamp(occupancy, 0, 1)
 	wat := clamp(water, 0, 1)
@@ -692,7 +716,7 @@ terrain_store_cell :: proc(
 		if !terrain_erase_cell_data(service, x, y, z) {
 			return false
 		}
-		terrain_note_change(service, x, y, z, 0, 0, material)
+		terrain_note_change(service, x, y, z, 0, 0, material, 0)
 		return true
 	}
 
@@ -702,7 +726,8 @@ terrain_store_cell :: proc(
 	}
 	if data.occupancy[index] == occ &&
 	   data.water[index] == wat &&
-	   data.material[index] == material {
+	   data.material[index] == material &&
+	   data.variant[index] == variant {
 		return false
 	}
 
@@ -712,6 +737,7 @@ terrain_store_cell :: proc(
 	data.occupancy[index] = occ
 	data.water[index] = wat
 	data.material[index] = material
+	data.variant[index] = variant
 	if !was_present {
 		data.present += 1
 	}
@@ -731,7 +757,7 @@ terrain_store_cell :: proc(
 		}
 	}
 
-	terrain_note_change(service, x, y, z, occ, wat, material)
+	terrain_note_change(service, x, y, z, occ, wat, material, variant)
 	return true
 }
 
@@ -740,8 +766,9 @@ terrain_set_cell :: proc(
 	x, y, z: int,
 	occupancy, water: f32,
 	material: enums.Material,
+	variant: u8 = 0,
 ) {
-	if terrain_store_cell(service, x, y, z, occupancy, water, material) {
+	if terrain_store_cell(service, x, y, z, occupancy, water, material, variant) {
 		terrain_mark_voxel_dirty(service, x, y, z)
 	}
 }
@@ -822,6 +849,7 @@ Terrain_Collect_Cells :: proc(service: ^Terrain) -> [dynamic]Terrain_Cell_Entry 
 								occupancy = occ,
 								water = wat,
 								material = data.material[index],
+								variant = data.variant[index],
 							},
 						},
 					)
@@ -838,6 +866,7 @@ terrain_note_change :: proc(
 	x, y, z: int,
 	occupancy, water: f32,
 	material: enums.Material,
+	variant: u8 = 0,
 ) {
 	if !service.dirty_tracking {return}
 	service.change_serial += 1
@@ -849,6 +878,7 @@ terrain_note_change :: proc(
 			occupancy = occupancy,
 			water = water,
 			material = material,
+			variant = variant,
 		},
 		serial = service.change_serial,
 	}
@@ -871,7 +901,7 @@ terrain_set_water :: proc(service: ^Terrain, x, y, z: int, water: f32) {
 	if occupied <= 0 {
 		material = enums.Material.Water
 	}
-	terrain_set_cell(service, x, y, z, occupied, water, material)
+	terrain_set_cell(service, x, y, z, occupied, water, material, occurred.variant)
 }
 
 
@@ -950,9 +980,11 @@ terrain_fill_cache :: proc(
 				v: f32
 				layer: u8
 				material_id: u8
+				variant_id: u8
 				if cur_data != nil {
 					lz := wz - kz * TERRAIN_CHUNK_SIZE
 					idx := (lx * TERRAIN_CHUNK_SIZE + ly) * TERRAIN_CHUNK_SIZE + lz
+					variant_id = cur_data.variant[idx]
 					mat := cur_data.material[idx]
 					if !terrain_material_is_liquid(mat) {
 						v = cur_data.occupancy[idx]
@@ -967,6 +999,7 @@ terrain_fill_cache :: proc(
 				c.data[cache_index] = v
 				c.material_layers[cache_index] = layer
 				c.material_ids[cache_index] = material_id
+				c.material_variants[cache_index] = variant_id
 				lo = min(lo, v)
 				hi = max(hi, v)
 			}
@@ -1039,7 +1072,7 @@ terrain_material_weights_at_world :: proc(
 	service: ^Terrain,
 	world: datatypes.Vector3,
 	cache: ^Terrain_Density_Cache = nil,
-) -> [8]f32 {
+) -> [16]f32 {
 	inv_voxel := 1.0 / f64(service.voxel_size)
 	vx := world.x * f64(inv_voxel)
 	vy := world.y * f64(inv_voxel)
@@ -1051,7 +1084,7 @@ terrain_material_weights_at_world :: proc(
 	fy := vy - f64(y0)
 	fz := vz - f64(z0)
 
-	weights: [8]f32
+	weights: [16]f32
 	total: f32
 	cached :=
 		cache != nil &&
@@ -1070,6 +1103,7 @@ terrain_material_weights_at_world :: proc(
 				wz := dz == 0 ? 1 - fz : fz
 				layer: u8
 				occupancy: f32
+				variant_id: u8
 				if cached {
 					ix := x0 + dx - cache.ox
 					iy := y0 + dy - cache.oy
@@ -1077,16 +1111,22 @@ terrain_material_weights_at_world :: proc(
 					index := (ix * TERRAIN_CACHE_DIM + iy) * TERRAIN_CACHE_DIM + iz
 					occupancy = cache.data[index]
 					layer = cache.material_layers[index]
+					variant_id = cache.material_variants[index]
 				} else if cell, ok := terrain_get_cell(service, x0 + dx, y0 + dy, z0 + dz);
 				   ok && !terrain_material_is_liquid(cell.material) {
 					occupancy = cell.occupancy
 					layer = u8(terrain_material_layer(cell.material))
+					variant_id = cell.variant
 					if cell.material == .Grass || cell.material == .LeafyGrass {layer |= 0x80}
 				}
 				if occupancy <= 0 {continue}
 				weight := wx * wy * wz * f64(occupancy)
-				weights[int(layer & 7)] += f32(weight)
-				if (layer & 0x80) != 0 {weights[6] += f32(weight)}
+				if variant_id > 0 && variant_id <= 6 {
+					weights[7 + int(variant_id)] += f32(weight)
+				} else {
+					weights[int(layer & 7)] += f32(weight)
+					if (layer & 0x80) != 0 {weights[6] += f32(weight)}
+				}
 				total += f32(weight)
 			}
 		}
@@ -1095,7 +1135,7 @@ terrain_material_weights_at_world :: proc(
 		weights[0] = 1
 		return weights
 	}
-	for i in 0 ..< 8 {weights[i] /= total}
+	for i in 0 ..< 16 {weights[i] /= total}
 	return weights
 }
 
@@ -1141,9 +1181,27 @@ terrain_append_vertex :: proc(
 
 	if material_weights != nil {
 		weights := terrain_material_weights_at_world(service, position, cache)
-		for weight in weights {
-			append(material_weights, weight)
-		}
+		variant_weight :=
+			weights[8] + weights[9] + weights[10] + weights[11] + weights[12] + weights[13]
+		append(
+			material_weights,
+			weights[0],
+			weights[1],
+			weights[2],
+			weights[3],
+			weights[4],
+			weights[5],
+			variant_weight,
+			weights[7],
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+		)
 	}
 }
 
@@ -1505,7 +1563,7 @@ Terrain_Build_Chunk_Mesh_GPU :: proc(
 			_ = resize(occ, cells)
 			_ = resize(mat, cells)
 			_ = resize(verts, TERRAIN_GPU_MAX_VERTICES * 8)
-			_ = resize(weights, TERRAIN_GPU_MAX_VERTICES * 8)
+			_ = resize(weights, TERRAIN_GPU_MAX_VERTICES * 16)
 			_ = resize(out, TERRAIN_GPU_MAX_INDICES)
 		}
 
@@ -1519,7 +1577,11 @@ Terrain_Build_Chunk_Mesh_GPU :: proc(
 					occ[idx] = cache.data[idx]
 					layer: u32
 					if cell, ok := terrain_get_cell(service, wx, wy, cache.oz + z); ok {
-						layer = u32(terrain_material_layer(cell.material))
+						if cell.variant > 0 {
+							layer = 6
+						} else {
+							layer = u32(terrain_material_layer(cell.material))
+						}
 					}
 					mat[idx] = layer
 				}
@@ -1553,17 +1615,18 @@ Terrain_Build_Chunk_Mesh_GPU :: proc(
 
 		append(vertex_data, ..verts[:int(vertex_count) * 8])
 		weights_start := len(material_weights)
-		append(material_weights, ..weights[:int(vertex_count) * 8])
+		append(material_weights, ..weights[:int(vertex_count) * 16])
 		for i in 0 ..< int(vertex_count) {
-			base := i * 8
+			vbase := i * 8
 			world := datatypes.Vector3 {
-				f64(verts[base]),
-				f64(verts[base + 1]),
-				f64(verts[base + 2]),
+				f64(verts[vbase]),
+				f64(verts[vbase + 1]),
+				f64(verts[vbase + 2]),
 			}
 			if local_coordinates {world = datatypes.Vec3_Add(world, terrain_chunk_world_origin(service, key))}
 			mask := terrain_material_weights_at_world(service, world, &cache)
-			material_weights[weights_start + base + 6] = mask[6]
+			material_weights[weights_start + i * 16 + 6] =
+				mask[8] + mask[9] + mask[10] + mask[11] + mask[12] + mask[13]
 		}
 		for i in 0 ..< int(index_count) {
 			append(indices, u16(out[i]))
@@ -1833,6 +1896,7 @@ terrain_ensure_texture_set :: proc(service: ^Terrain, renderer: ^classes.Rendere
 	materials.init(renderer)
 	grass := materials.Get(enums.Material.Grass)
 	sand := materials.Get(enums.Material.Sand)
+	sandstone := materials.Get(enums.Material.Sandstone)
 	slate := materials.Get(enums.Material.Slate)
 	concrete := materials.Get(enums.Material.Concrete)
 	smooth := materials.Get(enums.Material.SmoothPlastic)
@@ -1840,6 +1904,7 @@ terrain_ensure_texture_set :: proc(service: ^Terrain, renderer: ^classes.Rendere
 	service.texture_context = renderer.Filament
 	if !(grass.loaded &&
 		   sand.loaded &&
+		   sandstone.loaded &&
 		   slate.loaded &&
 		   concrete.loaded &&
 		   smooth.loaded &&
@@ -1847,16 +1912,116 @@ terrain_ensure_texture_set :: proc(service: ^Terrain, renderer: ^classes.Rendere
 		return
 	}
 
+	terrain_resolve_variant_texture(service, renderer.Filament)
+	layers: [16]^kineffi.KineFilamentTex
+	layers[0] = grass.texture
+	layers[1] = sand.texture
+	layers[2] = slate.texture
+	layers[3] = concrete.texture
+	layers[4] = smooth.texture
+	layers[5] = wood.texture
+	layers[6] = service.variant_texture
+	layers[7] = sandstone.texture
 	service.texture_set = kineffi.Kine_Filament_CreateTerrainTextureSet(
 		renderer.Filament,
-		grass.texture,
-		sand.texture,
-		slate.texture,
-		concrete.texture,
-		smooth.texture,
-		wood.texture,
+		raw_data(layers[:]),
+		16,
 	)
 	service.texture_context = renderer.Filament
+	service.draw_dirty = true
+}
+
+terrain_variant_object_find :: proc(object: ^classes.Object, name: string) -> ^classes.Object {
+	if object == nil || object.destroyed {return nil}
+	if classes.Is_A_Class(object, &classes.MaterialVariant_Class) &&
+	   (object.name == name || classes.Get_Full_Name(object) == name) {
+		return object
+	}
+	for child in object.children {
+		if found := terrain_variant_object_find(child, name); found != nil {return found}
+	}
+	return nil
+}
+
+terrain_resolve_variant_texture :: proc(
+	service: ^Terrain,
+	filament: ^kineffi.KineFilamentContext,
+) {
+	if service == nil || filament == nil || len(service.variant_name) == 0 {return}
+	if service.data_model == nil {return}
+	object := terrain_variant_object_find(&service.data_model.object, service.variant_name)
+	if object == nil {return}
+	variant := cast(^classes.MaterialVariant)object
+	uri := variant.maps[classes.MaterialVariant_Map_Index("ColorMap")]
+	if uri == service.variant_uri && service.variant_texture != nil {return}
+	if service.variant_texture != nil {
+		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.variant_texture)
+		service.variant_texture = nil
+	}
+	delete(service.variant_uri)
+	service.variant_uri = strings.clone(uri)
+	if len(uri) == 0 {return}
+	when ODIN_OS != .JS {
+		width, height, channels: i32
+		pixels: [^]u8
+		if data, found := classes.Texture_Resolve_Bytes(uri); found && len(data) > 0 {
+			pixels = image.load_from_memory(
+				raw_data(data),
+				i32(len(data)),
+				&width,
+				&height,
+				&channels,
+				4,
+			)
+		} else {
+			resolved := assetstore.Resolve_C_Path(uri)
+			defer delete(resolved)
+			if resolved != nil {
+				pixels = image.load(resolved, &width, &height, &channels, 4)
+			}
+		}
+		if pixels != nil {
+			defer image.image_free(pixels)
+			service.variant_texture = kineffi.Kine_Filament_CreatePbrTexFromPixels(
+				filament,
+				width,
+				height,
+				width * 4,
+				pixels,
+				0,
+				0,
+				0,
+				nil,
+				0,
+				0,
+				0,
+				nil,
+				0,
+				0,
+				0,
+				nil,
+				0,
+			)
+		}
+	}
+}
+
+terrain_set_variant_name :: proc(service: ^Terrain, name: string) {
+	if service == nil {return}
+	if service.variant_name == name {return}
+	delete(service.variant_name)
+	service.variant_name = strings.clone(name)
+	if service.variant_texture != nil {
+		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.variant_texture)
+		service.variant_texture = nil
+	}
+	delete(service.variant_uri)
+	service.variant_uri = ""
+	if service.texture_set != nil && service.texture_context != nil {
+		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
+		service.texture_set = nil
+		service.texture_context = nil
+	}
 	service.draw_dirty = true
 }
 
@@ -2194,6 +2359,7 @@ terrain_fill_region :: proc(
 	region: datatypes.Region3,
 	resolution: f32,
 	material: enums.Material,
+	variant: u8 = 0,
 ) {
 	cells, ok := terrain_region_cells(region, resolution)
 	if !ok {
@@ -2205,7 +2371,7 @@ terrain_fill_region :: proc(
 			for z in 0 ..< cells.count_z {
 				center := terrain_region_cell_center(cells, x, y, z)
 				cx, cy, cz := terrain_cell_from_world(service, center)
-				if terrain_store_cell(service, cx, cy, cz, 1, 0, material) {
+				if terrain_store_cell(service, cx, cy, cz, 1, 0, material, variant) {
 					terrain_dirty_bounds_add(&dirty, cx, cy, cz)
 				}
 			}
@@ -2311,6 +2477,7 @@ terrain_sdf_apply :: proc(
 	shape: Terrain_SDF_Shape,
 	material: enums.Material,
 	blend: f32 = 0,
+	variant: u8 = 0,
 ) -> bool {
 	tracy.ZoneN("Terrain Apply Shape")
 	vs := service.voxel_size
@@ -2367,13 +2534,16 @@ terrain_sdf_apply :: proc(
 
 				d: f32
 				out_material := material
+				out_variant := variant
 				if subtract {
 					d = terrain_smooth_max(d_existing, -d_shape, k)
 					out_material = cell.material
+					out_variant = cell.variant
 				} else {
 					d = terrain_smooth_min(d_existing, d_shape, k)
 					if found && existing_occ > 0 && d_existing < d_shape {
 						out_material = cell.material
+						out_variant = cell.variant
 					}
 				}
 
@@ -2388,7 +2558,7 @@ terrain_sdf_apply :: proc(
 				}
 
 				if math.abs(new_occ - existing_occ) < 1.0e-4 &&
-				   (!found || out_material == cell.material) {
+				   (!found || (out_material == cell.material && out_variant == cell.variant)) {
 					continue
 				}
 
@@ -2398,7 +2568,16 @@ terrain_sdf_apply :: proc(
 				}
 
 
-				if terrain_store_cell(service, x, y, z, new_occ, water, out_material) {
+				if terrain_store_cell(
+					service,
+					x,
+					y,
+					z,
+					new_occ,
+					water,
+					out_material,
+					out_variant,
+				) {
 					changed = true
 				}
 			}
@@ -2425,6 +2604,7 @@ terrain_fill_ball :: proc(
 	center: datatypes.Vector3,
 	radius: f32,
 	material: enums.Material,
+	variant: u8 = 0,
 ) {
 	if radius <= 0 {
 		return
@@ -2433,6 +2613,8 @@ terrain_fill_ball :: proc(
 		service,
 		Terrain_SDF_Shape{kind = .Sphere, center = center, radius = radius},
 		material,
+		0,
+		variant,
 	)
 }
 
@@ -2441,6 +2623,7 @@ terrain_fill_box :: proc(
 	cframe: datatypes.CFrame,
 	size: datatypes.Vector3,
 	material: enums.Material,
+	variant: u8 = 0,
 ) -> bool {
 	half := datatypes.Vec3_Multiply(size, 0.5)
 	if half.x <= 0 || half.y <= 0 || half.z <= 0 {
@@ -2450,6 +2633,8 @@ terrain_fill_box :: proc(
 		service,
 		Terrain_SDF_Shape{kind = .Box, cframe = cframe, half = half},
 		material,
+		0,
+		variant,
 	)
 }
 
@@ -2458,6 +2643,7 @@ terrain_fill_cylinder :: proc(
 	cframe: datatypes.CFrame,
 	height, radius: f32,
 	material: enums.Material,
+	variant: u8 = 0,
 ) {
 	if height <= 0 || radius <= 0 {
 		return
@@ -2467,6 +2653,8 @@ terrain_fill_cylinder :: proc(
 		service,
 		Terrain_SDF_Shape{kind = .Cylinder, cframe = cframe, half = half},
 		material,
+		0,
+		variant,
 	)
 }
 
@@ -2475,6 +2663,7 @@ terrain_fill_wedge :: proc(
 	cframe: datatypes.CFrame,
 	size: datatypes.Vector3,
 	material: enums.Material,
+	variant: u8 = 0,
 ) {
 	half := datatypes.Vec3_Multiply(size, 0.5)
 	if half.x <= 0 || half.y <= 0 || half.z <= 0 {
@@ -2484,6 +2673,8 @@ terrain_fill_wedge :: proc(
 		service,
 		Terrain_SDF_Shape{kind = .Wedge, cframe = cframe, half = half},
 		material,
+		0,
+		variant,
 	)
 }
 
@@ -2507,7 +2698,16 @@ terrain_replace_material :: proc(
 				if !found || cell.occupancy <= 0 || cell.material != source {
 					continue
 				}
-				terrain_set_cell(service, cx, cy, cz, cell.occupancy, cell.water, target)
+				terrain_set_cell(
+					service,
+					cx,
+					cy,
+					cz,
+					cell.occupancy,
+					cell.water,
+					target,
+					cell.variant,
+				)
 			}
 		}
 	}
@@ -2988,6 +3188,28 @@ terrain_push_occupancy_grid :: proc(
 	}
 }
 
+terrain_push_variant_grid :: proc(L: ^vm.State, service: ^Terrain, cells: Terrain_Region_Cells) {
+	vm.NewTable(L, cells.count_x)
+	for x in 0 ..< cells.count_x {
+		vm.NewTable(L, cells.count_y)
+		for y in 0 ..< cells.count_y {
+			vm.NewTable(L, cells.count_z)
+			for z in 0 ..< cells.count_z {
+				center := terrain_region_cell_center(cells, x, y, z)
+				cx, cy, cz := terrain_cell_from_world(service, center)
+				variant: u8
+				if cell, ok := terrain_get_cell(service, cx, cy, cz); ok && cell.occupancy > 0 {
+					variant = cell.variant
+				}
+				vm.PushNumber(L, f64(variant))
+				vm.SetArrayValue(L, -2, z + 1)
+			}
+			vm.SetArrayValue(L, -2, y + 1)
+		}
+		vm.SetArrayValue(L, -2, x + 1)
+	}
+}
+
 terrain_push_material_grid :: proc(
 	L: ^vm.State,
 	service: ^Terrain,
@@ -3084,6 +3306,7 @@ Terrain_Write_Kine_Table :: proc(service: ^Terrain, out: ^serializer.Kine_Terrai
 		}
 		out.material_colours[u32(material)] = colour
 	}
+	out.variant_name = strings.clone(service.variant_name)
 
 
 	entries := Terrain_Collect_Cells(service)
@@ -3099,6 +3322,7 @@ Terrain_Write_Kine_Table :: proc(service: ^Terrain, out: ^serializer.Kine_Terrai
 				material = u32(entry.cell.material),
 				occupancy = entry.cell.occupancy,
 				water = entry.cell.water,
+				variant = entry.cell.variant,
 			},
 		)
 	}
@@ -3135,23 +3359,111 @@ Terrain_Read_Kine_Table :: proc(
 	for material, colour in table.material_colours {
 		service.material_colors[enums.Material(material)] = colour
 	}
+	delete(service.variant_name)
+	service.variant_name = strings.clone(table.variant_name)
 
-	dirty: Terrain_Dirty_Bounds
+	reserve(&service.chunks, len(table.cells) / 64 + 64)
+	reserve(&service.lod_keys, len(table.cells) / 64 + 64)
+	reserve(&service.dirty_queue, len(table.cells) / 64 + 64)
+
+	cur_key: Terrain_Chunk_Key
+	cur_chunk: ^Terrain_Chunk
+	have_chunk := false
+	base_x, base_y, base_z := 0, 0, 0
 	for cell in table.cells {
 		x, y, z := int(cell.x), int(cell.y), int(cell.z)
-		if terrain_store_cell(
-			service,
-			x,
-			y,
-			z,
-			cell.occupancy,
-			cell.water,
-			enums.Material(cell.material),
-		) {
-			terrain_dirty_bounds_add(&dirty, x, y, z)
+		occ := clamp(cell.occupancy, 0, 1)
+		wat := clamp(cell.water, 0, 1)
+		material := enums.Material(cell.material)
+		variant := cell.variant
+		if variant > 6 {variant = 0}
+		if terrain_material_is_liquid(material) && occ > 0 {
+			wat = max(wat, occ)
+			occ = 0
+		}
+		key := cur_key
+		if !have_chunk ||
+		   x < base_x ||
+		   x >= base_x + TERRAIN_CHUNK_SIZE ||
+		   y < base_y ||
+		   y >= base_y + TERRAIN_CHUNK_SIZE ||
+		   z < base_z ||
+		   z >= base_z + TERRAIN_CHUNK_SIZE {
+			key = terrain_chunk_key_for_voxel(x, y, z)
+		}
+		if !have_chunk || key != cur_key {
+			chunk, ok := service.chunks[key]
+			if !ok {
+				chunk = terrain_get_or_create_chunk(service, key)
+			}
+			if chunk.data == nil {
+				chunk.data = new(Terrain_Chunk_Data)
+			}
+			cur_chunk = chunk
+			cur_key = key
+			base_x = key.x * TERRAIN_CHUNK_SIZE
+			base_y = key.y * TERRAIN_CHUNK_SIZE
+			base_z = key.z * TERRAIN_CHUNK_SIZE
+			have_chunk = true
+		}
+		data := cur_chunk.data
+		index :=
+			((x - base_x) * TERRAIN_CHUNK_SIZE + (y - base_y)) * TERRAIN_CHUNK_SIZE + (z - base_z)
+		if occ <= 0 && wat <= 0 {
+			if data.occupancy[index] > 0 || data.water[index] > 0 {
+				if terrain_cell_has_surface(data.water[index], data.material[index]) {
+					data.surface -= 1
+				}
+				if data.occupancy[index] > 0 {
+					data.solid -= 1
+				}
+				data.occupancy[index] = 0
+				data.water[index] = 0
+				data.material[index] = .Air
+				data.variant[index] = 0
+				data.present -= 1
+			}
+			continue
+		}
+		if data.occupancy[index] == occ &&
+		   data.water[index] == wat &&
+		   data.material[index] == material &&
+		   data.variant[index] == variant {
+			continue
+		}
+		was_present := data.occupancy[index] > 0 || data.water[index] > 0
+		was_solid := data.occupancy[index] > 0
+		was_surface := terrain_cell_has_surface(data.water[index], data.material[index])
+		data.occupancy[index] = occ
+		data.water[index] = wat
+		data.material[index] = material
+		data.variant[index] = variant
+		if !was_present {
+			data.present += 1
+		}
+		if was_solid != (occ > 0) {
+			if occ > 0 {
+				data.solid += 1
+			} else {
+				data.solid -= 1
+			}
+		}
+		is_surface := terrain_cell_has_surface(wat, material)
+		if was_surface != is_surface {
+			if is_surface {
+				data.surface += 1
+			} else {
+				data.surface -= 1
+			}
 		}
 	}
-	terrain_dirty_bounds_commit(service, &dirty)
+	service.geometry_version += 1
+	for key, chunk in service.chunks {
+		if chunk == nil {continue}
+		chunk.dirty = true
+		chunk.collision_dirty = true
+		terrain_queue_chunk_dirty(service, key)
+	}
 
 	service.draw_dirty = true
 	service.draw_version += 1
@@ -3216,7 +3528,16 @@ terrain_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rend
 		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
 	}
 	service.texture_set = nil
+	if service.variant_texture != nil &&
+	   service.texture_context != nil &&
+	   renderer != nil &&
+	   renderer.Filament == service.texture_context {
+		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.variant_texture)
+	}
+	service.variant_texture = nil
 	service.texture_context = nil
+	delete(service.variant_name)
+	delete(service.variant_uri)
 
 	classes.Object_Destroy(object)
 	free(service)
@@ -3540,7 +3861,7 @@ terrain_service_namecall :: proc(
 		center := datatypes.Arg_Vector3(L, 2)
 		radius := f32(vm.ArgNumber(L, 3))
 		material := terrain_arg_material(L, 4, enum_registry, .Grass)
-		terrain_fill_ball(service, center, radius, material)
+		terrain_fill_ball(service, center, radius, material, terrain_arg_variant(L, 5))
 		return 0, true
 
 	case "FillBlock":
@@ -3550,7 +3871,7 @@ terrain_service_namecall :: proc(
 		cframe := datatypes.Arg_CFrame(L, 2, datatype_registry)
 		size := datatypes.Arg_Vector3(L, 3)
 		material := terrain_arg_material(L, 4, enum_registry, .Grass)
-		if !terrain_fill_box(service, cframe, size, material) {
+		if !terrain_fill_box(service, cframe, size, material, terrain_arg_variant(L, 5)) {
 			return vm.RaiseError(
 					L,
 					"Terrain:FillBlock exceeds terrain bounds or the voxel limit at the current VoxelSize",
@@ -3566,7 +3887,7 @@ terrain_service_namecall :: proc(
 		cframe := datatypes.Arg_CFrame(L, 2, datatype_registry)
 		size := datatypes.Arg_Vector3(L, 3)
 		material := terrain_arg_material(L, 4, enum_registry, .Grass)
-		terrain_fill_wedge(service, cframe, size, material)
+		terrain_fill_wedge(service, cframe, size, material, terrain_arg_variant(L, 5))
 		return 0, true
 
 	case "FillCylinder":
@@ -3577,7 +3898,7 @@ terrain_service_namecall :: proc(
 		height := f32(vm.ArgNumber(L, 3))
 		radius := f32(vm.ArgNumber(L, 4))
 		material := terrain_arg_material(L, 5, enum_registry, .Grass)
-		terrain_fill_cylinder(service, cframe, height, radius, material)
+		terrain_fill_cylinder(service, cframe, height, radius, material, terrain_arg_variant(L, 6))
 		return 0, true
 
 	case "FillRegion":
@@ -3587,7 +3908,7 @@ terrain_service_namecall :: proc(
 		region := datatypes.Arg_Region3(L, 2, datatype_registry)
 		resolution := f32(vm.ArgOptionalNumber(L, 3, f64(service.voxel_size)))
 		material := terrain_arg_material(L, 4, enum_registry, .Grass)
-		terrain_fill_region(service, region, resolution, material)
+		terrain_fill_region(service, region, resolution, material, terrain_arg_variant(L, 5))
 		return 0, true
 
 	case "ReplaceMaterial":
@@ -3614,6 +3935,36 @@ terrain_service_namecall :: proc(
 		terrain_push_material_grid(L, service, cells, enum_registry)
 		terrain_push_occupancy_grid(L, service, cells, false)
 		return 2, true
+
+	case "ReadVoxelVariants":
+		if datatype_registry == nil {
+			return vm.RaiseError(L, "datatype registry is unavailable"), true
+		}
+		region := datatypes.Arg_Region3(L, 2, datatype_registry)
+		resolution := f32(vm.ArgOptionalNumber(L, 3, f64(service.voxel_size)))
+		cells, ok := terrain_region_cells(region, resolution)
+		if !ok {
+			return vm.RaiseError(L, "invalid voxel region or resolution"), true
+		}
+		terrain_push_variant_grid(L, service, cells)
+		return 1, true
+
+	case "SetVariant":
+		name := ""
+		if vm.IsString(L, 2) {
+			name = vm.ArgString(L, 2)
+		} else if binding := vm.UserdataBindingOf(L, 2);
+		   binding != nil && binding.name == "Instance" {
+			if object := cast(^classes.Object)vm.UserdataValue(L, 2); object != nil {
+				name = object.name
+			}
+		}
+		terrain_set_variant_name(service, name)
+		return 0, true
+
+	case "GetVariant":
+		vm.PushString(L, service.variant_name)
+		return 1, true
 
 	case "WriteVoxels":
 		if datatype_registry == nil {
@@ -3652,9 +4003,18 @@ terrain_service_namecall :: proc(
 					}
 					vm.SetStackTop(L, base)
 
+					variant: u8
+					if vm.IsTable(L, 6) &&
+					   terrain_read_3d_value(L, 6, x, y, z) &&
+					   vm.IsNumber(L, -1) &&
+					   vm.ArgNumber(L, -1) > 0 {
+						variant = 1
+					}
+					vm.SetStackTop(L, base)
+
 					center := terrain_region_cell_center(cells, x, y, z)
 					cx, cy, cz := terrain_cell_from_world(service, center)
-					if terrain_store_cell(service, cx, cy, cz, occupancy, 0, material) {
+					if terrain_store_cell(service, cx, cy, cz, occupancy, 0, material, variant) {
 						terrain_dirty_bounds_add(&dirty, cx, cy, cz)
 					}
 				}
@@ -3920,7 +4280,7 @@ terrain_service_namecall :: proc(
 		z := int(vm.ArgOptionalNumber(L, 4, 0))
 		occupancy := clamp(f32(vm.ArgNumber(L, 5)), 0, 1)
 		material := terrain_arg_material(L, 6, enum_registry, .Grass)
-		terrain_set_cell(service, x, y, z, occupancy, 0, material)
+		terrain_set_cell(service, x, y, z, occupancy, 0, material, terrain_arg_variant(L, 7))
 		return 0, true
 
 	case "GetVoxel":
@@ -3944,6 +4304,8 @@ terrain_service_namecall :: proc(
 			vm.PushNil(L)
 		}
 		vm.SetField(L, -2, "material")
+		vm.PushNumber(L, f64(cell.variant))
+		vm.SetField(L, -2, "variant")
 		return 1, true
 
 	case "Fill":
@@ -3979,6 +4341,8 @@ terrain_service_parallel_get :: proc(
 	     "GetCell",
 	     "GetWaterCell",
 	     "GetVoxel",
+	     "GetVariant",
+	     "ReadVoxelVariants",
 	     "GetMaterialColor",
 	     "CellCornerToWorld",
 	     "CellCenterToWorld",
@@ -4018,6 +4382,8 @@ terrain_service_parallel_namecall :: proc(
 	     "GetCell",
 	     "GetWaterCell",
 	     "GetVoxel",
+	     "GetVariant",
+	     "ReadVoxelVariants",
 	     "GetMaterialColor",
 	     "CellCornerToWorld",
 	     "CellCenterToWorld",
@@ -4058,6 +4424,9 @@ Register_Terrain_Class :: proc(registry: ^classes.Registry) {
 			"FillRegion",
 			"ReplaceMaterial",
 			"ReadVoxels",
+			"ReadVoxelVariants",
+			"SetVariant",
+			"GetVariant",
 			"WriteVoxels",
 			"ReadVoxelChannels",
 			"WriteVoxelChannels",

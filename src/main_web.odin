@@ -150,6 +150,7 @@ web_payload_commit :: proc() -> bool {
 		fmt.println(services.SINGLEPLAYER_EXPORT_MARKER)
 	}
 	fmt.println(services.PROJECT_ASSET_EXPORT_MARKER)
+	fmt.println(services.EXPORT_FORMAT_MARKER)
 	return true
 }
 

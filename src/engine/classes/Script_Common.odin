@@ -20,6 +20,7 @@ Script_Module_State :: enum {
 
 Script_Common :: struct {
 	source:                string,
+	bytecode:              []u8,
 	source_revision:       u64,
 	module_state:          Script_Module_State,
 	module_ref:            i32,
@@ -135,13 +136,69 @@ Script_Common_Set_Source :: proc(L: ^vm.State, common: ^Script_Common, source: s
 	if common == nil {
 		return
 	}
-	if common.source == source {
+	if common.source == source && len(common.bytecode) == 0 {
 		return
 	}
 	Script_Reset(L, common)
 	delete(common.source)
+	delete(common.bytecode)
+	common.bytecode = nil
 	common.source = strings.clone(source)
 	common.source_revision += 1
+}
+
+Script_Common_Set_Bytecode :: proc(
+	L: ^vm.State,
+	common: ^Script_Common,
+	bytecode: []u8,
+	bump_revision := true,
+) {
+	if common == nil {
+		return
+	}
+	Script_Reset(L, common)
+	delete(common.source)
+	delete(common.bytecode)
+	common.source = ""
+	common.bytecode = make([]u8, len(bytecode))
+	copy(common.bytecode, bytecode)
+	if bump_revision {
+		common.source_revision += 1
+	}
+}
+
+Script_Common_Has_Code :: proc(common: ^Script_Common) -> bool {
+	return common != nil && (len(common.source) > 0 || len(common.bytecode) > 0)
+}
+
+Script_Common_Clear_Code :: proc(L: ^vm.State, common: ^Script_Common) {
+	if common == nil {
+		return
+	}
+	Script_Reset(L, common)
+	delete(common.source)
+	delete(common.bytecode)
+	common.source = ""
+	common.bytecode = nil
+	common.source_revision += 1
+}
+
+Script_Common_Load :: proc(
+	vm_state: ^vm.VM,
+	L: ^vm.State,
+	common: ^Script_Common,
+	chunk_name: string,
+) -> (
+	ok: bool,
+	err: string,
+) {
+	if vm_state == nil || L == nil || common == nil {
+		return false, strings.clone("the script runtime is unavailable")
+	}
+	if len(common.bytecode) > 0 {
+		return vm.LoadBytecode(vm_state, L, common.bytecode, chunk_name)
+	}
+	return vm.LoadSource(vm_state, L, common.source, chunk_name)
 }
 
 Script_Common_Set_Plugin_Context :: proc(common: ^Script_Common, plugin_id, plugin_name: string) {

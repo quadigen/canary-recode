@@ -372,6 +372,13 @@ KINE_SKIA_API bool Kine_Skia_Surface_DrawUIShader(
 	return true;
 }
 
+static float kine_skia_ui_shader_margin(float sampleRadius) {
+	if (!std::isfinite(sampleRadius) || sampleRadius <= 0.0f) {
+		return 0.0f;
+	}
+	return std::min(sampleRadius, 4096.0f);
+}
+
 KINE_SKIA_API bool Kine_Skia_Surface_BeginUIShader(
 	KineSkiaSurface *surface, KineSkiaRuntimeShader *shader,
 	float x, float y, float width, float height, const float *backgroundColor,
@@ -383,7 +390,8 @@ KINE_SKIA_API bool Kine_Skia_Surface_BeginUIShader(
 	canvas->save();
 	canvas->translate(x, y);
 	kine_skia_bind_ui_shader(surface, shader, width, height, backgroundColor);
-	auto filter = SkImageFilters::RuntimeShader(*shader->builder, sampleRadius, "content", nullptr);
+	const float margin = kine_skia_ui_shader_margin(sampleRadius);
+	auto filter = SkImageFilters::RuntimeShader(*shader->builder, margin, "content", nullptr);
 	if (shader->effect->findChild("backdrop")) {
 		shader->builder->child("backdrop") = sk_sp<SkShader>();
 	}
@@ -391,7 +399,7 @@ KINE_SKIA_API bool Kine_Skia_Surface_BeginUIShader(
 		canvas->restore();
 		return false;
 	}
-	const SkRect bounds = SkRect::MakeWH(width, height);
+	const SkRect bounds = SkRect::MakeLTRB(-margin, -margin, width + margin, height + margin);
 	canvas->clipRect(bounds);
 	SkPaint paint;
 	paint.setImageFilter(std::move(filter));
@@ -508,8 +516,10 @@ KINE_SKIA_API bool Kine_Skia_Surface_BeginUIShaderScaled(
     float x, float y, float width, float height, const float *backgroundColor,
     float sampleRadius, float resolutionScale) {
     KineSkiaUIShaderCapture capture;
+    const float margin = kine_skia_ui_shader_margin(sampleRadius);
     if (!kine_skia_can_supersample_ui_shader(
-            surface, x, y, width, height, resolutionScale, &capture) ||
+            surface, x - margin, y - margin, width + margin * 2.0f, height + margin * 2.0f,
+            resolutionScale, &capture) ||
         !kine_skia_begin_ui_shader_capture(surface, std::move(capture))) {
         return Kine_Skia_Surface_BeginUIShader(surface, shader,
             x, y, width, height, backgroundColor, sampleRadius);

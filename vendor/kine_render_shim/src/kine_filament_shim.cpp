@@ -441,7 +441,7 @@ struct vector3 {
 };
 
 struct KineTerrainWeights {
-	float values[8];
+	float values[16];
 };
 
 struct KineSkinVertex {
@@ -611,7 +611,7 @@ struct KineTexHandle {
 	int cpuNormalWidth = 0;
 	int cpuNormalHeight = 0;
 
-	KineTexHandle *terrainLayerSources[6] = {};
+	KineTexHandle *terrainLayerSources[16] = {};
 
 	Texture *terrainLayer(size_t index) const {
 		const auto *source = terrainLayerSources[index];
@@ -3869,7 +3869,9 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 	if (hasTerrainWeights) {
 		vertexBufferBuilder
 			.attribute(VertexAttribute::CUSTOM0, 2, VertexBuffer::AttributeType::FLOAT4, 0, sizeof(KineTerrainWeights))
-			.attribute(VertexAttribute::CUSTOM1, 2, VertexBuffer::AttributeType::FLOAT4, 4 * sizeof(float), sizeof(KineTerrainWeights));
+			.attribute(VertexAttribute::CUSTOM1, 2, VertexBuffer::AttributeType::FLOAT4, 4 * sizeof(float), sizeof(KineTerrainWeights))
+			.attribute(VertexAttribute::CUSTOM2, 2, VertexBuffer::AttributeType::FLOAT4, 8 * sizeof(float), sizeof(KineTerrainWeights))
+			.attribute(VertexAttribute::CUSTOM3, 2, VertexBuffer::AttributeType::FLOAT4, 12 * sizeof(float), sizeof(KineTerrainWeights));
 	} else if (hasSkin) {
 		vertexBufferBuilder
 			.attribute(VertexAttribute::BONE_INDICES, 2, VertexBuffer::AttributeType::UBYTE4,
@@ -4230,9 +4232,11 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 			TextureSampler::MagFilter::LINEAR,
 			TextureSampler::WrapMode::REPEAT);
 		repeatSampler.setAnisotropy(8.0f);
-		static const char *layerNames[6] = {
-			"layer0", "layer1", "layer2", "layer3", "layer4", "layer5"};
-		for (size_t i = 0; i < 6; ++i) {
+		static const char *layerNames[16] = {
+			"layer0", "layer1", "layer2", "layer3", "layer4", "layer5", "variantTex", "layer6",
+			nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+		for (size_t i = 0; i < 16; ++i) {
+			if (!layerNames[i]) {continue;}
 			Texture *layer = key.texture ? key.texture->terrainLayer(i) : nullptr;
 			mi->setParameter(layerNames[i], layer ? layer : whiteTex, repeatSampler);
 		}
@@ -4296,6 +4300,14 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 
 #include "kine_material_geometry.inc"
 
+static bool kine_bounds_valid(const Box &bounds) {
+	return !bounds.isEmpty() && bounds.halfExtent.x >= 0.0f && bounds.halfExtent.y >= 0.0f &&
+		   bounds.halfExtent.z >= 0.0f && std::isfinite(bounds.center.x) &&
+		   std::isfinite(bounds.center.y) && std::isfinite(bounds.center.z) &&
+		   std::isfinite(bounds.halfExtent.x) && std::isfinite(bounds.halfExtent.y) &&
+		   std::isfinite(bounds.halfExtent.z);
+}
+
 static Box kine_compute_batch_bounds(
 	const KineMesh *mesh,
 	const math::mat4f *transforms,
@@ -4307,6 +4319,9 @@ static Box kine_compute_batch_bounds(
 	if (shader)
 		bounds.halfExtent += math::float3{shader->boundsPadding};
 	bounds.halfExtent += math::float3{displacementPadding};
+	if (!kine_bounds_valid(bounds)) {
+		bounds = Box{transforms[0][3].xyz, {1.0f, 1.0f, 1.0f}};
+	}
 	return bounds;
 }
 
@@ -9059,7 +9074,9 @@ static int kine_create_decal(
 		material->setCullingMode(MaterialInstance::CullingMode::BACK);
 	}
 
-	const Box bounds = surface ? surface->localBounds : Box{{0.0f, 0.0f, 0.0f}, {width * 0.5f, height * 0.5f, 0.01f}};
+	const Box bounds = surface && kine_bounds_valid(surface->localBounds)
+							 ? surface->localBounds
+							 : Box{{0.0f, 0.0f, 0.0f}, {width * 0.5f, height * 0.5f, 0.01f}};
 	if (RenderableManager::Builder(1)
 			.boundingBox(bounds)
 			.material(0, material)
@@ -9117,7 +9134,9 @@ KINE_API bool Kine_Filament_EditMeshDecal(
 	rm.setCastShadows(instance, castShadows);
 	rm.setReceiveShadows(instance, receiveShadows);
 	rm.setCulling(instance, culling);
-	rm.setAxisAlignedBoundingBox(instance, ((KineMesh *)mesh)->localBounds);
+	if (kine_bounds_valid(((KineMesh *)mesh)->localBounds)) {
+		rm.setAxisAlignedBoundingBox(instance, ((KineMesh *)mesh)->localBounds);
+	}
 	return true;
 }
 
@@ -10688,18 +10707,13 @@ KINE_API KineFilamentTex *Kine_Filament_CreatePbrTexFromPixels(
 
 KINE_API KineFilamentTex *Kine_Filament_CreateTerrainTextureSet(
 	KineFilamentContext *ctx,
-	KineFilamentTex *layer0,
-	KineFilamentTex *layer1,
-	KineFilamentTex *layer2,
-	KineFilamentTex *layer3,
-	KineFilamentTex *layer4,
-	KineFilamentTex *layer5) {
-	if (!ctx || !ctx->engine)
+	KineFilamentTex *const *layers,
+	int32_t layerCount) {
+	if (!ctx || !ctx->engine || !layers || layerCount <= 0)
 		return nullptr;
 
-	KineFilamentTex *layers[6] = {layer0, layer1, layer2, layer3, layer4, layer5};
 	auto *set = new KineTexHandle();
-	for (size_t i = 0; i < 6; ++i) {
+	for (int32_t i = 0; i < layerCount && i < 16; ++i) {
 		auto *source = (KineTexHandle *)layers[i];
 		if (!source || !source->tex)
 			continue;

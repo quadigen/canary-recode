@@ -14,6 +14,7 @@ ObjectValue :: struct {
 	using object: Object,
 	value:        ^Object,
 	changed:      ^signals.Signal,
+	new:          f64,
 }
 
 ObjectValue_Init :: proc() -> ObjectValue {
@@ -24,6 +25,7 @@ ObjectValue_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) ->
 	value := new(ObjectValue)
 	value^ = ObjectValue_Init()
 	value.name = "ObjectValue"
+	value.new = 1.0
 	return &value.object
 }
 
@@ -45,6 +47,8 @@ ObjectValue_get :: proc(
 	switch key {
 	case "Changed":
 		return ValueBase_Changed_Signal(L, object, &val.changed)
+	case "New":
+		vm.PushNumber(L, val.new)
 	case "Value":
 		Push_Object(L, val.value)
 	case:
@@ -80,6 +84,8 @@ ObjectValue_set :: proc(
 			Push_Object(L, reference)
 			ValueBase_Fire_Changed(L, val.changed)
 		}
+	case "New":
+		val.new = vm.ArgNumber(L, value_index)
 	case:
 		return false
 	}

@@ -261,6 +261,7 @@ encode_terrain_batch :: proc(bytes: ^[dynamic]u8, cells: []Terrain_Cell_Record) 
 		append(bytes, u8(cell.material))
 		replication_put_fixed16(bytes, cell.occupancy)
 		replication_put_fixed16(bytes, cell.water)
+		append(bytes, cell.variant)
 	}
 }
 
@@ -304,7 +305,7 @@ decode_terrain_batch :: proc(
 	if count > Replication_Terrain_Max_Cells {reader.valid = false; return}
 
 
-	if int(count) > (len(reader.data) - reader.offset) / 17 {
+	if int(count) > (len(reader.data) - reader.offset) / 18 {
 		reader.valid = false
 		return
 	}
@@ -331,6 +332,8 @@ decode_terrain_batch :: proc(
 			return
 		}
 		if !enums.Material_Is_Valid(int(material)) {reader.valid = false; return}
+		cell.variant = replication_read_u8(reader)
+		if !reader.valid {return}
 		cell.material = enums.Material(material)
 		append(&cells, cell)
 	}

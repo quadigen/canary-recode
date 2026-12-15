@@ -198,7 +198,12 @@ Export_Web :: proc(
 	engine, read_err := os.read_entire_file_from_path(engine_path, context.allocator)
 	if read_err !=
 	   nil {return false, fmt.tprintf("Could not read the web template %s", engine_path)}
-	supported := template_supports_export(engine, mode, serializer.Has_Path_Assets(map_bytes))
+	supported := template_supports_export(
+		engine,
+		mode,
+		serializer.Has_Path_Assets(map_bytes),
+		serializer.Is_Export_Format(map_bytes),
+	)
 	delete(engine)
 	if !supported {
 		return false, "This export requires an updated web runtime template"

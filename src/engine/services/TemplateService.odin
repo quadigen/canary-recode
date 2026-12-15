@@ -575,11 +575,17 @@ export_set_windows_console :: proc(image: []u8, console: Export_Console) -> bool
 	return true
 }
 
-template_supports_export :: proc(template: []u8, mode: target.Mode, path_assets: bool) -> bool {
+template_supports_export :: proc(
+	template: []u8,
+	mode: target.Mode,
+	path_assets: bool,
+	bytecode_payload: bool,
+) -> bool {
 	image := transmute(string)template
 	return(
 		(mode != .Singleplayer || strings.contains(image, SINGLEPLAYER_EXPORT_MARKER)) &&
-		(!path_assets || strings.contains(image, PROJECT_ASSET_EXPORT_MARKER)) \
+		(!path_assets || strings.contains(image, PROJECT_ASSET_EXPORT_MARKER)) &&
+		(!bytecode_payload || strings.contains(image, EXPORT_FORMAT_MARKER)) \
 	)
 }
 
@@ -643,7 +649,12 @@ ExportToExecutable :: proc(
 
 	libraries_only := false
 	path_assets := serializer.Has_Path_Assets(map_bytes)
-	if !template_supports_export(template, mode, path_assets) {
+	if !template_supports_export(
+		template,
+		mode,
+		path_assets,
+		serializer.Is_Export_Format(map_bytes),
+	) {
 		host := Template_Host_Platform()
 		if p.os_name != host.os_name || p.arch_name != host.arch_name {
 			return false,
@@ -654,12 +665,22 @@ ExportToExecutable :: proc(
 		delete(template_path)
 		template_path, _ = template_build_fallback(kind, p)
 		template, _ = os.read_entire_file_from_path(template_path, context.allocator)
-		if !template_supports_export(template, mode, path_assets) {
+		if !template_supports_export(
+			template,
+			mode,
+			path_assets,
+			serializer.Is_Export_Format(map_bytes),
+		) {
 			delete(template)
 			delete(template_path)
 			template_path, _ = os.get_executable_path(context.allocator)
 			template, _ = os.read_entire_file_from_path(template_path, context.allocator)
-			if !template_supports_export(template, mode, path_assets) {
+			if !template_supports_export(
+				template,
+				mode,
+				path_assets,
+				serializer.Is_Export_Format(map_bytes),
+			) {
 				return false, "Could not find a runtime template that supports this export"
 			}
 		}

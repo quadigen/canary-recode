@@ -112,7 +112,9 @@ terrain_build_raymarch_brick :: proc(
 					rgb[2] * occ,
 				}
 				if occ > 0 {
-					brick.layers[(z * ny + y) * nx + x][int(cache.material_layers[i] & 7)] = occ
+					layer := int(cache.material_layers[i] & 7)
+					if layer == 7 {layer = 1}
+					brick.layers[(z * ny + y) * nx + x][layer] = occ
 				}
 			}
 		}

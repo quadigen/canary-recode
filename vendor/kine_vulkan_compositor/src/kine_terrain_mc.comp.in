@@ -124,14 +124,14 @@ vec3 normalAt(vec3 world) {
     return n / len;
 }
 
-// terrain_material_weights_at_world: trilinear blend of the six shader layers.
-void materialWeightsAt(vec3 world, out float w[8]) {
+// terrain_material_weights_at_world: trilinear blend of the sixteen weight slots.
+void materialWeightsAt(vec3 world, out float w[16]) {
     vec3 v = world * (1.0 / voxelSize());
     vec3 fp = floor(v);
     vec3 f = v - fp;
     ivec3 b = ivec3(fp);
 
-    float layers[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    float layers[16] = float[16](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     float total = 0.0;
     for (int dx = 0; dx < 2; ++dx) {
         float wx = dx == 0 ? 1.0 - f.x : f.x;
@@ -143,21 +143,22 @@ void materialWeightsAt(vec3 world, out float w[8]) {
                 float o = cacheOcc(cell);
                 if (o > 0.0) {
                     float weight = wx * wy * wz * o;
-                    layers[cacheMat(cell)] += weight;
+                    uint slot = cacheMat(cell);
+                    if (slot < 16u) {layers[slot] += weight;}
                     total += weight;
                 }
             }
         }
     }
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 16; ++i) {
         w[i] = 0.0;
     }
     if (total <= 1.0e-6) {
         w[0] = 1.0;
         return;
     }
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 16; ++i) {
         w[i] = layers[i] / total;
     }
 }
@@ -223,7 +224,7 @@ void edgePass(uint e) {
     vec3 position = pa + (pb - pa) * t;
     vec3 normal = normalAt(position);
 
-    float w[8];
+    float w[16];
     materialWeightsAt(position, w);
 
     uint slot = atomicAdd(vertex_count, 1u);
@@ -236,8 +237,8 @@ void edgePass(uint e) {
     out_vert[slot * 8u + 5u] = normal.z;
     out_vert[slot * 8u + 6u] = 0.0;
     out_vert[slot * 8u + 7u] = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        out_weight[slot * 8u + uint(i)] = w[i];
+    for (int i = 0; i < 16; ++i) {
+        out_weight[slot * 16u + uint(i)] = w[i];
     }
 }
 

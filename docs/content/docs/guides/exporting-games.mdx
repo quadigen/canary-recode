@@ -39,6 +39,18 @@ A browser or a phone can't host the game server. For a multiplayer game, export 
 | `clean` | Remove older exports from the output folder. |
 | `nativeExtensions` | Native extension packages to ship with the game (Windows, Linux and macOS). |
 | `compression` | `None` or `Best` to recompress the game. |
+| `optimized` | Convert the game to the exported format before baking (default `true`). Scripts are stored as optimized Luau bytecode instead of source, identical scripts share one pooled copy, instance ids are regenerated on load, authored asset paths are dropped, and the payload is compressed at zstd level 19 unless you pick another `compression`. Set `optimized = false` to bake the `.kine` file byte-for-byte. |
+
+## The exported format
+
+Optimized exports save the game as KINE version 17, a one-way variant of the format built for shipped games. Editor saves stay on version 16 with full script source. In version 17:
+
+- **No script source.** `Script`, `LocalScript` and `ModuleScript` hold precompiled bytecode (optimization level 2, no debug or coverage info). Opening an exported `.kine` in the editor shows empty scripts, and there is no way back to source. `script.Source` reads as an empty string in exported builds, so code that reads its own source at runtime (like `loadstring(script.Source)`) will not work there.
+- **Smaller payloads.** Identical scripts are stored once in a bytecode pool, authored asset paths are left out of the asset table, terrain cells are written in coordinate order, and the file is zstd-compressed at level 19.
+- **Fresh instance ids.** Saved `UniqueId` values are zeroed; every load mints new ones. Don't persist ids between sessions.
+- **Terrain variants included.** Per-voxel custom material variants and their definitions are preserved in both versions (editor saves use version 16, exports version 17).
+- **Bytecode is not encryption.** Function names and string literals from your code are still inside the bytecode. Secrets belong on a server, not in client scripts.
+- **Errors lose line numbers.** With debug info stripped, a runtime error in an exported game reports the script path without a line. Test optimized builds before shipping.
 
 ## Runtime templates
 

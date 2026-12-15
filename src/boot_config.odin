@@ -25,7 +25,10 @@ self_payload :: proc() -> (services.Payload, bool) {
 	if !g_self_checked {
 		g_self_checked = true
 		g_self_payload, g_self_ok = services.Payload_Read_Self()
-		if g_self_ok {fmt.println(services.PROJECT_ASSET_EXPORT_MARKER)}
+		if g_self_ok {
+			fmt.println(services.PROJECT_ASSET_EXPORT_MARKER)
+			fmt.println(services.EXPORT_FORMAT_MARKER)
+		}
 	}
 	return g_self_payload, g_self_ok
 }

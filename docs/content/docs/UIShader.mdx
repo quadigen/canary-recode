@@ -47,7 +47,7 @@ The following names have special meaning. Declare only the inputs you intend to 
 
 Only `content` and `backdrop` are supported as shader inputs. Other child shaders, color filters, or blenders cannot be supplied. If declared, `size` and `backgroundColor` must use the exact types above and cannot be arrays.
 
-Without `content`, the shader draws its own output within the GUI rectangle. With `content`, it acts as a filter over the captured UI drawing.
+Without `content`, the shader draws its own output within the GUI rectangle, behind any text or children. With `content`, it acts as a filter over the captured UI drawing: the element's own rendering plus its descendants, including `TextLabel`, `TextButton`, and `TextBox` text. Put the `UIShader` on the text object itself to filter just that object, or on a parent `Frame` to filter the text together with everything else inside the frame.
 
 ## Filtering existing UI
 
@@ -88,7 +88,91 @@ shader.SampleRadius = 4
 
 `SampleRadius` is a sampling allowance, not a blur setting by itself. The source still needs to do the actual blur.
 
-If you're creating a large warp or perspective-like effect that might sample nearly anywhere in the original content, use `FullContentSampling`. This can require more drawing work and memory, so leave it off for small local effects.
+`SampleRadius` also expands the region the shader operates in. The captured content and the shader output extend `SampleRadius` pixels beyond the GUI rectangle on every side, and `p` can be negative or larger than `size` in that margin. That is what lets a sampled effect draw outside the element: set `SampleRadius` to at least the largest coordinate offset in your shader, and blur fringes, glow halos, and outward borders can spill past the edge by that many pixels. Ancestor clipping (for example a clipping parent or the screen edge) still cuts the spill off. With the default `SampleRadius = 0` the shader behaves exactly as if confined to the rectangle.
+
+If you're creating a large warp or perspective-like effect that might sample nearly anywhere in the original content, use `FullContentSampling`. It expands the region to cover the whole element and any descendant that overflows it — for example a `TextLabel` wider than its parent `Frame` — instead of discarding the overflowing content. This can require more drawing work and memory, so leave it off for small local effects.
+
+## Applying effects to text
+
+Because `content` contains the rendered text, any content filter works on glyphs: blur, tint or overlay, outline, glow, and border effects. The examples below assume `shader` is a `UIShader` child of a `TextLabel` (the same code works on a `TextButton`, a `TextBox`, or a parent `Frame`).
+
+Blur the text. Averaging neighbouring samples softens the glyphs, and the blurred fringe spills outside the label by up to `SampleRadius` pixels:
+
+```lua
+shader.Source = [[
+    uniform shader content;
+
+    half4 main(float2 p) {
+        half4 sum = content.eval(p);
+        sum += content.eval(p + float2(3.0, 0.0));
+        sum += content.eval(p - float2(3.0, 0.0));
+        sum += content.eval(p + float2(0.0, 3.0));
+        sum += content.eval(p - float2(0.0, 3.0));
+        return sum * 0.2;
+    }
+]]
+
+shader.SampleRadius = 6
+```
+
+Draw a glow around the glyphs. Where the centre pixel is empty but a neighbour is filled, output the glow colour instead of the content:
+
+```lua
+shader.Source = [[
+    uniform shader content;
+
+    half4 main(float2 p) {
+        half4 c = content.eval(p);
+        float halo = 0.0;
+        halo = max(halo, content.eval(p + float2(6.0, 0.0)).a);
+        halo = max(halo, content.eval(p - float2(6.0, 0.0)).a);
+        halo = max(halo, content.eval(p + float2(0.0, 6.0)).a);
+        halo = max(halo, content.eval(p - float2(0.0, 6.0)).a);
+        if (c.a < 0.05 && halo > 0.05) {
+            return half4(0.0, 0.55, 1.0, 1.0) * halo;
+        }
+        return c;
+    }
+]]
+
+shader.SampleRadius = 6
+```
+
+Draw a border around the element. The distance to the edge is negative outside the rectangle, so with `SampleRadius = 4` the border extends 4 pixels outward; the part where `edge` is between `0` and `3` draws inside:
+
+```lua
+shader.Source = [[
+    uniform shader content;
+    uniform float2 size;
+
+    half4 main(float2 p) {
+        half4 c = content.eval(p);
+        float edge = min(min(p.x, p.y), min(size.x - p.x, size.y - p.y));
+        if (edge < 3.0) {
+            return half4(0.0, 0.0, 1.0, 1.0);
+        }
+        return c;
+    }
+]]
+
+shader.SampleRadius = 4
+```
+
+Overlay a tint over text and background alike by blending the sampled content with a colour. Gate the blend on the content alpha when the tint should only appear where something was drawn:
+
+```lua
+shader.Source = [[
+    uniform shader content;
+
+    half4 main(float2 p) {
+        half4 c = content.eval(p);
+        half4 tint = half4(0.1, 0.2, 0.6, 1.0);
+        return mix(c, tint * c.a, 0.4);
+    }
+]]
+```
+
+A shader without `content` cannot affect text this way: it only replaces the background behind the text. Use `content` whenever the effect must apply to glyphs.
 
 ## Sampling the backdrop
 
@@ -143,9 +227,9 @@ Higher values can help with distorted text, curved edges and resampled content, 
 | --- | --- | --- | --- | --- |
 | `Source` | `string` | `""` | Read/write | SkSL shader source. Replacing it invalidates the previous compilation. NUL characters are rejected. |
 | `Enabled` | `boolean` | `true` | Read/write | Whether the shader can affect its parent. |
-| `SampleRadius` | `number` | `0` | Read/write | Sampling allowance for a content filter. Clamped to 0–128. NaN is rejected. |
+| `SampleRadius` | `number` | `0` | Read/write | Sampling allowance for a content filter, in pixels. The captured region and shader output expand by this many pixels beyond the GUI rectangle on every side, so effects such as blur fringe, glow, and outward borders can draw outside the element. Clamped to 0–128. NaN is rejected. |
 | `ResolutionScale` | `number` | `1` | Read/write | Requested rendering resolution multiplier. Finite values are clamped to 1–4. |
-| `FullContentSampling` | `boolean` | `false` | Read/write | Allows a content filter to request a sampling region covering the full object, including its scaled dimensions. |
+| `FullContentSampling` | `boolean` | `false` | Read/write | Expands a content filter's region to cover the full object, its scaled dimensions, and descendants that overflow it (such as text wider than its parent), instead of discarding the overflowing content. |
 | `Compiled` | `boolean` | `false` | Read-only | Whether the shader has compiled successfully. |
 | `LastError` | `string` | `""` | Read-only | Most recent compilation or uniform error. |
 

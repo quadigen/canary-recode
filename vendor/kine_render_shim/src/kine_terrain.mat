@@ -14,6 +14,8 @@ material {
         { type : sampler2d, name : layer3 },
         { type : sampler2d, name : layer4 },
         { type : sampler2d, name : layer5 },
+        { type : sampler2d, name : layer6 },
+        { type : sampler2d, name : variantTex },
         { type : float, name : tileScale },
         { type : float, name : roughness },
         { type : sampler2d, name : kineAreaLights, format : float, precision : high }
@@ -157,11 +159,11 @@ fragment {
 
     void material(inout MaterialInputs material) {
         vec4 weights0 = max(variable_terrainWeights0, vec4(0.0));
-        vec2 weights1 = max(variable_terrainWeights1.xy, vec2(0.0));
+        vec4 weights1 = max(variable_terrainWeights1, vec4(0.0));
         weights0 = weights0 * weights0 * (vec4(3.0) - 2.0 * weights0);
-        weights1 = weights1 * weights1 * (vec2(3.0) - 2.0 * weights1);
+        weights1 = weights1 * weights1 * (vec4(3.0) - 2.0 * weights1);
 
-        float weightSum = dot(weights0, vec4(1.0)) + weights1.x + weights1.y;
+        float weightSum = dot(weights0, vec4(1.0)) + weights1.x + weights1.y + weights1.z + weights1.w;
         if (weightSum < 0.0001) {
             weights0.x = 1.0;
             weightSum = 1.0;
@@ -179,6 +181,8 @@ fragment {
         if (weights0.w > 0.0001) color += sampleTriplanar(materialParams_layer3, position, normal, materialParams.tileScale) * weights0.w;
         if (weights1.x > 0.0001) color += sampleTriplanar(materialParams_layer4, position, normal, materialParams.tileScale) * weights1.x;
         if (weights1.y > 0.0001) color += sampleTriplanar(materialParams_layer5, position, normal, materialParams.tileScale) * weights1.y;
+        if (weights1.w > 0.0001) color += sampleTriplanar(materialParams_layer6, position, normal, materialParams.tileScale) * weights1.w;
+        if (weights1.z > 0.0001) color += sampleTriplanar(materialParams_variantTex, position, normal, materialParams.tileScale) * weights1.z;
 
         prepareMaterial(material);
         material.baseColor = color;

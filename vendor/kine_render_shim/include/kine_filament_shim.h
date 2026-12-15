@@ -498,12 +498,8 @@ KINE_API KineFilamentTex *Kine_Filament_CreatePbrTexFromPixels(
 
 KINE_API KineFilamentTex *Kine_Filament_CreateTerrainTextureSet(
 	KineFilamentContext *ctx,
-	KineFilamentTex *layer0,
-	KineFilamentTex *layer1,
-	KineFilamentTex *layer2,
-	KineFilamentTex *layer3,
-	KineFilamentTex *layer4,
-	KineFilamentTex *layer5);
+	KineFilamentTex *const *layers,
+	int32_t layerCount);
 KINE_API void *Kine_Filament_GetEngine(KineFilamentContext *ctx);
 KINE_API void *Kine_Filament_GetScene(KineFilamentContext *ctx);
 KINE_API void *Kine_Filament_GetView(KineFilamentContext *ctx);

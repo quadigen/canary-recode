@@ -1,0 +1,951 @@
+---
+title: Odin Engine Development
+description: Contributor guide for implementing and registering engine classes, services, Luau datatypes, enums, and VM callbacks in Odin.
+---
+
+This page is for contributors implementing Kinemium itself. It covers the engine-side Odin code that sits behind the Luau API: class lifecycles, property and method dispatch, services, datatype bindings, argument conversion, and the registry generator.
+
+Most examples follow existing engine patterns. Treat the source files named here as the final authority when a subsystem changes.
+
+## Where things live
+
+Paths below are relative to the repository root.
+
+| Area | Source directory | What belongs there |
+| --- | --- | --- |
+| Engine classes | `src/engine/classes` | Instance subclasses, class metadata, property access, methods, events, per-frame hooks |
+| Services | `src/engine/services` | Singleton service classes and service implementations |
+| Datatype values | `src/engine/datatypes` | Engine-side value structs and their Luau bindings |
+| Enums | `src/engine/enum` | Enum declarations and the enum-to-Luau registry |
+| VM helpers | `src/engine/vm` | Luau stack access, argument validation, userdata and VM helpers |
+| Signals | `src/engine/signals` | Signal and connection implementation |
+| Native API | `src/engine/native_api` | The separate C ABI and native-plugin registration surface |
+| Engine wiring | `tools/wire_engine.py` | Generates class, service, datatype, package, global, and enum registry sections |
+
+A common implementation split is one file for the engine-side value or object and another for its Luau binding. For example, `Color3.odin` contains the `Color3` value and math operations, while `LuaColor3.odin` contains the Luau-facing userdata callbacks.
+
+## How registration fits together
+
+There are several registries. They solve different problems, so don't confuse them:
+
+- `classes.Registry` stores class descriptors. A class descriptor defines how an Instance is constructed, destroyed, read, written, called, cloned, and stepped.
+- `services.Registry` maps service names to class names and owns the lazily-created service instances.
+- `datatypes.Registry` stores the Luau userdata bindings for built-in engine datatypes.
+- `engine_enums.Registry` stores enum types and their items.
+- `vm.Userdata_Binding` is the VM-level callback table used by a Luau userdata value. Class Instances use a shared binding that dispatches through their class descriptor; datatypes normally have their own binding.
+
+The normal contributor workflow is:
+
+1. Implement the class, service, datatype, or enum in its source directory.
+2. Add the registration procedure or marker required by the generator.
+3. Run `just wire`.
+4. Run the relevant tests and `odin check src` (also run by `just wire`).
+5. Inspect the generated diff. Don't hand-edit the sections between `// wire:begin` and `// wire:end`.
+
+## Engine classes
+
+An engine class is normally an Odin struct that embeds `Object`. The embedded object stores the common Instance state, and the class struct adds the fields specific to that class.
+
+### Class metadata and inheritance
+
+Declare a `Class_Info` value for the class. Its `name` is the engine class name and `parent` points at the class it extends.
+
+```odin
+Counter_Class := Class_Info {
+    name   = "Counter",
+    parent = &Instance_Class,
+}
+```
+
+Use the correct parent. A normal Instance subclass generally extends `Instance_Class`; a service extends `services.Service_Class`. The parent chain is used to build the class ancestry and provide inherited Instance behavior.
+
+`Class_Info` also has `ancestors`, `gui_render`, `gui_input`, and `render_kind`. The ancestor list is built when the class is registered. GUI-specific classes can use the GUI hooks in addition to the normal class callbacks.
+
+### Struct layout and initialization
+
+Embed the base object with Odin's `using` field so common object fields and methods are available through the class value.
+
+```odin
+Counter :: struct {
+    using object: Object,
+    value:       i64,
+}
+
+Counter_Init :: proc() -> Counter {
+    return Counter {
+        object = Object_Init(&Counter_Class),
+        value  = 0,
+    }
+}
+```
+
+Initialize every field deliberately. If a field owns allocated memory, a signal, a VM reference, a renderer resource, or another external handle, define who creates it and who releases it.
+
+### Constructor and destructor
+
+The standard constructor has this signature:
+
+```odin
+Class_Constructor :: proc(
+    renderer: ^Renderer_Object,
+    data_model: rawptr,
+) -> ^Object
+```
+
+The renderer and data model are supplied by the engine. A constructor allocates the concrete class struct, initializes it, and returns the address of its embedded `Object`.
+
+```odin
+counter_construct :: proc(
+    renderer: ^Renderer_Object,
+    data_model: rawptr,
+) -> ^Object {
+    counter := new(Counter)
+    counter^ = Counter_Init()
+    counter.name = "Counter"
+    return &counter.object
+}
+```
+
+The destructor receives the base object pointer, not a pointer to the concrete struct. Cast it back to the concrete type, release class-owned resources, destroy the common object state, and free the allocation.
+
+```odin
+counter_destroy :: proc(
+    object: ^Object,
+    renderer: ^Renderer_Object,
+) {
+    counter := cast(^Counter)object
+
+    // Release resources owned by Counter here.
+
+    Object_Destroy(object)
+    free(counter)
+}
+```
+
+Keep destruction safe for partially initialized objects. A failure during construction or an optional resource allocation should not leave the destructor dereferencing an uninitialized handle.
+
+The registry also accepts a context-aware constructor:
+
+```odin
+Class_Constructor_With_Context :: proc(
+    ctx: rawptr,
+    renderer: ^Renderer_Object,
+    data_model: rawptr,
+) -> ^Object
+```
+
+Pass it through `construct_with_ctx` and supply its context through `construct_ctx`. `Register_Class` still requires a non-nil normal `construct` callback, so don't omit that argument when using the context-aware hook.
+
+### Complete minimal class example
+
+This example wires one integer property and one method. It follows the same callback contracts used by the engine's class registry.
+
+```odin
+package classes
+
+import datatypes "../datatypes"
+import enums "../enum"
+import vm "../vm"
+
+Counter_Class := Class_Info {
+    name   = "Counter",
+    parent = &Instance_Class,
+}
+
+Counter :: struct {
+    using object: Object,
+    value:       i64,
+}
+
+Counter_Init :: proc() -> Counter {
+    return Counter {
+        object = Object_Init(&Counter_Class),
+        value  = 0,
+    }
+}
+
+counter_construct :: proc(
+    renderer: ^Renderer_Object,
+    data_model: rawptr,
+) -> ^Object {
+    counter := new(Counter)
+    counter^ = Counter_Init()
+    counter.name = "Counter"
+    return &counter.object
+}
+
+counter_destroy :: proc(
+    object: ^Object,
+    renderer: ^Renderer_Object,
+) {
+    Object_Destroy(object)
+    free(cast(^Counter)object)
+}
+
+counter_get :: proc(
+    L: ^vm.State,
+    object: ^Object,
+    datatype_registry: ^datatypes.Registry,
+    enum_registry: ^enums.Registry,
+    key: string,
+) -> bool {
+    counter := cast(^Counter)object
+
+    switch key {
+    case "Value":
+        vm.PushInteger(L, counter.value)
+        return true
+    }
+
+    return false
+}
+
+counter_set :: proc(
+    L: ^vm.State,
+    object: ^Object,
+    datatype_registry: ^datatypes.Registry,
+    enum_registry: ^enums.Registry,
+    key: string,
+    value_index: int,
+) -> bool {
+    counter := cast(^Counter)object
+
+    switch key {
+    case "Value":
+        counter.value = vm.ArgInteger(L, value_index)
+        return true
+    }
+
+    return false
+}
+
+counter_namecall :: proc(
+    L: ^vm.State,
+    object: ^Object,
+    datatype_registry: ^datatypes.Registry,
+    enum_registry: ^enums.Registry,
+    method: string,
+) -> (i32, bool) {
+    counter := cast(^Counter)object
+
+    switch method {
+    case "Add":
+        counter.value += vm.ArgInteger(L, 2)
+        vm.PushInteger(L, counter.value)
+        return 1, true
+    }
+
+    return 0, false
+}
+
+counter_clone :: proc(source: ^Object, destination: ^Object) {
+    src := cast(^Counter)source
+    dst := cast(^Counter)destination
+    dst.value = src.value
+}
+
+Register_Counter :: proc(registry: ^Registry) {
+    Register_Class(
+        registry,
+        &Counter_Class,
+        counter_construct,
+        counter_destroy,
+        get = counter_get,
+        set = counter_set,
+        namecall = counter_namecall,
+        clone = counter_clone,
+        properties = []string{"Value"},
+        methods = []string{"Add"},
+    )
+}
+```
+
+The example assumes the surrounding `classes` package already imports the `datatypes` and `enums` packages under those names, as the real class implementations do. Keep imports aligned with the file's package and existing local conventions.
+
+### What Register_Class accepts
+
+The full signature in `src/engine/classes/Registry.odin` is:
+
+```odin
+Register_Class :: proc(
+    registry: ^Registry,
+    info: ^Class_Info,
+    construct: Class_Constructor,
+    destroy: Class_Destructor,
+    creatable := true,
+    get: Class_Getter = nil,
+    set: Class_Setter = nil,
+    namecall: Class_Namecall = nil,
+    _step: Class_Step = nil,
+    _step_phase: Class_Step_Phase = .Render_2D,
+    clone: Class_Clone = nil,
+    properties: []string = nil,
+    methods: []string = nil,
+    events: []string = nil,
+    member_security: []Member_Security = nil,
+    construct_with_ctx: Class_Constructor_With_Context = nil,
+    construct_ctx: rawptr = nil,
+    exports: []Class_Export = nil,
+    parallel_get: Class_Getter = nil,
+    parallel_set: Class_Setter = nil,
+    parallel_namecall: Class_Namecall = nil,
+    render_state: Class_Render_State = nil,
+)
+```
+
+The first four arguments are required. The registry asserts that the registry, class info, constructor, and destructor are non-nil.
+
+| Argument | Default | Purpose |
+| --- | --- | --- |
+| `registry` | Required | The class registry that owns the descriptor. |
+| `info` | Required | The `Class_Info` containing the class name and parent. |
+| `construct` | Required | Allocates and initializes an instance. |
+| `destroy` | Required | Releases an instance and its resources. |
+| `creatable` | `true` | Allows normal class creation. Set it to `false` for abstract base classes and services. |
+| `get` | `nil` | Handles class-specific property and event reads. |
+| `set` | `nil` | Handles class-specific property writes. |
+| `namecall` | `nil` | Dispatches class-specific methods. |
+| `_step` | `nil` | Runs the class's per-frame or per-phase callback. |
+| `_step_phase` | `.Render_2D` | Chooses when `_step` runs. |
+| `clone` | `nil` | Copies class-specific state from a source instance to its clone. |
+| `properties` | `nil` | Names the properties exposed by the class for reflection and introspection. |
+| `methods` | `nil` | Names the methods exposed by the class for reflection and introspection. |
+| `events` | `nil` | Names the events exposed by the class for reflection and introspection. |
+| `member_security` | `nil` | Adds per-member read, write, and call security requirements. |
+| `construct_with_ctx` | `nil` | Optional constructor that receives `construct_ctx`. |
+| `construct_ctx` | `nil` | Opaque context passed to the context-aware constructor. |
+| `exports` | `nil` | Adds named native export handlers to the class descriptor. |
+| `parallel_get` | `nil` | Property getter used in parallel Luau execution. |
+| `parallel_set` | `nil` | Property setter used in parallel Luau execution. |
+| `parallel_namecall` | `nil` | Method dispatcher used in parallel Luau execution. |
+| `render_state` | `nil` | Reports a tracked render-related property state for invalidation checks. |
+
+The descriptor also creates the shared Instance userdata binding, copies the member lists and security rules, registers imported properties, updates the class registry, and builds the class ancestry.
+
+### Properties, methods, and events are separate pieces
+
+The three name lists passed to `Register_Class` are metadata. They do not automatically implement the corresponding behavior.
+
+**Properties** need getter and, when writable, setter behavior. The getter pushes the value onto the Luau stack and returns `true` when it handled the key. The setter receives the index of the incoming value as `value_index` and returns `true` when it handled the write. Return `false` for keys that your class does not own so the normal property path can continue.
+
+**Methods** need two parts: make the method available from the getter (commonly with `vm.PushUserdataMethod(L, key)`) and handle the invocation in `namecall`. The method list is used for member reflection and introspection; it is not a substitute for dispatch code.
+
+**Events** need a real signal implementation. Add the event name to `events`, return the signal from the getter (for example, using `signals.Push`), and create, fire, and destroy the signal through the appropriate signal-registry lifecycle. Merely listing a name in `events` does not create a signal.
+
+Keep the names consistent across the member list, getter, setter, and namecall. The engine uses the names for runtime lookup and class-member introspection.
+
+### Callback contracts
+
+The class callback types are declared in `src/engine/classes/Registry.odin`.
+
+```odin
+Class_Getter :: proc(
+    L: ^vm.State,
+    object: ^Object,
+    datatypes: ^datatypes.Registry,
+    enums: ^enums.Registry,
+    key: string,
+) -> bool
+
+Class_Setter :: proc(
+    L: ^vm.State,
+    object: ^Object,
+    datatypes: ^datatypes.Registry,
+    enums: ^enums.Registry,
+    key: string,
+    value_index: int,
+) -> bool
+
+Class_Namecall :: proc(
+    L: ^vm.State,
+    object: ^Object,
+    datatypes: ^datatypes.Registry,
+    enums: ^enums.Registry,
+    method: string,
+) -> (i32, bool)
+```
+
+For a getter or setter, the boolean means **handled**, not the property value or whether a write succeeded at the application level. Push a getter result before returning `true`. A setter should validate and apply the new value before returning `true`.
+
+For a namecall, return `(result_count, handled)`. Push exactly the number of values reported by `result_count`. Return `(0, false)` when the method isn't yours. Returning `(0, true)` means the method was handled and returned no values. This is different from pushing a Luau `nil` and returning `(1, true)`.
+
+The receiver occupies stack index `1` during a userdata method call. The first explicit method argument is index `2`, the second is index `3`, and so on. The class callback already receives the concrete object pointer separately.
+
+### Argument and return-value helpers
+
+Use the helpers in `src/engine/vm/vm.odin` instead of calling the underlying Luau C API directly for routine argument conversion.
+
+| Helper | Result | Behavior |
+| --- | --- | --- |
+| `vm.ArgNumber(L, index)` | `f64` | Requires a number. |
+| `vm.ArgInteger(L, index)` | `i64` | Requires an integer. |
+| `vm.ArgBoolean(L, index)` | `bool` | Requires a boolean. |
+| `vm.ArgString(L, index)` | `string` | Requires a string. |
+| `vm.ArgVector3(L, index)` | Three `f64` values | Requires a Luau Vector3 and returns its components. |
+| `vm.ArgOptionalNumber(L, index, default)` | `f64` | Uses the default when the argument is missing or `nil`. |
+| `vm.ArgOptionalInteger(L, index, default)` | `i64` | Uses the default when the argument is missing or `nil`. |
+| `vm.ArgOptionalBoolean(L, index, default)` | `bool` | Uses the default when the argument is missing or `nil`. |
+| `vm.ArgOptionalString(L, index, default)` | `string` | Uses the default when the argument is missing or `nil`. |
+
+The optional helpers default to zero, false, or an empty string if you don't pass an explicit default. They only treat missing and `nil` values as optional; a present value of the wrong type still goes through the checked argument helper.
+
+Other useful helpers include:
+
+- `vm.IsNoneOrNil(L, index)` for an optional argument check.
+- `vm.IsNumber`, `vm.IsString`, `vm.IsTable`, and `vm.IsFunction` for type checks.
+- `vm.ArgBuffer(L, index)` for a buffer argument.
+- `vm.PushNumber`, `vm.PushInteger`, `vm.PushBoolean`, `vm.PushString`, `vm.PushVector3`, and `vm.PushNil` for return values.
+- `vm.PushValue(L, index)` to return a copy of a value already on the stack.
+- `vm.RaiseError(L, message)` when you need a specific Luau-facing error.
+
+Datatype-specific packages provide their own converters, such as `datatypes.Arg_Color3`, `datatypes.Push_Color3`, `datatypes.Arg_Content`, and `datatypes.Push_Content`. Pass the datatype registry when the converter needs to identify the correct binding. These helpers validate that the userdata has the expected binding.
+
+A checked `vm.Arg...` call raises a Luau argument error for invalid input. If you need a custom message or a fallback path, check the type first and explicitly raise or return the appropriate result.
+
+### Methods and custom namecall dispatch
+
+A getter normally exposes a method by pushing a userdata method:
+
+```odin
+case "Add":
+    vm.PushUserdataMethod(L, key)
+```
+
+The matching namecall handler performs the work:
+
+```odin
+case "Add":
+    amount := vm.ArgInteger(L, 2)
+    counter.value += amount
+    vm.PushInteger(L, counter.value)
+    return 1, true
+```
+
+The stack index starts at `2` because the receiver is at `1`. If a method returns two values, push both and return `2, true`. If it returns nothing, push nothing and return `0, true`.
+
+Don't put a method in the registration list and assume the engine will synthesize its body. Both exposure and dispatch must exist.
+
+### Per-frame callbacks
+
+Use `_step` only when the class needs scheduled work. Its callback type is:
+
+```odin
+Class_Step :: proc(object: ^Object, ctx: ^Class_Step_Context)
+```
+
+The available phases are:
+
+| Phase | Use |
+| --- | --- |
+| `.Update` | Simulation or non-render update work. |
+| `.Render_3D` | Work associated with 3D rendering. |
+| `.Render_2D` | Work associated with 2D rendering and overlays. |
+
+The default phase is `.Render_2D`. Set `_step_phase` explicitly when the callback needs another phase. The context provides the VM state, delta time, renderer, data model pointer, viewport dimensions, GUI flags, and GUI transform/cache information. Check the relevant fields before using them; some fields are only meaningful for specific rendering paths.
+
+Keep the callback bounded. Avoid allocating every frame when a cached resource or state update will do. Check that the object and any resources it uses are still valid.
+
+### Cloning
+
+The `clone` callback copies the class's additional state:
+
+```odin
+Class_Clone :: proc(source: ^Object, destination: ^Object)
+```
+
+Cast both objects to the concrete class and copy only the fields that belong to that class. Recreate transient resources such as signals, active hover state, renderer handles, and cached pointers instead of copying the source's live handles. The common object clone path ha
+
+Here, `requirement` is a `vm.Security_Requirement` built from the capability set the feature actually requires. The VM exposes `SecurityRequirementFromCapabilities`, `SecurityRequirementFromValue`, and `ThreadSecurityAddCapability` for constructing that value. Don't rely on hiding a member in a getter as a security boundary; access checks belong in the descriptor's security metadata. Service-level security is configured separately through `Set_Service_Security`.
+
+### Parallel Luau callbacks
+
+Parallel scripts run under a different access path. Use `parallel_get`, `parallel_set`, and `parallel_namecall` when a member is safe to access from parallel execution.
+ndles base Instance state separately.
+
+### Member security
+
+Use `member_security` to restrict access to an individual member. The engine defines:
+
+- `Member_Access.Read`
+- `Member_Access.Write`
+- `Member_Access.Call`
+
+Create rules with the helpers rather than assembling the struct manually:
+
+```odin
+member_security = []Member_Security {
+    Property_Read_Security("InternalState", requirement),
+    Property_Write_Security("InternalState", requirement),
+    Method_Security("ResetInternalState", requirement),
+},
+```
+
+Here, `requirement` is a `vm.Security_Requirement` built from the capability set the feature actually requires. The VM exposes `SecurityRequirementFromCapabilities`, `SecurityRequirementFromValue`, and `ThreadSecurityAddCapability` for constructing that value. Don't rely on hiding a member in a getter as a security boundary; access checks belong in the descriptor's security metadata. Service-level security is configured separately through `Set_Service_Security`.
+
+### Parallel Luau callbacks
+
+Parallel scripts run under a different access path. Use `parallel_get`, `parallel_set`, and `parallel_namecall` when a member is safe to access from parallel execution.
+
+The engine checks these hooks when a Luau thread is parallel. If an operation isn't supported there, it reports that the operation requires `task.synchronize()`. Don't point a parallel callback at an unsafe implementation just to make the error disappear.
+
+A parallel implementation must respect the data's synchronization model. The `ExampleService` uses atomic operations for its shared counters. Use atomics or the correct lock for shared mutable state, and keep the serial and parallel behavior consistent.
+
+### Render-state tracking
+
+`render_state` has this contract:
+
+```odin
+Class_Render_State :: proc(
+    object: ^Object,
+    key: string,
+) -> (state: [3]f64, known: bool)
+```
+
+Use it for a property whose value affects rendering when you can cheaply describe the relevant state as three numbers. The callback reports whether it knows that property. The setter path can compare the state before and after a custom write to avoid unnecessary invalidation when the rendered value did not change.
+
+Return `known = false` for properties that aren't represented by the callback. Don't use this as a general property cache.
+
+### Native exports
+
+A class can publish named export handlers through `exports`.
+
+```odin
+Class_Export_Context :: struct {
+    L:         ^vm.State,
+    object:    ^Object,
+    datatypes: ^datatypes.Registry,
+    enums:     ^enums.Registry,
+    method:    string,
+}
+
+Class_Export_Handler :: proc "contextless" (
+    ctx: ^Class_Export_Context,
+) -> i32
+
+Class_Export :: struct {
+    name:    string,
+    handler: Class_Export_Handler,
+}
+```
+
+An export handler receives the Luau VM state, object, registries, and export name through the context. Push the values you intend to return and return their count. Exports are a separate native-facing invocation surface; they aren't ordinary Luau methods and shouldn't be added to the `methods` list unless there is also a Luau-callable implementation.
+
+## Services
+
+A service is a singleton Instance parented under the DataModel. It still needs a class descriptor, but it is also registered by service name in `services.Registry`.
+
+### Extend Service
+
+The base implementation is in `src/engine/services/Service.odin`. A service class normally extends `Service_Class` and embeds `Service`:
+
+```odin
+package services
+
+CounterService_Class := classes.Class_Info {
+    name   = "CounterService",
+    parent = &Service_Class,
+}
+
+CounterService :: struct {
+    using service: Service,
+    total:         i64,
+}
+
+counter_service_construct :: proc(
+    renderer: ^classes.Renderer_Object,
+    data_model: rawptr,
+) -> ^classes.Object {
+    service := new(CounterService)
+    service.service = Service_Init(
+        &CounterService_Class,
+        "CounterService",
+        data_model,
+    )
+    return &service.object
+}
+
+counter_service_destroy :: proc(
+    object: ^classes.Object,
+    renderer: ^classes.Renderer_Object,
+) {
+    classes.Object_Destroy(object)
+    free(cast(^CounterService)object)
+}
+
+Register_CounterService_Class :: proc(
+    registry: ^classes.Registry,
+) {
+    classes.Register_Class(
+        registry,
+        &CounterService_Class,
+        counter_service_construct,
+        counter_service_destroy,
+        creatable = false,
+    )
+}
+```
+
+The service-specific struct should use `using service: Service`, not `using object: classes.Object`, because the base Service stores the DataModel reference and service lookup helpers.
+
+Set `creatable = false`. Services are obtained through the service registry rather than created with normal `Instance.new` calls.
+
+### Register the service
+
+The service registry descriptor has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Name used to look up the service. |
+| `class_name` | Name of the registered class to construct. |
+| `global_name` | Optional VM global name for the service. |
+| `object` | Cached service instance once created. |
+| `constructing` | Prevents recursive construction. |
+| `security` | Service-level security requirement. |
+
+The registration function is:
+
+```odin
+Register_Service :: proc(
+    registry: ^Registry,
+    name: string,
+    class_name: string,
+    global_name: string = "",
+)
+```
+
+In the usual workflow, you don't add this call by hand. Add the service class to a file under `src/engine/services` and mark it with `// wire:service`. The generator reads the class metadata, finds the class that extends `Service_Class`, and creates both the class registration and service descriptor entry.
+
+For example, a service can opt into a global with:
+
+```odin
+package services
+// wire:service global="counterService"
+```
+
+Without the `global` option, it is still accessible through `game:GetService("CounterService")`; the global is optional.
+
+### How service creation works
+
+`Ensure_Service(registry, name)` performs lazy construction:
+
+1. It finds the service descriptor and returns the cached object if one already exists.
+2. It refuses recursive construction while the descriptor is marked as constructing.
+3. It creates the registered class through the class registry, with normal creatable checks disabled.
+4. It sets the service name and security requirement.
+5. It caches the object and parents it to the DataModel.
+6. If a global name is configured and the service has no security requirement, it publishes that global to the VM.
+
+Use `Find_Service` when you need the descriptor, `Ensure_Service` when engine code needs the instance, and `Get_Service_For_Thread` when access must be checked against a particular Luau thread. For Luau-facing service-to-service lookup, use the access-checked helper `Service_Get_Service_Accessible`; the unchecked `Service_Get_Service` helper is intended for engine code that already owns the required service context.
+
+Set or change a service's access requirement with:
+
+```odin
+Set_Service_Security(registry, "CounterService", requirement)
+```
+
+The procedure returns a boolean indicating whether the named service descriptor exists and was updated. Pass a `vm.Security_Requirement` built from the capability set the service needs; `SECURITY_REQUIREMENT_NONE` intentionally leaves the service unrestricted.
+
+### Service generator rules
+
+The generator in `tools/wire_engine.py` discovers service classes from `Register_*_Class` procedures in the services directory. It identifies service classes by checking that the class metadata's parent is `&Service_Class`.
+
+- Add `Register_YourService_Class :: proc(registry: ^classes.Registry)` in the service file.
+- Add `YourService_Class := classes.Class_Info{... parent = &Service_Class ...}`.
+- Add `// wire:service` to the file. The generator can add the bare marker automatically when it recognizes a service class.
+- Add `global="name"` to the marker only when you want a VM global.
+- Use `// wire:manual` only when the service is intentionally registered manually and must be excluded from automatic service discovery.
+- Files marked with the Odin build constraint `#+build !js` are wired behind the non-JS platform condition.
+
+The generator writes the `service-classes` and `services` regions in `src/engine/services/Registry.odin`. Don't edit those generated regions directly.
+
+## Luau datatypes
+
+A built-in datatype usually has two layers:
+
+1. An engine-side Odin value type and its operations.
+2. A Luau binding that converts between the engine value and Luau userdata, exposes methods and constructors, and implements operators.
+
+For `Color3`, these layers are `src/engine/datatypes/Color3.odin` and `src/engine/datatypes/LuaColor3.odin`.
+
+### Define the engine value
+
+Keep the core representation independent of the VM when possible.
+
+```odin
+package datatypes
+
+Color3 :: struct {
+    R, G, B: f32,
+}
+
+New :: proc(r, g, b: f32) -> Color3 {
+    return Color3{r, g, b}
+}
+```
+
+Put operations that work only on the Odin value in the core datatype file. This makes the type usable by engine systems without requiring a Luau state or userdata allocation.
+
+### Implement the Luau binding
+
+The binding file normally defines:
+
+- Conversion helpers such as `Push_YourType` and `Arg_YourType`.
+- A `YourType_Luau_Binding` procedure that returns a `vm.Userdata_Binding`.
+- A `YourType_Install_Fields` procedure that installs the Luau library functions and constants.
+- Callbacks for property access, method calls, string conversion, equality, operators, and destruction as needed.
+
+For a type stored as an allocated userdata payload, the common helper is:
+
+```odin
+push_value :: proc(
+    L: ^vm.State,
+    binding: ^vm.Userdata_Binding,
+    value: $T,
+) {
+    stored := new(T)
+    stored^ = value
+    vm_state := vm.VM{L = L}
+    vm.PushUserdata(&vm_state, stored, binding)
+}
+```
+
+The payload is heap allocated. Your binding's `destroy` callback must release it and any memory owned by the value. Don't use this allocation pattern for a VM-native value such as Luau's built-in Vector3 unless its existing implementation calls for it.
+
+A Color3-style wrapper exposes converters to engine code:
+
+```odin
+Push_Color3 :: proc(
+    L: ^vm.State,
+    registry: ^Registry,
+    value: Color3,
+) {
+    push_color3(L, &registry.color3, value)
+}
+
+Arg_Color3 :: proc(
+    L: ^vm.State,
+    index: int,
+    registry: ^Registry,
+) -> Color3 {
+    return require_color3(L, index, &registry.color3)^
+}
+```
+
+The argument helper should validate the incoming userdata with `vm.IsUserdataType` before casting its payload. The Push helper must use the binding owned by the active datatype registry.
+
+### Userdata_Binding callback surface
+
+The VM's `Userdata_Binding` is declared in `src/engine/vm/vm.odin`. Its main callback fields are:
+
+| Field | Callback type | Purpose |
+| --- | --- | --- |
+| `name` | `string` | Type name used by the binding. |
+| `tag` | `i32` | VM userdata tag. The generator assigns built-in datatype tags. |
+| `ctx` | `rawptr` | Binding-specific callback context. |
+| `owner` | `rawptr` | Owner used for binding lifetime tracking. |
+| `get` | `Userdata_Get_Proc` | Reads a userdata field or exposes a method. |
+| `set` | `Userdata_Set_Proc` | Writes a userdata field. |
+| `namecall` | `Userdata_Namecall_Proc` | Dispatches a userdata method. |
+| `string` | `Userdata_String_Proc` | Provides string conversion. |
+| `destroy` | `Userdata_Destroy_Proc` | Releases the payload. |
+| `add`, `subtract`, `multiply`, `divide` | `Userdata_Binary_Proc` | Implement binary operators. |
+| `negate` | `Userdata_Unary_Proc` | Implements unary negation. |
+| `equal` | `Userdata_Equal_Proc` | Implements equality. |
+| `index_raw`, `newindex_raw` | `Userdata_Raw_Proc` | Handles raw indexing and assignment. |
+| `length` | `Userdata_Raw_Proc` | Implements the length operation. |
+| `iterate` | `Userdata_Raw_Proc` | Implements iteration. |
+| `track_values` | `bool` | Enables tracked userdata value storage. |
+| `values` | `[dynamic]^Userdata_Header` | Tracks userdata headers when enabled. |
+
+You only need to populate the callbacks your type supports. For example, a read-only math value may need `get`, `namecall`, `string`, `destroy`, arithmetic callbacks, and `equal`, but no `set`.
+
+Callback contracts:
+
+```odin
+Userdata_Get_Proc :: proc(
+    L: ^State,
+    value, ctx: rawptr,
+    key: string,
+) -> bool
+
+Userdata_Set_Proc :: proc(
+    L: ^State,
+    value, ctx: rawptr,
+    key: string,
+    value_index: int,
+) -> bool
+
+Userdata_Namecall_Proc :: proc(
+    L: ^State,
+    value, ctx: rawptr,
+    method: string,
+) -> (result_count: i32, handled: bool)
+
+Userdata_String_Proc :: proc(value, ctx: rawptr) -> string
+Userdata_Destroy_Proc :: proc(value, ctx: rawptr)
+Userdata_Binary_Proc :: proc(
+    L: ^State,
+    value, ctx: rawptr,
+    self_index, other_index: int,
+) -> bool
+Userdata_Unary_Proc :: proc(L: ^State, value, ctx: rawptr) -> bool
+Userdata_Equal_Proc :: proc(value, other, ctx: rawptr) -> bool
+Userdata_Raw_Proc :: proc(L: ^State, value, ctx: rawptr) -> i32
+```
+
+As with class callbacks, getter and setter callbacks return whether they handled the operation. A namecall returns the number of values pushed plus a handled flag. Operator callbacks should push their result and return true when they implement the operation.
+
+### Expose constructors, functions, methods, and constants
+
+The `YourType_Install_Fields` callback installs the public library table. Use `add_library_function` to attach a static C callback to that library. The function callback uses the Luau C calling convention and returns the number of values it pushed:
+
+```odin
+color3_new :: proc "c" (L: ^vm.State) -> i32 {
+    binding := binding_from_upvalue(L)
+    value := New(
+        f32(vm.ArgOptionalNumber(L, 1)),
+        f32(vm.ArgOptionalNumber(L, 2)),
+        f32(vm.ArgOptionalNumber(L, 3)),
+    )
+    push_color3(L, binding, value)
+    return 1
+}
+
+Color3_Install_Fields :: proc(
+    L: ^vm.State,
+    binding: ^vm.Userdata_Binding,
+) {
+    add_library_function(L, binding, "new", color3_new)
+}
+```
+
+A library constructor receives its arguments starting at stack index `1`, unlike an instance method namecall where index `1` is the receiver. Keep those two call shapes separate.
+
+For static constants, push the value and use `vm.SetField` on the library table. For instance fields, implement the binding's `get` and optional `set` callbacks. For instance methods, expose the method from `get` and implement it in `namecall`.
+
+When a method returns multiple values, push them in order and return the exact count. For example, `Color3.ToHSV` pushes three numbers and returns `3`.
+
+### Register a built-in datatype
+
+The generator discovers datatype implementations under `src/engine/datatypes`. A built-in datatype must provide both procedures:
+
+- `YourType_Luau_Binding :: proc() -> vm.Userdata_Binding`
+- `YourType_Install_Fields :: proc(L: ^vm.State, binding: ^vm.Userdata_Binding)`
+
+Then run `just wire`. The generator:
+
+1. Adds a binding field to `datatypes.Registry` in `LuaRegistry.odin`.
+2. Calls your `YourType_Luau_Binding` from `Registry_Init`.
+3. Assigns a built-in userdata tag.
+4. Sets the binding's `ctx` and `owner`.
+5. Adds your type to `Install`, which calls `YourType_Install_Fields` to install the Luau library.
+
+The generator maintains the regions named `datatype-fields`, `datatype-bindings`, `datatype-tags`, `datatype-contexts`, and `datatype-libraries`. Don't insert a type by manually editing those generated lists.
+
+Built-in tags start at `DATATYPE_TAG_BASE` (64). The generator assigns the tags from its discovered, sorted datatype list; the custom native codec range starts separately at `NATIVE_TAG_BASE` (108). Never hardcode a generated tag in the datatype implementation or another subsystem.
+
+The generator currently treats `Animated` specially by not installing a library table for it. For ordinary new datatypes, provide both required procedures and let the generator wire them.
+
+### Native codecs are a different registration path
+
+`datatypes.Native_Codec` is for custom native datatype serialization. It is not the same as adding a built-in engine datatype to `LuaRegistry`.
+
+A codec describes a native identifier, type name, wire version, userdata binding, encode/decode callbacks, flags, and user context. The flags include `NATIVE_PERSISTABLE` and `NATIVE_REPLICATED`. Use the native codec registration path in `src/engine/native_api/datatypes.odin` when implementing the native-plugin ABI; don't register a normal engine datatype there just to make it visible to Luau.
+
+## Enums
+
+Enums are declared in `src/engine/enum/enum.odin`. The wire generator scans that file and writes `LuaEnumGenerated.odin`, which registers each reflected Odin enum through `Register_Reflected_Enum`.
+
+For a normal built-in enum:
+
+1. Add the Odin enum declaration to `enum.odin`.
+2. Run `just wire`.
+3. Use the enum registry helpers when converting between Luau EnumItems and engine values.
+
+The registry exposes `Enum_Type`, `Enum_Item`, and helpers such as `Enum_Item_By_Name`, `Enum_Item_By_Value`, and `Arg_Item`.
+
+For a named enum that isn't backed by a reflected Odin enum, use `Register_Named_Enum` with `[]Enum_Item_Def`:
+
+```odin
+Register_Named_Enum(
+    registry,
+    "MyMode",
+    []Enum_Item_Def {
+        {name = "Disabled", value = 0},
+        {name = "Enabled", value = 1},
+    },
+)
+```
+
+The procedure returns false when the registry is nil, the name is empty, or an enum with that name already exists. It skips definitions with an empty item name.
+
+## Generated wiring and build checks
+
+The generator is part of the engine source workflow, not a documentation-only convenience. It keeps the registry lists in sync with implementation files.
+
+From the repository root:
+
+```sh
+just wire
+```
+
+This runs `tools/wire_engine.py` and then `odin check src`.
+
+To check whether generated files are already current without rewriting them:
+
+```sh
+just wire-check
+```
+
+The generator handles these areas:
+
+| Generated area | Discovery rule |
+| --- | --- |
+| Classes | `Register_* :: proc(registry: ^Registry)` in `src/engine/classes`, excluding the registry file. |
+| Service class registrations | `Register_*_Class` procedures in `src/engine/services`. |
+| Service descriptors | Class metadata whose parent is `&Service_Class`, plus its `// wire:service` marker. |
+| Datatype bindings | Matching `*_Luau_Binding` and `*_Install_Fields` procedures in `src/engine/datatypes`. |
+| Enums | Odin enum declarations in `src/engine/enum/enum.odin`. |
+| Other registries | Global hooks and packages have their own marker and discovery rules in the same generator. |
+
+If `just wire` changes generated files, review those changes. A generated registry change is expected when you add a new class, service, datatype, or enum. Unexpected changes usually mean a naming or marker rule matched something unintended.
+
+## Implementation checklist
+
+Before considering an engine type finished, check the relevant items:
+
+- [ ] Its metadata has the correct class name and parent.
+- [ ] Its struct embeds the right base type: `Object` for a normal class, `Service` for a service.
+- [ ] Its constructor initializes every field and returns the embedded object pointer.
+- [ ] Its destructor releases owned resources, destroys common object state, and frees the concrete allocation.
+- [ ] Property getters and setters handle only the keys they own and use the checked VM or datatype conversion helpers.
+- [ ] Each Luau method is both exposed and dispatched, and its returned value count matches the number of values pushed.
+- [ ] Signals are created, fired, and destroyed through the signal lifecycle.
+- [ ] Clone behavior copies persistent class state without duplicating transient handles.
+- [ ] Parallel hooks are genuinely thread-safe before being registered.
+- [ ] Security requirements are declared in metadata rather than enforced only by hiding members.
+- [ ] A service has a `Service_Class` parent, `Service_Init`, and a `// wire:service` marker unless it is intentionally manual.
+- [ ] A datatype has both binding and installer procedures and uses registry-owned bindings.
+- [ ] Generated files are refreshed and `just wire-check` passes.
+
+## Source files worth keeping open
+
+When implementing a new feature, these are useful reference implementations:
+
+| File | What to learn from it |
+| --- | --- |
+| `src/engine/classes/Folder.odin` | Smallest normal class lifecycle and registration example. |
+| `src/engine/classes/Instance.odin` | Base Instance property, method, and event lists. |
+| `src/engine/classes/ClickDetector.odin` | A class with custom properties, events, clone handling, and a step callback. |
+| `src/engine/classes/Registry.odin` | The descriptor, registration function, and dispatch behavior. |
+| `src/engine/services/Service.odin` | Base service class and service lookup helpers. |
+| `src/engine/services/ExampleService.odin` | Service getters, setters, namecalls, parallel callbacks, and registration. |
+| `src/engine/services/Registry.odin` | Service descriptors, lazy construction, security, and generated service lists. |
+| `src/engine/datatypes/Color3.odin` | A core datatype value and operations. |
+| `src/engine/datatypes/LuaColor3.odin` | A complete Luau userdata binding with functions, methods, and operators. |
+| `src/engine/datatypes/LuaVector3.odin` | Integration for the VM's special native Vector3 value. |
+| `src/engine/datatypes/LuaRegistry.odin` | Built-in datatype bindings, tags, context ownership, and library installation. |
+| `src/engine/enum/LuaEnum.odin` | Enum registry and reflected or named enum registration. |
+| `tools/wire_engine.py` | Exact discovery rules and generated registry regions. |
+
+When in doubt, follow the closest existing implementation and confirm the callback signature in its type declaration before adding another variation.

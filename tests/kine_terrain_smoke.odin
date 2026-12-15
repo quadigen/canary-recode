@@ -15,7 +15,7 @@ import vm "../src/engine/vm"
 KINE_PATH :: "build/kine-terrain-smoke.kine"
 
 
-CELL_BYTES :: 17
+CELL_BYTES :: 18
 
 
 FIXED_POINT_TOLERANCE :: f32(1.0 / 65535.0)
@@ -53,6 +53,9 @@ grids_match :: proc(source, loaded: ^services.Terrain) -> bool {
 			return false
 		}
 		if entry.cell.material != other.material {
+			return false
+		}
+		if entry.cell.variant != other.variant {
 			return false
 		}
 		if abs(entry.cell.occupancy - other.occupancy) > FIXED_POINT_TOLERANCE {
@@ -98,6 +101,14 @@ Terrain:FillBlock(CFrame.new(0, 8, 0), Vector3.new(12, 12, 12), Enum.Material.Gr
 -- outside it and has no solid occupancy of its own.
 Terrain:SetWaterCell(3, 1, 3)
 Terrain:SetVoxel(4, 1, 4, 0.5, Enum.Material.Water)
+Terrain:FillBlock(CFrame.new(100, 8, 0), Vector3.new(8, 8, 8), Enum.Material.Sandstone)
+Terrain:FillBlock(CFrame.new(0, 8, 100), Vector3.new(8, 8, 8), Enum.Material.Granite)
+Terrain:FillBlock(CFrame.new(-100, 8, 0), Vector3.new(8, 8, 8), Enum.Material.CorrodedMetal)
+local variant = Instance.new("MaterialVariant")
+variant.Name = "TestVariant"
+variant.Parent = game:GetService("ServerScriptService")
+Terrain:SetVariant(variant)
+Terrain:SetVoxel(30, 2, 30, 1, Enum.Material.Rock, 1)
 
 assert(
 	game:GetService("ExportService"):ExportToFileSync("` +
@@ -160,18 +171,36 @@ main :: proc() {
 
 
 	solid_found := false
+	sandstone_cells := 0
+	granite_cells := 0
+	corroded_cells := 0
 	loaded_cells := services.Terrain_Collect_Cells(loaded)
 	defer delete(loaded_cells)
 	for entry in loaded_cells {
 		if entry.cell.occupancy == 1 {
-			assert(
-				entry.cell.material == enums.Material.Grass,
-				"a solid voxel should keep its material",
-			)
 			solid_found = true
+		}
+		if entry.cell.occupancy > 0 {
+			#partial switch entry.cell.material {
+			case .Sandstone:
+				sandstone_cells += 1
+			case .Granite:
+				granite_cells += 1
+			case .CorrodedMetal:
+				corroded_cells += 1
+			}
 		}
 	}
 	assert(solid_found, "the block should restore at least one fully occupied voxel")
+	assert(sandstone_cells > 0, "sandstone voxels should restore")
+	assert(granite_cells > 0, "granite voxels should restore")
+	assert(corroded_cells > 0, "corroded metal voxels should restore")
+	assert(loaded.variant_name == "TestVariant", "the terrain variant name should round trip")
+	variant_cell, variant_found := services.Terrain_Get_Cell(loaded, 30, 2, 30)
+	assert(
+		variant_found && variant_cell.variant == 1,
+		"the variant voxel should restore its variant",
+	)
 
 
 	water_found := false
@@ -245,7 +274,19 @@ check_malformed_streams_rejected :: proc(
 	assert(data[4] == u8(serializer.KINE_VERSION), "the saved version byte should be current")
 
 	cell_count := len(table.cells)
-	count_offset := len(data) - cell_count * CELL_BYTES - 4
+	compact := data[4] >= u8(serializer.KINE_COMPACT_VERSION)
+	cell_bytes := CELL_BYTES
+	count_bytes := 4
+	if compact {
+		cell_bytes = 12
+		count_bytes = 1
+		remaining := cell_count
+		for remaining >= 128 {
+			count_bytes += 1
+			remaining >>= 7
+		}
+	}
+	count_offset := len(data) - cell_count * cell_bytes - count_bytes
 	assert(count_offset > 5, "the cell count should sit just before the cells")
 
 
@@ -280,6 +321,7 @@ check_malformed_streams_rejected :: proc(
 	hostile[count_offset + 1] = 0xFF
 	hostile[count_offset + 2] = 0xFF
 	hostile[count_offset + 3] = 0xFF
+	if compact {hostile[count_offset + 4] = 0x0F}
 	rejected, hostile_err := serializer.Deserialize_From_Data(
 		&environment.classes,
 		script_vm.L,
@@ -296,10 +338,15 @@ check_malformed_streams_rejected :: proc(
 
 	out_of_range := slice.clone(data)
 	defer delete(out_of_range)
-	out_of_range[count_offset + 4 + 0] = 0x00
-	out_of_range[count_offset + 4 + 1] = 0x00
-	out_of_range[count_offset + 4 + 2] = 0x40
-	out_of_range[count_offset + 4 + 3] = 0x00
+	if compact {
+		out_of_range[count_offset + count_bytes + 0] = 0x00
+		out_of_range[count_offset + count_bytes + 1] = 0x40
+	} else {
+		out_of_range[count_offset + 4 + 0] = 0x00
+		out_of_range[count_offset + 4 + 1] = 0x00
+		out_of_range[count_offset + 4 + 2] = 0x40
+		out_of_range[count_offset + 4 + 3] = 0x00
+	}
 	rejected_range, range_err := serializer.Deserialize_From_Data(
 		&environment.classes,
 		script_vm.L,

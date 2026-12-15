@@ -306,6 +306,7 @@ PAYLOAD_MAX_NATIVE_EXTENSION_MANIFEST_BYTES :: 1024 * 1024
 PAYLOAD_MAX_NATIVE_EXTENSION_METADATA_BYTES :: 8 * 1024 * 1024
 PROJECT_ASSET_EXPORT_MARKER :: "Kinemium: embedded game with project asset support"
 SINGLEPLAYER_EXPORT_MARKER :: "Kinemium: starting embedded single-player game"
+EXPORT_FORMAT_MARKER :: "Kinemium: exported bytecode game format support"
 
 
 ANDROID_APK_PAYLOAD_MARKER :: "Kinemium: game loaded from the APK"

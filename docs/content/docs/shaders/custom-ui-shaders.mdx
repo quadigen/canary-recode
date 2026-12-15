@@ -51,7 +51,13 @@ Without the `content` input, the shader draws its own output in the GUI rectangl
 
 When you sample at positions other than `p`, configure `SampleRadius` to cover the largest offset. It is a sampling allowance, not a blur amount: the shader source still has to perform the blur or distortion. For example, a horizontal blur can average several calls to `content.eval()` at nearby coordinates. Keep the radius as small as the effect allows.
 
-Set `FullContentSampling` only for effects that genuinely need to sample far outside the normal local neighborhood, such as a large warp. It can expand the captured sampling region and cost additional memory and drawing work.
+`SampleRadius` also expands the region the shader operates in: the captured content and the shader output extend that many pixels beyond the GUI rectangle, and `p` can be outside `0` to `size` there. Effects can therefore draw outside the element — blur fringe, a glow around text glyphs, or a border that extends outward — up to the radius, subject to ancestor clipping. With `SampleRadius = 0` the effect stays inside the rectangle.
+
+Set `FullContentSampling` only for effects that genuinely need to sample far outside the normal local neighborhood, such as a large warp. It expands the captured region to the full object and any descendant that overflows it, such as a `TextLabel` wider than its parent `Frame`, instead of discarding that content. It can cost additional memory and drawing work.
+
+### Apply effects to text
+
+`content` includes rendered text, so content filters apply to `TextLabel`, `TextButton`, and `TextBox` glyphs as well as backgrounds and images. Put the shader on the text object to filter just that object, or on a parent to filter its text children together with the rest of the parent's drawing. A shader without `content` only replaces the background behind the text and cannot blur, tint, outline, or border the glyphs themselves. See the `UIShader` reference for worked blur, glow, border, and overlay examples.
 
 ### Sample the backdrop
 

@@ -841,7 +841,7 @@ foreign kine_filament {
 
 	Kine_Filament_UploadTerrainField :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, samples: ^f32, layerSamples: ^f32, sampleSize, sampleOrigin, boundsMin, boundsMax: ^i32, voxelSize, isoLevel: f32) -> bool ---
 
-	Kine_Filament_CreateTerrainTextureSet :: proc(ctx: ^KineFilamentContext, layer0: ^KineFilamentTex, layer1: ^KineFilamentTex, layer2: ^KineFilamentTex, layer3: ^KineFilamentTex, layer4: ^KineFilamentTex, layer5: ^KineFilamentTex) -> ^KineFilamentTex ---
+	Kine_Filament_CreateTerrainTextureSet :: proc(ctx: ^KineFilamentContext, layers: [^]^KineFilamentTex, count: i32) -> ^KineFilamentTex ---
 
 
 	Kine_Filament_ReadPixels :: proc(ctx: ^KineFilamentContext, outPixels: rawptr) -> i32 ---

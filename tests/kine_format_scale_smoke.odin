@@ -43,7 +43,7 @@ KineStressRoot = root
 	assert(root != nil)
 
 	current, err := serializer.Serialize(&env.classes, script_vm.L, root)
-	check_error(err, "serialize v11")
+	check_error(err, "serialize current")
 	defer delete(current)
 	previous, previous_err := serializer.Serialize(
 		&env.classes,
@@ -53,24 +53,37 @@ KineStressRoot = root
 	)
 	check_error(previous_err, "serialize v10")
 	defer delete(previous)
+	pre_compact, pre_compact_err := serializer.Serialize(
+		&env.classes,
+		script_vm.L,
+		root,
+		format_version = 14,
+	)
+	check_error(pre_compact_err, "serialize v14")
+	defer delete(pre_compact)
 	assert(current[4] == u8(serializer.KINE_VERSION))
 	assert(previous[4] == u8(serializer.KINE_TERRAIN_RAYMARCH_VERSION))
+	assert(pre_compact[4] == 14)
 	fmt.printf(
-		"v10: %d bytes; v11: %d bytes; reduction: %.1f%%\n",
+		"v10: %d bytes; v14: %d bytes; v%d: %d bytes; v14->v%d reduction: %.1f%%\n",
 		len(previous),
+		len(pre_compact),
+		serializer.KINE_VERSION,
 		len(current),
-		100.0 * (1.0 - f64(len(current)) / f64(len(previous))),
+		serializer.KINE_VERSION,
+		100.0 * (1.0 - f64(len(current)) / f64(len(pre_compact))),
 	)
 	assert(len(current) < len(previous) * 9 / 10)
+	assert(len(current) < len(pre_compact) * 4 / 5)
 	current_packed, current_pack_err := serializer.Repack_File_Data(current, 3)
 	check_error(current_pack_err, "compress v11")
 	defer delete(current_packed)
 	previous_packed, previous_pack_err := serializer.Repack_File_Data(previous, 3)
 	check_error(previous_pack_err, "compress v10")
 	defer delete(previous_packed)
-	fmt.printf("zstd v10: %d bytes; v11: %d bytes\n", len(previous_packed), len(current_packed))
+	fmt.printf("zstd v10: %d bytes; current: %d bytes\n", len(previous_packed), len(current_packed))
 
-	versions := [2][]u8{current, previous}
+	versions := [3][]u8{current, previous, pre_compact}
 	for data, variant in versions {
 		loaded, load_err := serializer.Deserialize(&env.classes, script_vm.L, nil, data)
 		check_error(load_err, "deserialize")
@@ -99,12 +112,12 @@ end
 		delete(verify_err)
 	}
 
-	// The first v11 tree symbol is the root class, directly after the
-	// 5-byte header and the 4-byte empty asset count.
-	assert(current[5] == 0 && current[6] == 0 && current[7] == 0 && current[8] == 0)
+	// After the 5-byte header, the empty asset count, scene start, and
+	// scene count are single varuint bytes in the compact format.
+	assert(current[5] == 0 && current[6] == 0 && current[7] == 0)
 	malformed := make([]u8, len(current))
 	copy(malformed, current)
-	malformed[9] = 1 // forward reference to symbol 0, not yet defined
+	malformed[8] = 1 // forward reference to symbol 0, not yet defined
 	corrupt_root, corrupt_err := serializer.Deserialize(&env.classes, script_vm.L, nil, malformed)
 	assert(corrupt_root == nil)
 	assert(corrupt_err.kind == .Malformed_Record)
