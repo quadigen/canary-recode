@@ -866,6 +866,7 @@ physics_create_body :: proc(
 			motion_properties = motion_properties,
 			volume = kineffi.JPH_Shape_GetVolume(shape),
 			max_linear_velocity = speed_limit,
+			linear_cast = speed_limit > 500 && part.can_collide,
 			last_cframe = part.cframe,
 			mesh_id = mesh_id,
 			mesh_index = mesh_index,
@@ -2042,7 +2043,10 @@ physics_service_lua_state :: proc(service: ^Physics) -> ^vm.State {
 	return service.data_model.registry.vm_state.L
 }
 
-physics_closest_point_on_part :: proc(part: ^classes.Part, point: datatypes.Vector3) -> datatypes.Vector3 {
+physics_closest_point_on_part :: proc(
+	part: ^classes.Part,
+	point: datatypes.Vector3,
+) -> datatypes.Vector3 {
 	center := datatypes.CFrame_Position(part.cframe)
 	axes := [3]datatypes.Vector3 {
 		datatypes.CFrame_XVector(part.cframe),
@@ -2053,7 +2057,11 @@ physics_closest_point_on_part :: proc(part: ^classes.Part, point: datatypes.Vect
 	offset := datatypes.Vector3{point.x - center.x, point.y - center.y, point.z - center.z}
 	result := center
 	for axis, i in axes {
-		distance := clamp(offset.x * axis.x + offset.y * axis.y + offset.z * axis.z, -half[i], half[i])
+		distance := clamp(
+			offset.x * axis.x + offset.y * axis.y + offset.z * axis.z,
+			-half[i],
+			half[i],
+		)
 		result.x += axis.x * distance
 		result.y += axis.y * distance
 		result.z += axis.z * distance
@@ -2068,7 +2076,9 @@ physics_character_contact_info :: proc(
 	origin := datatypes.CFrame_Position(root.cframe)
 	point := physics_closest_point_on_part(other, origin)
 	direction := datatypes.Vector3{point.x - origin.x, point.y - origin.y, point.z - origin.z}
-	length := math.sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
+	length := math.sqrt(
+		direction.x * direction.x + direction.y * direction.y + direction.z * direction.z,
+	)
 	info := Contact_Info {
 		point_count = 1,
 	}

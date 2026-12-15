@@ -168,6 +168,7 @@ tests_services := '''
     mouse_smoke
     click_detector_smoke
     click_detector_replication_smoke
+    proximity_prompt_smoke
     highlight_smoke
     outline_adornment_smoke
     handles_smoke
@@ -274,6 +275,7 @@ tests_replication := '''
     character_owned_rest_smoke
     player_impulse_smoke
     part_velocity_smoke
+    linear_velocity_warp_smoke
     replication_session_smoke
     replication_wire_efficiency_smoke
     replication_transport_extras_smoke

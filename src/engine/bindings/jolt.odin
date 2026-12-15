@@ -543,6 +543,7 @@ foreign lib {
 	JPH_BodyInterface_SetRestitution :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, restitution: f32) ---
 	JPH_BodyInterface_GetRestitution :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID) -> f32 ---
 	JPH_BodyInterface_SetGravityFactor :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, factor: f32) ---
+	JPH_BodyInterface_SetMotionQuality :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, quality: JPH_MotionQuality) ---
 	JPH_BodyInterface_GetGravityFactor :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID) -> f32 ---
 	JPH_BodyInterface_SetUserData :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, userData: u64) ---
 	JPH_BodyInterface_GetUserData :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID) -> u64 ---

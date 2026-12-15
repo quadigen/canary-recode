@@ -4,6 +4,7 @@ import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
 import jolt "../physics"
+import "core:math"
 
 physics_native_backend :: proc(ctx: rawptr) -> ^Native_Physics_Backend {
 	registry := cast(^Registry)ctx
@@ -111,7 +112,13 @@ physics_hook_set_linear_velocity :: proc(
 	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {return}
-	physics_update_body_speed_limit(body)
+	requested := f32(datatypes.Vec3_Magnitude(value))
+	if !physics_finite_f32(requested) {requested = 0}
+	body.speed_limit_floor = requested
+	physics_update_body_speed_limit(physics, body)
+	if requested > 0 {
+		physics_raise_weld_neighbor_speed_limits(physics, object, requested)
+	}
 	velocity := kineffi.JPH_Vec3{f32(value.x), f32(value.y), f32(value.z)}
 	kineffi.JPH_BodyInterface_SetLinearVelocity(
 		physics.system.body_interface,
@@ -414,18 +421,98 @@ Install_Part_Body_Access :: proc(registry: ^Registry) {
 	)
 }
 
+physics_weld_neighbors :: proc(a: ^classes.Object, b: ^classes.Object) -> bool {
+	if a == nil || b == nil || a.signal_registry == nil {return false}
+	descriptor := classes.Find_Class(a.signal_registry, "WeldConstraint")
+	if descriptor == nil {return false}
+	for instance in descriptor.instances {
+		if instance == nil || instance.destroyed {continue}
+		weld := cast(^classes.WeldConstraint)instance
+		if weld.part0 == a && weld.part1 == b {return true}
+		if weld.part0 == b && weld.part1 == a {return true}
+	}
+	return false
+}
+
+physics_raise_weld_neighbor_speed_limits :: proc(
+	service: ^Physics,
+	object: ^classes.Object,
+	minimum: f32,
+) {
+	if service == nil || object == nil || object.signal_registry == nil {return}
+	descriptor := classes.Find_Class(object.signal_registry, "WeldConstraint")
+	if descriptor == nil {return}
+	for instance in descriptor.instances {
+		if instance == nil || instance.destroyed {continue}
+		weld := cast(^classes.WeldConstraint)instance
+		neighbor: ^classes.Object
+		if weld.part0 == object {
+			neighbor = weld.part1
+		} else if weld.part1 == object {
+			neighbor = weld.part0
+		} else {
+			continue
+		}
+		if neighbor == nil || neighbor.destroyed {continue}
+		for &candidate in service.bodies {
+			if candidate.object == neighbor {
+				candidate.speed_limit_floor = minimum
+				physics_update_body_speed_limit(service, &candidate)
+				break
+			}
+		}
+	}
+}
+
 physics_body_speed_limit :: proc(object: ^classes.Object) -> f32 {
 	if model := classes.PhysicsModel_For(object); model != nil && model.max_linear_velocity > 0 {
 		return model.max_linear_velocity
 	}
-	return 500
+	limit := f32(500)
+	if object == nil || object.signal_registry == nil {return limit}
+	descriptor := classes.Find_Class(object.signal_registry, "LinearVelocity")
+	if descriptor == nil {return limit}
+	for instance in descriptor.instances {
+		if instance == nil || instance.destroyed {continue}
+		lv := cast(^classes.LinearVelocity)instance
+		if !lv.enabled || lv.attachment0 == nil || lv.attachment0.destroyed {continue}
+		anchor := lv.attachment0.parent
+		if anchor == nil || anchor.destroyed {continue}
+		if anchor != object && !physics_weld_neighbors(object, anchor) {continue}
+		target := f32(0)
+		switch lv.velocity_constraint_mode {
+		case .Vector:
+			target = f32(datatypes.Vec3_Magnitude(lv.vector_velocity))
+		case .Line:
+			target = f32(abs(lv.line_velocity))
+		case .Plane:
+			target = f32(
+				math.sqrt(
+					lv.plane_velocity.X * lv.plane_velocity.X +
+					lv.plane_velocity.Y * lv.plane_velocity.Y,
+				),
+			)
+		}
+		if target > limit {limit = target}
+	}
+	return limit
 }
 
-physics_update_body_speed_limit :: proc(body: ^Physics_Body) {
-	if body.motion_properties == nil {return}
+physics_update_body_speed_limit :: proc(service: ^Physics, body: ^Physics_Body) {
+	if service == nil || body == nil || body.motion_properties == nil {return}
 	limit := physics_body_speed_limit(body.object)
-	if limit != body.max_linear_velocity {
-		kineffi.JPH_MotionProperties_SetMaxLinearVelocity(body.motion_properties, limit)
-		body.max_linear_velocity = limit
+	if body.speed_limit_floor > limit {limit = body.speed_limit_floor}
+	if limit == body.max_linear_velocity {return}
+	kineffi.JPH_MotionProperties_SetMaxLinearVelocity(body.motion_properties, limit)
+	body.max_linear_velocity = limit
+	linear_cast := limit > 500 && body.can_collide
+	if linear_cast != body.linear_cast {
+		quality: kineffi.JPH_MotionQuality = linear_cast ? .LinearCast : .Discrete
+		kineffi.JPH_BodyInterface_SetMotionQuality(
+			service.system.body_interface,
+			body.body_id,
+			quality,
+		)
+		body.linear_cast = linear_cast
 	}
 }

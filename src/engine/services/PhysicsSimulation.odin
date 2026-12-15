@@ -6,6 +6,7 @@ import classes "../classes"
 import datatypes "../datatypes"
 import jolt "../physics"
 import tracy "../util/odin-tracy"
+import "core:math"
 
 DEFAULT_COLLISION_SUBSTEPS :: 1
 
@@ -172,13 +173,20 @@ physics_part_gravity_factor :: proc(service: ^Physics, gravity: datatypes.Vector
 
 physics_apply_part_gravity :: proc(service: ^Physics) {
 	bi := service.system.body_interface
+	service.max_linear_speed = 0
 	for &body in service.bodies {
 		if body.object == nil ||
 		   body.object.destroyed ||
 		   body.anchored ||
 		   body.remote ||
 		   body.body_id == kineffi.JPH_BODY_ID_INVALID {continue}
-		physics_update_body_speed_limit(&body)
+		velocity: kineffi.JPH_Vec3
+		kineffi.JPH_BodyInterface_GetLinearVelocity(bi, body.body_id, &velocity)
+		speed2 := velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z
+		if speed2 > service.max_linear_speed * service.max_linear_speed {
+			service.max_linear_speed = math.sqrt(speed2)
+		}
+		physics_update_body_speed_limit(service, &body)
 		gravity := physics_part_gravity(cast(^classes.Part)body.object)
 		factor := physics_part_gravity_factor(service, gravity)
 		if body.gravity_factor != factor {
@@ -331,7 +339,12 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 	}
 
 	tracy.ZoneNC("Jolt Step", 0xE06C75)
-	jolt.System_Step(&service.system, step_time, i32(service.collision_steps))
+	steps := service.collision_steps
+	if step_time > 0 && service.max_linear_speed > 0 {
+		needed := int(math.ceil(f64(service.max_linear_speed * step_time) / 2.0))
+		steps = clamp(max(steps, needed), 1, MAX_COLLISION_SUBSTEPS)
+	}
+	jolt.System_Step(&service.system, step_time, i32(steps))
 	physics_read_softbodies(service)
 	physics_project_weld_assemblies(service, &workspace.object)
 

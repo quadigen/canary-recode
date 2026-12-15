@@ -144,6 +144,7 @@ Replication_Kind_Join_Batch_Zstd :: u8(39)
 Replication_Kind_Webrtc_Signal :: u8(40)
 Replication_Kind_Scene_Teleport :: u8(45)
 Replication_Kind_Click_Detector :: u8(46)
+Replication_Kind_Proximity_Prompt :: u8(47)
 REPLICATION_DIAG_KINDS :: 48
 
 Replication_Deformable_Cloth :: u8(0)
@@ -1913,7 +1914,8 @@ replication_receive :: proc(
 		     18,
 		     Replication_Kind_Unreliable_Remote,
 		     Replication_Kind_Webrtc_Signal,
-		     Replication_Kind_Click_Detector:
+		     Replication_Kind_Click_Detector,
+		     Replication_Kind_Proximity_Prompt:
 			if connection.rpc_rate_count >= REPLICATION_MAX_RPC_PACKETS_PER_SECOND ||
 			   u32(len(data)) > REPLICATION_MAX_RPC_BYTES_PER_SECOND - connection.rpc_rate_bytes {
 				replication_warn_rpc_limit(connection)
@@ -1948,6 +1950,8 @@ replication_receive :: proc(
 		replication_receive_model_pivot(service, peer, &reader)
 	case Replication_Kind_Click_Detector:
 		replication_receive_click_detector(service, L, peer, &reader)
+	case Replication_Kind_Proximity_Prompt:
+		replication_receive_proximity_prompt(service, L, peer, &reader)
 	case Replication_Kind_Disconnect:
 		replication_receive_disconnect(service, L, peer, &reader)
 	case Replication_Kind_Join_Batch_Zstd:

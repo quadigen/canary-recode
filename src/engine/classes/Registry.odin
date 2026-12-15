@@ -1967,6 +1967,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_PitchShiftSoundEffect(registry)
 	Register_PlaneConstraint(registry)
 	Register_PointLight(registry)
+	Register_ProximityPrompt(registry)
 	Register_PostProcess(registry)
 	Register_PrismaticConstraint(registry)
 	Register_PrismaticConstraint2D(registry)

@@ -1,0 +1,83 @@
+---
+title: ProximityPrompt
+description: Show an interaction prompt near an object and fire when the player activates it.
+---
+
+`ProximityPrompt` is an interaction prompt that appears when the local player walks near it. Players press its key (tap, or hold) to trigger scripted interactions such as opening doors, picking up items, or talking to characters. It ships with an editable default UI, so beginners get a working prompt with no UI code, while experienced developers can restyle or replace the UI entirely.
+
+Parented to a `Part`, `Model`, or `Folder`, the nearest enabled prompt within range becomes active for the local player.
+
+## Getting started
+
+```lua
+local prompt = Instance.new("ProximityPrompt", doorPart)
+prompt.ActionText = "Open"
+prompt.ObjectText = doorPart.Name
+prompt.KeyCode = Enum.KeyCode.E
+prompt.MaxActivationDistance = 10
+
+prompt.Triggered:Connect(function(player)
+	doorPart.Anchored = false -- your interaction code here
+end)
+```
+
+## Properties
+
+| Property | Type | Access | Default | Description |
+| --- | --- | --- | --- | --- |
+| `ActionText` | `string` | Read/write | `"Interact"` | Main label text, for example `"Open"` or `"Pick up"`. Shown in the default UI action label. |
+| `ObjectText` | `string` | Read/write | `""` | Secondary label text naming the object, for example a door or item name. Shown under the action label. |
+| `KeyCode` | `KeyCode` | Read/write | `Enum.KeyCode.E` | Keyboard key that activates the prompt. The default UI shows this key in its key label. |
+| `HoldDuration` | `number` | Read/write | `0` | Seconds the key must be held before `Triggered` fires. `0` means a simple tap. |
+| `HoldProgress` | `number` | Read-only | `0` | Current hold progress in seconds while the key is held. |
+| `MaxActivationDistance` | `number` | Read/write | `10` | Maximum distance in studs from the character to the prompt anchor for the prompt to appear. |
+| `Enabled` | `boolean` | Read/write | `true` | Disabled prompts never show and cannot trigger. Disabling a shown prompt hides it. |
+
+## Events
+
+| Event | Arguments | Description |
+| --- | --- | --- |
+| `PromptShown` | `player` | Fires when the prompt becomes the active prompt for a player entering range. |
+| `PromptHidden` | `player` | Fires when the prompt stops being active (leaving range, disabling, or another prompt taking over). |
+| `Triggered` | `player` | Fires when the key is tapped, or held for `HoldDuration`. This is the interaction itself. |
+| `PromptButtonHoldBegan` | `player` | Fires when the key goes down on a hold prompt (`HoldDuration` above `0`). |
+| `PromptButtonHoldEnded` | `player` | Fires when the key is released before the hold completes, or the prompt hides mid-hold. |
+
+## The default UI
+
+When a prompt first becomes active it creates its default UI as ordinary editable child instances of the prompt itself: a `BillboardGui` named `PromptUI` containing a `Frame` named `Container`, holding three `TextLabel`s (`KeyLabel`, `ActionLabel`, `ObjectLabel`). The `BillboardGui` is anchored to the prompt's part and always renders on top.
+
+The engine marks each label with a tag instead of relying on names: `ProximityPromptRole:Key`, `ProximityPromptRole:Action`, and `ProximityPromptRole:Object`. While the prompt is shown, the engine copies `KeyCode`, `ActionText`, and `ObjectText` into the matching labels. Because the UI is just child instances, you can recolor, resize, and restructure it in the editor like any other GUI, and anything extra you add inside the container (icons, progress bars, decorations) is shown automatically.
+
+To use a fully custom look, delete the `PromptUI` `BillboardGui` (or empty it): the engine then draws nothing, while `PromptShown`, `PromptHidden`, `Triggered`, and hold events keep working. Update your own labels from those events in script, or read `HoldProgress` for a custom hold bar. The container is created only once per prompt; deleting it in the editor is permanent for that prompt, which is the intended switch to custom mode.
+
+## Example: hold to pick up
+
+```lua
+local prompt = Instance.new("ProximityPrompt", itemPart)
+prompt.ActionText = "Pick up"
+prompt.ObjectText = itemPart.Name
+prompt.HoldDuration = 0.8
+
+prompt.PromptButtonHoldBegan:Connect(function(player)
+	-- optional feedback while holding
+end)
+
+prompt.Triggered:Connect(function(player)
+	itemPart:Destroy()
+end)
+```
+
+## Notes
+
+- Only the nearest in-range prompt is active per player, and only the local player sees the default UI.
+- Distance is measured from the character's root part to the prompt anchor: the parent part's position, a model's primary part (or bounds center), or the first part inside a folder.
+- Keyboard input only (`KeyCode`); there is no gamepad or touch prompt input yet.
+- There is no line-of-sight check, so prompts can activate through thin walls within range.
+- `Triggered` is replicated to the server, which re-validates distance and `Enabled` before firing the server-side event, so keep interaction logic on `Triggered` rather than trusting raw key input.
+- Cloning copies `ActionText`, `ObjectText`, `KeyCode`, `HoldDuration`, `MaxActivationDistance`, and `Enabled`.
+
+## See also
+
+- `ClickDetector` for pointer-based interaction on 3D objects.
+- `BillboardGui` for the camera-facing GUI the default prompt UI is built from.

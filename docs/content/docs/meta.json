@@ -42,6 +42,7 @@
     "CharacterController",
     "Camera",
     "ClickDetector",
+    "ProximityPrompt",
     "Sound",
     "Script",
     "LocalScript",

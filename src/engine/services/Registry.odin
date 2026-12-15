@@ -697,6 +697,7 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 			}
 			Mouse_Begin_Frame(service.mouse, L, delta_time)
 			Click_Detector_Update_Hover(service, L, service.mouse)
+			Proximity_Prompt_Update(service, L, delta_time)
 		}
 	}
 	{

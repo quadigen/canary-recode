@@ -2681,6 +2681,13 @@ void JPH_BodyInterface_SetGravityFactor(JPH_BodyInterfaceRef bodyInterface, JPH_
 		ToBodyInterface(bodyInterface)->SetGravityFactor(ToBodyID(bodyID), factor);
 }
 
+void JPH_BodyInterface_SetMotionQuality(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID, int32_t quality) {
+	if (bodyInterface != nullptr)
+		ToBodyInterface(bodyInterface)->SetMotionQuality(
+			ToBodyID(bodyID),
+			quality == 1 ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);
+}
+
 float JPH_BodyInterface_GetGravityFactor(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID) {
 	return bodyInterface != nullptr ? ToBodyInterface(bodyInterface)->GetGravityFactor(ToBodyID(bodyID)) : 1.0f;
 }

@@ -728,6 +728,7 @@ JPH_API float JPH_BodyInterface_GetFriction(JPH_BodyInterfaceRef bodyInterface, 
 JPH_API void JPH_BodyInterface_SetRestitution(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID, float restitution);
 JPH_API float JPH_BodyInterface_GetRestitution(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID);
 JPH_API void JPH_BodyInterface_SetGravityFactor(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID, float factor);
+JPH_API void JPH_BodyInterface_SetMotionQuality(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID, int32_t quality);
 JPH_API float JPH_BodyInterface_GetGravityFactor(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID);
 
 JPH_API JPH_ObjectLayer JPH_BodyInterface_GetObjectLayer(JPH_BodyInterfaceRef bodyInterface, JPH_BodyID bodyID);

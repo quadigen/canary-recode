@@ -30,6 +30,7 @@ UserInputService :: struct {
 	mouse_delta_sensitivity: f32,
 	last_input_type:         enums.UserInputType,
 	keys_down:               [dynamic]enums.KeyCode,
+	proximity_current:       ^classes.ProximityPrompt,
 	mouse_down:              [3]bool,
 	mouse_location:          datatypes.Vector2,
 	pending_mouse_delta:     datatypes.Vector2,
