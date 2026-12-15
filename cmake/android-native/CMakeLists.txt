@@ -209,6 +209,7 @@ set_target_properties(kine_networking PROPERTIES
 
 
 file(GLOB KINE_ODIN_OBJECTS CONFIGURE_DEPENDS "${KINE_ODIN_OBJECT_DIR}/kinemium-*.o")
+message(STATUS "Kinemium Android Odin objects (${KINE_ODIN_OBJECT_DIR}): ${KINE_ODIN_OBJECTS}")
 if(KINE_ODIN_OBJECTS)
     set_source_files_properties(${KINE_ODIN_OBJECTS} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
     if(KINE_SKIA_PREBUILT)

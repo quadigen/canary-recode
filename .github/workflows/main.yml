@@ -185,32 +185,12 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           echo "HOMEBREW_NO_AUTO_UPDATE=1" >> "$GITHUB_ENV"
-          if ! brew info --json=v2 cmake ninja llvm openssl@3 protobuf abseil zstd z3 > "$RUNNER_TEMP/brew-info.json"; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python3 - "$RUNNER_TEMP/brew-info.json" > "$RUNNER_TEMP/brew-key.txt" <<'PY'
-          import hashlib
-          import json
-          import sys
-
-          with open(sys.argv[1], encoding="utf-8") as handle:
-              formulae = json.load(handle)["formulae"]
-          parts = [
-              "{}=={}+r{}".format(
-                  formula["name"], formula["versions"]["stable"], formula.get("revision", 0)
-              )
-              for formula in sorted(formulae, key=lambda item: item["name"])
-          ]
-          print(hashlib.sha256(",".join(parts).encode("utf-8")).hexdigest()[:16])
-          PY
-          key="$(cat "$RUNNER_TEMP/brew-key.txt")"
-          if [[ -z "$key" ]]; then
+          if ! command -v brew >/dev/null 2>&1; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "key=${ImageOS:-macos}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - name: Restore Homebrew dependencies (macOS Intel)
         if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-versions.outputs.enabled == 'true'
         id: brew-intel
@@ -222,10 +202,28 @@ jobs:
         if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-intel.outputs.cache-hit == 'true'
         shell: bash
         run: sudo tar -xzf .cache/brew-macos-x86_64.tar.gz -C /
-      - name: Install macOS build dependencies
-        if: runner.os == 'macOS'
+      - name: Install macOS build dependencies (ARM64)
+        if: runner.os == 'macOS' && runner.arch != 'X64'
         shell: bash
         run: brew install cmake ninja llvm openssl@3 protobuf
+      - name: Install macOS build dependencies (Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-intel.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          missing=()
+          for formula in cmake ninja openssl@3 protobuf llvm@17; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then
+              missing+=("$formula")
+            fi
+          done
+          if ((${#missing[@]})); then
+            echo "Installing missing Homebrew formulae: ${missing[*]}"
+            brew install "${missing[@]}"
+          else
+            echo "All required Homebrew formulae are already installed"
+          fi
       - name: Package Homebrew dependencies (macOS Intel)
         if: runner.os == 'macOS' && runner.arch == 'X64' && steps.brew-versions.outputs.enabled == 'true' && steps.brew-intel.outputs.cache-hit != 'true'
         id: brew-package
@@ -241,7 +239,7 @@ jobs:
           import tarfile
 
           prefix = os.environ["BREW_PREFIX"]
-          formulae = ["cmake", "ninja", "llvm", "openssl@3", "protobuf", "abseil", "zstd", "z3"]
+          formulae = ["cmake", "ninja", "llvm", "llvm@17", "openssl@3", "protobuf", "abseil", "zstd", "z3"]
           paths = []
           for formula in formulae:
               paths.append(os.path.join(prefix, "Cellar", formula))

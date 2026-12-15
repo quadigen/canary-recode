@@ -310,14 +310,18 @@ foreach ($abi in $Abis) {
     $odinTarget = if ($abi -eq "arm64-v8a") { "linux_arm64" } else { "linux_amd64" }
     New-Item -ItemType Directory -Force $odinObjects | Out-Null
     Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    $odinObjectsForward = $odinObjects -replace '\\', '/'
     $env:ODIN_ANDROID_NDK = $ndk
     & odin check (Join-Path $repo "src") -target:$odinTarget -subtarget:android -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi source check failed" }
-    & odin build (Join-Path $repo "src") -o:aggressive -no-bounds-check -source-code-locations:none -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjects\kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
+    & odin build (Join-Path $repo "src") -o:aggressive -no-bounds-check -source-code-locations:none -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjectsForward/kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi compilation failed" }
+    $odinObjectFiles = @(Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File)
+    if ($odinObjectFiles.Count -eq 0) { throw "Odin Android $abi produced no objects in $odinObjects" }
+    Write-Host "Odin Android $abi objects: $($odinObjectFiles.Count) files in $odinObjects"
 
     # ---- Link libmain.so (per ABI) ----
-    & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ODIN_OBJECT_DIR=$odinObjects" "-DKINE_ANDROID_BOX2D_LIBRARY=$boxBuild/src/libbox2d.a"
+    & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ODIN_OBJECT_DIR:PATH=$odinObjectsForward" "-DKINE_ANDROID_BOX2D_LIBRARY:FILEPATH=$(($boxBuild -replace '\\', '/'))/src/libbox2d.a"
     if ($LASTEXITCODE -ne 0) { throw "Android $abi link configuration failed" }
     & cmake --build $nativeBuild --target kinemium_android --parallel
     if ($LASTEXITCODE -ne 0) { throw "libmain.so link failed for $abi" }
