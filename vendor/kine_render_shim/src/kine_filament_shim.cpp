@@ -6002,8 +6002,11 @@ static bool kine_prepare_cloud_low_pass(KineFilamentContext *ctx) {
 		const auto format = Texture::isTextureFormatSupported(*ctx->engine, Texture::InternalFormat::RGBA16F)
 								? Texture::InternalFormat::RGBA16F
 								: Texture::InternalFormat::RGBA8;
+		const auto depthFormat = Texture::isTextureFormatSupported(*ctx->engine, Texture::InternalFormat::DEPTH24)
+									 ? Texture::InternalFormat::DEPTH24
+									 : Texture::InternalFormat::DEPTH32F;
 		ctx->cloudLowColor = Texture::Builder().width(w).height(h).levels(1).format(format).usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
-		ctx->cloudLowDepth = Texture::Builder().width(w).height(h).levels(1).format(Texture::InternalFormat::DEPTH24).usage(Texture::Usage::DEPTH_ATTACHMENT).build(*ctx->engine);
+		ctx->cloudLowDepth = Texture::Builder().width(w).height(h).levels(1).format(depthFormat).usage(Texture::Usage::DEPTH_ATTACHMENT).build(*ctx->engine);
 		if (ctx->cloudLowColor && ctx->cloudLowDepth) {
 			ctx->cloudLowTarget = RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::COLOR, ctx->cloudLowColor).texture(RenderTarget::AttachmentPoint::DEPTH, ctx->cloudLowDepth).build(*ctx->engine);
 		}
