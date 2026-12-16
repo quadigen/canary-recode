@@ -319,10 +319,11 @@ foreach ($abi in $Abis) {
     $odinObjectFiles = @(Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File)
     if ($odinObjectFiles.Count -eq 0) {
         $searchRoots = @((Join-Path $odinObjects "kinemium.o"), $repo)
-        foreach ($searchRoot in $searchRoots) {
+        for ($rootIndex = 0; $rootIndex -lt $searchRoots.Count; $rootIndex++) {
+            $searchRoot = $searchRoots[$rootIndex]
             if (-not (Test-Path -LiteralPath $searchRoot)) { continue }
             $foundObjects = @(Get-ChildItem -LiteralPath $searchRoot -Filter "kinemium-*.o" -File -Recurse -Depth 2 -ErrorAction SilentlyContinue |
-                Where-Object { -not $_.FullName.StartsWith($odinObjects) })
+                Where-Object { $rootIndex -eq 0 -or -not $_.FullName.StartsWith($odinObjects) })
             foreach ($foundObject in $foundObjects) {
                 Move-Item -LiteralPath $foundObject.FullName -Destination $odinObjects -Force
                 Write-Host "Moved Odin object $($foundObject.FullName) into $odinObjects"
@@ -334,7 +335,17 @@ foreach ($abi in $Abis) {
     if ($odinObjectFiles.Count -eq 0) {
         $listing = @(Get-ChildItem -LiteralPath $odinObjects -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ","
         $rootObjects = @(Get-ChildItem -LiteralPath $repo -Filter "*.o" -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ","
-        throw "Odin Android $abi produced no objects in $odinObjects; dir=[$listing]; repo-root-objects=[$rootObjects]"
+        $subEntry = Join-Path $odinObjects "kinemium.o"
+        $subInfo = "missing"
+        if (Test-Path -LiteralPath $subEntry) {
+            $subItem = Get-Item -LiteralPath $subEntry
+            if ($subItem.PSIsContainer) {
+                $subInfo = "dir:" + ((Get-ChildItem -LiteralPath $subEntry -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ",")
+            } else {
+                $subInfo = "file size=" + $subItem.Length
+            }
+        }
+        throw "Odin Android $abi produced no objects in $odinObjects; dir=[$listing]; repo-root-objects=[$rootObjects]; kinemium.o=[$subInfo]"
     }
     Write-Host "Odin Android $abi objects: $($odinObjectFiles.Count) files in $odinObjects"
 
