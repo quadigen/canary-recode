@@ -693,6 +693,23 @@ replication_encode_value :: proc(
 			replication_put_string(bytes, value.Family)
 			replication_put_f32(bytes, f32(value.Weight))
 			replication_put_f32(bytes, f32(value.Style))
+		} else if binding.name == "InstanceHandle" {
+			handle := (cast(^datatypes.InstanceHandle)vm.UserdataValue(L, index))^
+			if handle.network_id == 0 && handle.target_id != (datatypes.UniqueId{}) {
+				if resolved := datatypes.InstanceHandle_Resolve(
+					cast(^datatypes.Registry)binding.owner,
+					nil,
+					handle,
+				); resolved != nil {
+					obj := cast(^classes.Object)resolved
+					handle.network_id = obj.network_id
+				}
+			}
+			append(bytes, 25)
+			replication_put_u64(bytes, transmute(u64)handle.target_id.Random)
+			replication_put_u32(bytes, handle.target_id.Time)
+			replication_put_u32(bytes, handle.target_id.Index)
+			replication_put_u32(bytes, handle.network_id)
 		} else if binding.name == "Instance" {
 			object := cast(^classes.Object)vm.UserdataValue(L, index)
 			if object == nil || object.destroyed {return false}
@@ -1028,6 +1045,39 @@ replication_decode_value :: proc(
 		end := reader.offset + int(size)
 		vm.PushBuffer(L, reader.data[reader.offset:end])
 		reader.offset = end
+	case 25:
+		if reader.offset + 20 > len(reader.data) {
+			reader.valid = false
+			vm.PushNil(L)
+			return
+		}
+		target_random := transmute(i64)replication_read_u64(reader)
+		target_time := replication_read_u32(reader)
+		target_index := replication_read_u32(reader)
+		network_id := replication_read_u32(reader)
+		if !reader.valid || datatype_registry == nil {
+			reader.valid = false
+			vm.PushNil(L)
+			return
+		}
+		handle := datatypes.InstanceHandle {
+			target_id = datatypes.UniqueId {
+				Random = target_random,
+				Time   = target_time,
+				Index  = target_index,
+			},
+			network_id = network_id,
+		}
+		if network_id != 0 {
+			handle.target_id = datatypes.UniqueId{}
+			if service != nil {
+				if entity := replication_entity_by_id(service, network_id);
+				   entity != nil && entity.object != nil && !entity.object.destroyed {
+					handle.target_id = entity.object.unique_id
+				}
+			}
+		}
+		datatypes.Push_InstanceHandle(L, datatype_registry, handle)
 	case:
 		reader.valid = false; vm.PushNil(L)
 	}

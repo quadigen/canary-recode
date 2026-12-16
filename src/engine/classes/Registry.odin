@@ -290,6 +290,8 @@ Part_Apply_Impulse_At_Position :: proc(
 	)
 }
 
+Unique_Id_Key :: datatypes.UniqueId
+
 Registry :: struct {
 	gui_selected:               ^GuiObject,
 	input_modifiers:            bit_set[enums.ModifierKey],
@@ -312,6 +314,16 @@ Registry :: struct {
 	require_waiting:            map[^vm.State]^vm.State,
 	require_schedule_retry:     proc(ctx: rawptr, L: ^vm.State),
 	require_retry_ctx:          rawptr,
+	wait_for_child:             proc(
+		ctx: rawptr,
+		L: ^vm.State,
+		parent: ^Object,
+		target: string,
+		by_class: bool,
+		has_timeout: bool,
+		timeout: f64,
+	) -> i32,
+	wait_for_child_ctx:         rawptr,
 	mode:                       target.Mode,
 	screen_gui_can_display:     proc(object: ^Object, data_model: rawptr) -> bool,
 	localize_text:              proc(
@@ -325,6 +337,7 @@ Registry :: struct {
 	pending_destroy:            [dynamic]Pending_Destroy,
 	step_snapshot:              class_step_snapshot,
 	tagged_objects:             map[^Object]bool,
+	unique_id_map:              map[Unique_Id_Key]^Object,
 	tag_added_signals:          map[string]^signals.Signal,
 	tag_removed_signals:        map[string]^signals.Signal,
 	destroy_hook:               Destroy_Hook,
@@ -944,6 +957,7 @@ descriptor_destroy :: proc(value, ctx: rawptr) {
 	}
 
 	if descriptor != nil && descriptor.registry != nil {
+		delete_key(&descriptor.registry.unique_id_map, object.unique_id)
 		if descriptor.registry.renderer != nil &&
 		   descriptor.registry.renderer.ActiveCamera == object {
 			descriptor.registry.renderer.ActiveCamera = nil
@@ -1202,6 +1216,7 @@ Push_New :: proc(
 	vm.PushUserdata(vm_state, object, &descriptor.binding)
 	object.lua_ref = vm.RetainValue(vm_state.L)
 	append(&descriptor.instances, object)
+	registry.unique_id_map[object.unique_id] = object
 
 	return object, true
 }
@@ -1230,6 +1245,7 @@ Flush_Pending_Destroy :: proc(registry: ^Registry) {
 				break
 			}
 		}
+		delete_key(&registry.unique_id_map, object.unique_id)
 
 		if descriptor.registry != nil &&
 		   descriptor.registry.renderer != nil &&
@@ -1838,7 +1854,73 @@ Install_Instance_Library :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 }
 
 
+instance_handle_from_object_proc :: proc(raw: rawptr) -> (datatypes.UniqueId, u32) {
+	object := cast(^Object)raw
+	if object == nil || object.destroyed {
+		return datatypes.UniqueId{}, 0
+	}
+	return object.unique_id, object.network_id
+}
+
+instance_handle_resolve_proc :: proc(
+	ctx: rawptr,
+	L: ^vm.State,
+	handle: datatypes.InstanceHandle,
+) -> rawptr {
+	registry := cast(^Registry)ctx
+	if registry == nil {return nil}
+
+	if handle.target_id != (datatypes.UniqueId{}) {
+		if object, ok := registry.unique_id_map[handle.target_id]; ok {
+			if object != nil &&
+			   !object.destroyed &&
+			   object.lua_ref > 0 &&
+			   (L == nil || Object_Is_Accessible(L, object)) {
+				return object
+			}
+			return nil
+		}
+		for descriptor in registry.classes {
+			for object in descriptor.instances {
+				if object != nil &&
+				   !object.destroyed &&
+				   object.unique_id == handle.target_id &&
+				   object.lua_ref > 0 &&
+				   (L == nil || Object_Is_Accessible(L, object)) {
+					return object
+				}
+			}
+		}
+	}
+
+	if handle.network_id != 0 {
+		for descriptor in registry.classes {
+			for object in descriptor.instances {
+				if object != nil &&
+				   !object.destroyed &&
+				   object.network_id == handle.network_id &&
+				   object.lua_ref > 0 &&
+				   (L == nil || Object_Is_Accessible(L, object)) {
+					return object
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+instance_handle_push_object_proc :: proc(L: ^vm.State, raw: rawptr) {
+	Push_Object(L, cast(^Object)raw)
+}
+
 Register_Default_Classes :: proc(registry: ^Registry) {
+	if registry != nil && registry.datatypes != nil {
+		registry.datatypes.instance_handle_from_object = instance_handle_from_object_proc
+		registry.datatypes.instance_handle_resolve = instance_handle_resolve_proc
+		registry.datatypes.instance_handle_push_object = instance_handle_push_object_proc
+		registry.datatypes.instance_handle_ctx = registry
+	}
 	// wire:begin classes
 	Register_Instance(registry)
 	Register_Actor(registry)
@@ -1967,11 +2049,11 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_PitchShiftSoundEffect(registry)
 	Register_PlaneConstraint(registry)
 	Register_PointLight(registry)
-	Register_ProximityPrompt(registry)
 	Register_PostProcess(registry)
 	Register_PrismaticConstraint(registry)
 	Register_PrismaticConstraint2D(registry)
 	Register_ProjectedDecal(registry)
+	Register_ProximityPrompt(registry)
 	Register_RayValue(registry)
 	Register_ReflectionProbe(registry)
 	Register_RemoteEvent(registry)
@@ -2077,6 +2159,8 @@ Registry_Destroy :: proc(registry: ^Registry) {
 	delete(registry.classes)
 	delete(registry.tagged_objects)
 	registry.tagged_objects = nil
+	delete(registry.unique_id_map)
+	registry.unique_id_map = nil
 	added_tags: [dynamic]string
 	for tag, _ in registry.tag_added_signals {append(&added_tags, tag)}
 	for tag in added_tags {delete(tag)}

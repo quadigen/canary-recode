@@ -6,6 +6,7 @@ import signals "../signals"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
+import "core:math"
 import "core:slice"
 import "core:strings"
 
@@ -1327,6 +1328,25 @@ Set_Attribute :: proc(L: ^vm.State, object: ^Object, name: string, input_index: 
 		}
 		return true
 	}
+	pushed_handle := false
+	defer if pushed_handle {
+		vm.Pop(L)
+	}
+	if vm.TypeOf(L, value_index) == .Userdata {
+		if binding := vm.UserdataBindingOf(L, value_index);
+		   binding != nil &&
+		   binding.name == "Instance" &&
+		   object.signal_registry != nil &&
+		   object.signal_registry.datatypes != nil {
+			handle := datatypes.InstanceHandle_From_Object_Ptr(
+				object.signal_registry.datatypes,
+				vm.UserdataValue(L, value_index),
+			)
+			datatypes.Push_InstanceHandle(L, object.signal_registry.datatypes, handle)
+			value_index = vm.StackTop(L)
+			pushed_handle = true
+		}
+	}
 	if !Attribute_Value_Is_Supported(L, value_index) {
 		_ = vm.RaiseError(L, "unsupported attribute value type")
 		return false
@@ -1780,40 +1800,71 @@ Object_Namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		return 1, true
 	case "WaitForChild":
 		name := vm.ArgString(L, 2)
-		timeout := vm.ArgOptionalNumber(L, 3, 10)
-		deadline := f64(timeout)
-		waited := f64(0)
-		step := f64(1.0 / 60.0)
-		for {
-			child := Find_First_Child(object, name)
-			if child != nil {
-				Push_Object(L, child)
-				return 1, true
-			}
-			if waited >= deadline {
-				Push_Object(L, nil)
-				return 1, true
-			}
-			waited += step
+		if child := Find_First_Child(object, name); child != nil {
+			Push_Object(L, child)
+			return 1, true
 		}
+		if object.destroyed {
+			Push_Object(L, nil)
+			return 1, true
+		}
+		timeout := vm.ArgOptionalNumber(L, 3, 10)
+		if math.is_nan(timeout) || timeout <= 0 {
+			Push_Object(L, nil)
+			return 1, true
+		}
+		if !vm.IsYieldable(L) {
+			return vm.RaiseError(L, "WaitForChild must be called from a yieldable coroutine"), true
+		}
+		registry := object.signal_registry
+		if registry == nil || registry.wait_for_child == nil {
+			Push_Object(L, nil)
+			return 1, true
+		}
+		return registry.wait_for_child(
+			registry.wait_for_child_ctx,
+			L,
+			object,
+			name,
+			false,
+			!math.is_inf(timeout),
+			timeout,
+		), true
 	case "WaitForChildOfClass":
 		class_name := vm.ArgString(L, 2)
-		timeout := vm.ArgOptionalNumber(L, 3, 10)
-		deadline := f64(timeout)
-		waited := f64(0)
-		step := f64(1.0 / 60.0)
-		for {
-			child := Find_First_Child_Of_Class(object, class_name)
-			if child != nil {
-				Push_Object(L, child)
-				return 1, true
-			}
-			if waited >= deadline {
-				Push_Object(L, nil)
-				return 1, true
-			}
-			waited += step
+		if child := Find_First_Child_Of_Class(object, class_name); child != nil {
+			Push_Object(L, child)
+			return 1, true
 		}
+		if object.destroyed {
+			Push_Object(L, nil)
+			return 1, true
+		}
+		timeout := vm.ArgOptionalNumber(L, 3, 10)
+		if math.is_nan(timeout) || timeout <= 0 {
+			Push_Object(L, nil)
+			return 1, true
+		}
+		if !vm.IsYieldable(L) {
+			return vm.RaiseError(
+				L,
+				"WaitForChildOfClass must be called from a yieldable coroutine",
+			), true
+		}
+		registry := object.signal_registry
+		if registry == nil || registry.wait_for_child == nil {
+			Push_Object(L, nil)
+			return 1, true
+		}
+		return registry.wait_for_child(
+			registry.wait_for_child_ctx,
+			L,
+			object,
+			class_name,
+			true,
+			!math.is_inf(timeout),
+			timeout,
+		), true
 	case "FindFirstAncestor":
 		name := vm.ArgString(L, 2)
 		ancestor := object.parent

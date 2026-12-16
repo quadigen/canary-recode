@@ -5,7 +5,7 @@ description: Decide which machine simulates a part, hand ownership to a player, 
 
 Every unanchored part has a network owner: the machine responsible for simulating it. By default the server owns everything, but the server can hand a part to a player's client so that client simulates it locally and the server mirrors the result. This is how games keep character movement and nearby physics responsive without giving up server authority.
 
-This guide covers the ownership methods, automatic assignment, and the behavior that causes most ownership bugs.
+The examples show how to pin a part to the server, give it to a client, and return it to automatic assignment.
 
 ## Who owns what
 

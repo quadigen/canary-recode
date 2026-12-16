@@ -40,6 +40,12 @@ Registry :: struct {
 	enums:                       ^engine_enums.Registry,
 	native_codecs:               [dynamic]Native_Codec,
 	native_tags:                 [NATIVE_TAG_MAX - NATIVE_TAG_BASE + 1]bool,
+	instance_handle_from_object: proc(object: rawptr) -> (target_id: UniqueId, network_id: u32),
+	instance_handle_resolve:     proc(ctx: rawptr, L: ^vm.State, handle: InstanceHandle) -> rawptr,
+	instance_handle_push_object: proc(L: ^vm.State, object: rawptr),
+	instance_handle_wait:        proc(ctx: rawptr, L: ^vm.State, registry: ^Registry, handle: InstanceHandle, has_timeout: bool, timeout: f64) -> i32,
+	instance_handle_ctx:         rawptr,
+	instance_handle_wait_ctx:    rawptr,
 	// wire:begin datatype-fields
 	axes: vm.Userdata_Binding,
 	brick_color: vm.Userdata_Binding,
@@ -52,6 +58,7 @@ Registry :: struct {
 	dock_widget_plugin_gui_info: vm.Userdata_Binding,
 	faces: vm.Userdata_Binding,
 	font: vm.Userdata_Binding,
+	instance_handle: vm.Userdata_Binding,
 	number_range: vm.Userdata_Binding,
 	number_sequence: vm.Userdata_Binding,
 	number_sequence_keypoint: vm.Userdata_Binding,
@@ -98,6 +105,7 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.dock_widget_plugin_gui_info = DockWidgetPluginGuiInfo_Luau_Binding()
 	registry.faces = Faces_Luau_Binding()
 	registry.font = Font_Luau_Binding()
+	registry.instance_handle = InstanceHandle_Luau_Binding()
 	registry.number_range = NumberRange_Luau_Binding()
 	registry.number_sequence = NumberSequence_Luau_Binding()
 	registry.number_sequence_keypoint = NumberSequenceKeypoint_Luau_Binding()
@@ -139,34 +147,35 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.dock_widget_plugin_gui_info.tag = DATATYPE_TAG_BASE + 8
 	registry.faces.tag = DATATYPE_TAG_BASE + 9
 	registry.font.tag = DATATYPE_TAG_BASE + 10
-	registry.number_range.tag = DATATYPE_TAG_BASE + 11
-	registry.number_sequence.tag = DATATYPE_TAG_BASE + 12
-	registry.number_sequence_keypoint.tag = DATATYPE_TAG_BASE + 13
-	registry.overlap_params.tag = DATATYPE_TAG_BASE + 14
-	registry.path2_d_control_point.tag = DATATYPE_TAG_BASE + 15
-	registry.path_waypoint.tag = DATATYPE_TAG_BASE + 16
-	registry.physical_properties.tag = DATATYPE_TAG_BASE + 17
-	registry.quaternion.tag = DATATYPE_TAG_BASE + 18
-	registry.random.tag = DATATYPE_TAG_BASE + 19
-	registry.ray.tag = DATATYPE_TAG_BASE + 20
-	registry.raycast_params.tag = DATATYPE_TAG_BASE + 21
-	registry.raycast_result.tag = DATATYPE_TAG_BASE + 22
-	registry.rect.tag = DATATYPE_TAG_BASE + 23
-	registry.region3.tag = DATATYPE_TAG_BASE + 24
-	registry.region3int16.tag = DATATYPE_TAG_BASE + 25
-	registry.security_capabilities.tag = DATATYPE_TAG_BASE + 26
-	registry.shared_table.tag = DATATYPE_TAG_BASE + 27
-	registry.spline.tag = DATATYPE_TAG_BASE + 28
-	registry.terrain_region.tag = DATATYPE_TAG_BASE + 29
-	registry.tween_info.tag = DATATYPE_TAG_BASE + 30
-	registry.u_dim.tag = DATATYPE_TAG_BASE + 31
-	registry.u_dim2.tag = DATATYPE_TAG_BASE + 32
-	registry.unique_id.tag = DATATYPE_TAG_BASE + 33
-	registry.vector2.tag = DATATYPE_TAG_BASE + 34
-	registry.vector2int16.tag = DATATYPE_TAG_BASE + 35
-	registry.vector3.tag = DATATYPE_TAG_BASE + 36
-	registry.vector3int16.tag = DATATYPE_TAG_BASE + 37
-	registry.animated.tag = DATATYPE_TAG_BASE + 38
+	registry.instance_handle.tag = DATATYPE_TAG_BASE + 11
+	registry.number_range.tag = DATATYPE_TAG_BASE + 12
+	registry.number_sequence.tag = DATATYPE_TAG_BASE + 13
+	registry.number_sequence_keypoint.tag = DATATYPE_TAG_BASE + 14
+	registry.overlap_params.tag = DATATYPE_TAG_BASE + 15
+	registry.path2_d_control_point.tag = DATATYPE_TAG_BASE + 16
+	registry.path_waypoint.tag = DATATYPE_TAG_BASE + 17
+	registry.physical_properties.tag = DATATYPE_TAG_BASE + 18
+	registry.quaternion.tag = DATATYPE_TAG_BASE + 19
+	registry.random.tag = DATATYPE_TAG_BASE + 20
+	registry.ray.tag = DATATYPE_TAG_BASE + 21
+	registry.raycast_params.tag = DATATYPE_TAG_BASE + 22
+	registry.raycast_result.tag = DATATYPE_TAG_BASE + 23
+	registry.rect.tag = DATATYPE_TAG_BASE + 24
+	registry.region3.tag = DATATYPE_TAG_BASE + 25
+	registry.region3int16.tag = DATATYPE_TAG_BASE + 26
+	registry.security_capabilities.tag = DATATYPE_TAG_BASE + 27
+	registry.shared_table.tag = DATATYPE_TAG_BASE + 28
+	registry.spline.tag = DATATYPE_TAG_BASE + 29
+	registry.terrain_region.tag = DATATYPE_TAG_BASE + 30
+	registry.tween_info.tag = DATATYPE_TAG_BASE + 31
+	registry.u_dim.tag = DATATYPE_TAG_BASE + 32
+	registry.u_dim2.tag = DATATYPE_TAG_BASE + 33
+	registry.unique_id.tag = DATATYPE_TAG_BASE + 34
+	registry.vector2.tag = DATATYPE_TAG_BASE + 35
+	registry.vector2int16.tag = DATATYPE_TAG_BASE + 36
+	registry.vector3.tag = DATATYPE_TAG_BASE + 37
+	registry.vector3int16.tag = DATATYPE_TAG_BASE + 38
+	registry.animated.tag = DATATYPE_TAG_BASE + 39
 	// wire:end datatype-tags
 	// wire:begin datatype-contexts
 	registry.axes.ctx = &registry.axes
@@ -191,6 +200,8 @@ Registry_Init :: proc(registry: ^Registry, enum_registry: ^engine_enums.Registry
 	registry.faces.owner = registry
 	registry.font.ctx = &registry.font
 	registry.font.owner = registry
+	registry.instance_handle.ctx = &registry.instance_handle
+	registry.instance_handle.owner = registry
 	registry.number_range.ctx = &registry.number_range
 	registry.number_range.owner = registry
 	registry.number_sequence.ctx = &registry.number_sequence
@@ -415,6 +426,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	install_library(vm_state, "DockWidgetPluginGuiInfo", &registry.dock_widget_plugin_gui_info, DockWidgetPluginGuiInfo_Install_Fields)
 	install_library(vm_state, "Faces", &registry.faces, Faces_Install_Fields)
 	install_library(vm_state, "Font", &registry.font, Font_Install_Fields)
+	install_library(vm_state, "InstanceHandle", &registry.instance_handle, InstanceHandle_Install_Fields)
 	install_library(vm_state, "NumberRange", &registry.number_range, NumberRange_Install_Fields)
 	install_library(vm_state, "NumberSequence", &registry.number_sequence, NumberSequence_Install_Fields)
 	install_library(vm_state, "NumberSequenceKeypoint", &registry.number_sequence_keypoint, NumberSequenceKeypoint_Install_Fields)

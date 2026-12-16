@@ -9,6 +9,7 @@ import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
 import "core:math"
+import "core:strings"
 import "core:sync"
 import "core:thread"
 
@@ -29,11 +30,35 @@ Scheduled_Task :: struct {
 	parallel:            bool,
 }
 
+Instance_Handle_Waiter :: struct {
+	thread:       ^vm.State,
+	thread_ref:   i32,
+	capabilities: vm.Thread_Security_Capabilities,
+	handle:       datatypes.InstanceHandle,
+	has_timeout:  bool,
+	deadline:     f64,
+	parallel:     bool,
+}
+
+Child_Waiter :: struct {
+	thread:        ^vm.State,
+	thread_ref:    i32,
+	capabilities:  vm.Thread_Security_Capabilities,
+	parent_handle: datatypes.InstanceHandle,
+	target:        string,
+	by_class:      bool,
+	has_timeout:   bool,
+	deadline:      f64,
+	parallel:      bool,
+}
+
 TaskScheduler :: struct {
 	using service:             Service,
 	L:                         ^vm.State,
 	tasks:                     [dynamic]Scheduled_Task,
 	ready_scratch:             [dynamic]Scheduled_Task,
+	instance_waiters:          [dynamic]Instance_Handle_Waiter,
+	child_waiters:             [dynamic]Child_Waiter,
 	next_wake_time:            f64,
 	elapsed:                   f64,
 	frame:                     u64,
@@ -180,7 +205,28 @@ task_scheduler_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rende
 			registry.signal_registry.schedule_callback = nil
 			registry.signal_registry.schedule_ctx = nil
 		}
+		if registry.datatypes != nil && registry.datatypes.instance_handle_wait_ctx == scheduler {
+			registry.datatypes.instance_handle_wait = nil
+			registry.datatypes.instance_handle_wait_ctx = nil
+		}
+		if registry.wait_for_child_ctx == scheduler {
+			registry.wait_for_child = nil
+			registry.wait_for_child_ctx = nil
+		}
 	}
+	for waiter in scheduler.instance_waiters {
+		if scheduler.L != nil && !vm.Is_Closing() {
+			vm.ReleaseValue(scheduler.L, waiter.thread_ref)
+		}
+	}
+	delete(scheduler.instance_waiters)
+	for waiter in scheduler.child_waiters {
+		delete(waiter.target)
+		if scheduler.L != nil && !vm.Is_Closing() {
+			vm.ReleaseValue(scheduler.L, waiter.thread_ref)
+		}
+	}
+	delete(scheduler.child_waiters)
 	delete(scheduler.tasks)
 	delete(scheduler.ready_scratch)
 	classes.Object_Destroy(object)
@@ -419,12 +465,95 @@ schedule_signal_callback :: proc(
 		},
 	)
 }
+schedule_instance_handle_wait :: proc(
+	ctx: rawptr,
+	L: ^vm.State,
+	registry: ^datatypes.Registry,
+	handle: datatypes.InstanceHandle,
+	has_timeout: bool,
+	timeout: f64,
+) -> i32 {
+	scheduler := cast(^TaskScheduler)ctx
+	if scheduler == nil || scheduler.destroyed || L == nil {
+		vm.PushNil(L)
+		return 1
+	}
+	if !vm.IsYieldable(L) {
+		return vm.RaiseError(L, "InstanceHandle:Wait requires a yieldable coroutine")
+	}
+	vm.PushCurrentThread(L)
+	thread_ref := vm.RetainValue(L)
+	vm.Pop(L)
+	append(
+		&scheduler.instance_waiters,
+		Instance_Handle_Waiter {
+			thread = L,
+			thread_ref = thread_ref,
+			capabilities = vm.GetThreadSecurityCapabilities(L),
+			handle = handle,
+			has_timeout = has_timeout,
+			deadline = scheduler.elapsed + timeout,
+			parallel = vm.ThreadIsParallel(L),
+		},
+	)
+	return vm.YieldThread(L)
+}
+
+schedule_wait_for_child :: proc(
+	ctx: rawptr,
+	L: ^vm.State,
+	parent: ^classes.Object,
+	target: string,
+	by_class: bool,
+	has_timeout: bool,
+	timeout: f64,
+) -> i32 {
+	scheduler := cast(^TaskScheduler)ctx
+	if scheduler == nil || scheduler.destroyed || L == nil || parent == nil || parent.destroyed {
+		vm.PushNil(L)
+		return 1
+	}
+	if !vm.IsYieldable(L) {
+		return vm.RaiseError(L, "WaitForChild must be called from a yieldable coroutine")
+	}
+	dt_reg := scheduler.signal_registry != nil ? scheduler.signal_registry.datatypes : nil
+	parent_handle := datatypes.InstanceHandle_From_Object_Ptr(dt_reg, parent)
+	if datatypes.InstanceHandle_IsEmpty(parent_handle) {
+		vm.PushNil(L)
+		return 1
+	}
+	vm.PushCurrentThread(L)
+	thread_ref := vm.RetainValue(L)
+	vm.Pop(L)
+	append(
+		&scheduler.child_waiters,
+		Child_Waiter {
+			thread = L,
+			thread_ref = thread_ref,
+			capabilities = vm.GetThreadSecurityCapabilities(L),
+			parent_handle = parent_handle,
+			target = strings.clone(target),
+			by_class = by_class,
+			has_timeout = has_timeout,
+			deadline = scheduler.elapsed + timeout,
+			parallel = vm.ThreadIsParallel(L),
+		},
+	)
+	return vm.YieldThread(L)
+}
+
 Install_Task_Library :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 	scheduler.L = vm_state.L
 	scheduler.signal_registry.require_schedule_retry = schedule_require_retry
 	scheduler.signal_registry.require_retry_ctx = scheduler
 	scheduler.signal_registry.signal_registry.schedule_callback = schedule_signal_callback
 	scheduler.signal_registry.signal_registry.schedule_ctx = scheduler
+	if scheduler.signal_registry.datatypes != nil {
+		scheduler.signal_registry.datatypes.instance_handle_wait = schedule_instance_handle_wait
+		scheduler.signal_registry.datatypes.instance_handle_wait_ctx = scheduler
+	}
+	scheduler.signal_registry.wait_for_child = schedule_wait_for_child
+	scheduler.signal_registry.wait_for_child_ctx = scheduler
 	vm.NewTable(vm_state.L, 0, 7)
 	entries := [?]Task_Library_Entry {
 		Task_Library_Entry{name = "spawn", callback = task_spawn},
@@ -458,6 +587,122 @@ Install_Task_Library :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 	if scheduler == nil || scheduler.destroyed || scheduler.L == nil {return}
 	scheduler.elapsed += f64(max(delta_time, 0))
+
+	if len(scheduler.instance_waiters) > 0 &&
+	   scheduler.signal_registry != nil &&
+	   scheduler.signal_registry.datatypes != nil {
+		dt_reg := scheduler.signal_registry.datatypes
+		ready_waiters: [dynamic]Scheduled_Task
+		defer delete(ready_waiters)
+		for i := len(scheduler.instance_waiters) - 1; i >= 0; i -= 1 {
+			waiter := scheduler.instance_waiters[i]
+			if vm.Debugger_IsPaused(waiter.thread) {
+				continue
+			}
+			resolved := datatypes.InstanceHandle_Resolve(dt_reg, waiter.thread, waiter.handle)
+			if resolved != nil && dt_reg.instance_handle_push_object != nil {
+				dt_reg.instance_handle_push_object(waiter.thread, resolved)
+				ordered_remove(&scheduler.instance_waiters, i)
+				append(
+					&ready_waiters,
+					Scheduled_Task {
+						thread = waiter.thread,
+						thread_ref = waiter.thread_ref,
+						capabilities = waiter.capabilities,
+						argument_count = 1,
+						parallel = waiter.parallel,
+					},
+				)
+			} else if waiter.has_timeout && scheduler.elapsed >= waiter.deadline {
+				vm.PushNil(waiter.thread)
+				ordered_remove(&scheduler.instance_waiters, i)
+				append(
+					&ready_waiters,
+					Scheduled_Task {
+						thread = waiter.thread,
+						thread_ref = waiter.thread_ref,
+						capabilities = waiter.capabilities,
+						argument_count = 1,
+						parallel = waiter.parallel,
+					},
+				)
+			}
+		}
+		for i := len(ready_waiters) - 1; i >= 0; i -= 1 {
+			task_resume(scheduler, ready_waiters[i], scheduler.L)
+		}
+	}
+
+	if len(scheduler.child_waiters) > 0 &&
+	   scheduler.signal_registry != nil &&
+	   scheduler.signal_registry.datatypes != nil {
+		dt_reg := scheduler.signal_registry.datatypes
+		ready_waiters: [dynamic]Scheduled_Task
+		defer delete(ready_waiters)
+		for i := len(scheduler.child_waiters) - 1; i >= 0; i -= 1 {
+			waiter := scheduler.child_waiters[i]
+			if vm.Debugger_IsPaused(waiter.thread) {
+				continue
+			}
+			parent_raw := datatypes.InstanceHandle_Resolve(dt_reg, waiter.thread, waiter.parent_handle)
+			if parent_raw == nil {
+				vm.PushNil(waiter.thread)
+				delete(waiter.target)
+				ordered_remove(&scheduler.child_waiters, i)
+				append(
+					&ready_waiters,
+					Scheduled_Task {
+						thread = waiter.thread,
+						thread_ref = waiter.thread_ref,
+						capabilities = waiter.capabilities,
+						argument_count = 1,
+						parallel = waiter.parallel,
+					},
+				)
+				continue
+			}
+			parent_obj := cast(^classes.Object)parent_raw
+			child: ^classes.Object
+			if waiter.by_class {
+				child = classes.Find_First_Child_Of_Class(parent_obj, waiter.target)
+			} else {
+				child = classes.Find_First_Child(parent_obj, waiter.target)
+			}
+			if child != nil && classes.Object_Is_Accessible(waiter.thread, child) {
+				classes.Push_Object(waiter.thread, child)
+				delete(waiter.target)
+				ordered_remove(&scheduler.child_waiters, i)
+				append(
+					&ready_waiters,
+					Scheduled_Task {
+						thread = waiter.thread,
+						thread_ref = waiter.thread_ref,
+						capabilities = waiter.capabilities,
+						argument_count = 1,
+						parallel = waiter.parallel,
+					},
+				)
+			} else if waiter.has_timeout && scheduler.elapsed >= waiter.deadline {
+				vm.PushNil(waiter.thread)
+				delete(waiter.target)
+				ordered_remove(&scheduler.child_waiters, i)
+				append(
+					&ready_waiters,
+					Scheduled_Task {
+						thread = waiter.thread,
+						thread_ref = waiter.thread_ref,
+						capabilities = waiter.capabilities,
+						argument_count = 1,
+						parallel = waiter.parallel,
+					},
+				)
+			}
+		}
+		for i := len(ready_waiters) - 1; i >= 0; i -= 1 {
+			task_resume(scheduler, ready_waiters[i], scheduler.L)
+		}
+	}
+
 	current_frame := scheduler.frame
 	scheduler.frame += 1
 	if len(scheduler.tasks) == 0 || scheduler.elapsed < scheduler.next_wake_time {
