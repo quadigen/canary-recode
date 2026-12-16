@@ -1174,6 +1174,7 @@ native_plugin_setting_json_text :: proc(
 
 	encoded, marshal_err := json.marshal(value, {spec = .JSON}, context.allocator)
 	if marshal_err != nil {return "", false}
+	defer delete(encoded)
 	return strings.clone(string(encoded)), true
 }
 

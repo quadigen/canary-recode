@@ -16,7 +16,8 @@ TeleportService_Class := classes.Class_Info {
 }
 
 TeleportService :: struct {
-	using service: Service,
+	using service:     Service,
+	teleport_settings: map[string]i32,
 }
 
 teleport_service_construct :: proc(
@@ -25,6 +26,7 @@ teleport_service_construct :: proc(
 ) -> ^classes.Object {
 	service := new(TeleportService)
 	service.service = Service_Init(&TeleportService_Class, "TeleportService", data_model)
+	service.teleport_settings = make(map[string]i32)
 	return &service.object
 }
 
@@ -40,7 +42,9 @@ teleport_service_get :: proc(
 	     "Teleport",
 	     "TeleportToPlaceInstance",
 	     "SetTeleportGui",
-	     "GetLocalPlayerTeleportData":
+	     "GetLocalPlayerTeleportData",
+	     "GetTeleportSetting",
+	     "SetTeleportSetting":
 		vm.PushUserdataMethod(L, key)
 		return true
 	}
@@ -156,6 +160,35 @@ teleport_service_namecall :: proc(
 		if message !=
 		   "" {return vm.RaiseError(L, fmt.tprintf("TeleportService:%s: %s", method, message)), true}
 		return 0, true
+	case "GetTeleportSetting":
+		name := vm.ArgString(L, 2)
+		if reference, found := service.teleport_settings[name]; found {
+			vm.PushRegistryReference(L, reference)
+		} else {
+			vm.PushNil(L)
+		}
+		return 1, true
+	case "SetTeleportSetting":
+		name := vm.ArgString(L, 2)
+		if name == "" {
+			return vm.RaiseError(
+					L,
+					"TeleportService:SetTeleportSetting expects a non-empty setting name",
+				),
+				true
+		}
+		if reference, found := service.teleport_settings[name]; found {
+			vm.ReleaseValue(L, reference)
+			deleted_key, _ := delete_key(&service.teleport_settings, name)
+			delete(deleted_key)
+		}
+		if !vm.IsNil(L, 3) {
+			vm.PushValue(L, 3)
+			reference := vm.RetainValue(L)
+			vm.Pop(L)
+			service.teleport_settings[strings.clone(name)] = reference
+		}
+		return 0, true
 	case "GetLocalPlayerTeleportData":
 		Scene_Push_Arrival_Data(service.data_model.registry, L)
 		return 1, true
@@ -167,8 +200,20 @@ teleport_service_namecall :: proc(
 }
 
 teleport_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	service := cast(^TeleportService)object
+	if service != nil {
+		if object.signal_registry != nil &&
+		   object.signal_registry.vm_state != nil &&
+		   object.signal_registry.vm_state.L != nil {
+			for _, reference in service.teleport_settings {
+				vm.ReleaseValue(object.signal_registry.vm_state.L, reference)
+			}
+		}
+		for key in service.teleport_settings {delete(key)}
+		delete(service.teleport_settings)
+	}
 	classes.Object_Destroy(object)
-	free(cast(^TeleportService)object)
+	free(service)
 }
 
 Register_TeleportService_Class :: proc(registry: ^classes.Registry) {
@@ -186,6 +231,8 @@ Register_TeleportService_Class :: proc(registry: ^classes.Registry) {
 			"TeleportToPlaceInstance",
 			"SetTeleportGui",
 			"GetLocalPlayerTeleportData",
+			"GetTeleportSetting",
+			"SetTeleportSetting",
 		},
 	)
 }

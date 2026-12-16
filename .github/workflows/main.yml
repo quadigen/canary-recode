@@ -743,7 +743,7 @@ jobs:
             version_define=("-define:RUNTIME_VERSION_DISPLAY=1.19.5-dev+${GITHUB_SHA:0:12}")
           fi
           odin build src \
-            -o:aggressive -no-bounds-check -source-code-locations:none \
+            -debug -o:aggressive -no-bounds-check -source-code-locations:none \
             -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
             -out:"dist/${{ matrix.folder }}/${{ matrix.executable }}" \
             "${version_define[@]}" \
@@ -758,7 +758,7 @@ jobs:
           ext="${{ matrix.template_ext }}"
           for flavor in server client; do
             odin build src \
-              -o:aggressive -no-bounds-check -source-code-locations:none \
+              -debug -o:aggressive -no-bounds-check -source-code-locations:none \
               -define:KINEMIUM_SENTRY_RELEASE="$KINEMIUM_SENTRY_RELEASE" \
               -out:"dist/${{ matrix.folder }}/kinemium-${flavor}-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
               "${version_define[@]}" \
@@ -768,6 +768,18 @@ jobs:
               -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
               -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
             if [[ $? -ne 0 ]]; then exit 1; fi
+          done
+          mkdir -p "symbols/${{ matrix.folder }}"
+          for exe in \
+            "dist/${{ matrix.folder }}/${{ matrix.executable }}" \
+            "dist/${{ matrix.folder }}/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
+            "dist/${{ matrix.folder }}/kinemium-client-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"; do
+            name="$(basename "$exe")"
+            if [[ -d "$exe.dSYM" ]]; then
+              mv "$exe.dSYM" "symbols/${{ matrix.folder }}/$name.dSYM"
+            else
+              dsymutil "$exe" -o "symbols/${{ matrix.folder }}/$name.dSYM"
+            fi
           done
           strip -x "dist/${{ matrix.folder }}/${{ matrix.executable }}"
           strip -x "dist/${{ matrix.folder }}/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}"

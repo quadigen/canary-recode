@@ -28,7 +28,7 @@ verify_peer_with_platform :: proc(ssl: ^openssl.SSL, hostname: string) -> bool {
 	chain := openssl.SSL_get_peer_cert_chain(ssl)
 	if chain == nil || openssl.OPENSSL_sk_num(chain) < 1 {return false}
 
-	certificates := CF.ArrayCreateMutable(CF.kAllocatorDefault, 0, nil)
+	certificates := CF.ArrayCreateMutable(CF.kAllocatorDefault, 0, &CF.kTypeArrayCallBacks)
 	if certificates == nil {return false}
 	defer CF.Release(certificates)
 
@@ -65,5 +65,6 @@ verify_peer_with_platform :: proc(ssl: ^openssl.SSL, hostname: string) -> bool {
 
 	SEC.SecTrustSetNetworkFetchAllowed(trust, true)
 	error: CF.ErrorRef
+	defer if error != nil {CF.Release(rawptr(error))}
 	return SEC.SecTrustEvaluateWithError(trust, &error)
 }

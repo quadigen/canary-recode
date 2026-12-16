@@ -12,7 +12,9 @@ import threading
 import os
 import random
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
 import time
 import zlib
@@ -755,6 +757,85 @@ def asset_extension(data, kind):
     return None
 
 
+def _draco_normals_from_decoded(decoded, point_count):
+    normals = getattr(decoded, "normals", None)
+    if normals is not None:
+        return normals
+    for attr in getattr(decoded, "attributes", None) or ():
+        if (isinstance(attr, dict)
+                and attr.get("attribute_type") == 4
+                and attr.get("unique_id") == 1
+                and attr.get("num_components") == 3
+                and attr.get("data") is not None
+                and len(attr["data"]) == point_count):
+            return attr["data"]
+    return None
+
+
+_DRACO_UV_HELPER = (
+    "import struct, sys, DracoPy, numpy as np\n"
+    "d = DracoPy.decode(sys.stdin.buffer.read())\n"
+    "pts = np.asarray(d.points, dtype='<f4').reshape(-1, 3)\n"
+    "fcs = np.asarray(d.faces, dtype='<u4').reshape(-1, 3)\n"
+    "nrm = getattr(d, 'normals', None)\n"
+    "if nrm is None:\n"
+    "  for a in getattr(d, 'attributes', None) or ():\n"
+    "    if isinstance(a, dict) and a.get('attribute_type') == 4 and a.get('unique_id') == 1 and a.get('num_components') == 3 and a.get('data') is not None and len(a['data']) == len(pts):\n"
+    "      nrm = a['data']; break\n"
+    "nrm_arr = np.asarray(nrm, dtype='<f4').reshape(-1, 3) if nrm is not None else np.empty((0, 3), dtype='<f4')\n"
+    "uv = getattr(d, 'tex_coord', None)\n"
+    "uv_arr = np.asarray(uv, dtype='<f4').reshape(-1, 2) if uv is not None else np.empty((0, 2), dtype='<f4')\n"
+    "out = sys.stdout.buffer\n"
+    "out.write(struct.pack('<4I', len(pts), len(fcs), len(nrm_arr), len(uv_arr)))\n"
+    "out.write(pts.tobytes())\n"
+    "out.write(fcs.tobytes())\n"
+    "out.write(nrm_arr.tobytes())\n"
+    "out.write(uv_arr.tobytes())\n"
+)
+
+
+def _decode_draco_stream(stream):
+    try:
+        import DracoPy
+    except ImportError:
+        uv_bin = shutil.which("uv")
+        if not uv_bin:
+            raise ValueError("FileMesh v7 requires optional 'pip install DracoPy numpy'") from None
+        proc = subprocess.run(
+            [uv_bin, "run", "--quiet", "--with", "DracoPy", "--with", "numpy", "python", "-c", _DRACO_UV_HELPER],
+            input=stream,
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0 or len(proc.stdout) < 16:
+            detail = proc.stderr.decode("utf-8", "replace").strip() or f"exit {proc.returncode}"
+            raise ValueError(f"could not decode Draco FileMesh: {detail}")
+        n_pts, n_fcs, n_nrm, n_uv = struct.unpack_from("<4I", proc.stdout, 0)
+        off = 16
+        expected = off + n_pts * 12 + n_fcs * 12 + n_nrm * 12 + n_uv * 8
+        if len(proc.stdout) != expected:
+            raise ValueError("could not decode Draco FileMesh: truncated helper output")
+        vertices = list(struct.iter_unpack("<3f", proc.stdout[off:off + n_pts * 12]))
+        off += n_pts * 12
+        faces = list(struct.iter_unpack("<3I", proc.stdout[off:off + n_fcs * 12]))
+        off += n_fcs * 12
+        normals = list(struct.iter_unpack("<3f", proc.stdout[off:off + n_nrm * 12])) if n_nrm else []
+        off += n_nrm * 12
+        uvs = list(struct.iter_unpack("<2f", proc.stdout[off:off + n_uv * 8])) if n_uv else []
+        return vertices, faces, normals, uvs
+    try:
+        decoded = DracoPy.decode(stream)
+        vertices = [tuple(float(x) for x in row) for row in decoded.points]
+        faces = [tuple(int(x) for x in row) for row in decoded.faces]
+        draco_normals = _draco_normals_from_decoded(decoded, len(vertices))
+        draco_uvs = getattr(decoded, "tex_coord", None)
+        normals = [tuple(float(x) for x in row) for row in draco_normals] if draco_normals is not None else []
+        uvs = [tuple(float(x) for x in row) for row in draco_uvs] if draco_uvs is not None else []
+        return vertices, faces, normals, uvs
+    except Exception as exc:
+        raise ValueError(f"could not decode Draco FileMesh: {exc}") from exc
+
+
 def filemesh_to_obj(data):
     """Convert FileMesh 1-5's static LOD0 geometry to OBJ.
 
@@ -829,20 +910,7 @@ def filemesh_to_obj(data):
             stream_size = struct.unpack_from("<I", core)[0]
             if stream_size <= 0 or 4 + stream_size > len(core):
                 raise ValueError("invalid FileMesh Draco stream")
-            try:
-                import DracoPy
-            except ImportError:
-                raise ValueError("FileMesh v7 requires optional 'pip install DracoPy'") from None
-            try:
-                decoded = DracoPy.decode(core[4:4 + stream_size])
-                vertices = [tuple(float(x) for x in row) for row in decoded.points]
-                faces = [tuple(int(x) for x in row) for row in decoded.faces]
-                draco_normals = getattr(decoded, "normals", None)
-                draco_uvs = getattr(decoded, "tex_coord", None)
-                normals = [tuple(float(x) for x in row) for row in draco_normals] if draco_normals is not None else []
-                uvs = [tuple(float(x) for x in row) for row in draco_uvs] if draco_uvs is not None else []
-            except Exception as exc:
-                raise ValueError(f"could not decode Draco FileMesh: {exc}") from exc
+            vertices, faces, normals, uvs = _decode_draco_stream(core[4:4 + stream_size])
         else:
             raise ValueError("unsupported COREMESH chunk version")
         if b"LODS" in chunks:

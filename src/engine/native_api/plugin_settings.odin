@@ -6,9 +6,11 @@ import odin_runtime "base:runtime"
 
 native_plugin_settings_service :: proc(ctx: ^Context) -> ^services.NativePluginLoader {
 	if ctx == nil || !ctx.active || ctx.services == nil {return nil}
-	object := services.Ensure_Service(ctx.services, "NativePluginLoader")
-	if object == nil || object.destroyed {return nil}
-	return cast(^services.NativePluginLoader)object
+	descriptor := services.Find_Service(ctx.services, "NativePluginLoader")
+	if descriptor == nil || descriptor.object == nil || descriptor.object.destroyed {return nil}
+	loader := cast(^services.NativePluginLoader)descriptor.object
+	if !loader.callback_active || loader.active_plugin_id == "" {return nil}
+	return loader
 }
 
 // Get a declared setting as a JSON scalar. required_size receives the number
