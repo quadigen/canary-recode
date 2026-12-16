@@ -310,6 +310,7 @@ foreach ($abi in $Abis) {
     $odinTarget = if ($abi -eq "arm64-v8a") { "linux_arm64" } else { "linux_amd64" }
     New-Item -ItemType Directory -Force $odinObjects | Out-Null
     Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    Remove-Item -LiteralPath (Join-Path $odinObjects "kinemium.o") -Force -ErrorAction SilentlyContinue
     $odinObjectsForward = $odinObjects -replace '\\', '/'
     $env:ODIN_ANDROID_NDK = $ndk
     & odin check (Join-Path $repo "src") -target:$odinTarget -subtarget:android -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
@@ -317,7 +318,9 @@ foreach ($abi in $Abis) {
     & odin build (Join-Path $repo "src") -o:aggressive -no-bounds-check -source-code-locations:none -target:$odinTarget -subtarget:android "-minimum-os-version:$ApiLevel" -build-mode:obj "-out:$odinObjectsForward/kinemium.o" -define:BUILD_TARGET=editor -define:KINE_ANDROID=true -define:KINE_RENDERER_GL=true
     if ($LASTEXITCODE -ne 0) { throw "Odin Android $abi compilation failed" }
     $odinObjectFiles = @(Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File)
-    if ($odinObjectFiles.Count -eq 0) {
+    $singleObject = Join-Path $odinObjects "kinemium.o"
+    $hasSingleObject = Test-Path -LiteralPath $singleObject -PathType Leaf
+    if ($odinObjectFiles.Count -eq 0 -and -not $hasSingleObject) {
         $searchRoots = @((Join-Path $odinObjects "kinemium.o"), $repo)
         for ($rootIndex = 0; $rootIndex -lt $searchRoots.Count; $rootIndex++) {
             $searchRoot = $searchRoots[$rootIndex]
@@ -331,8 +334,9 @@ foreach ($abi in $Abis) {
             if ($foundObjects.Count -gt 0) { break }
         }
         $odinObjectFiles = @(Get-ChildItem -LiteralPath $odinObjects -Filter "kinemium-*.o" -File)
+        $hasSingleObject = Test-Path -LiteralPath $singleObject -PathType Leaf
     }
-    if ($odinObjectFiles.Count -eq 0) {
+    if ($odinObjectFiles.Count -eq 0 -and -not $hasSingleObject) {
         $listing = @(Get-ChildItem -LiteralPath $odinObjects -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ","
         $rootObjects = @(Get-ChildItem -LiteralPath $repo -Filter "*.o" -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ","
         $subEntry = Join-Path $odinObjects "kinemium.o"
@@ -347,7 +351,7 @@ foreach ($abi in $Abis) {
         }
         throw "Odin Android $abi produced no objects in $odinObjects; dir=[$listing]; repo-root-objects=[$rootObjects]; kinemium.o=[$subInfo]"
     }
-    Write-Host "Odin Android $abi objects: $($odinObjectFiles.Count) files in $odinObjects"
+    Write-Host "Odin Android $abi objects: $($odinObjectFiles.Count) files, single-file=$hasSingleObject in $odinObjects"
 
     # ---- Link libmain.so (per ABI) ----
     & cmake -S (Join-Path $repo "cmake\android-native") -B $nativeBuild "-DFILAMENT_HOST_TOOLS_DIR=$(Join-Path $filamentHostRoot 'bin')" "-DKINE_ODIN_OBJECT_DIR:PATH=$odinObjectsForward" "-DKINE_ANDROID_BOX2D_LIBRARY:FILEPATH=$(($boxBuild -replace '\\', '/'))/src/libbox2d.a"
