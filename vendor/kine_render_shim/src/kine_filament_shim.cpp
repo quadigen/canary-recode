@@ -323,7 +323,7 @@ GLenum glGetError();
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
-static void *kine_get_current_gl_context() { return (void *)CGLGetCurrentContext(); }
+static void *kine_get_current_gl_context() { return (void *)SDL_GL_GetCurrentContext(); }
 #elif defined(__EMSCRIPTEN__)
 #include <GLES3/gl3.h>
                                                                             
@@ -5716,7 +5716,10 @@ static Texture *kine_prepare_water_contact(KineFilamentContext *ctx, KineWaterCo
 	if (!contact.depth) {
 
 		constexpr uint32_t size = 768;
-		contact.depth = Texture::Builder().width(size).height(size).levels(1).format(Texture::InternalFormat::DEPTH32F).usage(Texture::Usage::DEPTH_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
+		const auto depthFormat = Texture::isTextureFormatSupported(*ctx->engine, Texture::InternalFormat::DEPTH32F)
+			? Texture::InternalFormat::DEPTH32F
+			: Texture::InternalFormat::DEPTH24;
+		contact.depth = Texture::Builder().width(size).height(size).levels(1).format(depthFormat).usage(Texture::Usage::DEPTH_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
 		contact.color = Texture::Builder().width(size).height(size).levels(1).format(Texture::InternalFormat::RGBA8).usage(Texture::Usage::COLOR_ATTACHMENT).build(*ctx->engine);
 		contact.target = RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::DEPTH, contact.depth).texture(RenderTarget::AttachmentPoint::COLOR, contact.color).build(*ctx->engine);
 		contact.view = ctx->engine->createView();
@@ -6539,6 +6542,9 @@ extern "C" {
 static Engine::Config kine_engine_config() {
 	Engine::Config config;
 	config.driverHandleArenaSizeMB = 64;
+#if defined(_WIN32)
+	config.disableParallelShaderCompile = true;
+#endif
 	return config;
 }
 

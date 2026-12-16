@@ -1714,6 +1714,26 @@ Register_PlaytestService_Class :: proc(registry: ^classes.Registry) {
 				"SetInstanceReference",
 				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
 			),
+			classes.Method_Security(
+				"RequestCreateInstance",
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"RequestDestroyInstance",
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"RequestReparentInstance",
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"RequestInsertInstances",
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
+			),
+			classes.Method_Security(
+				"InsertInstances",
+				vm.SecurityRequirementFromValue(PLAYTEST_INTERNALS_CAPABILITY),
+			),
 		},
 		methods = []string {
 			"RequestCopyInstance",
@@ -1736,6 +1756,11 @@ Register_PlaytestService_Class :: proc(registry: ^classes.Registry) {
 			"DestroyInstance",
 			"ReparentInstance",
 			"SetInstanceReference",
+			"RequestCreateInstance",
+			"RequestDestroyInstance",
+			"RequestReparentInstance",
+			"RequestInsertInstances",
+			"InsertInstances",
 		},
 	)
 }

@@ -568,7 +568,7 @@ _run-all-smoke:
             $model = Get-ChildItem -Path build -Recurse -File -Filter 'quad_skin.glb' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($model) { $arguments = @($model.FullName) } else { Write-Host "SKIP  $name - rigged GLB fixture not found"; continue }
         }
-        if ($name -in @('luau_engine_api_smoke', 'project_sync_folder_mapping_smoke', 'terminal_editor_smoke', 'editor_animation_native_probe')) {
+        if ($name -in @('luau_engine_api_smoke', 'project_sync_folder_mapping_smoke', 'terminal_editor_smoke', 'editor_animation_native_probe', 'playtest_tree_editor_smoke', 'color_picker_smoke')) {
             if (Test-Path $editorInternal) { $arguments = @($editorInternal) } else { Write-Host "SKIP  $name - sibling editor internal modules not found"; continue }
         }
         if ($name -eq 'native_plugin_loader_smoke') {
@@ -643,7 +643,7 @@ _run-all-smoke:
                 model="$(find build -type f -name quad_skin.glb -print -quit 2>/dev/null)"
                 if [[ -n "$model" ]]; then args=("$model"); reason=""
                 else reason="rigged GLB fixture not found"; fi ;;
-            luau_engine_api_smoke|project_sync_folder_mapping_smoke|terminal_editor_smoke|editor_animation_native_probe)
+            luau_engine_api_smoke|project_sync_folder_mapping_smoke|terminal_editor_smoke|editor_animation_native_probe|playtest_tree_editor_smoke|color_picker_smoke)
                 if [[ -d "$editor_internal" ]]; then args=("$editor_internal"); reason=""
                 else reason="sibling editor internal modules not found"; fi ;;
             native_plugin_loader_smoke)

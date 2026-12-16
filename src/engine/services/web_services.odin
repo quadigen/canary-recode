@@ -1297,6 +1297,11 @@ web_playtest_is_tree_method :: proc(key: string) -> bool {
 	     "DestroyInstance",
 	     "ReparentInstance",
 	     "SetInstanceReference",
+	     "RequestCreateInstance",
+	     "RequestDestroyInstance",
+	     "RequestReparentInstance",
+	     "RequestInsertInstances",
+	     "InsertInstances",
 	     "RequestSetInstanceReference",
 	     "PollTreeRequest":
 		return true

@@ -27,8 +27,13 @@ assert(physics.Enabled)
 assert(math.abs(physics.Gravity - 196.2) < 0.001)
 physics.Gravity = 100
 assert(physics.Gravity == 100)
-assert(workspace.Gravity == nil)
-assert(not pcall(function() workspace.Gravity = 100 end))
+assert(workspace.Gravity == 100)
+game["Workspace"]["Gravity"] = 42
+assert(physics.Gravity == 42)
+assert(game["Workspace"].Gravity == 42)
+assert(game["Workspace"]["Gravity"] == 42)
+workspace.Gravity = 196.2
+assert(math.abs(physics.Gravity - 196.2) < 0.001)
 assert(workspace.FallenPartsDestroyHeight == -500)
 assert(workspace.FallHeightEnabled)
 

@@ -207,6 +207,47 @@ end
 		&v,
 		`
 assert(AsyncStage == 4, "async test timed out")
+local p = AsyncService
+local function poll(role, token)
+    local deadline = os.clock() + 5
+    while os.clock() < deadline do
+        local result, err = p:PollTreeRequest(role, token)
+        if result ~= nil or err ~= nil then return result, err end
+    end
+    return nil, "timed out"
+end
+local function locate(tree, name)
+    for _, node in ipairs(tree) do
+        if node.Name == name then return node end
+    end
+end
+local server = assert(p:GetGameTree("Server"))
+local s = assert(locate(server, "ServerOnly"))
+local ws = assert(locate(server, "Workspace"))
+assert(not p:DestroyInstance("Server", ws.Id))
+assert(not p:CreateInstance("Server", s.Id, "Workspace"))
+local insertedId, insertErr = p:InsertInstances("Server", s.Id, ClipboardData)
+assert(insertedId, insertErr)
+local inserted = assert(locate(assert(p:GetGameTree("Server")), "AsyncChanged"))
+assert(inserted.Id == insertedId and inserted.ParentId == s.Id)
+assert(not p:InsertInstances("Server", ws.ParentId, ClipboardData))
+assert(not p:InsertInstances("Server", s.Id, "not a buffer"))
+local childId, createErr = poll("Server", assert(p:RequestCreateInstance("Server", insertedId, "Folder", "AsyncChild")))
+assert(childId, createErr)
+assert(p:GetInstanceProperty("Server", childId, "Parent").InstanceId == insertedId)
+local reparented, reparentErr = poll("Server", assert(p:RequestReparentInstance("Server", childId, s.Id)))
+assert(reparented == true, reparentErr)
+assert(p:GetInstanceProperty("Server", childId, "Parent").InstanceId == s.Id)
+local grandchildId = assert(p:CreateInstance("Server", insertedId, "Folder", "AsyncGrandchild"))
+local destroyed, destroyErr = poll("Server", assert(p:RequestDestroyInstance("Server", insertedId)))
+assert(destroyed == true, destroyErr)
+local serverAfterDestroy = assert(p:GetGameTree("Server"))
+assert(not locate(serverAfterDestroy, "AsyncChanged"))
+assert(not locate(serverAfterDestroy, "AsyncGrandchild"))
+local reinsertedId, reinsertErr = poll("Server", assert(p:RequestInsertInstances("Server", s.Id, ClipboardData)))
+assert(reinsertedId, reinsertErr)
+assert(locate(assert(p:GetGameTree("Server")), "AsyncChanged"))
+assert(p:DestroyInstance("Server", reinsertedId))
 assert(AsyncService:Stop())
 local serializer = game:GetService("SerializationService")
 local copy1 = serializer:DeserializeInstancesAsync(ClipboardData, true)[1]

@@ -1838,6 +1838,10 @@ workspace_get :: proc(
 ) -> bool {
 	workspace := cast(^Workspace)object
 	switch key {
+	case "Gravity":
+		physics := workspace_physics(workspace)
+		if physics == nil {return false}
+		vm.PushNumber(L, f64(physics.gravity))
 	case "CurrentCamera":
 		classes.Push_Object(L, cast(^classes.Object)workspace.current_camera)
 	case "Terrain":
@@ -1934,6 +1938,10 @@ workspace_set :: proc(
 ) -> bool {
 	workspace := cast(^Workspace)object
 	switch key {
+	case "Gravity":
+		physics := workspace_physics(workspace)
+		if physics == nil {return false}
+		Physics_Set_Gravity(physics, f32(vm.ArgNumber(L, value_index)))
 	case "StreamingEnabled", "StreamingTargetRadius", "StreamingMinRadius":
 		replicator := workspace_replicator(workspace)
 		if replicator == nil {return false}
@@ -2225,7 +2233,8 @@ workspace_parallel_get :: proc(
 		}
 		vm.PushNil(L)
 		return true
-	case "CurrentCamera",
+	case "Gravity",
+	     "CurrentCamera",
 	     "SimulatePhysics",
 	     "AutoSimulate",
 	     "GlobalWind",

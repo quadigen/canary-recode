@@ -1,4 +1,5 @@
 #+build !windows
+#+build !darwin
 package client
 
 import "../openssl"

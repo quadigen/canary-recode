@@ -28,6 +28,7 @@ Playtest_Tree_Op :: enum u8 {
 	Tree_Versioned,
 	Copy,
 	Profiler,
+	Insert,
 }
 
 Playtest_Tree_Pending :: struct {
@@ -421,6 +422,61 @@ pt_execute :: proc(
 		   classes.Is_Descendant_Of(parent, object) {return "invalid parent or hierarchy cycle"}
 		classes.Set_Parent(object, parent)
 		if object.destroyed || object.parent != parent {return "reparenting was rejected"}
+	case .Insert:
+		if classes.Is_A(
+			object,
+			"DataModel",
+		) {return "insert instances under a game service, not DataModel"}
+		if len(wire) == 0 ||
+		   len(wire) >= PLAYTEST_TREE_LIMIT {return "insert payload is empty or too large"}
+		root, err := serializer.Deserialize(
+			registry.classes,
+			L,
+			nil,
+			wire,
+			fresh_unique_ids = true,
+		)
+		if !serializer.Error_Is_None(err) {
+			serializer.Error_Delete(&err)
+			return "could not deserialize inserted instances"
+		}
+		targets: [dynamic]^classes.Object
+		defer delete(targets)
+		container := root.class == &classes.Folder_Class && root.name == "SerializedInstances"
+		if container {
+			for child in root.children {append(&targets, child)}
+		} else {
+			append(&targets, root)
+		}
+		if len(targets) == 0 {
+			classes.Destroy_Hierarchy(root)
+			return "insert payload contains no instances"
+		}
+		for target in targets {
+			if classes.Is_A(target, "Service") || classes.Is_A(target, "DataModel") {
+				classes.Destroy_Hierarchy(root)
+				return "insert payload contains a service or DataModel"
+			}
+		}
+		for target in targets {classes.Set_Parent(target, object)}
+		retained := true
+		for target in targets {
+			if target.destroyed || target.parent != object {retained = false}
+		}
+		if !retained {
+			for target in targets {
+				if !target.destroyed {
+					classes.Set_Parent(target, nil)
+					classes.Destroy_Hierarchy(target)
+				}
+			}
+			if container {classes.Destroy_Hierarchy(root)}
+			return "inserted instances were not retained by their parent"
+		}
+		new_id := pt_id(targets[0])
+		defer delete(new_id)
+		pt_put_string(out, new_id)
+		if container {classes.Destroy_Hierarchy(root)}
 	case .Tree, .Tree_Versioned, .Profiler:
 	}
 	return ""
@@ -450,7 +506,7 @@ Playtest_Tree_Pump :: proc(dir: string, registry: ^Registry, L: ^vm.State) {
 	   r.pos != len(data) ||
 	   sequence == 0 ||
 	   raw_op < 1 ||
-	   raw_op > u32(Playtest_Tree_Op.Profiler) {return}
+	   raw_op > u32(Playtest_Tree_Op.Insert) {return}
 	top := vm.StackTop(L)
 	security := vm.GetThreadSecurityCapabilities(L)
 	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_ALL)
@@ -528,12 +584,14 @@ playtest_tree_method :: proc(method: string) -> (Playtest_Tree_Op, bool) {
 		return .Get, true
 	case "SetInstanceProperty", "RequestSetInstanceProperty":
 		return .Set, true
-	case "CreateInstance":
+	case "CreateInstance", "RequestCreateInstance":
 		return .Create, true
-	case "DestroyInstance":
+	case "DestroyInstance", "RequestDestroyInstance":
 		return .Destroy, true
-	case "ReparentInstance":
+	case "ReparentInstance", "RequestReparentInstance":
 		return .Reparent, true
+	case "InsertInstances", "RequestInsertInstances":
+		return .Insert, true
 	case "SetInstanceReference", "RequestSetInstanceReference":
 		return .Reference, true
 	}
@@ -609,7 +667,7 @@ pt_decode_result :: proc(
 		}
 	case .Get:
 		if !pt_read_value(&r, L, registry) {r.bad = true}
-	case .Create:
+	case .Create, .Insert:
 		vm.PushString(L, pt_get_string(&r))
 	case .Set, .Destroy, .Reparent, .Reference:
 		vm.PushBoolean(L, true)
@@ -657,7 +715,7 @@ playtest_tree_namecall :: proc(
 		}
 	case .Reparent:
 		aux = vm.ArgString(L, 4)
-	case .Tree, .Tree_Versioned, .Properties, .Destroy, .Copy:
+	case .Tree, .Tree_Versioned, .Properties, .Destroy, .Copy, .Insert:
 	}
 	if op == .Reference {aux = vm.ArgOptionalString(L, 5)}
 	if !asynchronous {playtest_refresh(service)}
@@ -684,6 +742,13 @@ playtest_tree_namecall :: proc(
 		ok := serializer.Append_Replicated_Value(&wire, L, service.data_model.registry.classes)
 		vm.Pop(L)
 		if !ok {return pt_fail(L, "unsupported property value; use SetInstanceReference for instances")}
+	}
+	if op == .Insert {
+		data, ok := vm.ToBuffer(L, 4)
+		if !ok || len(data) == 0 {
+			return pt_fail(L, "insert requires a non-empty buffer of serialized instances")
+		}
+		append(&wire, ..data[:])
 	}
 	service.tree_sequence += 1
 	if service.tree_sequence == 0 {service.tree_sequence = 1}

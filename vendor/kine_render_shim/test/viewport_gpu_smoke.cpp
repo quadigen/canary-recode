@@ -212,8 +212,8 @@ int main() {
     const uint8_t grassPixel[] = {70, 130, 45, 255};
     auto *grassTexture = Kine_Filament_CreateTexFromPixels(ctx, 1, 1, 4, grassPixel);
     check(terrain && grassTexture, "create textured grass terrain");
-    auto *terrainTextures = Kine_Filament_CreateTerrainTextureSet(ctx, grassTexture, grassTexture,
-        nullptr, nullptr, nullptr, nullptr);
+    KineFilamentTex *terrainLayers[] = {grassTexture, grassTexture};
+    auto *terrainTextures = Kine_Filament_CreateTerrainTextureSet(ctx, terrainLayers, 2);
     check(terrainTextures, "create terrain texture set");
     const auto textureCount = engine->getTextureCount();
     Kine_Filament_DestroyTex(ctx, grassTexture);

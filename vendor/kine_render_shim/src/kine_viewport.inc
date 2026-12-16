@@ -137,8 +137,62 @@ bool kine_vp_allocate_image(KineFilamentContext *ctx, KineViewportPage &page) {
     page.color->setExternalImage(*ctx->engine, page.external);
     return true;
 }
+bool kine_vp_probe_depth_image(KineFilamentContext *ctx, VkFormat format, uint32_t width, uint32_t height) {
+    KineFilamentVulkanBackend b{};
+    if (!Kine_Filament_GetVulkanBackend(ctx, &b)) return true;
+    auto create = kine_vp_device_proc<PFN_vkCreateImage>(b, "vkCreateImage");
+    auto requirements = kine_vp_device_proc<PFN_vkGetImageMemoryRequirements>(b, "vkGetImageMemoryRequirements");
+    auto allocate = kine_vp_device_proc<PFN_vkAllocateMemory>(b, "vkAllocateMemory");
+    auto freeMemory = kine_vp_device_proc<PFN_vkFreeMemory>(b, "vkFreeMemory");
+    auto destroy = kine_vp_device_proc<PFN_vkDestroyImage>(b, "vkDestroyImage");
+    if (!create || !requirements || !allocate || !freeMemory || !destroy) return true;
+    auto device = reinterpret_cast<VkDevice>(b.device);
+    VkImageCreateInfo info{}; info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D; info.format = format;
+    info.extent = {width, height, 1};
+    info.mipLevels = info.arrayLayers = 1; info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkImage image = VK_NULL_HANDLE;
+    if (create(device, &info, nullptr, &image) != VK_SUCCESS) return false;
+    VkMemoryRequirements req{}; requirements(device, image, &req);
+    auto instanceProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(b.getInstanceProcAddr);
+    auto memoryProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(instanceProc(reinterpret_cast<VkInstance>(b.instance), "vkGetPhysicalDeviceMemoryProperties"));
+    VkPhysicalDeviceMemoryProperties properties{};
+    memoryProperties(reinterpret_cast<VkPhysicalDevice>(b.physicalDevice), &properties);
+    uint32_t type = UINT32_MAX;
+    for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+        if ((req.memoryTypeBits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {type = i; break;}
+    }
+    bool ok = false;
+    if (type != UINT32_MAX) {
+        VkMemoryAllocateInfo allocation{}; allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocation.allocationSize = req.size; allocation.memoryTypeIndex = type;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        if (allocate(device, &allocation, nullptr, &memory) == VK_SUCCESS) { ok = true; freeMemory(device, memory, nullptr); }
+    }
+    destroy(device, image, nullptr);
+    return ok;
+}
 }
 #endif
+static bool kine_vp_pick_depth_format(KineFilamentContext *ctx, uint32_t width, uint32_t height,
+        Texture::InternalFormat &out) {
+    if (!ctx || !ctx->engine) return false;
+    const Texture::InternalFormat candidates[2] = { Texture::InternalFormat::DEPTH32F, Texture::InternalFormat::DEPTH24 };
+    for (auto format : candidates) {
+        if (!Texture::isTextureFormatSupported(*ctx->engine, format)) continue;
+#if KINE_FILAMENT_USE_VULKAN
+        VkFormat vkFormat = format == Texture::InternalFormat::DEPTH32F
+            ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_X8_D24_UNORM_PACK32;
+        if (!kine_vp_probe_depth_image(ctx, vkFormat, width, height)) continue;
+#endif
+        out = format;
+        return true;
+    }
+    return false;
+}
 namespace {
 void kine_vp_free_page(KineFilamentContext *ctx, KineViewportPage &p) {
     if (p.image) Kine_Skia_Image_Destroy(p.image);
@@ -168,7 +222,7 @@ bool kine_vp_init_pool(KineFilamentContext *ctx) {
     pool.view = ctx->engine->createView();
     pool.environment=Texture::Builder().width(1).height(1).levels(1).sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::RGBA8).build(*ctx->engine);
     static const uint8_t environmentPixels[24]={255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255};
-    pool.environment->setImage(*ctx->engine,0,0,0,0,1,1,6,Texture::PixelBufferDescriptor(environmentPixels,sizeof(environmentPixels),Texture::Format::RGBA,Texture::Type::UBYTE));
+    if (pool.environment) pool.environment->setImage(*ctx->engine,0,0,0,0,1,1,6,Texture::PixelBufferDescriptor(environmentPixels,sizeof(environmentPixels),Texture::Format::RGBA,Texture::Type::UBYTE));
 
 
     pool.shadowBoundsMesh=new KineMesh();
@@ -201,7 +255,7 @@ bool kine_vp_init_pool(KineFilamentContext *ctx) {
             ctx->postProcessQuadMesh->vb,ctx->postProcessQuadMesh->ib,0,ctx->postProcessQuadMesh->indexCount)
         .culling(false).castShadows(false).receiveShadows(false).build(*ctx->engine,pool.presentEntity);
     pool.presentScene->addEntity(pool.presentEntity);
-    return pool.material && pool.clearMaterial && pool.view && pool.camera;
+    return pool.material && pool.clearMaterial && pool.view && pool.camera && pool.environment;
 }
 KineViewportPage *kine_vp_get_page(KineFilamentContext *ctx, int cell) {
     auto &pool = *ctx->viewportPool;
@@ -222,8 +276,11 @@ KineViewportPage *kine_vp_get_page(KineFilamentContext *ctx, int cell) {
         .format(Texture::InternalFormat::RGBA8).usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
         .import(p->glTexture).build(*ctx->engine);
 #endif
+    Texture::InternalFormat depthFormat;
+    if (!kine_vp_pick_depth_format(ctx, KINE_VP_ATLAS_SIZE, KINE_VP_ATLAS_SIZE, depthFormat)) {kine_vp_free_page(ctx, *p); return nullptr;}
     p->depth = Texture::Builder().width(KINE_VP_ATLAS_SIZE).height(KINE_VP_ATLAS_SIZE).levels(1)
-        .format(Texture::InternalFormat::DEPTH32F).usage(Texture::Usage::DEPTH_ATTACHMENT).build(*ctx->engine);
+        .format(depthFormat).usage(Texture::Usage::DEPTH_ATTACHMENT).build(*ctx->engine);
+    if (!p->color || !p->depth) {kine_vp_free_page(ctx, *p); return nullptr;}
     p->target = RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::COLOR, p->color)
         .texture(RenderTarget::AttachmentPoint::DEPTH, p->depth).build(*ctx->engine);
     if (!p->target) {kine_vp_free_page(ctx, *p); return nullptr;}
@@ -233,12 +290,30 @@ KineViewportScratch *kine_vp_scratch(KineFilamentContext *ctx, int width, int he
     auto &pool = *ctx->viewportPool;
     for (auto &p : pool.scratch) if (p->width==width && p->height==height) return p.get();
     auto p = std::make_unique<KineViewportScratch>(); p->cell = std::max(width,height);p->width=width;p->height=height;
+    Texture::InternalFormat depthFormat;
+    if (!kine_vp_pick_depth_format(ctx, uint32_t(width), uint32_t(height), depthFormat)) return nullptr;
     p->color = Texture::Builder().width(width).height(height).levels(1).format(Texture::InternalFormat::RGBA8)
         .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
-    p->depth = Texture::Builder().width(width).height(height).levels(1).format(Texture::InternalFormat::DEPTH32F)
+    p->depth = Texture::Builder().width(width).height(height).levels(1).format(depthFormat)
         .usage(Texture::Usage::DEPTH_ATTACHMENT).build(*ctx->engine);
+    if (!p->color || !p->depth) {
+        if (p->color) ctx->engine->destroy(p->color);
+        if (p->depth) ctx->engine->destroy(p->depth);
+        return nullptr;
+    }
     p->target = RenderTarget::Builder().texture(RenderTarget::AttachmentPoint::COLOR,p->color)
         .texture(RenderTarget::AttachmentPoint::DEPTH,p->depth).build(*ctx->engine);
+    if (!p->target) {
+        ctx->engine->destroy(p->color);
+        ctx->engine->destroy(p->depth);
+        return nullptr;
+    }
+    if (!pool.clearMaterial) {
+        ctx->engine->destroy(p->target);
+        ctx->engine->destroy(p->color);
+        ctx->engine->destroy(p->depth);
+        return nullptr;
+    }
     p->clearScene=ctx->engine->createScene();p->clearEntity=EntityManager::get().create();
     p->clearMaterial=pool.clearMaterial->createInstance();p->clearMaterial->setParameter("clearOnly",1.0f);
     p->clearMaterial->setParameter("source",ctx->whiteTex,TextureSampler());
@@ -445,6 +520,7 @@ KINE_API bool Kine_Filament_Viewport_Update(KineFilamentViewport *vp, const Kine
     int scratchWidth=32,scratchHeight=32;
     while(scratchWidth<adjusted.width)scratchWidth*=2;while(scratchHeight<adjusted.height)scratchHeight*=2;
     auto *scratch=kine_vp_scratch(ctx,scratchWidth,scratchHeight);
+    if (!scratch) return false;
     kine_vp_invalidate_scratch(vp);
     const bool scratchChanged=vp->scratch!=scratch;vp->scratch=scratch;
     if (!vp->scene) {

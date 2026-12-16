@@ -231,7 +231,6 @@ IMPORTED_PROPERTY_GROUPS := [?]struct {
 			{"RolloffScale", f64(1)},
 		},
 	},
-	{{"StarterGui"}, {{"ResetPlayerGuiOnSpawn", true}, {"ShowDevelopmentGui", true}}},
 	{
 		{"StarterPlayer"},
 		{
@@ -357,15 +356,6 @@ IMPORTED_PROPERTY_GROUPS := [?]struct {
 		{
 			{"AdornCullingMode", Imported_Enum{"AdornCullingMode", -1}},
 			{"Shading", Imported_Enum{"AdornShading", 0}},
-		},
-	},
-	{
-		{"StarterGui"},
-		{
-			{"ClipsDescendantsSupportsRotation", Imported_Enum{"RolloutState", 0}},
-			{"RtlTextSupport", Imported_Enum{"RtlTextSupport", 0}},
-			{"ScreenOrientation", Imported_Enum{"ScreenOrientation", -1}},
-			{"VirtualCursorMode", Imported_Enum{"VirtualCursorMode", 0}},
 		},
 	},
 	{
