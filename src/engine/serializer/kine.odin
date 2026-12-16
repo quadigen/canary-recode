@@ -133,6 +133,7 @@ Datatype_Id :: enum u16 {
 	Rect,
 	Animated,
 	Spline,
+	InstanceHandle,
 }
 
 
@@ -194,6 +195,8 @@ Datatype_Id_Name :: proc(id: Datatype_Id) -> string {
 		return "Rect"
 	case .Spline:
 		return "Spline"
+	case .InstanceHandle:
+		return "InstanceHandle"
 	}
 	return fmt.tprintf("datatype #%d", int(id))
 }
@@ -1082,6 +1085,8 @@ datatype_id_of_binding :: proc(name: string) -> (Datatype_Id, bool) {
 		return .Rect, true
 	case "Spline":
 		return .Spline, true
+	case "InstanceHandle":
+		return .InstanceHandle, true
 	}
 	return {}, false
 }
@@ -1311,6 +1316,12 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_f32(w, value.Min.Y)
 		write_f32(w, value.Max.X)
 		write_f32(w, value.Max.Y)
+	case .InstanceHandle:
+		value := cast(^datatypes.InstanceHandle)ptr
+		write_packed_i64(w, value.target_id.Random)
+		write_packed_u32(w, value.target_id.Time)
+		write_packed_u32(w, value.target_id.Index)
+		write_packed_u32(w, value.network_id)
 	case:
 		return writer_skip(w, "this build has no layout for %s", Datatype_Id_Name(id))
 	}
@@ -1990,6 +2001,22 @@ read_datatype_value_record :: proc(
 			L,
 			registry,
 			datatypes.Rect{Min = {values[0], values[1]}, Max = {values[2], values[3]}},
+		)
+	case .InstanceHandle:
+		random, o1 := read_packed_i64(r)
+		time, o2 := read_packed_u32(r)
+		index, o3 := read_packed_u32(r)
+		network_id, o4 := read_packed_u32(r)
+		if !o1 || !o2 || !o3 || !o4 {
+			return false
+		}
+		datatypes.Push_InstanceHandle(
+			L,
+			registry,
+			datatypes.InstanceHandle {
+				target_id = datatypes.UniqueId{Random = random, Time = time, Index = index},
+				network_id = network_id,
+			},
 		)
 	case:
 		return reader_fail(
@@ -2916,6 +2943,13 @@ Apply_Loaded_Service_Properties :: proc(
 
 	for property in properties {
 		vm.PushRegistryReference(L, property.value_ref)
+		if property.name == "Gravity" &&
+		   target.class != nil &&
+		   target.class.name == "Workspace" &&
+		   vm.IsNil(L, vm.StackTop(L)) {
+			vm.Pop(L)
+			vm.PushNumber(L, 196.2)
+		}
 		applied, apply_err := apply_property(
 			L,
 			registry,
