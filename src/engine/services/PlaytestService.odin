@@ -14,7 +14,6 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
-import "core:time"
 
 PLAYTEST_INTERNALS_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_CONTEXT
 
@@ -24,14 +23,8 @@ PlaytestService_Class := classes.Class_Info {
 }
 
 Playtest_Output :: struct {
-	read:     ^os.File,
-	pending:  [dynamic]u8,
-	warnings: map[string]Playtest_Warning,
-}
-
-Playtest_Warning :: struct {
-	last_emitted: time.Tick,
-	suppressed:   int,
+	read:    ^os.File,
+	pending: [dynamic]u8,
 }
 
 PlaytestService :: struct {
@@ -59,8 +52,6 @@ PlaytestService :: struct {
 PLAYTEST_ADDRESS :: "127.0.0.1"
 PLAYTEST_PORT :: u16(1234)
 PLAYTEST_STDERR_CHUNK :: 4096
-PLAYTEST_WARNING_INTERVAL :: 5 * time.Second
-PLAYTEST_WARNING_LIMIT :: 128
 
 playtest_process_active :: proc(process: os.Process) -> bool {
 	return process.pid != 0
@@ -101,9 +92,6 @@ playtest_close_output :: proc(output: ^Playtest_Output) {
 		delete(output.pending)
 		output.pending = nil
 	}
-	for message in output.warnings {delete(message)}
-	delete(output.warnings)
-	output.warnings = nil
 }
 
 playtest_log_line :: proc(service: ^PlaytestService, source, message, kind: string) {
@@ -126,45 +114,6 @@ playtest_after_tag :: proc(line, tag: string) -> string {
 		message = message[1:]
 	}
 	return message
-}
-
-playtest_forward_warning :: proc(
-	service: ^PlaytestService,
-	source: string,
-	output: ^Playtest_Output,
-	message: string,
-) {
-	now := time.tick_now()
-	if warning, seen := output.warnings[message]; seen {
-		if time.tick_diff(warning.last_emitted, now) < PLAYTEST_WARNING_INTERVAL {
-			warning.suppressed += 1
-			output.warnings[message] = warning
-			return
-		}
-		output.warnings[message] = {
-			last_emitted = now,
-		}
-		if warning.suppressed > 0 {
-			message := fmt.tprintf("%s (%d repeats suppressed)", message, warning.suppressed)
-			playtest_log_line(service, source, message, "Warn")
-			return
-		}
-	} else if len(message) <= PLAYTEST_STDERR_CHUNK {
-		if len(output.warnings) == PLAYTEST_WARNING_LIMIT {
-			for tracked, warning in output.warnings {
-				if time.tick_diff(warning.last_emitted, now) < PLAYTEST_WARNING_INTERVAL {continue}
-				delete_key(&output.warnings, tracked)
-				delete(tracked)
-				break
-			}
-		}
-		if len(output.warnings) < PLAYTEST_WARNING_LIMIT {
-			output.warnings[strings.clone(message)] = {
-				last_emitted = now,
-			}
-		}
-	}
-	playtest_log_line(service, source, message, "Warn")
 }
 
 playtest_forward_line :: proc(
@@ -200,10 +149,6 @@ playtest_forward_line :: proc(
 		return
 	}
 
-	if kind == "Warn" {
-		playtest_forward_warning(service, source, output, message)
-		return
-	}
 	playtest_log_line(service, source, message, kind)
 }
 
