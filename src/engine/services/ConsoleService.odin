@@ -110,7 +110,9 @@ local red = Color3.new(1, 0.42, 0.42)
 local colors = {Log = white, Info = blue, Warn = amber, Error = red}
 local names = {Log = "OUTPUT", Info = "INFO", Warn = "WARN", Error = "ERROR"}
 local rowHeight = 18
-local maxRows = 4000
+local maxRows = 100000
+local SERVER_PREFIX = "[Playtest server] "
+local isPlaytest = type(IsPlaytest) == "boolean" and IsPlaytest
 
 local function make(class, name, parent)
 	local object = Instance.new(class)
@@ -172,6 +174,7 @@ close.MouseButton1Click:Connect(function()
 end)
 
 local tabs = {"All", "Log", "Info", "Warn", "Error"}
+if isPlaytest then tabs[#tabs + 1] = "Server" end
 local selected = "All"
 local tabButtons = {}
 local dirty = true
@@ -233,6 +236,8 @@ latest.Position = UDim2.new(1, -100, 1, -26)
 latest.Size = UDim2.fromOffset(90, 22)
 local follow = true
 local pendingBottom = 0
+local followGuard = 0
+local wasNearBottom = true
 latest.MouseButton1Click:Connect(function()
 	follow = not follow
 	latest.Text = follow and "Follow: On" or "Follow: Off"
@@ -279,11 +284,18 @@ local function refresh()
 	local reverse = {}
 	local longest = 0
 	local count = 0
+	local serverCount = 0
 	for i = #history, 1, -1 do
 		local entry = history[i]
 		local kind = entry.type
 		local text = tostring(entry.message or "")
-		if (selected == "All" or selected == kind) and (query == "" or string.find(string.lower(text), query, 1, true)) then
+		local isServer = string.sub(text, 1, #SERVER_PREFIX) == SERVER_PREFIX
+		if isServer then serverCount += 1 end
+		local selectedOk = selected == "All"
+			or (selected == "Server" and isServer)
+			or (selected ~= "Server" and selected == kind)
+		if selectedOk and (query == "" or string.find(string.lower(text), query, 1, true)) then
+			if selected == "Server" then text = string.sub(text, #SERVER_PREFIX + 1) end
 			count += 1
 			local seconds = math.floor(entry.timestamp) % 86400
 			local time = string.format("%02d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
@@ -306,16 +318,23 @@ local function refresh()
 				if j == 64 then lines[#lines + 1] = string.rep(" ", #prefix) .. "[additional lines omitted]" end
 			end
 			for j = #lines, 1, -1 do
-				if #reverse >= maxRows then break end
 				local line = lines[j]
-				reverse[#reverse + 1] = {text = line, color = colors[kind] or white}
-				longest = math.max(longest, #line)
+				local last = reverse[#reverse]
+				if last and last.text == line and last.color == (colors[kind] or white) then
+					last.repeats += 1
+				elseif #reverse < maxRows then
+					reverse[#reverse + 1] = {text = line, color = colors[kind] or white, repeats = 1}
+				end
 			end
 		end
 	end
 	data = table.create(#reverse)
 	for i = #reverse, 1, -1 do
-		data[#data + 1] = reverse[i]
+		local row = reverse[i]
+		local text = row.text
+		if row.repeats > 1 then text = text .. " (" .. row.repeats .. " repeats)" end
+		data[#data + 1] = {text = text, color = row.color}
+		longest = math.max(longest, #text)
 	end
 	canvasWidth = math.max(1, math.floor(body.AbsoluteSize.X - 8), longest * 8 + 8)
 	body.CanvasSize = UDim2.fromOffset(canvasWidth, #data * rowHeight + 4)
@@ -329,6 +348,7 @@ local function refresh()
 	tabButtons.Info.Text = string.format("Info %d", logs.InfoCount)
 	tabButtons.Warn.Text = string.format("Warnings %d", logs.WarningCount)
 	tabButtons.Error.Text = string.format("Errors %d", logs.ErrorCount)
+	if tabButtons.Server then tabButtons.Server.Text = string.format("Server %d", serverCount) end
 	footer.Text = string.format("%d retained   %d matching   UTC   Read-only   F9 hide", #history, count)
 	if follow then pendingBottom = 2 end
 	renderRows(true)
@@ -356,6 +376,8 @@ while true do
 			query = pendingQuery
 			dirty = true
 			pendingBottom = 0
+			follow = false
+			latest.Text = "Follow: Off"
 			body.CanvasPosition = Vector2.new(0, 0)
 		end
 		local width = math.max(1, math.min(780, screen.AbsoluteSize.X - 20))
@@ -377,6 +399,24 @@ while true do
 		if pendingBottom > 0 then
 			body.CanvasPosition = Vector2.new(body.CanvasPosition.X, math.max(0, #data * rowHeight + 4 - body.AbsoluteWindowSize.Y))
 			pendingBottom -= 1
+			followGuard = 3
+		elseif followGuard > 0 then
+			followGuard -= 1
+		end
+		if followGuard == 0 and body.AbsoluteWindowSize.Y > 0 then
+			local bottomY = math.max(0, #data * rowHeight + 4 - body.AbsoluteWindowSize.Y)
+			local nearBottom = bottomY <= rowHeight * 2 or body.CanvasPosition.Y >= bottomY - rowHeight * 2
+			if follow then
+				if not nearBottom then
+					follow = false
+					latest.Text = "Follow: Off"
+				end
+			elseif nearBottom and not wasNearBottom then
+				follow = true
+				latest.Text = "Follow: On"
+				pendingBottom = 2
+			end
+			wasNearBottom = nearBottom
 		end
 		renderRows(false)
 	end

@@ -5,6 +5,8 @@ description: Inspect runtime logs in the engine's read-only console overlay.
 
 ConsoleService controls the built-in log viewer. Press F9 in a graphical runtime to toggle the console. It displays runtime logs and provides a search field; it isn't a command executor.
 
+During a playtest, the console also gets a **Server** tab. Server log lines are forwarded to the playtest client (prefixed `[Playtest server]` in the All and kind tabs) so server output can be inspected next to client output; outside a playtest nothing is forwarded. Scrolling up through the log pauses follow mode until you scroll back to the bottom or press the Follow button.
+
 ```lua
 local console = game:GetService("ConsoleService")
 print(console.Enabled)

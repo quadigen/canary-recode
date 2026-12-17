@@ -358,6 +358,8 @@ ReplicatorService :: struct {
 	diag_kind_counts:                       [REPLICATION_DIAG_KINDS]u64,
 	diag_kind_bytes:                        [REPLICATION_DIAG_KINDS]u64,
 	diag_subtype_counts:                    [16][REPLICATION_DIAG_KINDS]u64,
+	log_forward_generation:                 i64,
+	log_forward_count:                      i64,
 	invoke_pending:                         [dynamic]Remote_Invoke_Pending,
 	next_invoke_id:                         u32,
 	client_remote_window_ms:                u32,

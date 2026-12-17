@@ -200,6 +200,10 @@ playtest_forward_line :: proc(
 		return
 	}
 
+	if kind == "Warn" {
+		playtest_forward_warning(service, source, output, message)
+		return
+	}
 	playtest_log_line(service, source, message, kind)
 }
 

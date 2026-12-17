@@ -5,6 +5,7 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import signals "../signals"
+import target "../target"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
@@ -145,7 +146,8 @@ Replication_Kind_Webrtc_Signal :: u8(40)
 Replication_Kind_Scene_Teleport :: u8(45)
 Replication_Kind_Click_Detector :: u8(46)
 Replication_Kind_Proximity_Prompt :: u8(47)
-REPLICATION_DIAG_KINDS :: 48
+Replication_Kind_Log_Forward :: u8(48)
+REPLICATION_DIAG_KINDS :: 49
 
 Replication_Deformable_Cloth :: u8(0)
 Replication_Deformable_SoftBody :: u8(1)
@@ -927,6 +929,7 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != Replication_Kind_Scene_Teleport &&
 		kind != Replication_Kind_Class_Schema &&
 		kind != Replication_Kind_Class_Undefine &&
+		kind != Replication_Kind_Log_Forward &&
 		kind != Replication_Kind_Mod_Unload \
 	)
 }
@@ -1104,6 +1107,116 @@ replication_send_gravity_updates :: proc(service: ^ReplicatorService) {
 			peer.gravity_sent = true
 			peer.last_gravity = physics.gravity
 		}
+	}
+}
+
+REPLICATION_LOG_FORWARD_MAX_ENTRIES :: 128
+REPLICATION_LOG_FORWARD_MAX_BYTES :: 32768
+REPLICATION_LOG_FORWARD_MAX_MESSAGE :: 16384
+
+replication_log_kind_code :: proc(kind: string) -> u8 {
+	switch kind {
+	case "Info":
+		return 1
+	case "Warn":
+		return 2
+	case "Error":
+		return 3
+	case:
+		return 0
+	}
+}
+
+replication_forward_playtest_logs :: proc(service: ^ReplicatorService) {
+	if service == nil ||
+	   service.mode != .Server ||
+	   !target.is_playtest() ||
+	   service.data_model == nil ||
+	   service.data_model.registry == nil {return}
+	peer_ready := false
+	for &peer in service.peers {
+		if peer.handshake_complete && peer.peer != nil {peer_ready = true; break}
+	}
+	if !peer_ready {return}
+	descriptor := Find_Service(service.data_model.registry, "LogService")
+	if descriptor == nil || descriptor.object == nil {return}
+	logs := cast(^LogService)descriptor.object
+	if logs.history_generation != service.log_forward_generation {
+		service.log_forward_generation = logs.history_generation
+		service.log_forward_count = 0
+	}
+	new_count := logs.message_count - service.log_forward_count
+	if new_count <= 0 {return}
+	take := min(new_count, i64(len(logs.history)), REPLICATION_LOG_FORWARD_MAX_ENTRIES)
+	if take <= 0 {
+		service.log_forward_count = logs.message_count
+		return
+	}
+	start := len(logs.history) - int(take)
+	payload: [dynamic]u8
+	defer delete(payload)
+	replication_put_u32(&payload, 0)
+	sent_count: u32
+	for index in start ..< len(logs.history) {
+		entry := &logs.history[index]
+		if sent_count > 0 && len(payload) >= REPLICATION_LOG_FORWARD_MAX_BYTES {break}
+		message := string(entry.message)
+		if len(message) > REPLICATION_LOG_FORWARD_MAX_MESSAGE {
+			cut := REPLICATION_LOG_FORWARD_MAX_MESSAGE
+			for cut > 1 && message[cut] >= 128 && message[cut] < 192 {cut -= 1}
+			message = message[:cut]
+		}
+		append(&payload, replication_log_kind_code(entry.log_type))
+		replication_put_string(&payload, message)
+		sent_count += 1
+	}
+	if sent_count == 0 {return}
+	for i in 0 ..< 4 {payload[i] = u8(sent_count >> u32(i * 8))}
+	any_sent := false
+	for &peer in service.peers {
+		if !peer.handshake_complete || peer.peer == nil {continue}
+		if replication_send(service, peer.peer, Replication_Kind_Log_Forward, payload[:]) {
+			any_sent = true
+		}
+	}
+	if any_sent {service.log_forward_count = logs.message_count}
+}
+
+replication_receive_log_forward :: proc(
+	service: ^ReplicatorService,
+	peer: ^Replication_Transport_Peer,
+	reader: ^Replication_Reader,
+) {
+	if service.mode != .Client ||
+	   peer != service.remote ||
+	   !service.handshake_complete ||
+	   !target.is_playtest() ||
+	   service.data_model == nil ||
+	   service.data_model.registry == nil {return}
+	count := replication_read_u32(reader)
+	if !reader.valid || count > 512 {return}
+	descriptor := Find_Service(service.data_model.registry, "LogService")
+	if descriptor == nil || descriptor.object == nil {return}
+	logs := cast(^LogService)descriptor.object
+	for _ in 0 ..< count {
+		code := replication_read_u8(reader)
+		message := replication_read_string(reader)
+		if !reader.valid {return}
+		kind := "Log"
+		switch code {
+		case 1:
+			kind = "Info"
+		case 2:
+			kind = "Warn"
+		case 3:
+			kind = "Error"
+		case 0:
+		case:
+			return
+		}
+		full := strings.concatenate({"[Playtest server] ", message})
+		defer delete(full)
+		log_service_write_forwarded(logs, full, kind)
 	}
 }
 
@@ -2004,6 +2117,8 @@ replication_receive :: proc(
 		if len(reader.data) != 1 || reader.data[0] > 1 {reader.valid = false; break}
 		service.remote_allow_client_ownership_requests = reader.data[0] != 0
 		reader.offset = 1
+	case Replication_Kind_Log_Forward:
+		replication_receive_log_forward(service, peer, &reader)
 	case Replication_Kind_Character_Settings:
 		if service.mode != .Client ||
 		   peer != service.remote ||

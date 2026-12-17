@@ -29,7 +29,7 @@ LogService :: struct {
 	message_out:        ^signals.Signal,
 }
 
-LOG_HISTORY_LIMIT :: 1000
+LOG_HISTORY_LIMIT :: 4000
 
 playtest_pause_on_error: bool
 playtest_paused: bool
@@ -103,6 +103,23 @@ log_service_emit_tagged :: proc(tag, message: string) {
 		log_service_console_output(tag, line)
 		line_start = index + 1
 	}
+}
+
+log_service_write_forwarded :: proc(service: ^LogService, message: string, log_type: string) {
+	if service == nil {
+		return
+	}
+	service.message_count += 1
+	switch log_type {
+	case "Info":
+		service.info_count += 1
+	case "Warn":
+		service.warning_count += 1
+	case "Error":
+		service.error_count += 1
+	}
+	log_service_add_entry(service, message, log_type)
+	log_service_fire_message_out(service, message)
 }
 
 log_service_write :: proc(service: ^LogService, message: string, log_type: string) {

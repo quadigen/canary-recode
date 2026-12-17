@@ -77,6 +77,7 @@ task.defer(function() error("scheduled console error") end)
 local gui = game.CoreGui.ConsoleOverlay
 assert(gui.Enabled)
 local p = gui.Panel
+assert(p:FindFirstChild("ServerTab") == nil, "Server tab must only appear in playtest")
 assert(p.AnchorPoint == Vector2.new(0.5, 0.5))
 assert(p.Position == UDim2.fromScale(0.5, 0.5))
 assert(p.LogTab.Text == "Output 1", p.LogTab.Text)
@@ -186,5 +187,117 @@ assert(not p.Empty.Visible)
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 	}
 	run_script(&script_vm, `assert(not game.CoreGui.ConsoleOverlay.Enabled)`)
+
+	// Reopen with a tall log list: scrolling away from the bottom must stop
+	// follow mode (new logs must not yank the view away), and scrolling back
+	// to the bottom must resume it. Identical consecutive lines coalesce.
+	event.key.repeat = false
+	engine_runtime.Environment_SetEvent(&environment, &script_vm, event)
+	run_script(
+		&script_vm,
+		`
+for i = 1, 200 do print("filler log " .. i) end
+print("repeat me")
+print("repeat me")
+print("repeat me")
+`,
+	)
+	for _ in 0 ..< 60 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+		engine_runtime.Environment_Render_2D(
+			&environment,
+			&script_vm,
+			surface,
+			640,
+			480,
+			1.0 / 60.0,
+		)
+		engine_runtime.Environment_Render_Overlay(
+			&environment,
+			&script_vm,
+			surface,
+			640,
+			480,
+			1.0 / 60.0,
+		)
+	}
+	run_script(
+		&script_vm,
+		`
+local p = game.CoreGui.ConsoleOverlay.Panel
+local bottom = p.Logs.AbsoluteCanvasSize.Y - p.Logs.AbsoluteWindowSize.Y
+assert(bottom > 100, tostring(bottom))
+p.Logs.CanvasPosition = Vector2.new(0, bottom)
+`,
+	)
+	for _ in 0 ..< 30 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+		engine_runtime.Environment_Render_2D(
+			&environment,
+			&script_vm,
+			surface,
+			640,
+			480,
+			1.0 / 60.0,
+		)
+		engine_runtime.Environment_Render_Overlay(
+			&environment,
+			&script_vm,
+			surface,
+			640,
+			480,
+			1.0 / 60.0,
+		)
+	}
+	run_script(
+		&script_vm,
+		`
+local p = game.CoreGui.ConsoleOverlay.Panel
+assert(p.LatestButton.Text == "Follow: On", p.LatestButton.Text)
+local coalesced = false
+for _, row in ipairs(p.Logs:GetChildren()) do
+	if row:IsA("TextLabel") and row.Visible and row.Text:find("repeat me", 1, true) then
+		assert(row.Text:find("(3 repeats)", 1, true), row.Text)
+		coalesced = true
+	end
+end
+assert(coalesced, "repeated lines should coalesce")
+p.Logs.CanvasPosition = Vector2.new(0, 0)
+`,
+	)
+	for _ in 0 ..< 30 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(
+		&script_vm,
+		`
+local p = game.CoreGui.ConsoleOverlay.Panel
+assert(p.LatestButton.Text == "Follow: Off", p.LatestButton.Text)
+print("after scroll line")
+`,
+	)
+	for _ in 0 ..< 30 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(
+		&script_vm,
+		`
+local p = game.CoreGui.ConsoleOverlay.Panel
+assert(p.LatestButton.Text == "Follow: Off", p.LatestButton.Text)
+local bottom = p.Logs.AbsoluteCanvasSize.Y - p.Logs.AbsoluteWindowSize.Y
+assert(bottom > 100, tostring(bottom))
+p.Logs.CanvasPosition = Vector2.new(0, bottom)
+`,
+	)
+	for _ in 0 ..< 30 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(
+		&script_vm,
+		`
+local p = game.CoreGui.ConsoleOverlay.Panel
+assert(p.LatestButton.Text == "Follow: On", p.LatestButton.Text)
+`,
+	)
 	fmt.println("CONSOLE_OVERLAY_SMOKE_PASSED")
 }

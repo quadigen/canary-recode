@@ -180,6 +180,7 @@ tests_services := '''
     terrain_sdf_smoke
     terrain_collision_smoke
     playtest_output_smoke
+    playtest_log_forward_smoke
     webview_service_smoke
     template_platform_smoke
     platform_export_smoke

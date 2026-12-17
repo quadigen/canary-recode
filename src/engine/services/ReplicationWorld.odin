@@ -1854,6 +1854,7 @@ replication_sync :: proc(service: ^ReplicatorService) {
 	}
 
 	replication_send_gravity_updates(service)
+	replication_forward_playtest_logs(service)
 	replication_send_character_settings(service)
 	replication_send_ownership_policy(service)
 	if service.auto_ownership_enabled &&
