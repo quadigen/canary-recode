@@ -481,7 +481,10 @@ replication_builtin_property :: proc(object: ^classes.Object, property: string) 
 						(property == "MeshId" ||
 								property == "MeshIndex" ||
 								property == "TextureId" ||
-								property == "CollisionFidelity"))) \
+								property == "CollisionFidelity")) ||
+				(classes.Is_A_Class(object, &classes.Model_Class) &&
+						property == "PrimaryPart" &&
+						object.class != &classes.CharacterModel_Class)) \
 	)
 }
 
@@ -2265,6 +2268,9 @@ replication_send_extra_properties :: proc(
 	}
 	if classes.Is_A_Class(item.object, &classes.PartOperation_Class) {
 		append(&sendable, "UsePartColor", "CanQuery", "CastShadow")
+	}
+	if classes.Get_Class_Name(item.object) == "Model" {
+		append(&sendable, "PrimaryPart")
 	}
 	if schema := replication_schema(service, classes.Get_Class_Name(item.object)); schema != nil {
 		for property in schema.properties {

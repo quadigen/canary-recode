@@ -241,6 +241,7 @@ tests_replication := '''
     replication_compact_codec_smoke
     replication_unreliable_remote_smoke
     replication_breadth_smoke
+    model_primary_part_replication_smoke
     lighting_replication_smoke
     cloth_replication_smoke
     character_replication_smoke

@@ -644,6 +644,8 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 	}
 
 	previous := self.parent
+	was_in_datamodel := Object_Is_In_DataModel(previous)
+	now_in_datamodel := Object_Is_In_DataModel(new_parent)
 	world_changed := render_3d_reparent_affects_world(self, previous, new_parent)
 
 	if previous != nil {
@@ -704,6 +706,11 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 	}
 
 	Object_Fire_Ancestry_Changed(self, new_parent)
+	if !was_in_datamodel && now_in_datamodel {
+		object_fire_subtree_tag_signals(self, true)
+	} else if was_in_datamodel && !now_in_datamodel {
+		object_fire_subtree_tag_signals(self, false)
+	}
 	if Is_A_Class(self, &Tool_Class) {
 		Tool_Notify_Parent_Changed(self, previous, new_parent)
 	}
@@ -723,6 +730,12 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 	}
 
 	surfacegui_mark_dirty_for(self)
+
+	if len(self.tags) > 0 && Object_Is_In_DataModel(self) {
+		for tag in self.tags {
+			Object_Fire_Tag_Signal(self, tag, false)
+		}
+	}
 
 	self.destroyed = true
 	Gui_Object_Children_Changed(self.parent)
@@ -1382,6 +1395,25 @@ Object_Has_Tag :: proc(object: ^Object, tag: string) -> bool {
 	return slice.contains(object.tags[:], tag)
 }
 
+Object_Is_In_DataModel :: proc(object: ^Object) -> bool {
+	current := object
+	for current != nil {
+		if Is_A(current, "DataModel") {return true}
+		current = current.parent
+	}
+	return false
+}
+
+object_fire_subtree_tag_signals :: proc(object: ^Object, added: bool) {
+	if object == nil || object.destroyed {return}
+	for tag in object.tags {
+		Object_Fire_Tag_Signal(object, tag, added)
+	}
+	for child in object.children {
+		object_fire_subtree_tag_signals(child, added)
+	}
+}
+
 Object_Add_Tag :: proc(object: ^Object, tag: string) {
 	if Object_Has_Tag(object, tag) {return}
 	append(&object.tags, strings.clone(tag))
@@ -1389,7 +1421,9 @@ Object_Add_Tag :: proc(object: ^Object, tag: string) {
 		object.signal_registry.tagged_objects[object] = true
 	}
 	object.metadata_revision += 1
-	Object_Fire_Tag_Signal(object, tag, true)
+	if Object_Is_In_DataModel(object) {
+		Object_Fire_Tag_Signal(object, tag, true)
+	}
 }
 
 Object_Remove_Tag :: proc(object: ^Object, tag: string) {
@@ -1401,7 +1435,9 @@ Object_Remove_Tag :: proc(object: ^Object, tag: string) {
 			delete_key(&object.signal_registry.tagged_objects, object)
 		}
 		object.metadata_revision += 1
-		Object_Fire_Tag_Signal(object, tag, false)
+		if Object_Is_In_DataModel(object) {
+			Object_Fire_Tag_Signal(object, tag, false)
+		}
 		return
 	}
 }

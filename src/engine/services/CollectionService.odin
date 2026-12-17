@@ -124,6 +124,7 @@ collection_service_namecall :: proc(
 		index := 1
 		for item in service.signal_registry.tagged_objects {
 			if item.destroyed ||
+			   !classes.Object_Is_In_DataModel(item) ||
 			   !classes.Object_Is_Accessible(L, item) ||
 			   !classes.Object_Has_Tag(item, tag) {continue}
 			classes.Push_Object(L, item)
@@ -138,7 +139,9 @@ collection_service_namecall :: proc(
 		vm.NewTable(L, 0)
 		index := 1
 		for item in service.signal_registry.tagged_objects {
-			if item.destroyed || !classes.Object_Is_Accessible(L, item) {continue}
+			if item.destroyed ||
+			   !classes.Object_Is_In_DataModel(item) ||
+			   !classes.Object_Is_Accessible(L, item) {continue}
 			for tag in item.tags {
 				if seen[tag] {continue}
 				seen[tag] = true

@@ -253,7 +253,7 @@ Project_Autosave :: proc(registry: ^Registry, L: ^vm.State, dt: f32 = 0, closing
 	service := cast(^ProjectService)descriptor.object
 	ready := project_finish_autosave(service, closing)
 	project := Project_Get_Active(service)
-	if project == nil || (closing && service.skip_exit_save) {return}
+	if project == nil || service.skip_exit_save {return}
 	studio := cast(^Studio)DataModel_Get_Service(service.data_model, "Studio")
 	interval: f32 = PROJECT_AUTOSAVE_SECONDS
 	if studio != nil {

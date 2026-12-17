@@ -188,8 +188,8 @@ playtest_forward_line :: proc(
 		message = playtest_after_tag(line, "[ERROR]")
 		kind = "Error"
 	case strings.has_prefix(line, "[WARN]"):
-		playtest_forward_warning(service, source, output, playtest_after_tag(line, "[WARN]"))
-		return
+		message = playtest_after_tag(line, "[WARN]")
+		kind = "Warn"
 	case strings.has_prefix(line, "[INFO]"):
 		message = playtest_after_tag(line, "[INFO]")
 		kind = "Info"

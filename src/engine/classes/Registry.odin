@@ -890,7 +890,8 @@ descriptor_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) ->
 		case "SetNetworkOwner",
 		     "GetNetworkOwner",
 		     "SetNetworkOwnershipAuto",
-		     "GetNetworkOwnershipStatus":
+		     "GetNetworkOwnershipStatus",
+		     "CanSetNetworkOwnership":
 			result_count, handled := descriptor.registry.network_ownership(
 				descriptor.registry.network_ownership_ctx,
 				L,

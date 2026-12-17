@@ -1481,12 +1481,14 @@ text_box_auto_close :: proc(box: ^TextBox, c: u8) -> bool {
 	pair := strings.concatenate({string([]u8{c}), string([]u8{closer})})
 	defer delete(pair)
 
+	text_box_begin_batch(box)
 	text_box_insert(box, pair)
 
 	box.cursor_byte -= 1
 	box.selection_anchor = box.cursor_byte
 	box.preferred_x_valid = false
 	text_box_restart_caret(box)
+	text_box_end_batch(box)
 	return true
 }
 
@@ -2981,7 +2983,7 @@ text_box_erase :: proc(box: ^TextBox, start: int, finish: int) {
 		merged := false
 
 		if top != nil && top.epoch == box.undo_epoch && top.group == 0 && box.undo_group == 0 {
-			if len(top.insert_text) == 0 && top.start + len(top.delete_text) == clamped_start {
+			if len(top.insert_text) == 0 && top.start == clamped_start {
 				combined := strings.concatenate({top.delete_text, deleted})
 
 				undo_entry_destroy(top)
@@ -3406,10 +3408,12 @@ text_box_replace_range :: proc(box: ^TextBox, start, finish: int, value: string)
 	if box == nil || !box.text_editable {
 		return
 	}
+	text_box_begin_batch(box)
 	box.cursor_byte = start
 	box.selection_anchor = finish
 	text_box_erase(box, start, finish)
 	text_box_insert(box, value)
+	text_box_end_batch(box)
 }
 
 text_box_indent_selection :: proc(box: ^TextBox, unindent: bool) {

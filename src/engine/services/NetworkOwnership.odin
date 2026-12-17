@@ -882,6 +882,55 @@ ownership_status_get :: proc(
 	return 1, true
 }
 
+network_ownership_can_set :: proc(
+	L: ^vm.State,
+	replicator: ^ReplicatorService,
+	object: ^classes.Object,
+) -> i32 {
+	if replicator.mode == .Stopped {
+		vm.PushBoolean(L, false)
+		vm.PushString(L, "Replication is not running")
+		return 2
+	}
+	if replicator.mode == .Client && !replicator.remote_allow_client_ownership_requests {
+		vm.PushBoolean(L, false)
+		vm.PushString(L, "Client ownership requests are disabled")
+		return 2
+	}
+	if object == nil || object.destroyed {
+		vm.PushBoolean(L, false)
+		vm.PushString(L, "CanSetNetworkOwnership requires a live instance")
+		return 2
+	}
+	if classes.Is_A(object, "Part") {
+		part := cast(^classes.Part)object
+		if part.anchored {
+			vm.PushBoolean(L, false)
+			vm.PushString(L, "Cannot change the network owner of an anchored part")
+			return 2
+		}
+	}
+	if classes.PhysicsModel_Server_Authoritative(object) {
+		vm.PushBoolean(L, false)
+		vm.PushString(L, "ServerAuthoritative PhysicsModel cannot have a client owner")
+		return 2
+	}
+	if classes.Is_A(object, "Model") {
+		parts: [dynamic]^classes.Part
+		defer delete(parts)
+		ownership_collect_parts(object, &parts)
+		for part in parts {
+			if classes.PhysicsModel_Server_Authoritative(&part.object) {
+				vm.PushBoolean(L, false)
+				vm.PushString(L, "Model contains a server-authoritative PhysicsModel")
+				return 2
+			}
+		}
+	}
+	vm.PushBoolean(L, true)
+	return 1
+}
+
 network_ownership_namecall :: proc(
 	ctx: rawptr,
 	L: ^vm.State,
@@ -908,6 +957,8 @@ network_ownership_namecall :: proc(
 		return ownership_status_get(L, replicator, object)
 	case "SetNetworkOwnershipAuto":
 		return network_ownership_auto(L, replicator, object), true
+	case "CanSetNetworkOwnership":
+		return network_ownership_can_set(L, replicator, object), true
 	}
 	return 0, false
 }

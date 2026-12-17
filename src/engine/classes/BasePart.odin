@@ -54,6 +54,7 @@ Register_BasePart :: proc(registry: ^Registry) {
 			"GetNetworkOwner",
 			"SetNetworkOwner",
 			"SetNetworkOwnershipAuto",
+			"CanSetNetworkOwnership",
 		},
 	)
 }
