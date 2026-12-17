@@ -87,6 +87,7 @@ log_service_emit_tagged :: proc(tag, message: string) {
 		log_service_console_output(
 			"WARN",
 			"Paused on error. Press F6 in the playtest window to resume, or stop the playtest.",
+			true,
 		)
 	}
 	line_start := 0
@@ -100,7 +101,7 @@ log_service_emit_tagged :: proc(tag, message: string) {
 			line = line[:len(line) - 1]
 		}
 
-		log_service_console_output(tag, line)
+		log_service_console_output(tag, line, true)
 		line_start = index + 1
 	}
 }
