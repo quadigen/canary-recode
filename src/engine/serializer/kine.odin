@@ -2388,7 +2388,8 @@ property_is_instance_reference :: proc(object: ^classes.Object, property: string
 		return true
 	}
 	if (object.class == &classes.WeldConstraint_Class ||
-		   object.class == &classes.NoCollisionConstraint_Class) &&
+		   object.class == &classes.NoCollisionConstraint_Class ||
+		   classes.Is_A_Class(object, &classes.JointInstance_Class)) &&
 	   (property == "Part0" || property == "Part1") {
 		return true
 	}

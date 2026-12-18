@@ -241,6 +241,21 @@ custom_member_taken :: proc(registry: ^Registry, base: ^Class_Descriptor, name: 
 	return false
 }
 
+custom_inherited_method_exists :: proc(L: ^vm.State, base: ^Class_Descriptor, name: string) -> bool {
+	if L == nil || base == nil {return false}
+	top := vm.StackTop(L)
+	for info := base.info; info != nil; info = info.parent {
+		custom := Custom_Class_Of_Info(info)
+		if custom == nil || custom.methods_ref <= 0 {continue}
+		vm.PushRegistryReference(L, custom.methods_ref)
+		_ = vm.GetField(L, -1, name)
+		found := vm.TypeOf(L, -1) == .Function
+		vm.SetStackTop(L, top)
+		if found {return true}
+	}
+	return false
+}
+
 custom_spec_release :: proc(L: ^vm.State, spec: ^Custom_Class_Spec) {
 	for &property in spec.properties {
 		if property.default_ref > 0 && L != nil {vm.ReleaseValue(L, property.default_ref)}
@@ -1247,7 +1262,10 @@ classes_define :: proc "c" (L: ^vm.State) -> i32 {
 			if base := Find_Class(registry, spec.base);
 			   base != nil &&
 			   clash == "" &&
-			   custom_member_taken(registry, base, method_name) {clash = method_name}
+			   custom_member_taken(registry, base, method_name) &&
+			   !custom_inherited_method_exists(L, base, method_name) {
+				clash = method_name
+			}
 			vm.Pop(L)
 		}
 		vm.Pop(L)

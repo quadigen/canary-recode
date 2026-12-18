@@ -1634,6 +1634,11 @@ remap_cloned_instance_refs :: proc(
 			if endpoint := clones[weld.part0]; endpoint != nil {weld.part0 = endpoint}
 			if endpoint := clones[weld.part1]; endpoint != nil {weld.part1 = endpoint}
 		}
+		if Is_A_Class(original, &JointInstance_Class) {
+			joint := cast(^JointInstance)copy
+			if endpoint := clones[joint.part0]; endpoint != nil {joint.part0 = endpoint}
+			if endpoint := clones[joint.part1]; endpoint != nil {joint.part1 = endpoint}
+		}
 	}
 }
 

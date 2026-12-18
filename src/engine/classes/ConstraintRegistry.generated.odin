@@ -10,6 +10,7 @@ Constraint_Steps := [?]Constraint_Step_Entry{
 	{&LinearVelocity_Class, LinearVelocity_step},
 	{&PlaneConstraint_Class, PlaneConstraint_step},
 	{&PrismaticConstraint_Class, PrismaticConstraint_step},
+	{&RigidConstraint_Class, RigidConstraint_step},
 	{&RodConstraint_Class, RodConstraint_step},
 	{&RopeConstraint_Class, RopeConstraint_step},
 	{&SpringConstraint_Class, SpringConstraint_step},

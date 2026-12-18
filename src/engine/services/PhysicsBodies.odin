@@ -1150,6 +1150,30 @@ physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_i
 				}
 			}
 		}
+		if descriptor := classes.Find_Class(service.signal_registry, "Weld");
+		   descriptor != nil {
+			for object in descriptor.instances {
+				if object == nil {continue}
+				joint := cast(^classes.JointInstance)object
+				if joint.jolt_constraint != nil &&
+				   joint.jolt_system == service.system.handle &&
+				   (joint.jolt_body0 == body.body_id || joint.jolt_body1 == body.body_id) {
+					classes.Weld_release(joint)
+				}
+			}
+		}
+		if descriptor := classes.Find_Class(service.signal_registry, "RigidConstraint");
+		   descriptor != nil {
+			for object in descriptor.instances {
+				if object == nil {continue}
+				rc := cast(^classes.RigidConstraint)object
+				if rc.joint != nil &&
+				   rc.system == service.system.handle &&
+				   (rc.frames[0].body == body.body_id || rc.frames[1].body == body.body_id) {
+					classes.RigidConstraint_release(rc)
+				}
+			}
+		}
 		if descriptor := classes.Find_Class(service.signal_registry, "RopeConstraint");
 		   descriptor != nil {
 			for object in descriptor.instances {

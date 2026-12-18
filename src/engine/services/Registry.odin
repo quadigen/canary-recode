@@ -1047,6 +1047,17 @@ services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 				classes.WeldConstraint_release(weld)
 			}
 		}
+		if descriptor := classes.Find_Class(registry.classes, "Weld");
+		   descriptor != nil {
+			for instance in descriptor.instances {
+				if instance == nil {continue}
+				joint := cast(^classes.JointInstance)instance
+				if joint.part0 != object && joint.part1 != object {continue}
+				if joint.part0 == object {joint.part0 = nil}
+				if joint.part1 == object {joint.part1 = nil}
+				classes.Weld_release(joint)
+			}
+		}
 		if descriptor := Find_Service(registry, "Physics");
 		   descriptor != nil && descriptor.object != nil {
 			physics_forget_part(cast(^Physics)descriptor.object, cast(^classes.Part)object)
@@ -1069,6 +1080,8 @@ services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 					classes.SpringConstraint_release(cast(^classes.SpringConstraint)instance)
 				case &classes.RopeConstraint_Class:
 					classes.RopeConstraint_release(cast(^classes.RopeConstraint)instance)
+				case &classes.RigidConstraint_Class:
+					classes.RigidConstraint_release(cast(^classes.RigidConstraint)instance)
 				case:
 					if classes.Is_Attachment_Joint(instance.class) {
 						classes.Attachment_Joint_release(cast(^classes.Attachment_Joint)instance)

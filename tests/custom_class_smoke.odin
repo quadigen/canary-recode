@@ -75,13 +75,34 @@ assert(not pcall(Classes.define, "lower", {}), "lowercase name rejected")
 assert(not pcall(Classes.define, "Part", {}), "built-in redefinition rejected")
 assert(not pcall(Classes.define, "Bad2", { Properties = { X = { Type = "number", Default = "no" } } }), "default type checked")
 assert(not pcall(Classes.define, "Bad3", { Properties = { X = { Type = "function", Default = 1 } } }), "unsupported type")
+assert(not pcall(Classes.define, "BadMethod", {
+    Extends = "Model",
+    Methods = { Destroy = function(self) end },
+}), "built-in methods remain protected")
+assert(not pcall(Classes.define, "BadPropertyMethod", {
+    Extends = "Door",
+    Methods = { Open = function(self) end },
+}), "inherited properties can't be replaced with methods")
 assert(not pcall(Classes.define, "Door", { Extends = "Model" }), "conflicting redefinition rejected")
 assert(Classes.get("Bad") == nil and Classes.get("Bad2") == nil, "failed definitions leave nothing behind")
 
-Classes.define("SlidingDoor", { Extends = "Door", Properties = { Distance = { Type = "number", Default = 2 } } })
+local baseDoor = Instance.new("Door")
+assert(baseDoor:Toggle() == true, "base method is available before subclass override")
+
+Classes.define("SlidingDoor", {
+    Extends = "Door",
+    Properties = { Distance = { Type = "number", Default = 2 } },
+    Methods = {
+        Toggle = function(self, by)
+            self.Open = true
+            return "sliding:" .. tostring(by)
+        end,
+    },
+})
 local sliding = Instance.new("SlidingDoor")
 assert(sliding:IsA("Door") and sliding.Speed == 4 and sliding.Distance == 2, "custom inheritance")
-assert(sliding:Toggle() == true, "inherited method")
+assert(sliding:Toggle("alice") == "sliding:alice", "subclass overrides inherited custom method")
+assert(baseDoor:Toggle() == false, "overriding a method doesn't modify the parent class")
 
 local schema = Classes.get("Door")
 assert(schema.Extends == "Model" and #schema.Properties == 7 and schema.Events[1] == "Opened", "schema")

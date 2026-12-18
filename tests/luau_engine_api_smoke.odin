@@ -25,6 +25,7 @@ main :: proc() {
 local service = game:GetService("LuauService")
 local definitions = service:GetApiDefinitions()
 assert(definitions:find("declare extern type ModuleScript", 1, true))
+assert(definitions:find("declare Classes:", 1, true), "Classes global is missing from analyzer definitions")
 local function check(source, count)
 	local results = service:TypeCheck(source)
 	assert(type(results) == "table", "API definitions failed to load")
@@ -36,6 +37,34 @@ local function check(source, count)
 	end
 	assert(#errors == count, ("Expected %d errors, got %d for %s: %s"):format(count, #errors, source, table.concat(errors, "; ")))
 end
+check([=[
+Classes.define("AnalyzerBase", {
+    Extends = "Folder",
+    Properties = { Enabled = { Type = "boolean", Default = true } },
+    Methods = {
+        Activate = function(self, amount: number): number
+            self.Enabled = amount > 0
+            return amount
+        end,
+    },
+})
+Classes.define("AnalyzerChild", {
+    Extends = "AnalyzerBase",
+    Methods = {
+        Activate = function(self, amount: number): number
+            return amount * 2
+        end,
+    },
+})
+local definition = Classes.get("AnalyzerChild")
+if definition then
+    local base: string = definition.Extends
+    local property: string = definition.Properties[1].Type
+end
+local allClasses: {string} = Classes.list()
+Classes.undefine("AnalyzerChild")
+Classes.undefine("AnalyzerBase")
+]=], 0)
 check([=[local m: ModuleScript = Instance.new("ModuleScript")
 local source: string = m.Source
 local n: string = m.Name]=], 0)
@@ -82,6 +111,12 @@ candidate("local p = game:GetService('Players')\np.", "LocalPlayer", "Player?")
 candidate("local v: Vector3\nv.", "X", "number")
 candidate("local t: TextBox\nt.", "SmoothCaret", "boolean")
 candidate("local c: GPUCompute\nc:", "GetCapabilities")
+candidate("Classes.", "define")
+candidate(
+	'Classes.define("AnalyzerDoor", { Extends = "Model", Properties = { Open = { Type = "boolean", Default = false } } })\nlocal door = Instance.new("AnalyzerDoor")\ndoor.',
+	"Open",
+	"boolean"
+)
 print("API completions verified")
 `,
 		"luau_engine_api_smoke",

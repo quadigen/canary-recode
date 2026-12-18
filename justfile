@@ -140,6 +140,7 @@ tests_services := '''
     rope_constraint_smoke
     attachment_joint_smoke
     attachment_joint_weld_smoke
+    joints_and_body_movers_smoke
     imported_constraints_smoke
     imported_constraint_assembly_smoke
     local_collision_group_smoke

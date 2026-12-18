@@ -31,6 +31,12 @@ physics_collect_constraint_steps :: proc(
 					break
 				}
 			}
+		} else if classes.Is_A_Class(child, &classes.Weld_Class) {
+			append(steps, Physics_Cached_Constraint{child, classes.Weld_step})
+		} else if classes.Is_A_Class(child, &classes.BodyGyro_Class) {
+			append(steps, Physics_Cached_Constraint{child, classes.BodyGyro_step})
+		} else if classes.Is_A_Class(child, &classes.BodyPosition_Class) {
+			append(steps, Physics_Cached_Constraint{child, classes.BodyPosition_step})
 		}
 		if len(child.children) != 0 {physics_collect_constraint_steps(child, steps)}
 	}

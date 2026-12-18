@@ -41,6 +41,20 @@ physics_sync_weld_groups :: proc(service: ^Physics, workspace: ^classes.Object) 
 			if root_a != root_b {parents[max(root_a, root_b)] = min(root_a, root_b)}
 		}
 	}
+	if descriptor := classes.Find_Class(service.signal_registry, "Weld");
+	   descriptor != nil {
+		for object in descriptor.instances {
+			if object == nil ||
+			   object.destroyed ||
+			   !classes.Is_Descendant_Of(object, workspace) {continue}
+			weld := cast(^classes.JointInstance)object
+			if weld.jolt_constraint == nil || weld.jolt_system != service.system.handle {continue}
+			a, b := weld.jolt_body0, weld.jolt_body1
+			groups[a], groups[b] = a, b
+			root_a, root_b := physics_weld_root(&parents, a), physics_weld_root(&parents, b)
+			if root_a != root_b {parents[max(root_a, root_b)] = min(root_a, root_b)}
+		}
+	}
 
 	interface := service.system.body_interface
 	for id in service.weld_groups {
@@ -119,28 +133,53 @@ physics_body_volume :: proc(body: ^Physics_Body) -> f64 {
 
 physics_project_weld_assemblies :: proc(service: ^Physics, workspace: ^classes.Object) {
 	defer for &body in service.bodies {body.script_moved = false}
-	descriptor := classes.Find_Class(service.signal_registry, "WeldConstraint")
-	if descriptor == nil || len(descriptor.instances) == 0 {return}
+	constraint_descriptor := classes.Find_Class(service.signal_registry, "WeldConstraint")
+	weld_descriptor := classes.Find_Class(service.signal_registry, "Weld")
+	has_constraints := constraint_descriptor != nil && len(constraint_descriptor.instances) > 0
+	has_welds := weld_descriptor != nil && len(weld_descriptor.instances) > 0
+	if !has_constraints && !has_welds {return}
 
 	index_of := make(map[kineffi.JPH_BodyID]int, context.temp_allocator)
 	links := make(map[int][dynamic]Physics_Weld_Link, context.temp_allocator)
-	for object in descriptor.instances {
-		if object == nil || object.destroyed || !classes.Is_Descendant_Of(object, workspace) {continue}
-		weld := cast(^classes.WeldConstraint)object
-		if weld.jolt_constraint == nil || weld.jolt_system != service.system.handle {continue}
-		if len(index_of) == 0 {
-			for &body, index in service.bodies {
-				if body.body_id != kineffi.JPH_BODY_ID_INVALID {index_of[body.body_id] = index}
+	if has_constraints {
+		for object in constraint_descriptor.instances {
+			if object == nil || object.destroyed || !classes.Is_Descendant_Of(object, workspace) {continue}
+			weld := cast(^classes.WeldConstraint)object
+			if weld.jolt_constraint == nil || weld.jolt_system != service.system.handle {continue}
+			if len(index_of) == 0 {
+				for &body, index in service.bodies {
+					if body.body_id != kineffi.JPH_BODY_ID_INVALID {index_of[body.body_id] = index}
+				}
 			}
+			a, found_a := index_of[weld.jolt_body0]
+			b, found_b := index_of[weld.jolt_body1]
+			if !found_a || !found_b || a == b {continue}
+			if service.bodies[a].object != weld.part0 || service.bodies[b].object != weld.part1 {continue}
+			if a not_in links {links[a] = make([dynamic]Physics_Weld_Link, context.temp_allocator)}
+			if b not_in links {links[b] = make([dynamic]Physics_Weld_Link, context.temp_allocator)}
+			append(&links[a], Physics_Weld_Link{b, weld.relative})
+			append(&links[b], Physics_Weld_Link{a, datatypes.CFrame_Inverse(weld.relative)})
 		}
-		a, found_a := index_of[weld.jolt_body0]
-		b, found_b := index_of[weld.jolt_body1]
-		if !found_a || !found_b || a == b {continue}
-		if service.bodies[a].object != weld.part0 || service.bodies[b].object != weld.part1 {continue}
-		if a not_in links {links[a] = make([dynamic]Physics_Weld_Link, context.temp_allocator)}
-		if b not_in links {links[b] = make([dynamic]Physics_Weld_Link, context.temp_allocator)}
-		append(&links[a], Physics_Weld_Link{b, weld.relative})
-		append(&links[b], Physics_Weld_Link{a, datatypes.CFrame_Inverse(weld.relative)})
+	}
+	if has_welds {
+		for object in weld_descriptor.instances {
+			if object == nil || object.destroyed || !classes.Is_Descendant_Of(object, workspace) {continue}
+			weld := cast(^classes.JointInstance)object
+			if weld.jolt_constraint == nil || weld.jolt_system != service.system.handle {continue}
+			if len(index_of) == 0 {
+				for &body, index in service.bodies {
+					if body.body_id != kineffi.JPH_BODY_ID_INVALID {index_of[body.body_id] = index}
+				}
+			}
+			a, found_a := index_of[weld.jolt_body0]
+			b, found_b := index_of[weld.jolt_body1]
+			if !found_a || !found_b || a == b {continue}
+			if service.bodies[a].object != weld.part0 || service.bodies[b].object != weld.part1 {continue}
+			if a not_in links {links[a] = make([dynamic]Physics_Weld_Link, context.temp_allocator)}
+			if b not_in links {links[b] = make([dynamic]Physics_Weld_Link, context.temp_allocator)}
+			append(&links[a], Physics_Weld_Link{b, weld.relative})
+			append(&links[b], Physics_Weld_Link{a, datatypes.CFrame_Inverse(weld.relative)})
+		}
 	}
 	if len(links) == 0 {return}
 
