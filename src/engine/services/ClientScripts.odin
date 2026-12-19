@@ -460,6 +460,8 @@ PlayerGui_Can_Display :: proc(object: ^classes.Object, data_model: rawptr) -> bo
 	model := cast(^DataModel)data_model
 	if model == nil || model.registry == nil {return true}
 	for ancestor := object.parent; ancestor != nil; ancestor = ancestor.parent {
+		if ancestor.class == &StarterGui_Class && ancestor.name == "CoreGui" {return true}
+		if ancestor.class == &ReplicatedStorage_Class {return false}
 		player_gui := ancestor.class == &PlayerGui_Class
 		starter_gui := ancestor.class == &StarterGui_Class && ClientScripts_Is_Template(ancestor)
 		if !player_gui && !starter_gui {continue}
@@ -468,7 +470,10 @@ PlayerGui_Can_Display :: proc(object: ^classes.Object, data_model: rawptr) -> bo
 		if player_gui {
 			return local_player != nil && ancestor.parent == &local_player.object
 		}
-		if model.registry.mode == .Editor || local_player == nil {return true}
+		if model.registry.mode == .Editor {
+			return (cast(^StarterGui)ancestor).show_dev_gui
+		}
+		if local_player == nil {return true}
 		gui := classes.Find_First_Child_Of_Class(&local_player.object, "PlayerGui")
 		return gui == nil || !(cast(^PlayerGui)gui).populated
 	}

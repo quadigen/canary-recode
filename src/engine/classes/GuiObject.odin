@@ -931,16 +931,12 @@ gui_object_containing_surface :: proc(gui: ^GuiObject) -> ^SurfaceGui {
 }
 
 gui_object_is_overlay_pass :: proc(screen: ^ScreenGui) -> bool {
-	if screen == nil {
-		return false
-	}
-
-	if screen.render_on_top {
-		return true
-	}
-
+	if screen == nil {return false}
+	if screen.render_on_top {return true}
 	for parent := screen.object.parent; parent != nil; parent = parent.parent {
-		if parent.name == "StarterGui" || Is_A(parent, "PlayerGui") {return true}
+		if Is_A(parent, "PlayerGui") {return true}
+		if Is_A(parent, "StarterGui") && parent.name == "StarterGui" {return true}
+		if Is_A(parent, "Workspace") {return false}
 	}
 	return false
 }
