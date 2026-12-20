@@ -15,8 +15,6 @@ import "core:strconv"
 
 TEXTBOX_IS_USED := false
 TEXTBOX_ERROR_COLOR :: datatypes.Color3{0.91, 0.29, 0.29}
-
-
 TEXTBOX_DIAGNOSTIC_SQUIGGLE_OFFSET :: f32(1)
 
 TextBox_Class := Class_Info {
@@ -37,8 +35,6 @@ Undo_Entry :: struct {
 	delete_text: string,
 	insert_text: string,
 	epoch:       int,
-	// Non-zero for edits made together (one keystroke across several cursors);
-	// undo and redo treat a group as one step.
 	group:       int,
 }
 
@@ -156,8 +152,6 @@ TextBox :: struct {
 	cursor_byte:                   int,
 	selection_anchor:              int,
 	drag_selecting:                bool,
-	// Selection unit while dragging after a double (word) or triple (line)
-	// click, and the range that click selected.
 	drag_unit:                     Text_Drag_Unit,
 	drag_origin_start:             int,
 	drag_origin_end:               int,
@@ -608,7 +602,8 @@ text_box_buffer_replace :: proc(box: ^TextBox, first, last: int, replacement: st
 	change_width: f32 = 0
 	if !box.code_editor && (cached_full || cached_prefix || cached_draw || box.line_widths_valid) {
 		change_width =
-			text_box_measure_text(box, inserted) - text_box_measure_text(box, box.text[start:finish])
+			text_box_measure_text(box, inserted) -
+			text_box_measure_text(box, box.text[start:finish])
 	}
 	if box.utf8_cache_valid {
 		if finish <= box.utf8_cache_byte {
@@ -632,7 +627,9 @@ text_box_buffer_replace :: proc(box: ^TextBox, first, last: int, replacement: st
 			box.prefix_anchor_byte = anchor_byte + delta
 		} else if start >= anchor_byte {
 		} else if start >= anchor_start && finish <= anchor_byte {
-			change := text_box_measure_text(box, inserted) - text_box_measure_text(box, box.text[start:finish])
+			change :=
+				text_box_measure_text(box, inserted) -
+				text_box_measure_text(box, box.text[start:finish])
 			box.prefix_anchor_width = max(box.prefix_anchor_width + change, f32(0))
 			box.prefix_anchor_byte = anchor_byte + delta
 		} else {
@@ -646,9 +643,15 @@ text_box_buffer_replace :: proc(box: ^TextBox, first, last: int, replacement: st
 	text_box_line_index_replace(box, start, finish, inserted)
 	text_box_buffer_reserve(box, new_length)
 	if delta > 0 {
-		copy(box.text_buffer[finish + delta:old_length + delta], box.text_buffer[finish:old_length])
+		copy(
+			box.text_buffer[finish + delta:old_length + delta],
+			box.text_buffer[finish:old_length],
+		)
 	} else if delta < 0 {
-		copy(box.text_buffer[start:start + (old_length - finish)], box.text_buffer[finish:old_length])
+		copy(
+			box.text_buffer[start:start + (old_length - finish)],
+			box.text_buffer[finish:old_length],
+		)
 	}
 	for c, i in transmute([]u8)inserted {box.text_buffer[start + i] = c}
 	box.text = ""
@@ -987,8 +990,10 @@ text_box_measure_range :: proc(box: ^TextBox, start: int, finish: int) -> f32 {
 		return 0
 	}
 
-	if box.prefix_anchor_valid && a == box.prefix_anchor_start &&
-	   box.prefix_anchor_size == box.text_size && box.prefix_anchor_tab == box.tab_size &&
+	if box.prefix_anchor_valid &&
+	   a == box.prefix_anchor_start &&
+	   box.prefix_anchor_size == box.text_size &&
+	   box.prefix_anchor_tab == box.tab_size &&
 	   box.prefix_anchor_typeface == box.stored_typeface {
 		if b >= box.prefix_anchor_byte {
 			segment := box.text[box.prefix_anchor_byte:b]
@@ -2643,9 +2648,7 @@ Text_Drag_Unit :: enum u8 {
 	Line,
 }
 
-// Moves the dragging end of the selection to position, snapping to the drag
-// unit. Word and line drags keep the originally clicked word or line selected
-// and grow from whichever side the pointer is on.
+
 text_box_drag_to :: proc(box: ^TextBox, position: int) {
 	position := clamp(position, 0, len(box.text))
 	if box.drag_unit == .Character {
@@ -3863,9 +3866,9 @@ TextBox_focus :: proc(box: ^TextBox, notify := true) {
 		text_box_set_text(box, "")
 	}
 
-	box.cursor_byte = len(box.text)
+	box.cursor_byte = clamp(box.cursor_byte, 0, len(box.text))
 
-	box.selection_anchor = box.cursor_byte
+	box.selection_anchor = clamp(box.selection_anchor, 0, len(box.text))
 
 	if box.select_all_on_focus {
 		text_box_select_all(box)
@@ -4508,7 +4511,8 @@ TextBox_get :: proc(
 	     "SetSelection",
 	     "CopySelection",
 	     "Undo",
-	     "Redo":
+	     "Redo",
+	     "GroupUndoWithPrevious":
 		vm.PushUserdataMethod(L, key)
 
 		return true
@@ -4548,7 +4552,7 @@ TextBox_set :: proc(
 		text_box_set_cursor(
 			box,
 			text_box_character_offset(box, vm.ArgNumber(L, value_index)),
-			true,
+			false,
 		)
 
 		return true
@@ -5065,8 +5069,6 @@ TextBox_namecall :: proc(
 		return 0, true
 
 	case "SetSelection":
-		// Mirrors setting the SelectionStart/SelectionEnd properties:
-		// both arguments are 1-based character positions.
 		if vm.StackTop(L) >= 2 {
 			box.selection_anchor = text_box_character_offset(box, vm.ArgNumber(L, 2))
 		}
@@ -5088,6 +5090,10 @@ TextBox_namecall :: proc(
 	case "Redo":
 		text_box_redo(box)
 		return 0, true
+
+	case "GroupUndoWithPrevious":
+		vm.PushBoolean(L, text_box_group_undo_with_previous(box))
+		return 1, true
 
 	case "InsertText":
 		text_box_insert(box, vm.ArgString(L, 2))
@@ -5775,8 +5781,8 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 
 		if event.button.clicks >= 2 {
 			if clicked.code_editor || clicked.multi_line {
-				// Monaco: Alt+double-click selects the word as an extra
-				// selection; a plain double-click starts over with one cursor.
+
+
 				click_mods := sdl3.GetModState()
 				alt_click := clicked.code_editor && (.LALT in click_mods || .RALT in click_mods)
 				if clicked.code_editor && !alt_click {
@@ -5794,8 +5800,8 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 					text_box_normalize_cursors(clicked)
 					gui_invalidate_draw(&clicked.object)
 				}
-				// Keep the button held and drag: the selection grows by whole
-				// words (double-click) or lines (triple-click), like Monaco.
+
+
 				clicked.drag_unit = .Word if word_click else .Line
 				clicked.drag_origin_start = min(clicked.selection_anchor, clicked.cursor_byte)
 				clicked.drag_origin_end = max(clicked.selection_anchor, clicked.cursor_byte)
@@ -5865,7 +5871,7 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 
 		if clicked.code_editor && alt {
 			if shift {
-				// Shift+Alt+drag: column (box) selection.
+
 				line, x := text_box_editor_point_column(clicked, point_x, point_y)
 				clicked.column_anchor_line, clicked.column_anchor_x = line, x
 				clicked.column_line, clicked.column_x = line, x
@@ -5874,8 +5880,8 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 				text_box_column_select(clicked, line, x, line, x)
 				clicked.drag_selecting = false
 			} else {
-				// Alt+click adds a cursor (or removes the one clicked on);
-				// dragging extends the new cursor into a selection.
+
+
 				clicked.drag_unit = .Character
 				clicked.drag_selecting = text_box_toggle_cursor_at(clicked, cursor)
 			}
@@ -6177,8 +6183,7 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 	}
 }
 
-// Editing and navigation keys for the primary cursor. Multi-cursor edits call
-// this once per cursor.
+
 text_box_handle_edit_key :: proc(box: ^TextBox, scancode: sdl3.Scancode, shift, shortcut: bool) {
 	#partial switch scancode {
 
@@ -6496,6 +6501,7 @@ Register_TextBox :: proc(registry: ^Registry) {
 			"CopySelection",
 			"Undo",
 			"Redo",
+			"GroupUndoWithPrevious",
 			"InsertText",
 			"ReplaceRange",
 			"GetWordRangeAtCursor",

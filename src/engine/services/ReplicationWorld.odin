@@ -1801,6 +1801,12 @@ replication_sync :: proc(service: ^ReplicatorService) {
 			classes.Find_First_Child_Of_Class(&connection.player.object, "StarterGear"),
 		)
 	}
+	if service.next_id != service.attribute_handle_scan_id ||
+	   len(service.entity_list) != service.attribute_handle_scan_entities {
+		service.attribute_handle_scan_id = service.next_id
+		service.attribute_handle_scan_entities = len(service.entity_list)
+		replication_refresh_stale_attribute_handles(service)
+	}
 
 
 	drops := service.drops_window

@@ -262,6 +262,8 @@ ReplicatorService :: struct {
 	entity_ids:                             map[^classes.Object]u32,
 	suppressed:                             map[^classes.Object]bool,
 	next_id:                                u32,
+	attribute_handle_scan_id:               u32,
+	attribute_handle_scan_entities:         int,
 	next_user_id:                           u32,
 	client_capabilities:                    u32,
 	server_capabilities:                    u32,

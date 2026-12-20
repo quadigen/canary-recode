@@ -1,0 +1,108 @@
+---
+title: SurfaceAppearance
+description: Attach PBR texture maps to a MeshPart with Roblox-compatible SurfaceAppearance properties.
+---
+
+`SurfaceAppearance` gives a `MeshPart` physically based rendering (PBR) maps sampled through the mesh's own UVs. Parent it directly to the mesh part; it overwrites the part's `TextureID` (and any `MaterialVariant` name styling on that part) while the child is present. It has no effect on regular `Part`s or when it is not parented to a `MeshPart` (including `UnionOperation` and other part operations, which are mesh parts here).
+
+```lua
+local meshPart = Instance.new("MeshPart")
+meshPart.MeshId = "assets/hero.obj"
+
+local appearance = Instance.new("SurfaceAppearance", meshPart)
+appearance.ColorMap = "assets/hero-color.png"
+appearance.NormalMap = "assets/hero-normal.png"
+appearance.RoughnessMap = "assets/hero-roughness.png"
+appearance.MetalnessMap = "assets/hero-metalness.png"
+appearance.AlphaMode = Enum.AlphaMode.Opaque
+```
+
+Maps update live when reassigned. Clearing a map (`""`) removes it; if a replacement path cannot be loaded, the previously loaded texture stays in use and the problem is reported through `LastError` after the part renders.
+
+## Texture maps
+
+All maps use the mesh's single UV set. Keep every map at the same resolution as the color map, with UVs inside the usual 0–1 atlas space.
+
+| Property | What it controls |
+| --- | --- |
+| `ColorMap` | Base color (albedo), including its alpha channel. Multiply-tinted by `Color`. |
+| `NormalMap` | Tangent-space surface normals, OpenGL convention. A flat normal is `[127, 127, 255]`; the `R`, `G`, and `B` channels are the local `X`, `Y`, and `Z` components. |
+| `RoughnessMap` | Surface roughness. Only the red channel is read, so author it as an 8-bit grayscale image. |
+| `MetalnessMap` | Metalness. Only the red channel is read, so author it as an 8-bit grayscale image. |
+| `EmissiveMask` / `EmissiveMap` | Grayscale emissive mask. Only the red channel is read; the result is multiplied by `EmissiveTint` and `EmissiveStrength`. |
+
+When a map is absent, roughness and metalness fall back to the parent part's `Material` defaults, normals stay geometric, and there is no emission.
+
+Each map also has a `Content` counterpart (`ColorMapContent`, `NormalMapContent`, `RoughnessMapContent`, `MetalnessMapContent`, and `EmissiveMaskContent` for the emissive slot). The string and `Content` forms are two views of the same slot: setting one updates the other. `Content.fromObject(editableImage)` is accepted and resolves to the editable image's pixels. `AssetService:CreateSurfaceAppearanceAsync` builds an appearance from a dictionary of `Content` maps:
+
+```lua
+local appearance = game:GetService("AssetService"):CreateSurfaceAppearanceAsync({
+    ColorMap = Content.fromUri("assets/hero-color.png"),
+    MetalnessMap = Content.fromAssetId(123456),
+})
+appearance.EmissiveStrength = 4
+appearance.Parent = meshPart
+```
+
+`TexturePackContent` is stored and round-trips like in Roblox, but rendering always uses the individual maps above rather than a packed texture.
+
+## Alpha modes
+
+The color map's alpha channel is interpreted according to `AlphaMode` (`Enum.AlphaMode`, default `Overlay`):
+
+- `Opaque` — Alpha is ignored and treated as fully opaque.
+- `Overlay` (default) — The tinted color map is composited over the mesh part's `Color`, so transparent texels reveal the part color. The surface itself stays opaque.
+- `Transparency` — Transparent texels remove the surface. With `MeshPart.Transparency` at `0` the map acts as a cutout (depth-writing, hard edges, correct shadows); with `Transparency` at `0.02` or above the alpha blends smoothly, multiplied by `1 - Transparency`.
+- `TintMask` — Alpha controls how much of the `Color` tint is applied: fully opaque texels get the full tint, fully transparent texels keep the raw color map color. The surface stays opaque.
+
+With every mode except `Transparency`, a `MeshPart.Transparency` of `0.02` or above fades the whole surface by that amount.
+
+## Color and emission
+
+`Color` is a multiplier applied to `ColorMap` texels (it never tints the underlying part color revealed by `Overlay`). Author near-white grayscale color maps for the strongest tinting.
+
+`EmissiveTint` (default white) and `EmissiveStrength` (default `1`, clamped to zero or greater) scale the emissive mask. For example, a white mask with a red tint and strength `4` glows red in masked areas only.
+
+## Sampling
+
+`ResampleMode` (`Enum.ResamplerMode`, default `Default`) is stored and round-trips like in Roblox. `Enum.ResampleMode.Nearest` is accepted as an alias for `Enum.ResamplerMode.Pixelated`. Note that the renderer currently samples surface appearance maps with linear filtering in all cases, so `Pixelated` does not yet sharpen pixel art on meshes the way it does in Studio; setting the property is still safe and future-proof.
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `AlphaMode` | `Enum.AlphaMode` | `Overlay` | How the color map alpha channel is interpreted. |
+| `Color` | `Color3` | White | Tint multiplied into the color map. |
+| `ColorMap` | `string` | `""` | Base color texture. |
+| `ColorMapContent` | `Content` | Empty | `Content` view of `ColorMap`. |
+| `EmissiveMap` | `string` | `""` | Alias for the emissive mask slot. |
+| `EmissiveMask` | `string` | `""` | Grayscale emissive mask texture. |
+| `EmissiveMaskContent` | `Content` | Empty | `Content` view of the emissive mask. |
+| `EmissiveStrength` | `number` | `1` | Emissive intensity, clamped to zero or greater; must be finite. |
+| `EmissiveTint` | `Color3` | White | Tint multiplied into the emissive contribution. |
+| `MetalnessMap` | `string` | `""` | Metalness texture (red channel). |
+| `MetalnessMapContent` | `Content` | Empty | `Content` view of `MetalnessMap`. |
+| `NormalMap` | `string` | `""` | Tangent-space normal texture. |
+| `NormalMapContent` | `Content` | Empty | `Content` view of `NormalMap`. |
+| `ResampleMode` | `Enum.ResamplerMode` | `Default` | Stored sampling mode; see the note above. |
+| `RoughnessMap` | `string` | `""` | Roughness texture (red channel). |
+| `RoughnessMapContent` | `Content` | Empty | `Content` view of `RoughnessMap`. |
+| `TexturePackContent` | `Content` | Empty | Stored packed-texture content; individual maps drive rendering. |
+
+Like `MaterialVariant`, the appearance also exposes the runtime-shader status properties `Source`, `Compiled`, and `LastError`. Replacing `Source` replaces the built-in shader entirely, including its map sampling.
+
+## Example
+
+```lua
+local brick = Instance.new("MeshPart", workspace)
+brick.MeshId = "assets/brick.obj"
+brick.Size = Vector3.new(4, 2, 2)
+
+local appearance = Instance.new("SurfaceAppearance", brick)
+appearance.ColorMap = "assets/brick-color.png"
+appearance.NormalMap = "assets/brick-normal.png"
+appearance.RoughnessMap = "assets/brick-roughness.png"
+appearance.Color = Color3.fromRGB(255, 200, 180)
+```
+
+See [MeshPart](/docs/MeshPart) for the mesh itself and [MaterialVariant](/docs/MaterialVariant) for named, world-space tiling materials that apply to any part.

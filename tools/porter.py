@@ -55,6 +55,8 @@ ASSET_PROPERTY_KINDS = {
     "AOMap": ASSET_TEXTURE,
     "AmbientOcclusionMap": ASSET_TEXTURE,
     "EmissiveMap": ASSET_TEXTURE,
+    "EmissiveMask": ASSET_TEXTURE,
+    "EmissiveMaskContent": ASSET_TEXTURE,
 }
 
 CLASS_ASSET_PROPERTY_KINDS = {
@@ -283,6 +285,9 @@ CONTENT_URI_ALIASES = {
     "Sound": {"SoundContent":"SoundId", "AudioContent":"SoundId"}, "AudioPlayer": {"AudioContent":"Asset"},
     "MaterialVariant": {"ColorMapContent":"ColorMap", "NormalMapContent":"NormalMap",
                         "RoughnessMapContent":"RoughnessMap", "MetalnessMapContent":"MetalnessMap"},
+    "SurfaceAppearance": {"ColorMapContent":"ColorMap", "NormalMapContent":"NormalMap",
+                          "RoughnessMapContent":"RoughnessMap", "MetalnessMapContent":"MetalnessMap",
+                          "EmissiveMaskContent":"EmissiveMask"},
 }
 
 REFERENCE_PROPERTIES = {
@@ -460,7 +465,7 @@ RemoteFunction RotationController SSAOEffect ScreenGui Script ScrollingFrame Sou
 SpotLight StarterCharacterScripts StateMachine StringValue SunRaysEffect
 SurfaceGui SurfaceLight SyntaxHighlighter TextBox TextButton TextLabel Tween UIBackdrop UICorner
 UIGradient UIGridLayout UIListLayout UIShadow UIStroke Tool ValueBase Vector2Value
-ParticleEmitter Beam Trail Clouds MaterialVariant SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
+ParticleEmitter Beam Trail Clouds MaterialVariant SurfaceAppearance SpecialMesh BillboardGui Sky CylinderHandleAdornment SphereHandleAdornment BoxHandleAdornment ConeHandleAdornment LineHandleAdornment SpawnLocation
 Vector3Value PlayerScripts Attachment Terrain UISizeConstraint UIPadding LocalizationTable UIAspectRatioConstraint
 SoundGroup SoundEffect ChorusSoundEffect CompressorSoundEffect DistortionSoundEffect EchoSoundEffect
 EqualizerSoundEffect FlangeSoundEffect PitchShiftSoundEffect ReverbSoundEffect TremoloSoundEffect
@@ -1240,7 +1245,9 @@ def resolve_asset(downloader, asset_id, kind):
 LUA_IMAGE_PROPERTIES = {
     "Image", "HoverImage", "PressedImage", "ImageContent", "IconAssetId",
     "Texture", "TextureId", "TextureContent", "ColorMap", "AlbedoMap",
-    "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMap",
+    "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMap", "EmissiveMask",
+    "ColorMapContent", "NormalMapContent", "RoughnessMapContent", "MetalnessMapContent",
+    "EmissiveMaskContent",
     "SkyboxRt", "SkyboxLf", "SkyboxUp", "SkyboxDn", "SkyboxBk", "SkyboxFt",
     "SunTextureId", "MoonTextureId", "logo", "syncedLogo",
 }

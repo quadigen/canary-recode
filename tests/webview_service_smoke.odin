@@ -33,6 +33,13 @@ assert(typeof(w.Navigate) == "function")
 assert(typeof(w.SetTitle) == "function")
 assert(typeof(w.SetHtml) == "function")
 assert(typeof(w.Eval) == "function")
+assert(typeof(w.PollOAuthResult) == "function")
+assert(typeof(w.IsOAuthCallback) == "function")
+assert(w:IsOAuthCallback("https://login.example/callback?code=sample-code&state=sample-state"))
+assert(w:IsOAuthCallback("https://login.example/callback?error=access_denied&state=sample-state"))
+assert(w:IsOAuthCallback("https://login.example/callback#code=sample-code&state=sample-state"))
+assert(not w:IsOAuthCallback("https://login.example/callback?code=sample-code"))
+assert(not w:IsOAuthCallback("https://login.example/callback?state=sample-state"))
 
 WV = w
 ID1 = w:Open("https://example.com")

@@ -33,7 +33,7 @@ make_text_input :: proc(text: string) -> (sdl3.Event, cstring) {
 	return e, buf
 }
 
-// send_key / send_text wrap the exact engine event path used per frame.
+
 send_key :: proc(
 	env: ^engine_runtime.Environment,
 	vm_state: ^vm.VM,
@@ -122,13 +122,10 @@ _G.box = box
 		panic("expected box to become focused")
 	}
 
-	// Reproduces the typing-over-a-selection path:
-	//   Ctrl+A selects all, then consecutive TEXT_INPUT chars merge into the
-	//   same undo entry which also carries the erased text. Consecutive chars
-	//   after a replacement are the exact "typing in the textbox" crash path.
+
 	keys := []string{"X", "Y", "Z"}
 	for iter in 0 ..< 50 {
-		send_key(&environment, &script_vm, .A, sdl.KMOD_CTRL) // select all "abc"
+		send_key(&environment, &script_vm, .A, sdl.KMOD_CTRL)
 		for key in keys {
 			send_text(&environment, &script_vm, key)
 			classes.syntax_highlighter_ensure(highlighter, box.text)
@@ -146,15 +143,34 @@ assert(table.concat(TEXT_CHANGES, ",") == ",X,XY,XYZ")
 			)
 		}
 
-		send_key(&environment, &script_vm, .Z, sdl.KMOD_CTRL) // undo replacement
+		send_key(&environment, &script_vm, .Z, sdl.KMOD_CTRL)
 		assert_text(&environment, &script_vm, box, "abc", iter, "after undo")
 
-		send_key(&environment, &script_vm, .Y, sdl.KMOD_CTRL) // redo replacement
+		send_key(&environment, &script_vm, .Y, sdl.KMOD_CTRL)
 		assert_text(&environment, &script_vm, box, "XYZ", iter, "after redo")
 
-		send_key(&environment, &script_vm, .Z, sdl.KMOD_CTRL) // undo again
+		send_key(&environment, &script_vm, .Z, sdl.KMOD_CTRL)
 		assert_text(&environment, &script_vm, box, "abc", iter, "after second undo")
 	}
+
+
+	run_script(
+		&script_vm,
+		`_G.box.Text = ""; _G.box.CursorPosition = 1; assert(not _G.box:GroupUndoWithPrevious())`,
+		"textbox_group_undo_setup",
+	)
+	send_text(&environment, &script_vm, "(")
+	assert_text(&environment, &script_vm, box, "(", 0, "after opener")
+	run_script(
+		&script_vm,
+		`assert(_G.box:GroupUndoWithPrevious()); _G.box:ReplaceRange(2, 2, ")")`,
+		"textbox_group_undo_generated_closer",
+	)
+	assert_text(&environment, &script_vm, box, "()", 0, "after generated closer")
+	send_key(&environment, &script_vm, .Z, sdl.KMOD_CTRL)
+	assert_text(&environment, &script_vm, box, "", 0, "undo generated closer and opener")
+	send_key(&environment, &script_vm, .Y, sdl.KMOD_CTRL)
+	assert_text(&environment, &script_vm, box, "()", 0, "redo generated closer and opener")
 
 	display := classes.text_box_display_cstring("\té\t\x01z\r", 4)
 	assert(string(display) == "    é   z")
@@ -251,8 +267,7 @@ assert(_G.irisFocusCount == 2)
 		"textbox_iris_multiline",
 	)
 
-	// Teardown mirrors gui_component_smoke: close the Lua state first so the
-	// GC destroys the still-alive userdata, then free the environment.
+
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)
 	fmt.println("TEXTBOX_TYPE_UNDO_SMOKE_PASSED")

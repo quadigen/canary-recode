@@ -1229,6 +1229,9 @@ delete_vertex :: proc(mesh: ^EditableMesh, vertex_id: i32) {
 
 editable_mesh_resolve_content :: proc(object: rawptr) -> (u32, u8) {
 	instance := cast(^Object)object
+	if instance != nil && Is_A(instance, "Image") {
+		return (cast(^EditableImage)instance).handle, 3
+	}
 	if instance != nil && Is_A(instance, "EditableSound") {
 		return (cast(^EditableSound)instance).handle, 2
 	}
@@ -1240,6 +1243,10 @@ editable_mesh_resolve_content :: proc(object: rawptr) -> (u32, u8) {
 }
 
 editable_mesh_content_of_id :: proc(id: u32, kind: u8) -> rawptr {
+	if kind == 3 {
+		if image := EditableImage_Of_Handle(id); image != nil {return &image.object}
+		return nil
+	}
 	if kind == 2 {
 		if sound := EditableSound_Of_Handle(id); sound != nil {return &sound.object}
 		return nil

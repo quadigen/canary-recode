@@ -1,6 +1,5 @@
 package classes
 
-
 Render_Static_State :: struct {
 	epoch:   u64,
 	invalid: bool,
@@ -53,5 +52,7 @@ Render_Static_Structure_Changed :: proc(object: ^Object, previous, next: ^Object
 	   (previous != nil && Is_A_Class(previous, &Part_Class)) ||
 	   (next != nil && Is_A_Class(next, &Part_Class)) {
 		Render_Static_Invalidate(object.signal_registry)
+		if previous != nil {Render_Static_Invalidate(previous.signal_registry)}
+		if next != nil {Render_Static_Invalidate(next.signal_registry)}
 	}
 }

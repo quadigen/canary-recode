@@ -22,6 +22,9 @@ Players_Class := classes.Class_Info {
 Player :: struct {
 	using object:         classes.Object,
 	user_id:              u32,
+	team:                 ^Team,
+	team_color:           datatypes.Color3,
+	neutral:              bool,
 	character:            ^classes.CharacterModel,
 	character_added:      ^signals.Signal,
 	character_removing:   ^signals.Signal,
@@ -49,6 +52,51 @@ Player :: struct {
 player_clear_reference :: proc(holder: ^classes.Object, released: ^classes.Object) {
 	player := cast(^Player)holder
 	if player.replication_focus == released {player.replication_focus = nil}
+	if player.team != nil && &player.team.object == released {
+		player.team = nil
+		player.neutral = true
+	}
+}
+
+Player_Set_Team :: proc(player: ^Player, team: ^Team) {
+	if player == nil {return}
+	if team == nil || team.destroyed {
+		player.team = nil
+		player.neutral = true
+		return
+	}
+	player.team = team
+	player.team_color = team.team_color
+	player.neutral = false
+}
+
+player_set_team_color :: proc(player: ^Player, color: datatypes.Color3) {
+	if player == nil {return}
+	player.team_color = color
+	if player.signal_registry == nil || player.signal_registry.data_model == nil {
+		Player_Set_Team(player, nil)
+		player.team_color = color
+		return
+	}
+	teams := cast(^Teams)DataModel_Get_Service(
+		cast(^DataModel)player.signal_registry.data_model,
+		"Teams",
+	)
+	if teams == nil {
+		Player_Set_Team(player, nil)
+		player.team_color = color
+		return
+	}
+	for child in teams.children {
+		if child == nil || child.destroyed || child.class != &Team_Class {continue}
+		team := cast(^Team)child
+		if team.team_color.R == color.R && team.team_color.G == color.G && team.team_color.B == color.B {
+			Player_Set_Team(player, team)
+			return
+		}
+	}
+	Player_Set_Team(player, nil)
+	player.team_color = color
 }
 
 Player_Stream_Point :: proc(player: ^Player) -> (datatypes.Vector3, bool) {
@@ -75,6 +123,8 @@ player_construct :: proc(
 	player.object = classes.Object_Init(&Player_Class, "Player")
 	player.walk_speed = 16
 	player.jump_power = 22
+	player.team_color = datatypes.Color3{R = 1, G = 1, B = 1}
+	player.neutral = true
 	player.scene_teleport_data_ref = -1
 	classes.Physics2D_Track_References(&player.object, player_clear_reference)
 	return &player.object
@@ -135,6 +185,21 @@ player_get :: proc(
 	switch key {
 	case "UserId":
 		vm.PushNumber(L, f64(player.user_id))
+	case "Team":
+		if player.team == nil || player.team.destroyed {
+			Player_Set_Team(player, nil)
+			vm.PushNil(L)
+		} else {
+			classes.Push_Object(L, &player.team.object)
+		}
+	case "TeamColor":
+		if player.team != nil && player.team.destroyed {Player_Set_Team(player, nil)}
+		color := player.team_color
+		if player.team != nil {color = player.team.team_color}
+		datatypes.Push_Color3(L, datatype_registry, color)
+	case "Neutral":
+		if player.team != nil && player.team.destroyed {Player_Set_Team(player, nil)}
+		vm.PushBoolean(L, player.neutral)
 	case "DisplayName":
 		vm.PushString(L, player.name)
 	case "WalkSpeed":
@@ -176,6 +241,7 @@ player_get :: proc(
 			classes.Push_Object(L, player.replication_focus)
 		}
 	case "LoadCharacter",
+	     "LoadCharacterAsync",
 	     "GetMouse",
 	     "Kick",
 	     "GetNetworkPing",
@@ -198,6 +264,23 @@ player_set :: proc(
 ) -> bool {
 	player := cast(^Player)object
 	switch key {
+	case "Team":
+		if vm.IsNoneOrNil(L, value_index) {
+			Player_Set_Team(player, nil)
+			return true
+		}
+		team_object := classes.object_from_argument(L, value_index)
+		if team_object == nil || !classes.Is_A(team_object, "Team") {
+			_ = vm.RaiseError(L, "Team must be a Team or nil")
+			return true
+		}
+		Player_Set_Team(player, cast(^Team)team_object)
+	case "TeamColor":
+		if datatype_registry == nil {return false}
+		player_set_team_color(player, datatypes.Arg_Color3(L, value_index, datatype_registry))
+	case "Neutral":
+		player.neutral = vm.ArgBoolean(L, value_index)
+		if player.neutral {player.team = nil}
 	case "ReplicationFocus":
 		if vm.IsNoneOrNil(L, value_index) {
 			player.replication_focus = nil
@@ -290,6 +373,39 @@ player_namecall :: proc(
 		}
 		vm.PushNumber(L, f64(datatypes.Vec3_Magnitude(delta)))
 		return 1, true
+
+	case "LoadCharacterAsync":
+		when ODIN_OS == .JS {
+			return vm.RaiseError(L, "Player:LoadCharacterAsync is unavailable on this platform"), true
+		} else {
+			if player.signal_registry == nil || player.signal_registry.data_model == nil {
+				return vm.RaiseError(L, "Player:LoadCharacterAsync requires a live DataModel"), true
+			}
+			data_model := cast(^DataModel)player.signal_registry.data_model
+			service := cast(^CharacterService)DataModel_Get_Service(data_model, "CharacterService")
+			if service == nil && data_model.registry != nil {
+				service = cast(^CharacterService)Ensure_Service(data_model.registry, "CharacterService")
+			}
+			if service == nil {
+				return vm.RaiseError(L, "Player:LoadCharacterAsync requires CharacterService"), true
+			}
+			singleplayer := character_service_singleplayer(data_model)
+			if !singleplayer {
+				replicator := cast(^ReplicatorService)DataModel_Get_Service(data_model, "ReplicatorService")
+				if replicator == nil || replicator.mode != .Server {
+					return vm.RaiseError(L, "Player:LoadCharacterAsync can only be called in singleplayer or on the server"), true
+				}
+			}
+			if player.character != nil && !player.character.destroyed {
+				if !CharacterService_Unload(service, player) {
+					return vm.RaiseError(L, "Player:LoadCharacterAsync could not remove the current character"), true
+				}
+			}
+			if CharacterService_Load(service, player) == nil {
+				return vm.RaiseError(L, "Player:LoadCharacterAsync could not load a character (the caller must run on the server)"), true
+			}
+		}
+		return 0, true
 
 	case "LoadCharacter":
 		when ODIN_OS == .JS {
@@ -614,6 +730,9 @@ player_parallel_get :: proc(
 ) -> bool {
 	switch key {
 	case "UserId",
+	     "Team",
+	     "TeamColor",
+	     "Neutral",
 	     "DisplayName",
 	     "WalkSpeed",
 	     "JumpPower",
@@ -657,6 +776,7 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 		parallel_namecall = player_parallel_namecall,
 		methods = []string {
 			"LoadCharacter",
+			"LoadCharacterAsync",
 			"GetMouse",
 			"GetNetworkPing",
 			"Kick",
@@ -668,6 +788,9 @@ Register_Players_Class :: proc(registry: ^classes.Registry) {
 		events = []string{"CharacterAdded", "CharacterRemoving"},
 		properties = []string {
 			"UserId",
+			"Team",
+			"TeamColor",
+			"Neutral",
 			"DisplayName",
 			"Character",
 			"CurrentScene",

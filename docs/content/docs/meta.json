@@ -103,6 +103,7 @@
     "UIScaleDetector",
     "Cloth",
     "MaterialVariant",
+    "SurfaceAppearance",
     "PostProcess",
     "AntiAliasingEffect",
     "Atmosphere",

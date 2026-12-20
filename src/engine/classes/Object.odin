@@ -1367,6 +1367,28 @@ Set_Attribute :: proc(L: ^vm.State, object: ^Object, name: string, input_index: 
 	if index >= 0 {
 		vm.PushRegistryReference(L, object.attributes[index].value_ref)
 		equal := vm.ValuesEqual(L, -1, value_index)
+		if equal && vm.TypeOf(L, -1) == .Userdata && vm.TypeOf(L, value_index) == .Userdata {
+			existing_binding := vm.UserdataBindingOf(L, -1)
+			new_binding := vm.UserdataBindingOf(L, value_index)
+			if existing_binding != nil &&
+			   new_binding != nil &&
+			   existing_binding.name == "InstanceHandle" &&
+			   new_binding.name == "InstanceHandle" {
+				existing_handle := cast(^datatypes.InstanceHandle)vm.UserdataValue(L, -1)
+				new_handle := cast(^datatypes.InstanceHandle)vm.UserdataValue(L, value_index)
+				if existing_handle != nil &&
+				   new_handle != nil &&
+				   existing_handle.network_id != new_handle.network_id &&
+				   new_handle.network_id != 0 {
+					vm.PushValue(L, value_index)
+					healed_ref := vm.RetainValue(L)
+					vm.Pop(L)
+					vm.ReleaseValue(L, object.attributes[index].value_ref)
+					object.attributes[index].value_ref = healed_ref
+					object.metadata_revision += 1
+				}
+			}
+		}
 		vm.Pop(L)
 		if equal {return true}
 	}
@@ -1863,14 +1885,15 @@ Object_Namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 			return 1, true
 		}
 		return registry.wait_for_child(
-			registry.wait_for_child_ctx,
-			L,
-			object,
-			name,
-			false,
-			!math.is_inf(timeout),
-			timeout,
-		), true
+				registry.wait_for_child_ctx,
+				L,
+				object,
+				name,
+				false,
+				!math.is_inf(timeout),
+				timeout,
+			),
+			true
 	case "WaitForChildOfClass":
 		class_name := vm.ArgString(L, 2)
 		if child := Find_First_Child_Of_Class(object, class_name); child != nil {
@@ -1888,9 +1911,10 @@ Object_Namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		}
 		if !vm.IsYieldable(L) {
 			return vm.RaiseError(
-				L,
-				"WaitForChildOfClass must be called from a yieldable coroutine",
-			), true
+					L,
+					"WaitForChildOfClass must be called from a yieldable coroutine",
+				),
+				true
 		}
 		registry := object.signal_registry
 		if registry == nil || registry.wait_for_child == nil {
@@ -1898,14 +1922,15 @@ Object_Namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 			return 1, true
 		}
 		return registry.wait_for_child(
-			registry.wait_for_child_ctx,
-			L,
-			object,
-			class_name,
-			true,
-			!math.is_inf(timeout),
-			timeout,
-		), true
+				registry.wait_for_child_ctx,
+				L,
+				object,
+				class_name,
+				true,
+				!math.is_inf(timeout),
+				timeout,
+			),
+			true
 	case "FindFirstAncestor":
 		name := vm.ArgString(L, 2)
 		ancestor := object.parent

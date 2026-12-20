@@ -126,6 +126,7 @@ tests_services := '''
     audio_graph_smoke
     physics2d_suite_smoke
     humanoid_api_smoke
+    player_team_smoke
     shared_table_smoke
     instance_streaming_smoke
     plugin_commands_smoke
@@ -183,6 +184,8 @@ tests_services := '''
     playtest_output_smoke
     playtest_log_forward_smoke
     webview_service_smoke
+    webview_oauth_detection_smoke
+    kinemium_session_metadata_smoke
     template_platform_smoke
     platform_export_smoke
     singleplayer_export_smoke
@@ -201,6 +204,7 @@ tests_services := '''
 
 tests_gui := '''
     particle_emitter2d_smoke
+    textbox_type_undo_smoke
     path2d_smoke
     gif_image_smoke
     gui_component_smoke
@@ -214,6 +218,7 @@ tests_gui := '''
     gui_hit_test_smoke
     gui_rotation_smoke
     gui_layout_smoke
+    cmdr_autocomplete_render_smoke
     gui_modifier_cache_smoke
     screen_gui_clip_smoke
     vr_gui_smoke
@@ -233,6 +238,7 @@ tests_serializer := '''
 '''
 
 tests_replication := '''
+    instance_handle_replication_smoke
     replicator_loopback_smoke
     part_surface_network_smoke
     replication_constraint_smoke

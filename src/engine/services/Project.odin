@@ -17,6 +17,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "core:sync"
 import "core:thread"
 import "core:time"
 import "vendor:sdl3"
@@ -42,6 +43,7 @@ ProjectService :: struct {
 	active_project_path: string,
 	autosave_elapsed:    f32,
 	autosave_worker:     ^thread.Thread,
+	autosave_suspended:  bool,
 	exit_approved:       bool,
 	skip_exit_save:      bool,
 	vm_state:            ^vm.State,
@@ -1143,6 +1145,10 @@ Project_Exit_Editor :: proc(service: ^ProjectService, skip_exit_save: bool = fal
 	ok := sdl3.PushEvent(&event)
 	service.exit_approved = ok
 	service.skip_exit_save = ok && skip_exit_save
+	if ok && skip_exit_save {
+		service.autosave_suspended = true
+		project_cancel_autosave(service)
+	}
 	return ok
 }
 
@@ -1482,6 +1488,7 @@ project_is_method :: proc(method: string) -> bool {
 	     "GetProjectBackups",
 	     "RestoreProjectBackup",
 	     "HasUnsavedChanges",
+	     "ResumeAutoSave",
 	     "ExitEditor",
 	     "KeepEditorSceneHelper",
 	     "GetProjectEntries",
@@ -1605,6 +1612,11 @@ Project_namecall :: proc(
 	}
 	service := cast(^ProjectService)object
 	switch method {
+	case "ResumeAutoSave":
+		service.autosave_suspended = false
+		service.autosave_elapsed = 0
+		return 0, true
+
 	case "UpdateProject",
 	     "OpenProject",
 	     "RegisterProject",
@@ -1985,7 +1997,12 @@ project_snapshot :: proc(service: ^ProjectService, L: ^vm.State) -> ([]u8, bool)
 	return data, true
 }
 
-project_write_snapshot :: proc(path: string, data: []u8) -> bool {
+project_write_snapshot :: proc(
+	path: string,
+	data: []u8,
+	cancel: ^i32 = nil,
+	commit_mutex: ^sync.Mutex = nil,
+) -> bool {
 	tracy.ZoneNC("Project Snapshot Write", 0xD19A66)
 	staging, staging_err := os.make_directory_temp(path, ".project-save-*", context.allocator)
 	if staging_err != nil {
@@ -2003,6 +2020,7 @@ project_write_snapshot :: proc(path: string, data: []u8) -> bool {
 		return false
 	}
 	if !project_sync_file(pending) {return false}
+	if cancel != nil && sync.atomic_load(cancel) != 0 {return false}
 	snapshot := fmt.tprintf("%s/autosave.kine", path)
 	backed_up, unchanged := project_backup_previous(path, snapshot, pending)
 	if !backed_up {
@@ -2010,6 +2028,11 @@ project_write_snapshot :: proc(path: string, data: []u8) -> bool {
 		return false
 	}
 	if !unchanged {
+		if commit_mutex != nil {
+			sync.mutex_lock(commit_mutex)
+			defer sync.mutex_unlock(commit_mutex)
+		}
+		if cancel != nil && sync.atomic_load(cancel) != 0 {return false}
 		if rename_err := os.rename(pending, snapshot); rename_err != nil {
 			fmt.eprintf("[Project] save failed: replacing %q: %v\n", snapshot, rename_err)
 			return false
@@ -2035,7 +2058,11 @@ Register_Project_Class :: proc(registry: ^classes.Registry) {
 Project_Has_Unsaved_Changes :: proc(service: ^ProjectService) -> bool {
 	if service == nil || Project_Get_Active(service) == nil {return false}
 	L := Project_Resolve_State(service)
-	if L == nil {return true}
+	if L == nil {
+		service.autosave_suspended = true
+		project_cancel_autosave(service)
+		return true
+	}
 	return project_has_unsaved_changes(service, L)
 }
 
@@ -2044,20 +2071,41 @@ project_has_unsaved_changes :: proc(service: ^ProjectService, L: ^vm.State) -> b
 	if service == nil {return false}
 	current := Project_Get_Active(service)
 	if current == nil {return false}
-	if L == nil {return true}
+	if L == nil {
+		service.autosave_suspended = true
+		project_cancel_autosave(service)
+		return true
+	}
 
-
-	_ = project_finish_autosave(service, true)
 	data, snapshot_ok := project_snapshot(service, L)
 	defer delete(data)
-	if !snapshot_ok {return true}
+
+	// Stop an in-flight background autosave before comparing snapshots. An
+	// autosave must not finish behind the exit-confirmation dialog and persist
+	// the changes the user is about to discard.
+	project_cancel_autosave(service)
+	_ = project_finish_autosave(service, true)
+
+	if !snapshot_ok {
+		service.autosave_suspended = true
+		return true
+	}
 
 	previous_path := fmt.tprintf("%s/autosave.kine", current.path)
-	if !project_file_size_bounded(previous_path, serializer.KINE_MAX_STREAM_BYTES) {return true}
+	if !project_file_size_bounded(previous_path, serializer.KINE_MAX_STREAM_BYTES) {
+		service.autosave_suspended = true
+		return true
+	}
 	previous, read_err := os.read_entire_file(previous_path, context.allocator)
-	if read_err != nil {return true}
+	if read_err != nil {
+		service.autosave_suspended = true
+		return true
+	}
 	defer delete(previous)
-	return !bytes.equal(previous, data)
+	dirty := !bytes.equal(previous, data)
+	service.autosave_suspended = dirty
+	if dirty {service.autosave_elapsed = 0}
+	return dirty
 }
 
 
@@ -2075,6 +2123,8 @@ Project_Request_Window_Close :: proc(registry: ^Registry, L: ^vm.State = nil) ->
 	if live_state == nil {live_state = Project_Resolve_State(project)}
 	if live_state == nil {
 		if Project_Get_Active(project) == nil {return true}
+		project.autosave_suspended = true
+		project_cancel_autosave(project)
 		Studio_Send_Through_Pipe(studio, "ConfirmExit", true)
 		return false
 	}

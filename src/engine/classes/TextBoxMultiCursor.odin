@@ -54,8 +54,7 @@ text_box_collapse_cursors :: proc(box: ^TextBox) -> bool {
 	return true
 }
 
-// Makes `cursor` the primary cursor and keeps the previous primary as an extra
-// one, like Monaco does when a cursor is added.
+
 text_box_push_cursor :: proc(box: ^TextBox, cursor: Text_Cursor) {
 	if box == nil {return}
 	append(&box.extra_cursors, text_box_primary_cursor(box))
@@ -64,7 +63,7 @@ text_box_push_cursor :: proc(box: ^TextBox, cursor: Text_Cursor) {
 	text_box_restart_caret(box)
 }
 
-// Removes the most recently added cursor (Monaco "Cursor Undo", Ctrl+U).
+
 text_box_pop_cursor :: proc(box: ^TextBox) -> bool {
 	if box == nil || len(box.extra_cursors) == 0 {return false}
 	previous := pop(&box.extra_cursors)
@@ -73,8 +72,7 @@ text_box_pop_cursor :: proc(box: ^TextBox) -> bool {
 	return true
 }
 
-// Clamps every cursor to the text and merges cursors whose selections touch or
-// overlap. The primary cursor survives a merge.
+
 text_box_normalize_cursors :: proc(box: ^TextBox) {
 	if box == nil {return}
 	length := len(box.text)
@@ -151,14 +149,28 @@ text_box_map_position :: proc(position: int, edit: Text_Edit_Record) -> int {
 
 Text_Cursor_Op :: proc(box: ^TextBox, data: rawptr)
 
-// Begins a block in which several edits count as one undo step and fire a
-// single TextChanged.
+
 text_box_begin_batch :: proc(box: ^TextBox) {
-	if box.text_change_batch == 0 {
+	if box.text_change_batch == 0 && box.undo_group == 0 {
 		box.undo_group_counter += 1
 		box.undo_group = box.undo_group_counter
 	}
 	box.text_change_batch += 1
+}
+
+
+text_box_group_undo_with_previous :: proc(box: ^TextBox) -> bool {
+	if box == nil || box.text_change_batch != 0 || box.undo_group != 0 {
+		return false
+	}
+	top := text_box_undo_last(box)
+	if top == nil || top.epoch != box.undo_epoch || top.group != 0 {
+		return false
+	}
+	box.undo_group_counter += 1
+	box.undo_group = box.undo_group_counter
+	top.group = box.undo_group
+	return true
 }
 
 text_box_end_batch :: proc(box: ^TextBox) {
@@ -171,7 +183,7 @@ text_box_end_batch :: proc(box: ^TextBox) {
 	}
 }
 
-// Runs `op` once for every cursor, as if each one were the only cursor.
+
 text_box_for_each_cursor :: proc(box: ^TextBox, op: Text_Cursor_Op, data: rawptr) {
 	if box == nil {return}
 	if len(box.extra_cursors) == 0 {
@@ -187,8 +199,7 @@ text_box_for_each_cursor :: proc(box: ^TextBox, op: Text_Cursor_Op, data: rawptr
 	for c in box.extra_cursors {append(&all, Indexed_Cursor{cursor = c})}
 	append(&all, Indexed_Cursor{cursor = text_box_primary_cursor(box), primary = true})
 
-	// Edit from the end of the text backwards so earlier edits rarely move the
-	// cursors still waiting their turn. The edit log makes it exact either way.
+
 	order := make([]int, len(all), context.temp_allocator)
 	for i in 0 ..< len(order) {order[i] = i}
 	positions := make([]int, len(all), context.temp_allocator)
@@ -249,7 +260,7 @@ text_box_text_op :: proc(box: ^TextBox, data: rawptr) {
 	text_box_handle_text(box, (cast(^string)data)^)
 }
 
-// Keys that make sense once per cursor.
+
 text_box_is_per_cursor_key :: proc(scancode: sdl3.Scancode) -> bool {
 	#partial switch scancode {
 	case .LEFT,
@@ -270,13 +281,7 @@ text_box_is_per_cursor_key :: proc(scancode: sdl3.Scancode) -> bool {
 	return false
 }
 
-// ---------------------------------------------------------------------------
-// Adding cursors
-// ---------------------------------------------------------------------------
 
-// Alt+Click: add a cursor, or remove the one already there.
-// Alt+click. Returns true when a cursor was added (the caller then lets a
-// drag extend it into a selection), false when one was removed.
 text_box_toggle_cursor_at :: proc(box: ^TextBox, position: int) -> bool {
 	if box == nil {return false}
 	position := clamp(position, 0, len(box.text))
@@ -297,8 +302,7 @@ text_box_toggle_cursor_at :: proc(box: ^TextBox, position: int) -> bool {
 	return true
 }
 
-// Ctrl+Alt+Up / Ctrl+Alt+Down: add a cursor on the line above the top-most
-// cursor or below the bottom-most one, at the same horizontal position.
+
 text_box_add_cursor_vertical :: proc(box: ^TextBox, direction: int) {
 	if box == nil || direction == 0 {return}
 	content_width := text_box_editor_content_width(box, box.absolute_size.X)
@@ -331,8 +335,7 @@ text_box_add_cursor_vertical :: proc(box: ^TextBox, direction: int) {
 	)
 }
 
-// Selects the word under the primary cursor when nothing is selected. Returns
-// true when it did so.
+
 text_box_select_word_if_empty :: proc(box: ^TextBox) -> bool {
 	if box.cursor_byte != box.selection_anchor {return false}
 	start, finish := text_box_word_range_at(box.text, box.cursor_byte)
@@ -374,8 +377,7 @@ text_box_find_occurrence :: proc(text, needle: string, from: int, whole_word: bo
 	return -1
 }
 
-// Ctrl+D: select the word under the cursor, or add the next occurrence of the
-// current selection as a new cursor.
+
 text_box_add_next_occurrence :: proc(box: ^TextBox) {
 	if box == nil {return}
 	if text_box_select_word_if_empty(box) {
@@ -399,7 +401,7 @@ text_box_add_next_occurrence :: proc(box: ^TextBox) {
 	}
 }
 
-// Ctrl+K Ctrl+D: move the newest selection to the next occurrence.
+
 text_box_move_to_next_occurrence :: proc(box: ^TextBox) {
 	if box == nil {return}
 	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
@@ -416,7 +418,7 @@ text_box_move_to_next_occurrence :: proc(box: ^TextBox) {
 	text_box_restart_caret(box)
 }
 
-// Ctrl+Shift+L / Ctrl+F2: a cursor on every occurrence of the selection.
+
 text_box_select_all_occurrences :: proc(box: ^TextBox) {
 	if box == nil {return}
 	whole_word := text_box_select_word_if_empty(box) || box.occurrence_whole_word
@@ -443,7 +445,7 @@ text_box_select_all_occurrences :: proc(box: ^TextBox) {
 	text_box_restart_caret(box)
 }
 
-// Shift+Alt+I: a cursor at the end of every line touched by the selections.
+
 text_box_cursors_at_line_ends :: proc(box: ^TextBox) {
 	if box == nil {return}
 	ranges := make([dynamic]Text_Cursor, 0, len(box.extra_cursors) + 1, context.temp_allocator)
@@ -456,7 +458,7 @@ text_box_cursors_at_line_ends :: proc(box: ^TextBox) {
 		position := start
 		for {
 			line_end := text_box_line_end(box.text, position)
-			// A selection ending at column 0 does not include that line.
+
 			if line_end >= finish &&
 			   finish > start &&
 			   finish == text_box_line_start(box.text, finish) &&
@@ -477,8 +479,7 @@ text_box_cursors_at_line_ends :: proc(box: ^TextBox) {
 	text_box_restart_caret(box)
 }
 
-// Column (box) selection between two points, used by Shift+Alt+drag and
-// Ctrl+Shift+Alt+arrows.
+
 text_box_column_select :: proc(box: ^TextBox, anchor_line, anchor_x, line, x: f32) {
 	if box == nil {return}
 	content_width := text_box_editor_content_width(box, box.absolute_size.X)
@@ -521,7 +522,7 @@ text_box_column_point :: proc(box: ^TextBox, position: int) -> (line: f32, x: f3
 	return f32(index), text_box_measure_range(box, lines[index].start, position)
 }
 
-// Ctrl+Shift+Alt+Arrow: grow the column selection by one line or character.
+
 text_box_column_select_step :: proc(box: ^TextBox, dx, dy: int) {
 	if box == nil {return}
 	if !box.column_selecting ||
@@ -547,13 +548,13 @@ text_box_column_select_step :: proc(box: ^TextBox, dx, dy: int) {
 	)
 }
 
-// Ctrl+L: select the current line, then keep extending by a line.
+
 text_box_expand_line_selection :: proc(box: ^TextBox, data: rawptr) {
 	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
 	line_start := text_box_line_start(box.text, start)
 	line_end := text_box_line_end(box.text, finish)
 	if start == line_start && finish > start && finish == text_box_line_start(box.text, finish) {
-		// Already whole lines: extend by one more.
+
 		line_end = text_box_line_end(box.text, finish)
 	}
 	next := line_end
@@ -563,9 +564,6 @@ text_box_expand_line_selection :: proc(box: ^TextBox, data: rawptr) {
 	text_box_restart_caret(box)
 }
 
-// ---------------------------------------------------------------------------
-// Clipboard
-// ---------------------------------------------------------------------------
 
 text_box_sorted_cursors :: proc(
 	box: ^TextBox,
@@ -582,8 +580,7 @@ text_box_sorted_cursors :: proc(
 	return all[:]
 }
 
-// Copy text for Monaco semantics: every selection joined by newlines, or the
-// whole line of each empty cursor ("copy line" when nothing is selected).
+
 text_box_clipboard_text :: proc(
 	box: ^TextBox,
 	allocator := context.allocator,
@@ -664,13 +661,13 @@ Text_Paste_Data :: struct {
 text_box_paste_op :: proc(box: ^TextBox, data: rawptr) {
 	paste := cast(^Text_Paste_Data)data
 	value := paste.whole
-	// Cursors are visited from the bottom up, so hand pieces out in reverse.
+
 	if len(paste.pieces) == paste.count {
 		paste.next -= 1
 		value = paste.pieces[paste.next]
 	}
 	if paste.whole_lines && box.cursor_byte == box.selection_anchor {
-		// Pasting a copied line inserts it above the current line.
+
 		line_start := text_box_line_start(box.text, box.cursor_byte)
 		column := box.cursor_byte - line_start
 		box.cursor_byte = line_start
@@ -715,11 +712,7 @@ text_box_paste_all :: proc(box: ^TextBox) {
 	text_box_for_each_cursor(box, text_box_paste_op, &data)
 }
 
-// ---------------------------------------------------------------------------
-// Key handling
-// ---------------------------------------------------------------------------
 
-// Monaco keybindings handled by the engine. Returns true when the key was used.
 text_box_handle_monaco_key :: proc(
 	box: ^TextBox,
 	scancode: sdl3.Scancode,
@@ -801,7 +794,6 @@ text_box_handle_monaco_key :: proc(
 			text_box_redo(box)
 			return true
 		case .UP, .DOWN:
-			// Scroll by a line without moving the cursor.
 			direction: f32 = -1 if scancode == .UP else 1
 			box.scroll_target_y = max(
 				box.scroll_target_y + direction * text_box_line_height(box),
@@ -829,8 +821,8 @@ text_box_handle_monaco_key :: proc(
 		return true
 	}
 	if scancode == .ESCAPE {
-		// Monaco never drops focus on Escape: it closes find, then clears the
-		// selection.
+
+
 		if box.find_visible {
 			text_box_close_find(box)
 		} else if box.cursor_byte != box.selection_anchor {
@@ -852,9 +844,7 @@ text_box_handle_monaco_key :: proc(
 	return false
 }
 
-// Visual line index and content-space x for a point inside the editor. The x
-// is not clamped to the line, so column selections keep their width across
-// short lines like Monaco's.
+
 text_box_editor_point_column :: proc(box: ^TextBox, point_x, point_y: f32) -> (line: f32, x: f32) {
 	content_x := box.absolute_position.X + box.editor_padding + text_box_gutter_width(box)
 	line_height := max(text_box_line_height(box), 1)
@@ -866,9 +856,6 @@ text_box_editor_point_column :: proc(box: ^TextBox, point_x, point_y: f32) -> (l
 	return
 }
 
-// ---------------------------------------------------------------------------
-// Luau API
-// ---------------------------------------------------------------------------
 
 TEXT_BOX_MULTI_CURSOR_METHODS :: []string {
 	"GetCursors",
@@ -919,8 +906,7 @@ text_box_read_cursor_table :: proc(
 	return cursor, true
 }
 
-// Handles the multi-cursor methods. The first entry of GetCursors/SetCursors
-// is the primary cursor, like Monaco's getSelections().
+
 text_box_multi_cursor_namecall :: proc(
 	L: ^vm.State,
 	box: ^TextBox,

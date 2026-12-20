@@ -1,6 +1,7 @@
 package services
 
 import classes "../classes"
+import datatypes "../datatypes"
 import serializer "../serializer"
 import vm "../vm"
 import "core:fmt"
@@ -50,6 +51,21 @@ replication_encode_metadata :: proc(
 		offset := len(bytes)
 		replication_put_string(&bytes, attribute.name)
 		vm.PushRegistryReference(L, attribute.value_ref)
+		if binding := vm.UserdataBindingOf(L, -1);
+		   binding != nil && binding.name == "InstanceHandle" {
+			handle := cast(^datatypes.InstanceHandle)vm.UserdataValue(L, -1)
+			if handle != nil &&
+			   handle.network_id == 0 &&
+			   handle.target_id != (datatypes.UniqueId{}) &&
+			   registry.datatypes != nil {
+				if resolved := datatypes.InstanceHandle_Resolve(registry.datatypes, nil, handle^);
+				   resolved != nil {
+					if target := cast(^classes.Object)resolved; target.network_id != 0 {
+						handle.network_id = target.network_id
+					}
+				}
+			}
+		}
 		written := serializer.Append_Replicated_Value(&bytes, L, registry)
 		vm.Pop(L)
 		if !written {
@@ -68,6 +84,70 @@ replication_encode_metadata :: proc(
 	return bytes, len(bytes) <= REPLICATION_METADATA_MAX
 }
 
+
+replication_refresh_host_attribute_handles :: proc(
+	registry: ^classes.Registry,
+	L: ^vm.State,
+	host: ^classes.Object,
+) {
+	if registry == nil ||
+	   registry.datatypes == nil ||
+	   L == nil ||
+	   host == nil ||
+	   host.destroyed ||
+	   len(host.attributes) == 0 {return}
+	stale := false
+	for attribute in host.attributes {
+		vm.PushRegistryReference(L, attribute.value_ref)
+		if binding := vm.UserdataBindingOf(L, -1);
+		   binding != nil && binding.name == "InstanceHandle" {
+			handle := cast(^datatypes.InstanceHandle)vm.UserdataValue(L, -1)
+			if handle != nil &&
+			   handle.network_id == 0 &&
+			   handle.target_id != (datatypes.UniqueId{}) {
+				if resolved := datatypes.InstanceHandle_Resolve(registry.datatypes, nil, handle^);
+				   resolved != nil {
+					if target := cast(^classes.Object)resolved; target.network_id != 0 {
+						handle.network_id = target.network_id
+						stale = true
+					}
+				}
+			}
+		}
+		vm.Pop(L)
+	}
+	if stale {host.metadata_revision += 1}
+}
+
+replication_refresh_stale_attribute_handles :: proc(service: ^ReplicatorService) {
+	if service == nil ||
+	   service.mode != .Server ||
+	   service.data_model == nil ||
+	   service.signal_registry == nil {return}
+	registry := service.signal_registry
+	if registry.vm_state == nil || registry.vm_state.L == nil {return}
+	L := registry.vm_state.L
+	for entity in service.entity_list {
+		if entity != nil {replication_refresh_host_attribute_handles(registry, L, entity.object)}
+	}
+	replication_refresh_host_attribute_handles(registry, L, &service.data_model.object)
+	for name in REPLICATION_ROOT_NAMES {
+		replication_refresh_host_attribute_handles(
+			registry,
+			L,
+			DataModel_Get_Service(service.data_model, name),
+		)
+	}
+	for &connection in service.peers {
+		if connection.player == nil || connection.player.destroyed {continue}
+		replication_refresh_host_attribute_handles(registry, L, &connection.player.object)
+		replication_refresh_host_attribute_handles(
+			registry,
+			L,
+			classes.Find_First_Child_Of_Class(&connection.player.object, "PlayerGui"),
+		)
+	}
+}
 
 replication_send_metadata :: proc(
 	service: ^ReplicatorService,

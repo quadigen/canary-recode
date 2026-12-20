@@ -679,6 +679,10 @@ workspace_hash_u64 :: proc(hash: u64, value: u64) -> u64 {
 	return (hash ~ value) * 1099511628211
 }
 
+workspace_hash_f64 :: proc(hash: u64, value: f64) -> u64 {
+	return workspace_hash_u64(hash, transmute(u64)value)
+}
+
 workspace_distance_squared :: proc(a, b: datatypes.Vector3) -> f32 {
 	dx := a.x - b.x
 	dy := a.y - b.y
@@ -872,6 +876,7 @@ Workspace_Part_State :: struct {
 	special:         ^classes.SpecialMesh,
 	special_tex:     ^kineffi.KineFilamentTex,
 	variant:         ^classes.MaterialVariant,
+	appearance:      ^classes.SurfaceAppearance,
 	cframe:          datatypes.CFrame,
 	size:            datatypes.Vector3,
 	render_size:     datatypes.Vector3,
@@ -972,7 +977,10 @@ workspace_part_item :: proc(
 
 	shader: ^kineffi.KineFilamentShader
 	shader_revision: u64
-	if state.variant != nil && renderer.Filament != nil {
+	if state.appearance != nil && renderer.Filament != nil {
+		classes.SurfaceAppearance_Prepare(state.appearance, renderer.Filament)
+		shader, shader_revision = state.appearance.filament_shader, state.appearance.revision
+	} else if state.variant != nil && renderer.Filament != nil {
 		classes.MaterialVariant_Prepare(state.variant, renderer.Filament)
 		shader, shader_revision = state.variant.filament_shader, state.variant.revision
 		if shader != nil && material_kind == kineffi.KINE_MAT_FADE {
@@ -1161,6 +1169,13 @@ workspace_build_part :: proc(
 		}
 	}
 	state.variant = classes.MaterialVariant_Find(part.signal_registry, part.material_variant)
+	state.appearance = classes.SurfaceAppearance_Find(&part.object)
+	if state.appearance != nil {
+		state.variant = nil
+		state.material_kind = kineffi.KINE_MAT_DEFAULT
+		state.transmission = f32(1 - part.transparency)
+		state.alpha_bits = 0
+	}
 	if state.variant != nil {
 		radius += f64(abs(state.variant.height_scale) + state.variant.displacement_bounds)
 	}
@@ -1507,7 +1522,6 @@ workspace_emit_dynamic :: proc(
 		case .Part, .MeshPart:
 			part := cast(^classes.Part)object
 			is_meshpart := workspace_render_kind(object) == .MeshPart
-			stream := workspace_part_stream(workspace, part, params)
 			clear(&workspace.scratch_surfaces)
 			entry := workspace_build_part(
 				workspace,
@@ -1517,10 +1531,7 @@ workspace_emit_dynamic :: proc(
 				params,
 				&workspace.scratch_surfaces,
 			)
-			workspace_emit_entry(stream, &entry, workspace.scratch_surfaces[:], params)
-			if stream != dynamic_stream && workspace_part_cacheable(part, is_meshpart, params) {
-				workspace.cache_promote = true
-			}
+			workspace_emit_entry(dynamic_stream, &entry, workspace.scratch_surfaces[:], params)
 		case .Unclassified, .Other, .ViewportFrame:
 		}
 	}
@@ -1546,37 +1557,62 @@ Workspace_Verify_Record :: struct {
 }
 
 
+workspace_draw_item_hash :: proc(item: kineffi.KineFilamentDrawItem) -> u64 {
+	hash := WORKSPACE_HASH_SEED
+	hash = workspace_hash_u64(hash, u64(uintptr(item.shader)))
+	hash = workspace_hash_u64(hash, u64(uintptr(item.mesh)))
+	hash = workspace_hash_u64(hash, u64(uintptr(item.tex)))
+	for value in item.transform {hash = workspace_hash_f32(hash, value)}
+	for value in item.worldPosition {hash = workspace_hash_f64(hash, value)}
+	hash = workspace_hash_f32(hash, item.r)
+	hash = workspace_hash_f32(hash, item.g)
+	hash = workspace_hash_f32(hash, item.b)
+	hash = workspace_hash_f32(hash, item.param1)
+	hash = workspace_hash_f32(hash, item.param2)
+	hash = workspace_hash_f32(hash, item.param3)
+	hash = workspace_hash_f32(hash, item.transmission)
+	hash = workspace_hash_u64(hash, u64(item.materialKind))
+	hash = workspace_hash_u64(hash, u64(item.flags))
+	hash = workspace_hash_u64(hash, u64(item.reserved))
+	return hash
+}
+
+
+workspace_draw_output_checksum :: proc(workspace: ^Workspace) -> Workspace_Verify_Record {
+	result := Workspace_Verify_Record {
+		count = len(workspace.dynamic_stream.items),
+	}
+	for item in workspace.dynamic_stream.items {
+		result.sum += workspace_draw_item_hash(item)
+	}
+	for _, stream in workspace.static_streams {
+		result.count += len(stream.items)
+		for item in stream.items {result.sum += workspace_draw_item_hash(item)}
+	}
+	return result
+}
+
+
 workspace_verify_frame :: proc(
 	workspace: ^Workspace,
 	renderer: ^classes.Renderer_Object,
 	params: ^Workspace_Draw_Params,
 ) {
-	cached := make(map[u64]Workspace_Verify_Record, context.temp_allocator)
-	cached[workspace.dynamic_stream.id] = {
-		len(workspace.dynamic_stream.items),
-		workspace.dynamic_stream.verify_sum,
-	}
-	for _, stream in workspace.static_streams {
-		cached[stream.id] = {len(stream.items), stream.verify_sum}
-	}
+	cached := workspace_draw_output_checksum(workspace)
 	workspace_cache_update(workspace, renderer, params, true)
 	workspace_emit_frame(workspace, renderer, params)
-	check :: proc(cached: map[u64]Workspace_Verify_Record, stream: ^Workspace_Draw_Stream) {
-		before := cached[stream.id] or_else Workspace_Verify_Record{}
-		if before.count != len(stream.items) || before.sum != stream.verify_sum {
-			fmt.eprintfln(
-				"[Workspace] static draw cache diverged on stream %x: cached %d items (%x), fresh %d items (%x)",
-				stream.id,
-				before.count,
-				before.sum,
-				len(stream.items),
-				stream.verify_sum,
-			)
-			panic("Workspace static draw cache diverged from a fresh walk")
-		}
+	fresh := workspace_draw_output_checksum(workspace)
+
+	if cached.count != fresh.count || cached.sum != fresh.sum {
+		fmt.eprintfln(
+			"[Workspace] static draw cache diverged: cached %d items (%x), fresh %d items (%x)",
+			cached.count,
+			cached.sum,
+			fresh.count,
+			fresh.sum,
+		)
+		panic("Workspace static draw cache diverged from a fresh walk")
 	}
-	check(cached, &workspace.dynamic_stream)
-	for _, stream in workspace.static_streams {check(cached, stream)}
 }
 
 workspace_clear_draw_items :: proc(workspace: ^Workspace, renderer: ^classes.Renderer_Object) {

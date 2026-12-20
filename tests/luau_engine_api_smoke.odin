@@ -77,6 +77,15 @@ check([=[local compute: GPUCompute = Instance.new("GPUCompute")
 local body: CharacterPhysicsSolver = Instance.new("CharacterPhysicsSolver")]=], 0)
 check([=[local players: Players = game:GetService("Players")
 local list: {Player} = players:GetPlayers()]=], 0)
+check([=[local player: Player = game:GetService("Players"):GetPlayers()[1]
+local team: Team = Instance.new("Team")
+player.Team = team
+local assigned: Team? = player.Team
+local color: Color3 = player.TeamColor
+local neutral: boolean = player.Neutral
+player:LoadCharacterAsync()]=], 0)
+check([=[local player: Player = game:GetService("Players"):GetPlayers()[1]
+player.Team = "not a Team"]=], 1)
 check([=[local players = game:GetService("Players")
 local n: number = players:GetPlayers()]=], 1)
 check([=[local module: ModuleScript? = workspace:FindFirstChildOfClass("ModuleScript")]=], 0)
@@ -108,6 +117,10 @@ candidate("local m = Instance.new('ModuleScript')\nm.", "Source", "string")
 candidate("local p = Instance.new('Part2D')\np.", "Position", "UDim2")
 candidate("local function f(m: ModuleScript)\n m.", "Source", "string")
 candidate("local p = game:GetService('Players')\np.", "LocalPlayer", "Player?")
+candidate("local p: Player\np.", "Team", "Team?")
+candidate("local p: Player\np.", "TeamColor", "Color3")
+candidate("local p: Player\np.", "Neutral", "boolean")
+candidate("local p: Player\np.", "LoadCharacterAsync")
 candidate("local v: Vector3\nv.", "X", "number")
 candidate("local t: TextBox\nt.", "SmoothCaret", "boolean")
 candidate("local c: GPUCompute\nc:", "GetCapabilities")

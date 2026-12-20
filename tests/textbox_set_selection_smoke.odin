@@ -40,6 +40,18 @@ assert(box.SelectedText == "hello world", "SelectedText after SelectAll: " .. to
 box:ClearSelection()
 assert(box.SelectedText == "", "SelectedText after ClearSelection: " .. tostring(box.SelectedText))
 
+box:SetSelection(2, 6)
+box:ReleaseFocus()
+box:CaptureFocus()
+assert(box:IsFocused(), "CaptureFocus did not focus the box")
+assert(box.CursorPosition == 6, "CaptureFocus moved the cursor: " .. tostring(box.CursorPosition))
+assert(box.SelectedText == "ello", "CaptureFocus collapsed the selection: " .. tostring(box.SelectedText))
+
+box:ReleaseFocus()
+box.CursorPosition = 3
+box:CaptureFocus()
+assert(box.CursorPosition == 3, "CaptureFocus moved a preset cursor: " .. tostring(box.CursorPosition))
+
 box:Destroy()
 `
 	ok, err := vm.Run(&script_vm, source, "textbox_set_selection_smoke")

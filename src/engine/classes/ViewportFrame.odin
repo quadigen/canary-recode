@@ -495,6 +495,21 @@ viewport_frame_collect :: proc(
 
 					item.materialKind = params.kind
 
+					if Is_A_Class(child, &MeshPart_Class) {
+						if appearance_shader, appearance_revision := SurfaceAppearance_Resolve(
+							child,
+							ctx,
+						); appearance_shader != nil {
+							shader = appearance_shader
+							shader_revision = appearance_revision
+							item.shader = appearance_shader
+							item.materialKind = kineffi.KINE_MAT_DEFAULT
+							item.transmission = f32(1 - part.transparency)
+							hash^ = viewport_frame_hash(hash^, u64(uintptr(appearance_shader)))
+							hash^ = viewport_frame_hash(hash^, appearance_revision)
+						}
+					}
+
 					item.param1 =
 						params.param1; item.param2 = params.param2; item.param3 = params.param3
 

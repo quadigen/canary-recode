@@ -27,8 +27,18 @@ EditableImage :: struct {
 	width, height:    int,
 	pixels:           []u8,
 	source:           string,
+	handle:           u32,
 	attached_labels:  [dynamic]^ImageLabel,
 	attached_buttons: [dynamic]^ImageButton,
+}
+
+editable_image_handles: map[u32]^EditableImage
+editable_image_next_handle: u32
+
+EditableImage_Of_Handle :: proc(id: u32) -> ^EditableImage {
+	image := editable_image_handles[id]
+	if image == nil || image.destroyed {return nil}
+	return image
 }
 
 EditableImage_Resize :: proc(image: ^EditableImage, width, height: int) {
@@ -51,6 +61,14 @@ editable_image_construct_class :: proc(
 	image := new(EditableImage)
 	image.object = Object_Init(class, class.name)
 	EditableImage_Resize(image, 1, 1)
+	if editable_image_handles == nil {editable_image_handles = make(map[u32]^EditableImage)}
+	for {
+		editable_image_next_handle += 1
+		if editable_image_next_handle != 0 &&
+		   editable_image_handles[editable_image_next_handle] == nil {break}
+	}
+	image.handle = editable_image_next_handle
+	editable_image_handles[image.handle] = image
 	return &image.object
 }
 
@@ -83,6 +101,7 @@ editable_image_detach_consumers :: proc(image: ^EditableImage) {
 
 editable_image_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	image := cast(^EditableImage)object
+	delete_key(&editable_image_handles, image.handle)
 	editable_image_detach_consumers(image)
 	delete(image.attached_labels)
 	delete(image.attached_buttons)

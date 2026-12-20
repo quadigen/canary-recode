@@ -42,7 +42,8 @@ asset_service_get :: proc(
 	     "CreateImageAsync",
 	     "CreateEditableImage",
 	     "CreateEditableMesh",
-	     "CreateEditableSound":
+	     "CreateEditableSound",
+	     "CreateSurfaceAppearanceAsync":
 	case:
 		return false
 	}
@@ -67,6 +68,22 @@ asset_service_namecall :: proc(
 	source_owned := false
 	defer if source_owned {delete(source_uri)}
 	switch method {
+	case "CreateSurfaceAppearanceAsync":
+		if !vm.IsTable(L, 2) {return vm.RaiseError(L, "expected surface appearance content"), true}
+		created, ok := classes.Push_New(object.signal_registry, &vm.VM{L = L}, "SurfaceAppearance")
+		if !ok {return vm.RaiseError(L, "could not create SurfaceAppearance"), true}
+		appearance := cast(^classes.SurfaceAppearance)created
+		keys := [5]string{"ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask"}
+		for key in keys {
+			vm.GetField(L, 2, key)
+			if !vm.IsNoneOrNil(L, -1) &&
+			   !classes.SurfaceAppearance_Set_Map_From_Stack(appearance, L, -1, dt, key) {
+				vm.Pop(L)
+				return vm.RaiseError(L, "expected Content for a SurfaceAppearance map"), true
+			}
+			vm.Pop(L)
+		}
+		return 1, true
 	case "CreateEditableSound":
 		rate, channels, frames: f64 = 44100, 1, 1
 		if !vm.IsNoneOrNil(L, 2) {
@@ -247,6 +264,7 @@ Register_AssetService_Class :: proc(registry: ^classes.Registry) {
 			"CreateEditableImage",
 			"CreateEditableMesh",
 			"CreateEditableSound",
+			"CreateSurfaceAppearanceAsync",
 		},
 	)
 }

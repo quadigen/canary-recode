@@ -2252,6 +2252,7 @@ GuiObject_Measure_Content :: proc(gui: ^GuiObject, registry: ^Registry) -> datat
 
 gui_layout_changed: bool
 gui_layout_animated: bool
+gui_layout_notifying: bool
 
 
 surfacegui_mark_dirty_for :: proc(object: ^Object) {
@@ -2620,6 +2621,7 @@ Update_GUI_Layout :: proc(registry: ^Registry, width, height: i32, delta_time: f
 	gui_layout_solving = true
 	defer {
 		gui_layout_solving = false
+		gui_layout_notifying = true
 		for key, previous in size_changes {
 			object := key.object
 			if object.destroyed {continue}
@@ -2638,6 +2640,7 @@ Update_GUI_Layout :: proc(registry: ^Registry, width, height: i32, delta_time: f
 			}
 			if current != previous {Object_Fire_Property_Changed(object, key.property, L)}
 		}
+		gui_layout_notifying = false
 		delete(size_changes)
 	}
 
@@ -2757,6 +2760,22 @@ Update_GUI_Layout :: proc(registry: ^Registry, width, height: i32, delta_time: f
 	gui_layout_last_width = width
 	gui_layout_last_height = height
 	gui_layout_registry = registry
+}
+
+// Computed layout properties must be current when scripts read them. Deferred
+// tasks resume before the Render2D layout pass, so without this flush a
+// task.wait() callback can observe the previous frame's AbsoluteContentSize.
+Gui_Layout_Ensure_Updated :: proc(registry: ^Registry) {
+	if registry == nil ||
+	   gui_layout_solving ||
+	   gui_layout_notifying ||
+	   !gui_layout_dirty ||
+	   registry != gui_layout_registry ||
+	   gui_layout_last_width <= 0 ||
+	   gui_layout_last_height <= 0 {
+		return
+	}
+	Update_GUI_Layout(registry, gui_layout_last_width, gui_layout_last_height)
 }
 
 gui_layout_tree_dirty :: proc(object: ^Object) -> bool {

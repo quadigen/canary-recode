@@ -14,10 +14,7 @@ import "core:slice"
 import "core:sort"
 import "core:strings"
 
-
 KINE_MAGIC :: "KINE"
-
-
 KINE_VERSION :: 16
 KINE_TERRAIN_VARIANT_VERSION :: 14
 KINE_EXPORT_VERSION :: 17
@@ -884,6 +881,22 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		     "EmissiveMap":
 			return .Texture, true
 		}
+	case "SurfaceAppearance":
+		switch property {
+		case "ColorMap",
+		     "ColorMapContent",
+		     "NormalMap",
+		     "NormalMapContent",
+		     "RoughnessMap",
+		     "RoughnessMapContent",
+		     "MetalnessMap",
+		     "MetalnessMapContent",
+		     "EmissiveMap",
+		     "EmissiveMask",
+		     "EmissiveMaskContent",
+		     "TexturePackContent":
+			return .Texture, true
+		}
 	}
 	return .Unknown, false
 }
@@ -1318,10 +1331,23 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		write_f32(w, value.Max.Y)
 	case .InstanceHandle:
 		value := cast(^datatypes.InstanceHandle)ptr
+		network_id := value.network_id
+		if w.replicated_value && network_id == 0 && value.target_id != (datatypes.UniqueId{}) {
+			if binding := vm.UserdataBindingOf(L, value_index);
+			   binding != nil && binding.owner != nil {
+				if resolved := datatypes.InstanceHandle_Resolve(
+					cast(^datatypes.Registry)binding.owner,
+					nil,
+					value^,
+				); resolved != nil {
+					network_id = (cast(^classes.Object)resolved).network_id
+				}
+			}
+		}
 		write_packed_i64(w, value.target_id.Random)
 		write_packed_u32(w, value.target_id.Time)
 		write_packed_u32(w, value.target_id.Index)
-		write_packed_u32(w, value.network_id)
+		write_packed_u32(w, network_id)
 	case:
 		return writer_skip(w, "this build has no layout for %s", Datatype_Id_Name(id))
 	}

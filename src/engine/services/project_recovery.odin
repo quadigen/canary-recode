@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "core:thread"
 import "core:time"
 
@@ -16,8 +17,10 @@ PROJECT_BACKUP_LIMIT :: 5
 PROJECT_AUTOSAVE_SECONDS :: 60
 
 Project_Autosave_Job :: struct {
-	path: string,
-	data: []u8,
+	path:          string,
+	data:          []u8,
+	cancel:        i32,
+	commit_mutex:  sync.Mutex,
 }
 
 project_autosave_worker :: proc(worker: ^thread.Thread) {
@@ -25,9 +28,18 @@ project_autosave_worker :: proc(worker: ^thread.Thread) {
 		context.allocator = tracy.DefaultContext().allocator
 	}
 	job := cast(^Project_Autosave_Job)worker.data
-	if !project_write_snapshot(job.path, job.data) {
+	if !project_write_snapshot(job.path, job.data, &job.cancel, &job.commit_mutex) &&
+	   sync.atomic_load(&job.cancel) == 0 {
 		fmt.eprintln("[Project] Automatic save failed")
 	}
+}
+
+project_cancel_autosave :: proc(service: ^ProjectService) {
+	if service == nil || service.autosave_worker == nil {return}
+	job := cast(^Project_Autosave_Job)service.autosave_worker.data
+	sync.mutex_lock(&job.commit_mutex)
+	sync.atomic_store(&job.cancel, 1)
+	sync.mutex_unlock(&job.commit_mutex)
 }
 
 project_finish_autosave :: proc(service: ^ProjectService, wait: bool) -> bool {
@@ -251,9 +263,13 @@ Project_Autosave :: proc(registry: ^Registry, L: ^vm.State, dt: f32 = 0, closing
 	descriptor := Find_Service(registry, "Project")
 	if descriptor == nil || descriptor.object == nil {return}
 	service := cast(^ProjectService)descriptor.object
+	if closing && service.skip_exit_save {
+		project_cancel_autosave(service)
+	}
 	ready := project_finish_autosave(service, closing)
 	project := Project_Get_Active(service)
 	if project == nil || service.skip_exit_save {return}
+	if service.autosave_suspended && !closing {return}
 	studio := cast(^Studio)DataModel_Get_Service(service.data_model, "Studio")
 	interval: f32 = PROJECT_AUTOSAVE_SECONDS
 	if studio != nil {

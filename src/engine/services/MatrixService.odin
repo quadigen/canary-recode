@@ -34,6 +34,9 @@ Matrix_Session :: struct {
 	user_id:      string,
 	access_token: string,
 	device_id:    string,
+	username:     string,
+	display_name: string,
+	auth_type:    string,
 }
 
 // Borrowed view of a session for the duration of a single call.
@@ -90,17 +93,26 @@ matrix_session_destroy :: proc(session: ^Matrix_Session) {
 	delete(session.user_id)
 	delete(session.access_token)
 	delete(session.device_id)
+	delete(session.username)
+	delete(session.display_name)
+	delete(session.auth_type)
 	free(session)
 }
 
 matrix_session_clone :: proc(
 	homeserver, user_id, access_token, device_id: string,
+	username: string = "",
+	display_name: string = "",
+	auth_type: string = "",
 ) -> ^Matrix_Session {
 	session := new(Matrix_Session)
 	session.homeserver = strings.clone(homeserver)
 	session.user_id = strings.clone(user_id)
 	session.access_token = strings.clone(access_token)
 	session.device_id = strings.clone(device_id)
+	session.username = strings.clone(username)
+	session.display_name = strings.clone(display_name)
+	session.auth_type = strings.clone(auth_type)
 	return session
 }
 
@@ -146,12 +158,15 @@ matrix_session_persist :: proc(session: ^Matrix_Session) -> bool {
 	if !ok {return false}
 	defer delete(path)
 
-	object := make(json.Object, 4)
+	object := make(json.Object, 7)
 	defer delete(object)
 	object["homeserver"] = json.String(session.homeserver)
 	object["userId"] = json.String(session.user_id)
 	object["accessToken"] = json.String(session.access_token)
 	if session.device_id != "" {object["deviceId"] = json.String(session.device_id)}
+	if session.username != "" {object["username"] = json.String(session.username)}
+	if session.display_name != "" {object["displayName"] = json.String(session.display_name)}
+	if session.auth_type != "" {object["authType"] = json.String(session.auth_type)}
 
 	data, marshal_err := json.marshal(object, {spec = .JSON}, context.temp_allocator)
 	if marshal_err != nil {return false}
@@ -197,11 +212,14 @@ matrix_session_load :: proc() -> ^Matrix_Session {
 		matrix_json_string(matrix_json_get(object, "userId")),
 		access_token,
 		matrix_json_string(matrix_json_get(object, "deviceId")),
+		matrix_json_string(matrix_json_get(object, "username")),
+		matrix_json_string(matrix_json_get(object, "displayName")),
+		matrix_json_string(matrix_json_get(object, "authType")),
 	)
 }
 
 matrix_push_session :: proc(L: ^vm.State, session: ^Matrix_Session) {
-	vm.NewTable(L, 0, 4)
+	vm.NewTable(L, 0, 7)
 	vm.PushString(L, session.homeserver)
 	vm.SetField(L, -2, "homeserver")
 	vm.PushString(L, session.user_id)
@@ -211,6 +229,18 @@ matrix_push_session :: proc(L: ^vm.State, session: ^Matrix_Session) {
 	if session.device_id != "" {
 		vm.PushString(L, session.device_id)
 		vm.SetField(L, -2, "deviceId")
+	}
+	if session.username != "" {
+		vm.PushString(L, session.username)
+		vm.SetField(L, -2, "username")
+	}
+	if session.display_name != "" {
+		vm.PushString(L, session.display_name)
+		vm.SetField(L, -2, "displayName")
+	}
+	if session.auth_type != "" {
+		vm.PushString(L, session.auth_type)
+		vm.SetField(L, -2, "authType")
 	}
 }
 
@@ -229,8 +259,25 @@ matrix_session_from_table :: proc(L: ^vm.State, index: int) -> ^Matrix_Session {
 	vm.GetField(L, index, "deviceId")
 	device_id := vm.ArgOptionalString(L, -1, "")
 	vm.Pop(L)
+	vm.GetField(L, index, "username")
+	username := vm.ArgOptionalString(L, -1, "")
+	vm.Pop(L)
+	vm.GetField(L, index, "displayName")
+	display_name := vm.ArgOptionalString(L, -1, "")
+	vm.Pop(L)
+	vm.GetField(L, index, "authType")
+	auth_type := vm.ArgOptionalString(L, -1, "")
+	vm.Pop(L)
 	if homeserver == "" || access_token == "" {return nil}
-	return matrix_session_clone(homeserver, user_id, access_token, device_id)
+	return matrix_session_clone(
+		homeserver,
+		user_id,
+		access_token,
+		device_id,
+		username,
+		display_name,
+		auth_type,
+	)
 }
 
 // Returns a borrowed view: either from the explicit session arg or the service.

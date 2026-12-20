@@ -985,6 +985,63 @@ end
 	)
 	expect_close("command bar bottom anchor", cas.absolute_position.Y + cas.absolute_size.Y, 600)
 
+
+	run_script(
+		&script_vm,
+		`
+local screen = Instance.new("ScreenGui")
+screen.Name = "SynchronousLayoutScreen"
+local scroll = Instance.new("ScrollingFrame", screen)
+scroll.Name = "SynchronousLayoutScroll"
+scroll.Size = UDim2.fromOffset(200, 100)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+local layout = Instance.new("UIListLayout", scroll)
+layout.Name = "SynchronousLayout"
+layout.Padding = UDim.new(0, 5)
+for index = 1, 2 do
+	local row = Instance.new("Frame", scroll)
+	row.Name = "SynchronousRow" .. index
+	row.Size = UDim2.fromOffset(50, 20)
+end
+local label = Instance.new("TextLabel", screen)
+label.Name = "SynchronousTextBounds"
+label.Size = UDim2.fromOffset(300, 40)
+label.TextSize = 18
+label.Text = "short"
+SYNCHRONOUS_LAYOUT = layout
+SYNCHRONOUS_SCROLL = scroll
+SYNCHRONOUS_TEXT_LABEL = label
+`,
+		"gui_layout_synchronous_read_setup",
+	)
+	classes.Update_GUI_Layout(&environment.classes, 800, 600)
+	run_script(
+		&script_vm,
+		`
+assert(SYNCHRONOUS_LAYOUT.AbsoluteContentSize.Y == 45)
+assert(SYNCHRONOUS_SCROLL.AbsoluteCanvasSize.Y == 45)
+SYNCHRONOUS_OLD_TEXT_WIDTH = SYNCHRONOUS_TEXT_LABEL.TextBounds.X
+local row = Instance.new("Frame", SYNCHRONOUS_SCROLL)
+row.Name = "SynchronousRow3"
+row.Size = UDim2.fromOffset(50, 20)
+assert(SYNCHRONOUS_LAYOUT.AbsoluteContentSize.Y == 70, "AbsoluteContentSize was stale after adding a row")
+assert(SYNCHRONOUS_SCROLL.AbsoluteCanvasSize.Y == 70, "AbsoluteCanvasSize was stale after adding a row")
+SYNCHRONOUS_TEXT_LABEL.Text = "this is a much longer piece of text"
+assert(
+	SYNCHRONOUS_TEXT_LABEL.TextBounds.X > SYNCHRONOUS_OLD_TEXT_WIDTH,
+	"TextBounds was stale after changing text"
+)
+SYNCHRONOUS_LAYOUT.Padding = UDim.new(0, 10)
+assert(SYNCHRONOUS_LAYOUT.AbsoluteContentSize.Y == 80, "AbsoluteContentSize was stale after changing layout padding")
+assert(SYNCHRONOUS_SCROLL.AbsoluteCanvasSize.Y == 80, "scroll canvas height did not follow layout content")
+SYNCHRONOUS_SCROLL.SynchronousRow3.Visible = false
+assert(SYNCHRONOUS_LAYOUT.AbsoluteContentSize.Y == 50, "AbsoluteContentSize was stale after hiding a row")
+assert(SYNCHRONOUS_SCROLL.AbsoluteCanvasSize.Y == 50, "scroll canvas height did not follow visible rows")
+`,
+		"gui_layout_synchronous_read_regression",
+	)
+
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)
 	fmt.println("GUI_LAYOUT_SMOKE_PASSED")

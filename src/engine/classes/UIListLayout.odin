@@ -1036,6 +1036,7 @@ UIListLayout_get :: proc(
 			return false
 		}
 
+		Gui_Layout_Ensure_Updated(object.signal_registry)
 		datatypes.Push_Vector2(L, datatype_registry, layout.absolute_content_size)
 
 	case:

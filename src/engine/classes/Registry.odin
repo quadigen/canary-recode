@@ -2093,6 +2093,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_StateMachine(registry)
 	Register_StringValue(registry)
 	Register_StudioTheme(registry)
+	Register_SurfaceAppearance(registry)
 	Register_SurfaceGui(registry)
 	Register_SurfaceLight(registry)
 	Register_SyntaxHighlighter(registry)

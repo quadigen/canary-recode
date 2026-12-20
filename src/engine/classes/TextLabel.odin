@@ -1005,6 +1005,22 @@ TextLabel_Build_Lines :: proc(
 }
 
 
+TextLabel_Get_Current_Bounds :: proc(label: ^TextLabel) -> datatypes.Vector2 {
+	if label == nil ||
+	   label.stored_typeface == nil ||
+	   len(localized_text(label)) == 0 {return datatypes.Vector2_Zero}
+	padding := max(label.text_padding, 0)
+	content_width := max(label.absolute_size.X - padding * 2, f32(0))
+	content_height := max(label.absolute_size.Y - padding * 2, f32(0))
+	if content_width <= 0 || content_height <= 0 {return datatypes.Vector2_Zero}
+	font_size := TextLabel_Get_Effective_Font_Size(label, content_width, content_height)
+	wrap_width := content_width if label.text_wrapped || label.text_scaled else 0
+	lines := TextLabel_Build_Lines(label, wrap_width, font_size, wrap_width > 0)
+	defer TextLabel_Free_Lines(&lines)
+	return TextLabel_Get_Bounds(label, lines[:], font_size)
+}
+
+
 TextLabel_Get_Bounds :: proc(
 	label: ^TextLabel,
 	lines: []Text_Line,
@@ -1324,6 +1340,8 @@ TextLabel_get :: proc(
 			return false
 		}
 
+		Gui_Layout_Ensure_Updated(object.signal_registry)
+		label.text_bounds = TextLabel_Get_Current_Bounds(label)
 		datatypes.Push_Vector2(L, datatype_registry, label.text_bounds)
 
 	case:
