@@ -9,9 +9,11 @@ import vm "../src/engine/vm"
 import "core:fmt"
 import "core:os"
 
+TEST_IMAGE :: #directory + "../src/engine/assets/images/KinemiumWhite.png"
+
 main :: proc() {
 	uri, kind, message := services.AssetService_Import_Native(
-		"/home/devcell/Documents/canary-recode/src/engine/assets/images/KinemiumWhite.png",
+		TEST_IMAGE,
 	)
 	assert(message == "", message)
 	assert(kind == .Texture)
@@ -43,7 +45,7 @@ main :: proc() {
 assert(type(imported) == "string" and string.match(imported, "^kineasset://") ~= nil)
 selectedImage.Image = imported
 assert(selectedImage.Image == imported)`,
-		"/home/devcell/Documents/canary-recode/src/engine/assets/images/KinemiumWhite.png",
+		TEST_IMAGE,
 	)
 	import_ok, import_err := vm.RunInternal(
 		&script_vm,
@@ -66,9 +68,7 @@ assert(selectedImage.Image == imported)`,
 
 	drop_event: platform.Event
 	drop_event.type = .DROP_FILE
-	drop_event.drop.data = cstring(
-		"/home/devcell/Documents/canary-recode/src/engine/assets/images/KinemiumWhite.png",
-	)
+	drop_event.drop.data = cstring(TEST_IMAGE)
 	engine_runtime.Environment_SetEvent(&environment, &script_vm, drop_event)
 
 	source := fmt.tprintf("assert(selectedImage.Image == %q)", uri)
