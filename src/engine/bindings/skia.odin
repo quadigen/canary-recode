@@ -87,6 +87,8 @@ foreign kine_skia {
 	Kine_Skia_Surface_Destroy :: proc(surface: ^KineSkiaSurface) ---
 	Kine_Skia_Surface_FlushVulkanLayout :: proc(surface: ^KineSkiaSurface, layout: u32) -> i32 ---
 	Kine_Skia_Surface_WaitVulkanSemaphore :: proc(surface: ^KineSkiaSurface, semaphore: rawptr) -> i32 ---
+	Kine_Skia_Surface_DrawVulkanImage :: proc(surface: ^KineSkiaSurface, info: ^KineSkiaVulkanImageInfo, sourceWidth, sourceHeight: i32, x, y, width, height: f32, bottomLeftOrigin: i32, alpha: u8, waitSemaphore: rawptr) -> i32 ---
+	Kine_Skia_Surface_ReadPixels :: proc(surface: ^KineSkiaSurface, x, y, width, height: i32, destination: rawptr, rowBytes: u32) -> i32 ---
 	Kine_Skia_Surface_GetWidth :: proc(surface: ^KineSkiaSurface) -> i32 ---
 	Kine_Skia_Surface_GetHeight :: proc(surface: ^KineSkiaSurface) -> i32 ---
 	Kine_Skia_Surface_GetRowBytes :: proc(surface: ^KineSkiaSurface) -> u32 ---
@@ -98,6 +100,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_BeginEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32) ---
 	Kine_Skia_Surface_EndEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, fadeTop: f32, fadeBottom: f32, fadeLeft: f32, fadeRight: f32) ---
 	Kine_Skia_Typeface_LoadFromMemory :: proc(data: ^u8, size: uintptr) -> ^KineSkiaTypeface ---
+	Kine_Skia_Typeface_LoadFromMemoryWithVariation :: proc(data: ^u8, size: uintptr, axisTags: [^]u32, axisValues: [^]f32, axisCount: i32) -> ^KineSkiaTypeface ---
 	Kine_Skia_Typeface_AddFallback :: proc(typeface: ^KineSkiaTypeface) ---
 
 	Kine_Skia_Surface_DrawImageBlurredSized :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, x, y: f32, width, height: f32, blurSigma: f32, alpha: u8) ---

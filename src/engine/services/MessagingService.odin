@@ -1,5 +1,5 @@
 package services
-// wire:service global="messagingService"
+// wire:service
 
 import "core:math"
 import "core:strings"

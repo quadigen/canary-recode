@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="ReplicatedFirst"
+// wire:service
 
 import classes "../classes"
 

@@ -23,12 +23,15 @@ build_scene :: proc(script_vm: ^vm.VM) -> ^classes.Object {
 		`
 local root = Instance.new("Model")
 root.Name = "ProbeRoot"
+local camera = Instance.new("Camera", root)
+camera.Name = "ReferenceCamera"
 local part = Instance.new("Part", root)
 part.Name = "ProbePart"
 part.CFrame = CFrame.new(10.5, -3.25, 0.1, 0, 1, 0, -1, 0, 0, 0, 0, 1)
 part.Size = Vector3.new(4, 1, 2)
 part.Color = Color3.fromRGB(255, 128, 0)
 part:SetAttribute("Count", 42)
+part:SetAttribute("Test", camera)
 part:SetAttribute("Negative", -7)
 part:SetAttribute("Ratio", 0.25)
 part:SetAttribute("Whole", 5.0)
@@ -84,6 +87,11 @@ verify_loaded :: proc(script_vm: ^vm.VM, loaded: ^classes.Object, label: string)
 		`
 local part = LoadedRoot:FindFirstChild("ProbePart")
 assert(part ~= nil, "part missing")
+local camera = LoadedRoot:FindFirstChild("ReferenceCamera")
+assert(camera ~= nil, "camera missing")
+local cameraHandle = part:GetAttribute("Test")
+assert(typeof(cameraHandle) == "InstanceHandle", "Test did not deserialize as an InstanceHandle")
+assert(cameraHandle:Get() == camera, "Test InstanceHandle did not resolve to the restored Camera")
 assert(part:GetAttribute("Count") == 42, "Count")
 assert(part:GetAttribute("Negative") == -7, "Negative")
 assert(part:GetAttribute("Ratio") == 0.25, "Ratio")

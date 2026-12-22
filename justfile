@@ -14,7 +14,7 @@ resolve := if os() == "windows" { "Resolve-Path" } else { "realpath" }
                                                  
 debug_linker := if os() == "windows" { '-extra-linker-flags:"/LTCG /IGNORE:4099"' } else { "" }
 
-gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype -s"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic -s"' } else { "" }
+gns_linker := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype -s"' } else if os() == "macos" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path/../vendor/build/lib -Wl,-rpath,@loader_path/../vendor/build/_deps/sdl3-build -Wl,-rpath,@loader_path"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic -Wl,--gc-sections -s"' } else { "" }
 
 # Unstripped linker flags for the debug recipe (gns_linker strips on Linux/FreeBSD).
 gns_linker_debug := if os() == "linux" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype"' } else if os() == "freebsd" { '-extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN/../vendor/build/lib -Wl,-rpath,\$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,--export-dynamic"' } else { gns_linker }
@@ -25,13 +25,16 @@ odin_opt := "-o:aggressive -no-bounds-check -source-code-locations:none"
 default:
     @just --list
 
+generate-monaco-language:
+    {{python}} tools/vscode-kinemium/generate_monaco_kinemium.py
+
 native-libs:
     cmake --build vendor/build --target KinemiumOdinLibraries --parallel 6
 
-build: native-libs
+build: generate-monaco-language native-libs
     odin build src {{odin_opt}} -out:build/kinemium{{exe}} {{gns_linker}}
 
-debug:
+debug: generate-monaco-language native-libs
     odin build src -debug -out:build/kinemium-debug{{exe}} {{debug_linker}} -define:TRACY_ENABLE=true {{gns_linker_debug}}
 
 [windows]
@@ -42,7 +45,7 @@ _kill:
 _kill:
     @pkill -x kinemium || true
 
-release: _kill
+release: _kill generate-monaco-language native-libs
     odin build src {{odin_opt}} -out:build/kinemium{{exe}} -define:BUILD_TARGET=editor -define:RUNTIME_VERSION_DISPLAY={{version}} -define:RUNTIME_GIT_ENABLED=true -define:RUNTIME_GIT_COMMIT={{git_commit}} -define:RUNTIME_GIT_BRANCH={{git_branch}} {{gns_linker}}
 
 [windows]
@@ -184,7 +187,10 @@ tests_services := '''
     playtest_output_smoke
     playtest_log_forward_smoke
     webview_service_smoke
+    html_renderer_service_smoke
+    monaco_embedded_smoke
     webview_oauth_detection_smoke
+    odin_http_status_smoke
     kinemium_session_metadata_smoke
     template_platform_smoke
     platform_export_smoke
@@ -212,6 +218,7 @@ tests_gui := '''
     text_box_multi_cursor_smoke
     native_sdk_gui_render_smoke
     player_gui_smoke
+    gl_backend_smoke
     viewport_frame_smoke
     viewport_selection_actions_smoke
     gui_hit_smoke
@@ -219,6 +226,7 @@ tests_gui := '''
     gui_rotation_smoke
     gui_layout_smoke
     cmdr_autocomplete_render_smoke
+    console_overlay_smoke
     gui_modifier_cache_smoke
     screen_gui_clip_smoke
     vr_gui_smoke
@@ -244,6 +252,7 @@ tests_replication := '''
     replication_constraint_smoke
     replicator_multi_peer_smoke
     replication_remote_smoke
+    console_server_commands_smoke
     replication_remote_concurrent_smoke
     replication_remote_zstd_smoke
     replication_compact_codec_smoke

@@ -159,6 +159,22 @@ KineVulkanWsiBackend :: struct {
 	asynchronous: u32,
 }
 
+KineVulkanSharedImage :: struct {
+	image:          rawptr,
+	memory:         rawptr,
+	semaphore:      rawptr,
+	allocationSize: u64,
+	memoryFd:       i32,
+	semaphoreFd:    i32,
+	width:          u32,
+	height:         u32,
+	format:         u32,
+	layout:         u32,
+	usage:          u32,
+	deviceUUID:     [16]u8,
+	driverUUID:     [16]u8,
+}
+
 KineVulkanCompositorInfo :: struct {
 	instance:                 rawptr,
 	surface:                  rawptr,
@@ -203,6 +219,8 @@ foreign lib {
 	Kine_VulkanCompositor_GetLastError :: proc(compositor: ^KineVulkanCompositor) -> cstring ---
 	Kine_VulkanCompositor_WaitForQueueIdle :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
 	Kine_VulkanCompositor_GetInfo :: proc(compositor: ^KineVulkanCompositor, outInfo: ^KineVulkanCompositorInfo) -> i32 ---
+	Kine_VulkanCompositor_CreateSharedImage :: proc(compositor: ^KineVulkanCompositor, width: u32, height: u32, outImage: ^KineVulkanSharedImage) -> i32 ---
+	Kine_VulkanCompositor_DestroySharedImage :: proc(compositor: ^KineVulkanCompositor, image: ^KineVulkanSharedImage) ---
 
 
 	Kine_VulkanCompositor_MeshTerrainChunk :: proc(compositor: ^KineVulkanCompositor, occ: [^]f32, mat: [^]u32, originX, originY, originZ: i32, voxelSize, isoLevel: f32, outVertices: [^]f32, outWeights: [^]f32, outIndices: [^]u32, vertexCapacity, indexCapacity: u32, outVertexCount, outIndexCount: ^u32) -> i32 ---

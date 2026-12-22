@@ -1,7 +1,7 @@
 #+build !js
 package services
 
-// wire:service global="PluginMarketplace"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -123,7 +123,7 @@ PluginMarketplace_push_plugin :: proc(
 	vm.PushString(L, plugin.updated_at)
 	vm.SetField(L, -2, "UpdatedAt")
 
-	// Manifest
+
 	vm.NewTable(L, 0, 17)
 
 	vm.PushString(L, plugin.manifest.name)
@@ -181,7 +181,7 @@ PluginMarketplace_push_plugin :: proc(
 
 	vm.SetField(L, -2, "Manifest")
 
-	// Assets
+
 	vm.NewTable(L, 0, 2)
 
 	vm.PushString(L, icon_source)
@@ -192,7 +192,7 @@ PluginMarketplace_push_plugin :: proc(
 
 	vm.SetField(L, -2, "Assets")
 
-	// Download
+
 	vm.NewTable(L, 0, 4)
 
 	vm.PushString(L, plugin.download.name)

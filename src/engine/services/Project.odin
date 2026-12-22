@@ -7,10 +7,12 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import fsutil "../fsutil"
+import profiling "../profiling"
 import serializer "../serializer"
 import git "../util/git"
 import tracy "../util/odin-tracy"
 import vm "../vm"
+import "base:runtime"
 import "core:bytes"
 import "core:encoding/json"
 import "core:fmt"
@@ -35,6 +37,23 @@ Project_Entry :: struct {
 	type_name: string,
 }
 
+Project_Directory_Job :: struct {
+	path:    string,
+	entries: []Project_Entry,
+	worker:  ^thread.Thread,
+	ok:      bool,
+}
+
+Project_Directory_Cache :: struct {
+	entries:   []Project_Entry,
+	last_scan: time.Time,
+	loaded:    bool,
+	pending:   bool,
+}
+
+PROJECT_DIRECTORY_MAX_WORKERS :: 4
+PROJECT_DIRECTORY_REFRESH_INTERVAL :: 2 * time.Second
+
 ProjectService :: struct {
 	using service:       Service,
 	call_count:          i64,
@@ -48,6 +67,8 @@ ProjectService :: struct {
 	skip_exit_save:      bool,
 	vm_state:            ^vm.State,
 	vm_state_provider:   Project_State_Provider,
+	directory_cache:     map[string]Project_Directory_Cache,
+	directory_jobs:      [dynamic]^Project_Directory_Job,
 }
 
 KinemiumProject :: struct {
@@ -103,9 +124,6 @@ Project_Game_Settings :: struct {
 	name:               string,
 	version:            string,
 	icon:               string,
-	// Render defaults baked into playtests and exports. vsync defaults on;
-	// max_fps is a frame-rate cap where 0 means unlimited; backend is
-	// "Vulkan" or "OpenGL"; potato is the extremely-low-quality mode.
 	vsync:              bool,
 	max_fps:            int,
 	backend:            string,
@@ -419,7 +437,7 @@ project_game_icon_valid :: proc(project_path, icon: string) -> bool {
 		}
 		return true
 	}
-	// ICO magic: reserved 0, type 1 (icon) or 2 (cursor), count > 0.
+
 	return(
 		len(header) >= 4 &&
 		header[0] == 0 &&
@@ -433,8 +451,7 @@ Project_Get_Game_Settings :: proc(service: ^ProjectService) -> (Project_Game_Set
 	return project_game_settings_read(service)
 }
 
-// Project_Render_Settings returns the active project's baked render
-// defaults (VSync / frame-rate cap) for playtests and exports.
+
 Project_Render_Settings :: proc(registry: ^Registry) -> (Render_Settings, bool) {
 	if registry == nil {return {}, false}
 	descriptor := Find_Service(registry, "Project")
@@ -860,6 +877,7 @@ Project_Set_Active :: proc(service: ^ProjectService, path: string) -> bool {
 Project_Activate :: proc(service: ^ProjectService, index: int) -> bool {
 	if service == nil || index < 0 || index >= len(service.projects) {return false}
 	new_path := strings.clone(service.projects[index].path)
+	project_directory_cache_clear(service)
 	if len(service.active_project_path) > 0 {delete(service.active_project_path)}
 	service.active_project_path = new_path
 	assetstore.Set_Project_Root(service.active_project_path)
@@ -1000,6 +1018,7 @@ Project_Unique_Child_Path :: proc(parent, name: string) -> (string, bool) {
 			return strings.clone(path), true
 		}
 		delete(candidate)
+		candidate = ""
 		candidate = fmt.aprintf("%s (%d)%s", stem, index, extension)
 	}
 	return "", false
@@ -1129,6 +1148,145 @@ Project_Free_Entries :: proc(entries: []Project_Entry) {
 		delete(entry.path)
 	}
 	delete(entries)
+}
+
+project_directory_entries_free :: proc(entries: []Project_Entry) {
+	allocator := runtime.heap_allocator()
+	for entry in entries {
+		delete(entry.name, allocator)
+		delete(entry.path, allocator)
+	}
+	delete(entries, allocator)
+}
+
+project_directory_scan_worker :: proc(worker: ^thread.Thread) {
+	tracy.ZoneNC("Project Directory Scan (Worker)", 0x59B6D8)
+	job := cast(^Project_Directory_Job)worker.data
+	allocator := runtime.heap_allocator()
+	dir, open_err := os.open(job.path)
+	if open_err != nil {return}
+	defer os.close(dir)
+	entries, read_err := os.read_dir(dir, -1, allocator)
+	if read_err != nil {return}
+	defer os.file_info_slice_delete(entries, allocator)
+	job.entries = make([]Project_Entry, len(entries), allocator)
+	for entry, index in entries {
+		type_name := "Other"
+		#partial switch entry.type {
+		case .Directory:
+			type_name = "Directory"
+		case .Regular:
+			type_name = "File"
+		case .Symlink:
+			type_name = "Symlink"
+		case:
+			type_name = "Other"
+		}
+		job.entries[index] = Project_Entry {
+			name      = strings.clone(entry.name, allocator),
+			path      = strings.clone(entry.fullpath, allocator),
+			type_name = type_name,
+		}
+	}
+	job.ok = true
+}
+
+project_directory_cache_clear :: proc(service: ^ProjectService) {
+	if service == nil {return}
+	keys := make([dynamic]string)
+	for path, cache in service.directory_cache {
+		project_directory_entries_free(cache.entries)
+		append(&keys, path)
+	}
+	delete(service.directory_cache)
+	service.directory_cache = nil
+	for path in keys {delete(path, runtime.heap_allocator())}
+	delete(keys)
+}
+
+project_directory_jobs_pump :: proc(service: ^ProjectService) {
+	if service == nil {return}
+	for index := len(service.directory_jobs) - 1; index >= 0; index -= 1 {
+		job := service.directory_jobs[index]
+		if job == nil || job.worker == nil || !thread.is_done(job.worker) {continue}
+		thread.join(job.worker)
+		if cache, found := service.directory_cache[job.path]; found {
+			cache.pending = false
+			cache.last_scan = time.now()
+			if job.ok {
+				project_directory_entries_free(cache.entries)
+				cache.entries = job.entries
+				job.entries = nil
+				cache.loaded = true
+			}
+			service.directory_cache[job.path] = cache
+		}
+		thread.destroy(job.worker)
+		project_directory_entries_free(job.entries)
+		delete(job.path, runtime.heap_allocator())
+		free(job)
+		ordered_remove(&service.directory_jobs, index)
+	}
+}
+
+project_directory_scan_start :: proc(service: ^ProjectService, path: string) -> bool {
+	if service == nil ||
+	   len(service.directory_jobs) >= PROJECT_DIRECTORY_MAX_WORKERS {return false}
+	job := new(Project_Directory_Job)
+	job.path = strings.clone(path, runtime.heap_allocator())
+	worker := thread.create(project_directory_scan_worker)
+	if worker == nil {
+		delete(job.path, runtime.heap_allocator())
+		free(job)
+		return false
+	}
+	job.worker = worker
+	worker.data = job
+	append(&service.directory_jobs, job)
+	thread.start(worker)
+	return true
+}
+
+Project_Get_Cached_Entries :: proc(
+	service: ^ProjectService,
+	path: string,
+) -> (
+	entries: []Project_Entry,
+	ready: bool,
+) {
+	z := profiling.Begin("Project Directory Cache Bridge", 0x59B6D8)
+	defer profiling.End(z)
+	if service == nil || path == "" {return nil, false}
+	project_directory_jobs_pump(service)
+	if service.directory_cache == nil {
+		service.directory_cache = make(map[string]Project_Directory_Cache)
+	}
+	cache, found := service.directory_cache[path]
+	if !found {
+		cache = {}
+		service.directory_cache[strings.clone(path, runtime.heap_allocator())] = cache
+	}
+	refresh_due :=
+		!cache.loaded || time.since(cache.last_scan) >= PROJECT_DIRECTORY_REFRESH_INTERVAL
+	if refresh_due && !cache.pending {
+		cache.pending = project_directory_scan_start(service, path)
+	}
+	service.directory_cache[path] = cache
+	return cache.entries, cache.loaded
+}
+
+Project_Push_Entries :: proc(L: ^vm.State, entries: []Project_Entry) {
+	vm.NewTable(L, len(entries), 0)
+	for entry, index in entries {
+		vm.NewTable(L, 0, 4)
+		vm.PushString(L, entry.name)
+		vm.SetField(L, -2, "Name")
+		vm.PushString(L, entry.path)
+		vm.SetField(L, -2, "Path")
+		vm.PushString(L, entry.type_name)
+		vm.SetField(L, -2, "Type")
+		vm.SetArrayValue(L, -2, index + 1)
+	}
 }
 
 Project_Copy_Path_Window :: proc(path: string) -> bool {
@@ -1437,6 +1595,18 @@ Project_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 
 Project_Clear :: proc(service: ^ProjectService) {
 	if service == nil {return}
+	project_directory_cache_clear(service)
+	for job in service.directory_jobs {
+		if job == nil {continue}
+		if job.worker != nil {
+			thread.join(job.worker)
+			thread.destroy(job.worker)
+		}
+		project_directory_entries_free(job.entries)
+		delete(job.path, runtime.heap_allocator())
+		free(job)
+	}
+	delete(service.directory_jobs)
 	for &project in service.projects {
 		delete(project.name)
 		delete(project.engine_version)
@@ -1492,6 +1662,7 @@ project_is_method :: proc(method: string) -> bool {
 	     "ExitEditor",
 	     "KeepEditorSceneHelper",
 	     "GetProjectEntries",
+	     "GetProjectEntriesAsync",
 	     "GetGameSettings",
 	     "SetGameSettings",
 	     "PathExists",
@@ -1669,9 +1840,6 @@ Project_namecall :: proc(
 		case "ExitEditor":
 			ok = Project_Exit_Editor(service, vm.ArgOptionalBoolean(L, 2, false))
 		case "SetGameSettings":
-			// SetGameSettings(name, version, icon, vsync, maxFPS, backend,
-			// potato). The render args are optional so existing callers
-			// keep working; when omitted, keep current values.
 			existing, existing_ok := Project_Get_Game_Settings(service)
 			default_vsync := existing_ok && existing.vsync
 			default_max_fps := existing_ok ? existing.max_fps : 0
@@ -1780,17 +1948,19 @@ Project_namecall :: proc(
 			return vm.RaiseError(L, "Project:GetProjectEntries() failed to read directory"), true
 		}
 		defer Project_Free_Entries(entries)
-		vm.NewTable(L, len(entries), 0)
-		for entry, i in entries {
-			vm.NewTable(L, 0, 4)
-			vm.PushString(L, entry.name)
-			vm.SetField(L, -2, "Name")
-			vm.PushString(L, entry.path)
-			vm.SetField(L, -2, "Path")
-			vm.PushString(L, entry.type_name)
-			vm.SetField(L, -2, "Type")
-			vm.SetArrayValue(L, -2, i + 1)
+		Project_Push_Entries(L, entries)
+		return 1, true
+	case "GetProjectEntriesAsync":
+		tracy.ZoneNC("Project Directory Lua Bridge", 0x59B6D8)
+		z := profiling.Begin("Project Directory Lua Bridge", 0x59B6D8)
+		defer profiling.End(z)
+		path := vm.ArgString(L, 2)
+		entries, ready := Project_Get_Cached_Entries(service, path)
+		if !ready {
+			vm.PushNil(L)
+			return 1, true
 		}
+		Project_Push_Entries(L, entries)
 		return 1, true
 	case "PathExists":
 		vm.PushBoolean(L, Project_Path_Exists(vm.ArgString(L, 2)))
@@ -2080,9 +2250,7 @@ project_has_unsaved_changes :: proc(service: ^ProjectService, L: ^vm.State) -> b
 	data, snapshot_ok := project_snapshot(service, L)
 	defer delete(data)
 
-	// Stop an in-flight background autosave before comparing snapshots. An
-	// autosave must not finish behind the exit-confirmation dialog and persist
-	// the changes the user is about to discard.
+
 	project_cancel_autosave(service)
 	_ = project_finish_autosave(service, true)
 

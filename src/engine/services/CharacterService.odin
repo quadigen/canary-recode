@@ -447,6 +447,7 @@ CharacterService_Unload :: proc(service: ^CharacterService, player: ^Player) -> 
 		if workspace != nil &&
 		   workspace.current_camera != nil &&
 		   workspace.current_camera.CameraSubject == &model.object {
+			classes.Camera_Set_Subject_Pending(workspace.current_camera, true)
 			workspace.current_camera.CameraSubject = nil
 		}
 	}
@@ -580,6 +581,7 @@ CharacterService_Unbind :: proc(
 			if workspace != nil &&
 			   workspace.current_camera != nil &&
 			   workspace.current_camera.CameraSubject == &model.object {
+				classes.Camera_Set_Subject_Pending(workspace.current_camera, true)
 				workspace.current_camera.CameraSubject = nil
 			}
 		}
@@ -711,9 +713,6 @@ character_service_namecall :: proc(
 		}
 		return 1, true
 	case "SetMoveDirection":
-		// Explicit script movement takes precedence over SDL keyboard polling.
-		// This also keeps deterministic scripted movement working in headless
-		// clients where no native window can hold keyboard focus.
 		service.native_input_overridden = true
 		service.move_direction = datatypes.Arg_Vector3(L, 2)
 		vm.PushBoolean(L, true)

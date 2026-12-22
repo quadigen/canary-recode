@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="ServerStorage"
+// wire:service
 
 import classes "../classes"
 

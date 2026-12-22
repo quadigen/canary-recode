@@ -29,6 +29,7 @@
 #include "include/core/SkTextBlob.h"
 #include "include/core/SkTileMode.h"
 #include "include/core/SkTypeface.h"
+#include "include/core/SkFontArguments.h"
 #include "include/effects/SkColorMatrix.h"
 #if __has_include("include/effects/SkGradient.h")
 #include "include/effects/SkGradient.h"
@@ -1294,6 +1295,69 @@ KINE_SKIA_API int Kine_Skia_Surface_WaitVulkanSemaphore(KineSkiaSurface *surface
 #else
     (void)surface; (void)semaphore;
     return 0;
+#endif
+}
+
+KINE_SKIA_API int Kine_Skia_Surface_ReadPixels(
+	KineSkiaSurface *surface,
+	int x, int y, int width, int height,
+	void *destination, uint32_t rowBytes) {
+	if (!surface || !surface->surface || !destination || width <= 0 || height <= 0 ||
+		rowBytes < uint32_t(width) * 4u) {
+		return 0;
+	}
+	SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+	return surface->surface->readPixels(info, destination, rowBytes, x, y) ? 1 : 0;
+}
+
+KINE_SKIA_API int Kine_Skia_Surface_DrawVulkanImage(
+	KineSkiaSurface *surface,
+	const KineSkiaVulkanImageInfo *info,
+	int sourceWidth, int sourceHeight,
+	float x, float y,
+	float width, float height,
+	int bottomLeftOrigin,
+	uint8_t alpha,
+	void *waitSemaphore) {
+#if KINE_SKIA_BUILD_VULKAN
+	if (!surface || !surface->surface || !surface->vulkanContext || !info || !info->image ||
+		sourceWidth <= 0 || sourceHeight <= 0 || width <= 0.0f || height <= 0.0f) {
+		return 0;
+	}
+	if (waitSemaphore) {
+		const auto semaphore = GrBackendSemaphores::MakeVk(reinterpret_cast<VkSemaphore>(waitSemaphore));
+		if (!surface->vulkanContext->wait(1, &semaphore, false)) return 0;
+	}
+	GrVkImageInfo vk{};
+	vk.fImage = reinterpret_cast<VkImage>(info->image);
+	vk.fImageLayout = static_cast<VkImageLayout>(info->imageLayout);
+	vk.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
+	vk.fFormat = static_cast<VkFormat>(info->format);
+	vk.fImageUsageFlags = info->imageUsageFlags;
+	vk.fSampleCount = 1;
+	vk.fLevelCount = 1;
+	vk.fCurrentQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+	auto backend = GrBackendTextures::MakeVk(sourceWidth, sourceHeight, vk);
+	auto image = SkImages::BorrowTextureFrom(
+		surface->vulkanContext.get(), backend,
+		bottomLeftOrigin ? kBottomLeft_GrSurfaceOrigin : kTopLeft_GrSurfaceOrigin,
+		kRGBA_8888_SkColorType, kPremul_SkAlphaType, nullptr);
+	if (!image) return 0;
+	SkPaint paint;
+	paint.setAntiAlias(true);
+	if (alpha < 255) paint.setAlphaf(alpha / 255.0f);
+	SkCanvas *canvas = kine_skia_canvas(surface);
+	if (!canvas) return 0;
+	canvas->drawImageRect(
+		image,
+		SkRect::MakeXYWH(x, y, width, height),
+		SkSamplingOptions(SkFilterMode::kLinear),
+		&paint);
+	return 1;
+#else
+	(void)surface; (void)info; (void)sourceWidth; (void)sourceHeight; (void)x; (void)y;
+	(void)width; (void)height; (void)bottomLeftOrigin; (void)alpha; (void)waitSemaphore;
+	return 0;
 #endif
 }
 
@@ -2911,6 +2975,47 @@ KINE_SKIA_API KineSkiaTypeface *Kine_Skia_Typeface_LoadFromMemory(
 	wrapper->typeface = std::move(typeface);
 
 	return wrapper;
+}
+
+KINE_SKIA_API KineSkiaTypeface *Kine_Skia_Typeface_LoadFromMemoryWithVariation(
+	const uint8_t *data,
+	size_t size,
+	const uint32_t *axisTags,
+	const float *axisValues,
+	int axisCount) {
+	KineSkiaTypeface *base = Kine_Skia_Typeface_LoadFromMemory(data, size);
+	if (!base || axisCount <= 0 || !axisTags || !axisValues) {
+		return base;
+	}
+
+	static std::mutex cacheMutex;
+	static std::unordered_map<std::string, sk_sp<SkTypeface>> cache;
+	std::string key = std::to_string(kine_skia_font_hash(data, size)) + ":" + std::to_string(size);
+	std::vector<SkFontArguments::VariationPosition::Coordinate> coordinates;
+	coordinates.reserve(static_cast<size_t>(axisCount));
+	for (int i = 0; i < axisCount; ++i) {
+		coordinates.push_back({static_cast<SkFourByteTag>(axisTags[i]), axisValues[i]});
+		key += ":" + std::to_string(axisTags[i]) + "=" + std::to_string(axisValues[i]);
+	}
+
+	{
+		std::lock_guard<std::mutex> lock(cacheMutex);
+		auto it = cache.find(key);
+		if (it != cache.end() && it->second) {
+			base->typeface = it->second;
+			return base;
+		}
+	}
+
+	SkFontArguments arguments;
+	arguments.setVariationDesignPosition({coordinates.data(), static_cast<int>(coordinates.size())});
+	sk_sp<SkTypeface> variant = base->typeface->makeClone(arguments);
+	if (variant) {
+		std::lock_guard<std::mutex> lock(cacheMutex);
+		cache[key] = variant;
+		base->typeface = std::move(variant);
+	}
+	return base;
 }
 
 KINE_SKIA_API KineSkiaTypeface *Kine_Skia_Typeface_LoadFromFile(

@@ -110,6 +110,19 @@ KINE_SKIA_API void *Kine_Skia_Surface_GetPixels(KineSkiaSurface *surface);
 KINE_SKIA_API void Kine_Skia_Surface_Flush(KineSkiaSurface *surface);
 
 KINE_SKIA_API int Kine_Skia_Surface_WaitVulkanSemaphore(KineSkiaSurface *surface, void *semaphore);
+KINE_SKIA_API int Kine_Skia_Surface_ReadPixels(
+	KineSkiaSurface *surface,
+	int x, int y, int width, int height,
+	void *destination, uint32_t rowBytes);
+KINE_SKIA_API int Kine_Skia_Surface_DrawVulkanImage(
+	KineSkiaSurface *surface,
+	const KineSkiaVulkanImageInfo *info,
+	int sourceWidth, int sourceHeight,
+	float x, float y,
+	float width, float height,
+	int bottomLeftOrigin,
+	uint8_t alpha,
+	void *waitSemaphore);
 KINE_SKIA_API int Kine_Skia_Surface_FlushVulkanLayout(KineSkiaSurface *surface, uint32_t layout);
 KINE_SKIA_API int Kine_Skia_Surface_GetVulkanLayout(KineSkiaSurface *surface, uint32_t *layout);
 KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromSurface(
@@ -321,6 +334,14 @@ KINE_SKIA_API KineSkiaTypeface *
 Kine_Skia_Typeface_LoadFromMemory(
 	const uint8_t *data,
 	size_t size);
+
+KINE_SKIA_API KineSkiaTypeface *
+Kine_Skia_Typeface_LoadFromMemoryWithVariation(
+	const uint8_t *data,
+	size_t size,
+	const uint32_t *axisTags,
+	const float *axisValues,
+	int axisCount);
 
 KINE_SKIA_API void Kine_Skia_Typeface_SetFallback(KineSkiaTypeface *typeface);
 KINE_SKIA_API void Kine_Skia_Typeface_AddFallback(KineSkiaTypeface *typeface);

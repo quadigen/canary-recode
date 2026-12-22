@@ -61,6 +61,10 @@ check('local m = require(script.Parent.Unknown)\nprint(m + true)', 0)
 -- Lighting imported properties (FogColor etc.) are writable typed props.
 check("local lighting = game:GetService(\"Lighting\")\nlighting.FogColor = Color3.new(1, 1, 1)\nlighting.FogEnd = 1000\nlighting.Brightness = 2", 0)
 check("local lighting = game:GetService(\"Lighting\")\nlighting.FogColor = 5", 1)
+check("local part = workspace.Spawn\nprint(part.Name)", 0)
+check("local vision = game.ReplicatedStorage.Vision\nprint(vision)", 0)
+check("workspace.Enable3D = false", 1)
+check("local cf = CFrame.lookAt(Vector3.new(0, 0, 0), Vector3.new(0, 0, 1))\nprint(cf)", 0)
 
 sourceOfModule = 'return require(script.Parent["Inner (test)"]).value'
 check(import .. "print(m + true)", 1)

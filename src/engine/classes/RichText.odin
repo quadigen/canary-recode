@@ -361,7 +361,7 @@ rich_text_get_face :: proc(
 	variant := family
 	if style.weight != 0 || style.italic {
 		variant = rich_text_font_variant(family, weight, style.italic)
-		if _, ok := TextLabel_Find_Builtin_Font(variant); !ok {
+		if !TextLabel_Builtin_Font_Exists(variant) {
 			variant = rich_text_font_variant("Roboto-Regular.ttf", weight, style.italic)
 		}
 	}
@@ -387,9 +387,7 @@ rich_text_get_face :: proc(
 			)
 		}
 	} else {
-		if data, ok := TextLabel_Find_Builtin_Font(variant); ok {
-			face = kineffi.Kine_Skia_Typeface_LoadFromMemory(raw_data(data), uintptr(len(data)))
-		}
+		face, _ = TextLabel_Load_Builtin_Typeface(variant)
 	}
 	doc.faces[strings.clone(variant)] = face
 	resolved := face if face != nil else label.stored_typeface

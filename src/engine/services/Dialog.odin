@@ -2,7 +2,7 @@
 package services
 
 import tracy "../util/odin-tracy"
-// wire:service global="DialogService"
+// wire:service
 
 import "core:fmt"
 import "core:strings"
@@ -35,8 +35,6 @@ DialogService :: struct {
 	thread_ref:       i32,
 }
 
-// Shared by PickFolder and PickFile: both dialogs resolve to a single
-// optional path, and only one dialog can be open at a time.
 dialog_result_callback :: proc "c" (userdata: rawptr, filelist: [^]cstring, filter: i32) {
 	context = tracy.DefaultContext()
 

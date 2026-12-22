@@ -1,7 +1,7 @@
 #+build !js
 package services
 
-// wire:service global="accountService"
+// wire:service
 
 import "core:encoding/json"
 import "core:fmt"

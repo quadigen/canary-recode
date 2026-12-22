@@ -250,6 +250,34 @@ Kine_VulkanCompositor_GetInfo(
     const KineVulkanCompositor* compositor,
     KineVulkanCompositorInfo* outInfo);
 
+typedef struct KineVulkanSharedImage {
+    void* image;
+    void* memory;
+    void* semaphore;
+    uint64_t allocationSize;
+    int32_t memoryFd;
+    int32_t semaphoreFd;
+    uint32_t width;
+    uint32_t height;
+    uint32_t format;
+    uint32_t layout;
+    uint32_t usage;
+    uint8_t deviceUUID[16];
+    uint8_t driverUUID[16];
+} KineVulkanSharedImage;
+
+KINE_VULKAN_COMPOSITOR_API int
+Kine_VulkanCompositor_CreateSharedImage(
+    KineVulkanCompositor* compositor,
+    uint32_t width,
+    uint32_t height,
+    KineVulkanSharedImage* outImage);
+
+KINE_VULKAN_COMPOSITOR_API void
+Kine_VulkanCompositor_DestroySharedImage(
+    KineVulkanCompositor* compositor,
+    KineVulkanSharedImage* image);
+
 
 KINE_VULKAN_COMPOSITOR_API int
 Kine_VulkanCompositor_MeshTerrainChunk(

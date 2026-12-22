@@ -353,6 +353,28 @@ struct AnalysisSession
 
 thread_local std::unique_ptr<AnalysisSession> cachedAnalysis;
 
+bool isInstanceType(Luau::TypeId type)
+{
+    for (int depth = 0; depth < 64; ++depth)
+    {
+        const auto* external = Luau::get<Luau::ExternType>(Luau::follow(type));
+        if (!external)
+            return false;
+        if (external->name == "Instance")
+            return true;
+        if (!external->parent)
+            return false;
+        type = *external->parent;
+    }
+    return false;
+}
+
+bool isDynamicChildLookup(const Luau::TypeError& error)
+{
+    const auto* unknown = Luau::get<Luau::UnknownProperty>(error);
+    return unknown && isInstanceType(unknown->table);
+}
+
 void setInteger(lua_State* state, const char* key, unsigned value)
 {
     lua_pushinteger(state, int(value));
@@ -393,7 +415,7 @@ extern "C" int kine_luau_typecheck(lua_State* state, const char* text, size_t si
         int index = 0;
         for (const Luau::TypeError& error : result.errors)
         {
-            if (error.moduleName != RootName || Luau::get<Luau::UnknownRequire>(error) || index >= 100)
+            if (error.moduleName != RootName || Luau::get<Luau::UnknownRequire>(error) || isDynamicChildLookup(error) || index >= 100)
                 continue;
 
             pushDiagnostic(state, error.location, Luau::get<Luau::SyntaxError>(error) ? "Syntax error" : "Type error",

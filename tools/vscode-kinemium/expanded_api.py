@@ -54,7 +54,7 @@ PROPERTY_OVERRIDES: dict[str, dict[str, str]] = {
     },
     'Workspace': {
         'CurrentCamera': 'Camera?', 'Terrain': 'Terrain?',
-        'Dimension': 'EnumDimension', 'FinishedReplicating': 'RBXScriptSignal',
+        'Dimension': 'EnumDimension', 'FinishedReplicating': 'KinemiumSignal',
     },
     'Workspace2D': {'Gravity': 'Vector2', 'BodyCount': 'number', 'ViewportSize': 'Vector2'},
     'Part': {
@@ -131,8 +131,8 @@ CLASS_METHODS: dict[str, dict[str, S]] = {
         'GetTags': S('instance: Instance', '{string}'),
         'GetTagged': S('tag: string', '{Instance}'),
         'GetAllTags': S('', '{string}'),
-        'GetInstanceAddedSignal': S('tag: string', 'RBXScriptSignal'),
-        'GetInstanceRemovedSignal': S('tag: string', 'RBXScriptSignal'),
+        'GetInstanceAddedSignal': S('tag: string', 'KinemiumSignal'),
+        'GetInstanceRemovedSignal': S('tag: string', 'KinemiumSignal'),
     },
     'Model': {
         'MoveTo': S('position: Vector3', '()'),
@@ -195,9 +195,9 @@ CLASS_METHODS: dict[str, dict[str, S]] = {
     'MessagingService': {
         'Publish': S('topic: string, payload: any', '()'),
         'PublishAsync': S('topic: string, payload: any', '()'),
-        'Subscribe': S('topic: string, callback: ((message: {Data: any, Sent: number, topic: string}) -> ())?', 'RBXScriptSignal | RBXScriptConnection'),
-        'SubscribeAsync': S('topic: string, callback: (message: {Data: any, Sent: number, topic: string}) -> ()', 'RBXScriptConnection'),
-        'Unsubscribe': S('topic: string, connection: RBXScriptConnection?', '()'),
+        'Subscribe': S('topic: string, callback: ((message: {Data: any, Sent: number, topic: string}) -> ())?', 'KinemiumSignal | KinemiumConnection'),
+        'SubscribeAsync': S('topic: string, callback: (message: {Data: any, Sent: number, topic: string}) -> ()', 'KinemiumConnection'),
+        'Unsubscribe': S('topic: string, connection: KinemiumConnection?', '()'),
         'UnsubscribeAll': S('topic: string?', '()'),
         'GetTopics': S('', '{string}'),
         'GetSubscribers': S('topic: string', '{number}'),

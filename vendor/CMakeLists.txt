@@ -48,6 +48,7 @@ set(KINE_FILAMENT_BACKEND VULKAN CACHE STRING "Use the unified Vulkan compositor
 set(KINE_FILAMENT_VULKAN_READBACK ON CACHE BOOL "Enable offscreen Filament ViewportFrame readback" FORCE)
 add_subdirectory(kine_render_shim)
 add_subdirectory(kine_skia)
+add_subdirectory(kine_servo)
 add_subdirectory(kine_vulkan_compositor)
 add_subdirectory(kine_gl_compositor)
 
@@ -303,6 +304,7 @@ endforeach()
 
                                                                
 set(KINE_COMPONENT_TARGETS
+    kine_html
     kine_shader_compiler
               
     kine_render_shim
@@ -368,6 +370,8 @@ foreach(_dep IN LISTS KINE_COMPONENT_TARGETS)
         endif()
     endif()
 endforeach()
+
+
 
                                                                               
                                                                          
@@ -550,6 +554,9 @@ else()
         string(APPEND _kine_linker_content "  ${_component_file}\n")
     endforeach()
     string(APPEND _kine_linker_content ")\n")
+    if(KINE_HTML_NATIVE_LIBS)
+        string(APPEND _kine_linker_content "INPUT (${KINE_HTML_NATIVE_LIBS})\n")
+    endif()
     file(GENERATE OUTPUT "${_kine_linker_script}" CONTENT "${_kine_linker_content}")
     add_custom_command(TARGET KinemiumLibs POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="StarterPack"
+// wire:service
 
 import classes "../classes"
 

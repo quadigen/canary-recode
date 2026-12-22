@@ -584,7 +584,7 @@ surfacegui_hit_test :: proc(
 		}
 
 		surface := cast(^SurfaceGui)object
-		if !surface.enabled || !surface.active {
+		if !surface.enabled || !surface.active || !Gui_Object_Can_Display(object) {
 			continue
 		}
 
@@ -630,7 +630,7 @@ surfacegui_hit_test_for :: proc(
 	canvas_x, canvas_y: f32,
 	ok: bool,
 ) {
-	if gui == nil || !gui.enabled || !gui.active {
+	if gui == nil || !gui.enabled || !gui.active || !Gui_Object_Can_Display(&gui.object) {
 		return
 	}
 
@@ -710,7 +710,7 @@ SurfaceGui_Step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 
 	renderer := ctx.renderer
 
-	if !gui.enabled {
+	if !gui.enabled || !Gui_Object_Can_Display(object) {
 		surfacegui_destroy_renderable(gui, renderer)
 		return
 	}

@@ -24,6 +24,7 @@ You can download the engine using the [github artifacts](https://github.com/quad
 - CMake + Ninja
 - A C/C++ toolchain (clang recommended on Linux/macOS, MSVC on Windows)
 - Vulkan SDK (1.4.304.1 or compatible)
+- [Rust](https://rustup.rs/) stable with Cargo (1.88 or newer) and libclang, for the Servo HTML renderer behind HTMLRenderer and the Monaco code editor. Without Cargo the build falls back to a stub and the code editor is unavailable; pass `-DKINE_REQUIRE_SERVO=ON` to make that an error
 - [Just](https://github.com/casey/just)
 - Platform dev libraries (Linux: X11/Wayland/GTK/WebKit dev packages; macOS: Homebrew)
 - SteamNetworkingSockets build requirements: OpenSSL 3 and Protocol Buffers (including `protoc`); standalone GameNetworkingSockets v1.6.1 is fetched by the native CMake build when not already installed

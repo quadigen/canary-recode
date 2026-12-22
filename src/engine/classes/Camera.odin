@@ -25,6 +25,7 @@ Camera :: struct {
 	mouse_sensitivity: f32,
 	mouse_captured:    bool,
 	mouse_look_active: bool,
+	subject_pending:   bool,
 	input_enabled:     bool,
 	scroll_step:       f32,
 	pending_scroll:    f32,
@@ -69,6 +70,7 @@ Camera_Init :: proc() -> Camera {
 		mouse_sensitivity = 0.003,
 		mouse_captured = false,
 		mouse_look_active = false,
+		subject_pending = false,
 		input_enabled = true,
 		scroll_step = 5,
 		pending_scroll = 0,
@@ -186,6 +188,15 @@ Camera_Update_Mouse_Look :: proc(camera: ^Camera, focused: bool) -> bool {
 }
 
 
+Camera_Set_Subject_Pending :: proc(camera: ^Camera, pending: bool) {
+	if camera == nil {return}
+	camera.subject_pending = pending
+	if pending {
+		Camera_Release_Mouse(camera)
+		camera.pending_scroll = 0
+	}
+}
+
 Camera_Add_Scroll :: proc(camera: ^Camera, steps: f32) {
 	if camera == nil {
 		return
@@ -214,6 +225,20 @@ camera_find_named_part :: proc(object: ^Object, name: string) -> ^Part {
 	return nil
 }
 
+camera_find_subject_root_in_ancestors :: proc(object: ^Object) -> ^Part {
+	for current := object; current != nil; current = current.parent {
+		if current.name == "HumanoidRootPart" && Is_A(current, "Part") {
+			return cast(^Part)current
+		}
+		if Is_A_Class(current, &CharacterModel_Class) {
+			if root := CharacterModel_Root(cast(^CharacterModel)current); root != nil {
+				return root
+			}
+		}
+	}
+	return nil
+}
+
 Camera_Find_Subject_Part :: proc(object: ^Object) -> ^Part {
 	if object == nil || object.destroyed {
 		return nil
@@ -229,7 +254,26 @@ Camera_Find_Subject_Part :: proc(object: ^Object) -> ^Part {
 		}
 	}
 
+
+	if Is_A(object, "Humanoid") {
+		if part := camera_find_subject_root_in_ancestors(object); part != nil {
+			return part
+		}
+	}
+
+
+	if registry := object.signal_registry; registry != nil && registry.camera_subject_part != nil {
+		if part := registry.camera_subject_part(registry.camera_subject_part_ctx, object);
+		   part != nil && !part.destroyed {
+			return part
+		}
+	}
+
 	if part := camera_find_named_part(object, "HumanoidRootPart"); part != nil {
+		return part
+	}
+
+	if part := camera_find_subject_root_in_ancestors(object); part != nil {
 		return part
 	}
 
@@ -288,6 +332,7 @@ Camera_Reset_To_Subject :: proc(camera: ^Camera) {
 		return
 	}
 
+	camera.subject_pending = false
 	position, ok := Camera_Get_Subject_Position(camera)
 	if !ok {
 		return
@@ -526,6 +571,9 @@ Camera_Update_World_To_View :: proc(camera: ^Camera, renderer: ^Renderer_Object)
 	if renderer.Filament != nil {
 		look := datatypes.CFrame_LookVector(camera.CFrame)
 		up := datatypes.CFrame_UpVector(camera.CFrame)
+		if kineffi.Kine_Filament_IsOpenGL(renderer.Filament) {
+			up = datatypes.Vec3_Negate(up)
+		}
 
 		kineffi.Kine_Filament_SetCameraPose(
 			renderer.Filament,
@@ -591,6 +639,14 @@ Camera_Step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 
 		Camera_Update_World_To_View(camera, ctx.renderer)
 
+		return
+	}
+
+
+	if camera.subject_pending && (camera.CameraSubject == nil || camera.CameraSubject.destroyed) {
+		Camera_Release_Mouse(camera)
+		camera.pending_scroll = 0
+		Camera_Update_World_To_View(camera, ctx.renderer)
 		return
 	}
 
@@ -671,6 +727,7 @@ Camera_clone :: proc(source: ^Object, destination: ^Object) {
 
 	dst.mouse_captured = false
 	dst.mouse_look_active = false
+	dst.subject_pending = false
 	dst.input_enabled = src.input_enabled
 }
 
@@ -1031,6 +1088,7 @@ Camera_Set :: proc(
 		camera.Focus = datatypes.Arg_CFrame(L, index, types)
 
 	case "CameraSubject":
+		camera.subject_pending = false
 		if vm.IsNil(L, index) {
 			camera.CameraSubject = nil
 			return true

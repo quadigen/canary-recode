@@ -1,5 +1,5 @@
 package services
-// wire:service global="LocalizationService"
+// wire:service
 
 import assetstore "../assetstore"
 import "core:encoding/json"

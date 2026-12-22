@@ -1,5 +1,5 @@
 package services
-// wire:service global="TweenService"
+// wire:service
 
 import "base:runtime"
 import "core:fmt"
@@ -266,9 +266,7 @@ apply_goal :: proc(tween: ^Tween, L: ^vm.State, eased: f64) {
 		return
 	}
 
-	// Tween callbacks run on the scheduler's VM thread, not necessarily the
-	// thread that created the tween. Preserve the creator's access grants so
-	// an otherwise-authorized tween can continue writing to its target.
+
 	previous_capabilities := vm.GetThreadSecurityCapabilities(L)
 	vm.SetThreadSecurityCapabilities(L, tween.security_capabilities)
 	defer vm.SetThreadSecurityCapabilities(L, previous_capabilities)

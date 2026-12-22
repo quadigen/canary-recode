@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="SoundService"
+// wire:service
 
 import audio "../audio"
 import kineffi "../bindings"

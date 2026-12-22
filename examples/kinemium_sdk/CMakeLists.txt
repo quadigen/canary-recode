@@ -164,3 +164,31 @@ foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
         "ARCHIVE_OUTPUT_DIRECTORY_${config_upper}" "${KINEMIUM_NATIVE_GUI_PLUGIN_OUTPUT_DIR}"
     )
 endforeach()
+
+if(WIN32)
+    file(GLOB KINEMIUM_SDK_RUNTIME_DLLS "${KINEMIUM_SDK_ROOT}/bin/*.dll")
+    set(_KinemiumRuntimeTargets
+        kinemium_sdk_example
+        kinemium_sdk_headless
+        kinemium_sdk_native_gui
+        kinemium_sdk_framebuffer
+        kinemium_sdk_framebuffer_formats
+        kinemium_sdk_aerodynamics
+        kinemium_sdk_windowed
+        kinemium_sdk_dynamic
+        kinemium_sdk_gpu_compute
+        kinemium_sdk_dynamic_windowed
+        kinemium_sdk_native_gui_plugin
+    )
+    foreach(_target IN LISTS _KinemiumRuntimeTargets)
+        if(TARGET ${_target})
+            foreach(_dll IN LISTS KINEMIUM_SDK_RUNTIME_DLLS)
+                add_custom_command(TARGET ${_target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${_dll}" "$<TARGET_FILE_DIR:${_target}>"
+                    VERBATIM
+                )
+            endforeach()
+        endif()
+    endforeach()
+endif()

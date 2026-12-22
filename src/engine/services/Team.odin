@@ -1,5 +1,5 @@
 package services
-// wire:service global="team"
+// wire:service
 
 import "core:strings"
 

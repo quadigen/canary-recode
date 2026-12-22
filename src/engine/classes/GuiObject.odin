@@ -175,8 +175,7 @@ gui_object_dispatch_native_input :: proc(gui: ^GuiObject, event: Gui_Input_Event
 	   gui.object.class == nil ||
 	   gui.object.class.gui_input == nil {return}
 
-	// Native GUI renderers (RmlUi, Ultralight, etc.) receive pointer coordinates
-	// in their own canvas space, not absolute window coordinates.
+
 	native_event := event
 	#partial switch event.type {
 	case .Mouse_Move, .Mouse_Button_Down, .Mouse_Button_Up, .Mouse_Wheel:
@@ -213,12 +212,12 @@ gui_object_set_native_input_focus :: proc(gui: ^GuiObject) {
 
 gui_object_native_modifiers :: proc(raw: u16) -> u32 {
 	result: u32
-	if (raw & 0x0003) != 0 {result |= 1 << 1} 	// shift
-	if (raw & 0x00c0) != 0 {result |= 1 << 0} 	// control
-	if (raw & 0x0300) != 0 {result |= 1 << 2} 	// alt
-	if (raw & 0x0c00) != 0 {result |= 1 << 3} 	// meta
-	if (raw & 0x2000) != 0 {result |= 1 << 4} 	// caps lock
-	if (raw & 0x1000) != 0 {result |= 1 << 5} 	// num lock
+	if (raw & 0x0003) != 0 {result |= 1 << 1}
+	if (raw & 0x00c0) != 0 {result |= 1 << 0}
+	if (raw & 0x0300) != 0 {result |= 1 << 2}
+	if (raw & 0x0c00) != 0 {result |= 1 << 3}
+	if (raw & 0x2000) != 0 {result |= 1 << 4}
+	if (raw & 0x1000) != 0 {result |= 1 << 5}
 	return result
 }
 
@@ -610,6 +609,13 @@ GuiObject_get :: proc(
 	return true
 }
 
+Gui_Object_Can_Display :: proc(object: ^Object) -> bool {
+	if object == nil || object.destroyed {return false}
+	registry := object.signal_registry
+	if registry == nil || registry.screen_gui_can_display == nil {return true}
+	return registry.screen_gui_can_display(object, registry.data_model)
+}
+
 GuiObject_effectively_visible :: proc(gui: ^GuiObject) -> bool {
 	if gui == nil || gui.destroyed || !gui.visible {
 		return false
@@ -623,7 +629,12 @@ GuiObject_effectively_visible :: proc(gui: ^GuiObject) -> bool {
 		} else if Is_A_Class(current, &ScreenGui_Class) {
 			if !ScreenGui_Is_Visible(cast(^ScreenGui)current) {return false}
 		} else if Is_A_Class(current, &SurfaceGui_Class) {
-			if !(cast(^SurfaceGui)current).enabled {return false}
+			if !(cast(^SurfaceGui)current).enabled ||
+			   !Gui_Object_Can_Display(current) {return false}
+		} else if Is_A_Class(current, &BillboardGui_Class) {
+			if !(cast(^BillboardGui)current).enabled || !Gui_Object_Can_Display(current) {
+				return false
+			}
 		}
 
 		current = current.parent
@@ -1319,6 +1330,7 @@ GuiObject_find_topmost :: proc(
 			gui := cast(^GuiObject)object
 			if !gui.visible ||
 			   gui_object_in_layer_collector(gui) ||
+			   !Gui_Object_Can_Display(object) ||
 			   !GuiObject_accepts_pointer(gui) {
 				continue
 			}
@@ -1899,9 +1911,6 @@ GuiObject_Handle_Event :: proc(
 		}
 
 	case .MOUSE_WHEEL:
-		// SDL's wheel-event coordinates can be stale or reported in a different
-		// coordinate space by some Wayland compositors. Query the current pointer
-		// position, which is also what mouse-motion and button hit-testing use.
 		mouse_x, mouse_y: f32
 		_ = sdl3.GetMouseState(&mouse_x, &mouse_y)
 		hit := GuiObject_hit_test(registry, mouse_x, mouse_y)
@@ -2762,9 +2771,7 @@ Update_GUI_Layout :: proc(registry: ^Registry, width, height: i32, delta_time: f
 	gui_layout_registry = registry
 }
 
-// Computed layout properties must be current when scripts read them. Deferred
-// tasks resume before the Render2D layout pass, so without this flush a
-// task.wait() callback can observe the previous frame's AbsoluteContentSize.
+
 Gui_Layout_Ensure_Updated :: proc(registry: ^Registry) {
 	if registry == nil ||
 	   gui_layout_solving ||

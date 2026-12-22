@@ -1,5 +1,5 @@
 package services
-// wire:service global="memoryStoreService"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"

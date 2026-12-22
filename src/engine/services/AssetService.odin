@@ -2,6 +2,7 @@ package services
 // wire:service
 
 import "core:c"
+import "core:fmt"
 import "core:strings"
 import stb "vendor:stb/image"
 
@@ -38,7 +39,8 @@ asset_service_get :: proc(
 	key: string,
 ) -> bool {
 	switch key {
-	case "CreateImage",
+	case "ImportFile",
+	     "CreateImage",
 	     "CreateImageAsync",
 	     "CreateEditableImage",
 	     "CreateEditableMesh",
@@ -68,6 +70,23 @@ asset_service_namecall :: proc(
 	source_owned := false
 	defer if source_owned {delete(source_uri)}
 	switch method {
+	case "ImportFile":
+		when ODIN_OS != .JS {
+			if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+				return vm.RaiseError(L, "AssetService:ImportFile requires internal privileges"),
+					true
+			}
+			uri, _, message := AssetService_Import_Native(vm.ArgString(L, 2))
+			if message != "" {
+				defer delete(message)
+				return vm.RaiseError(L, fmt.tprintf("AssetService:ImportFile: %s", message)), true
+			}
+			vm.PushString(L, uri)
+			delete(uri)
+			return 1, true
+		} else {
+			return vm.RaiseError(L, "AssetService:ImportFile is unavailable in the browser"), true
+		}
 	case "CreateSurfaceAppearanceAsync":
 		if !vm.IsTable(L, 2) {return vm.RaiseError(L, "expected surface appearance content"), true}
 		created, ok := classes.Push_New(object.signal_registry, &vm.VM{L = L}, "SurfaceAppearance")

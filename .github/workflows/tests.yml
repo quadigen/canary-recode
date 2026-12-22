@@ -68,6 +68,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             clang \
+            libclang-dev \
             cmake \
             git \
             glslc \
@@ -154,7 +155,24 @@ jobs:
             vendor/build/**/*.dylib
             vendor/build/**/*.dll
             vendor/build/lib/*.anchor
-          key: native-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.skia.outputs.cache-key }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.dependency-hash.outputs.workspace }}
+            !vendor/build/kine_servo-target/**
+          key: native-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.skia.outputs.cache-key }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.dependency-hash.outputs.workspace }}
+
+      - name: Set up Rust (Servo HTML backend)
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo downloads (Servo HTML backend)
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/kine_servo/Cargo.lock') }}
+          restore-keys: |
+            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Setup sccache
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -191,6 +209,8 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DPORTABLE=ON \
+            -DKINE_REQUIRE_SERVO=ON \
+            -DKINE_SERVO_JOBS="$(nproc)" \
             -DCMAKE_AR=/usr/bin/ar \
             -DCMAKE_RANLIB=/usr/bin/ranlib \
             -DINTERPROCEDURAL_OPTIMIZATION=OFF
@@ -273,6 +293,7 @@ jobs:
           required=(
             vendor/build/lib/KinemiumLibs.a
             vendor/build/lib/kine_luau.a
+            vendor/build/lib/libkine_html.a
             vendor/build/vendor/luau/libLuau.Compiler.a
             vendor/build/vendor/luau/libLuau.VM.a
             vendor/build/_deps/tracy-build/libTracyClient.a
@@ -280,6 +301,11 @@ jobs:
           for library in "${required[@]}"; do
             test -f "$library" || { echo "Missing native library: $library" >&2; exit 1; }
           done
+          html_size=$(stat -c %s vendor/build/lib/libkine_html.a)
+          if (( html_size < 50 * 1024 * 1024 )); then
+            echo "libkine_html.a is $html_size bytes; the Servo HTML backend was replaced by the stub" >&2
+            exit 1
+          fi
           find vendor/build/_deps/sdl3-build -maxdepth 1 -type f \
             -name 'libSDL3.so*' -print -quit | grep -q . || {
               echo "Missing shared SDL3 library" >&2
@@ -297,6 +323,7 @@ jobs:
             vendor/build/**/*.dylib
             vendor/build/**/*.dll
             vendor/build/lib/*.anchor
+            !vendor/build/kine_servo-target/**
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
 
       - name: Save Odin vendor libraries

@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SDK_BUILD_DIR = ROOT / "build" / "kinemium-sdk-package"
 
 
 def run(*args, env=None):
@@ -18,42 +19,83 @@ def pkg_config(*args):
 
 
 def static_link_flags(extra_flags):
-    probe = ROOT / "build" / "kinemium_static_link_probe.so"
+    system = platform.system()
+    suffix = ".dll" if system == "Windows" else ".dylib" if system == "Darwin" else ".so"
+    probe = SDK_BUILD_DIR / f"kinemium_static_link_probe{suffix}"
     command = [
         "odin", "build", ROOT / "src/shared_library", "-build-mode:shared",
-        f"-out:{probe}", f"-extra-linker-flags:{extra_flags}", "-print-linker-flags",
+        f"-out:{probe}", "-print-linker-flags",
     ]
+    if extra_flags:
+        command.insert(-1, f"-extra-linker-flags:{extra_flags}")
     output = subprocess.check_output(command, text=True, stderr=subprocess.STDOUT)
-    linker_line = next(
-        line for line in reversed(output.splitlines())
-        if line.startswith(("clang ", "cc ", "gcc "))
-    )
-    arguments = shlex.split(linker_line)
-    output_index = arguments.index("-o")
-    flags = arguments[output_index + 2:]
+
+    windows = system == "Windows"
+    linker_names = {
+        "link", "link.exe", "lld-link", "lld-link.exe",
+        "clang", "clang.exe", "clang-cl", "clang-cl.exe", "clang++", "cc", "gcc",
+    } if windows else {"clang", "cc", "gcc"}
+    linker_line = None
+    for line in reversed(output.splitlines()):
+        candidate = line.strip()
+        if not candidate:
+            continue
+        try:
+            words = shlex.split(candidate, posix=not windows)
+        except ValueError:
+            continue
+        if not words:
+            continue
+        executable = words[0].strip('"').replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if executable in linker_names:
+            linker_line = candidate
+            break
+    if not linker_line:
+        raise RuntimeError("Could not locate the linker command in odin linker output")
+
+    arguments = shlex.split(linker_line, posix=not windows)
+    arguments = [argument.strip('"') for argument in arguments]
+    if "-o" in arguments:
+        output_index = arguments.index("-o")
+        flags = arguments[output_index + 2:]
+    elif windows:
+        flags = [
+            argument for argument in arguments[1:]
+            if not argument.lower().startswith(("/out:", "/implib:"))
+            and argument.lower() not in ("/dll", "/nologo")
+        ]
+    else:
+        raise RuntimeError("The linker command did not contain an output argument")
+
     return [
         flag for flag in flags
-        if flag not in ("-shared", "-dynamiclib", "-Wl,-rpath,$ORIGIN")
-        and not flag.startswith("-Wl,-init,")
-        and not flag.startswith("-Wl,-fini,")
-        and not flag.startswith("-Wl,-rpath,")
+        if flag not in ("-shared", "-dynamiclib", "-Wl,-rpath,$ORIGIN", "/DLL", "/NOLOGO")
+        and not flag.startswith(("-Wl,-init,", "-Wl,-fini,", "-Wl,-rpath,"))
+        and not flag.lower().startswith(("/out:", "/implib:"))
+        and not flag.lower().endswith((".o", ".obj"))
     ]
 
 
 def write_static_dependency_metadata(output, flags):
+    windows = platform.system() == "Windows"
     link_dirs = []
     link_options = []
     link_libraries = []
-    for flag in flags:
-        if flag.startswith("-L"):
+    for raw_flag in flags:
+        flag = raw_flag.strip('"')
+        if windows and flag.lower().startswith(("/libpath:", "-libpath:")):
+            link_dirs.append(flag.split(":", 1)[1])
+        elif flag.startswith("-L"):
             link_dirs.append(flag[2:])
-        elif flag.startswith("-Wl,"):
+        elif flag.startswith("-Wl,") or (windows and flag.startswith("/")):
             link_options.append(flag)
         elif flag == "-lGameNetworkingSockets":
             link_libraries.append("Kinemium::GameNetworkingSockets")
         elif flag.startswith("-l:/"):
             path = Path(flag[3:])
             link_libraries.append(str(path) if path.is_file() else flag)
+        elif flag.lower().endswith((".lib", ".a", ".dll.a", ".so", ".dylib", ".obj")):
+            link_libraries.append(flag)
         else:
             link_libraries.append(flag)
 
@@ -77,6 +119,9 @@ def write_static_dependency_metadata(output, flags):
     ]
     (output / "lib/cmake/Kinemium/KinemiumStaticDependencies.cmake").write_text("\n".join(cmake))
 
+    if windows:
+        return
+
     private_flags = shlex.join(flags)
     pkg_text = (
         "prefix=$" + "{pcfiledir}/../..\n"
@@ -94,27 +139,59 @@ def build(output):
     system = platform.system()
     if system == "Linux":
         library = "libkinemium.so"
+        shared_directory = "lib"
         static_library = "libkinemium_static.a"
         flags = f"-L{ROOT / 'vendor/build/lib'} -Wl,-rpath,$ORIGIN:$ORIGIN/../vendor/build/lib"
     elif system == "Darwin":
         library = "libkinemium.dylib"
+        shared_directory = "lib"
         static_library = "libkinemium_static.a"
         flags = f"-L{ROOT / 'vendor/build/lib'} -Wl,-rpath,@loader_path"
+    elif system == "Windows":
+        library = "kinemium.dll"
+        shared_directory = "bin"
+        static_library = "kinemium_static.lib"
+        flags = ""
     else:
-        raise RuntimeError(f"Unsupported host: {system}")
+        raise RuntimeError(f"Unsupported host: {system}. The C SDK supports Windows, macOS and Linux.")
 
     for directory in ("include", "lib", "examples", "bin", "lib/pkgconfig", "lib/cmake/Kinemium"):
         (output / directory).mkdir(parents=True, exist_ok=True)
-    (ROOT / "build").mkdir(exist_ok=True)
+    SDK_BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
     run("python3", ROOT / "tools/generate_kinemium_runtime_loader.py", "--check")
-    run("odin", "build", ROOT / "src/shared_library", "-build-mode:shared",
-        f"-out:{ROOT / 'build' / library}", f"-extra-linker-flags:{flags}")
+    shared_command = [
+        "odin", "build", ROOT / "src/shared_library", "-build-mode:shared",
+        f"-out:{SDK_BUILD_DIR / library}",
+    ]
+    if flags:
+        shared_command.append(f"-extra-linker-flags:{flags}")
+    run(*shared_command)
     run("odin", "build", ROOT / "src/shared_library", "-build-mode:static",
-        f"-out:{ROOT / 'build' / static_library}")
+        f"-out:{SDK_BUILD_DIR / static_library}")
 
-    shutil.copy2(ROOT / "build" / library, output / "lib" / library)
-    shutil.copy2(ROOT / "build" / static_library, output / "lib" / static_library)
+    shared_library_path = SDK_BUILD_DIR / library
+    static_library_path = SDK_BUILD_DIR / static_library
+    if not shared_library_path.is_file() or not static_library_path.is_file():
+        raise RuntimeError("Odin did not produce both the shared and static Kinemium SDK libraries")
+    shutil.copy2(shared_library_path, output / shared_directory / library)
+    shutil.copy2(static_library_path, output / "lib" / static_library)
+
+    if system == "Windows":
+        import_candidates = (
+            SDK_BUILD_DIR / "kinemium.lib",
+            SDK_BUILD_DIR / "libkinemium.lib",
+            SDK_BUILD_DIR / "libkinemium.dll.a",
+            SDK_BUILD_DIR / "kinemium.dll.a",
+        )
+        import_library = next((candidate for candidate in import_candidates if candidate.is_file()), None)
+        if import_library is None:
+            raise RuntimeError(
+                "Windows SDK build did not produce a Kinemium DLL import library "
+                "(expected kinemium.lib or libkinemium.dll.a)"
+            )
+        import_name = "libkinemium.dll.a" if import_library.name.endswith(".dll.a") else "kinemium.lib"
+        shutil.copy2(import_library, output / "lib" / import_name)
 
     for filename in ("kinemium.h", "kinemium_game.h", "kinemium_plugin.h", "kinemium_runtime.h",
                      "kinemium_runtime_symbols.h"):
@@ -145,25 +222,65 @@ def build(output):
         shutil.copy2(ROOT / source, destination)
     shutil.copy2(ROOT / "docs/sdk/README.md", output / "README.md")
 
-    (output / "lib/pkgconfig/kinemium.pc").write_text(
-        "prefix=$" + "{pcfiledir}/../..\nlibdir=$" + "{prefix}/lib\nincludedir=$" + "{prefix}/include\n"
-        "\nName: kinemium\nDescription: Kinemium Unified Native C SDK ABI 2\n"
-        "Version: 2.7.0\nLibs: -L$" + "{libdir} -lkinemium\nCflags: -I$" + "{includedir}\n"
-    )
+    if system != "Windows":
+        (output / "lib/pkgconfig/kinemium.pc").write_text(
+            "prefix=$" + "{pcfiledir}/../..\nlibdir=$" + "{prefix}/lib\nincludedir=$" + "{prefix}/include\n"
+            "\nName: kinemium\nDescription: Kinemium Unified Native C SDK ABI 2\n"
+            "Version: 2.7.0\nLibs: -L$" + "{libdir} -lkinemium\nCflags: -I$" + "{includedir}\n"
+        )
     shutil.copy2(ROOT / "examples/kinemium_sdk/KinemiumConfig.cmake",
                  output / "lib/cmake/Kinemium/KinemiumConfig.cmake")
 
-    socket = ROOT / "vendor/build/lib/libGameNetworkingSockets.so"
-    if socket.is_file():
-        shutil.copy2(socket.resolve(), output / "lib" / socket.name)
+    if system == "Windows":
+        gns_root = Path(os.environ.get("KINE_GNS_INSTALLED", ""))
+        runtime_directories = (
+            ROOT / "vendor/build/bin",
+            ROOT / "vendor/build/lib",
+            gns_root / "x64-windows/bin",
+            gns_root / "bin",
+        )
+        copied_runtime = set()
+        for directory in runtime_directories:
+            if not directory.is_dir():
+                continue
+            for candidate in directory.glob("*.dll"):
+                if candidate.name.lower() in copied_runtime:
+                    continue
+                shutil.copy2(candidate, output / "bin" / candidate.name)
+                copied_runtime.add(candidate.name.lower())
+        if "gamenetworkingsockets.dll" not in copied_runtime:
+            raise RuntimeError(
+                "Windows SDK packaging could not find GameNetworkingSockets.dll. "
+                "Set KINE_GNS_INSTALLED to the vcpkg installed directory."
+            )
 
-    if shutil.which("strip") and os.environ.get("KINEMIUM_SDK_KEEP_SYMBOLS") != "1":
-        subprocess.run(["strip", "--strip-debug", str(output / "lib" / library)], check=False)
+        import_candidates = (
+            ROOT / "vendor/build/lib/GameNetworkingSockets.lib",
+            gns_root / "x64-windows/lib/GameNetworkingSockets.lib",
+            gns_root / "lib/GameNetworkingSockets.lib",
+        )
+        import_library = next((candidate for candidate in import_candidates if candidate.is_file()), None)
+        if import_library is None:
+            raise RuntimeError(
+                "Windows SDK packaging could not find GameNetworkingSockets.lib. "
+                "Set KINE_GNS_INSTALLED to the vcpkg installed directory."
+            )
+        shutil.copy2(import_library, output / "lib" / import_library.name)
+    else:
+        socket_suffix = ".dylib" if system == "Darwin" else ".so"
+        socket = ROOT / "vendor/build/lib" / f"libGameNetworkingSockets{socket_suffix}"
+        if socket.is_file():
+            shutil.copy2(socket.resolve(), output / "lib" / socket.name)
+
+    shared_package_path = output / shared_directory / library
+    static_package_path = output / "lib" / static_library
+    if system != "Windows" and shutil.which("strip") and os.environ.get("KINEMIUM_SDK_KEEP_SYMBOLS") != "1":
+        subprocess.run(["strip", "--strip-debug", str(shared_package_path)], check=False)
 
     run("python3", ROOT / "tests/sdk/verify_exports.py",
-        output / "include/kinemium.h", output / "lib" / library)
+        output / "include/kinemium.h", shared_package_path)
     run("python3", ROOT / "tests/sdk/verify_exports.py",
-        output / "include/kinemium.h", output / "lib" / static_library, "--static")
+        output / "include/kinemium.h", static_package_path, "--static")
 
     link_flags = static_link_flags(flags)
     write_static_dependency_metadata(output, link_flags)
@@ -187,11 +304,11 @@ def build(output):
             "-DKINEMIUM_STATIC", examples / "headless.c",
             libdir / static_library, *link_flags,
             "-Wl,-rpath,$ORIGIN/../lib",
-            "-o", ROOT / "build" / "kinemium_sdk_static_headless")
+            "-o", SDK_BUILD_DIR / "kinemium_sdk_static_headless")
         static_env = os.environ.copy()
         static_env["LD_LIBRARY_PATH"] = str(libdir) + os.pathsep + static_env.get("LD_LIBRARY_PATH", "")
-        run(ROOT / "build" / "kinemium_sdk_static_headless", env=static_env)
-        (ROOT / "build" / "kinemium_sdk_static_headless").unlink(missing_ok=True)
+        run(SDK_BUILD_DIR / "kinemium_sdk_static_headless", env=static_env)
+        (SDK_BUILD_DIR / "kinemium_sdk_static_headless").unlink(missing_ok=True)
 
         run("cc", "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", *inc,
             examples / "native_gui_demo.c", "-L" + str(libdir), "-lkinemium",
@@ -222,6 +339,18 @@ def build(output):
 
         run("cc", "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
             *inc, "-fsyntax-only", examples / "class_gui.c", examples / "native_game.c")
+    elif system in ("Windows", "Darwin"):
+        example_build = SDK_BUILD_DIR / f"cmake-{system.lower()}"
+        run("cmake", "-S", ROOT / "examples/kinemium_sdk", "-B", example_build,
+            f"-DKINEMIUM_SDK_ROOT={output}", "-DKINEMIUM_USE_STATIC=OFF")
+        run("cmake", "--build", example_build, "--config", "Release", "--parallel")
+
+        for candidate in example_build.rglob("*"):
+            if not candidate.is_file() or not candidate.name.startswith("kinemium_sdk_"):
+                continue
+            if candidate.suffix.lower() not in (".exe", ""):
+                continue
+            shutil.copy2(candidate, output / "bin" / candidate.name)
 
     print(f"Kinemium SDK package: {output}")
 

@@ -80,7 +80,7 @@ TextLabel :: struct {
 	truncate_at_end:          bool,
 }
 
-TextLabel_Resolve_Font_Memory :: proc(family: string) -> (data: []u8, ok: bool) {
+TextLabel_Resolve_Builtin_Font_Name :: proc(family: string) -> (name: string, ok: bool) {
 	resolved_family := family
 
 	if len(resolved_family) == 0 {
@@ -89,28 +89,76 @@ TextLabel_Resolve_Font_Memory :: proc(family: string) -> (data: []u8, ok: bool) 
 
 	switch resolved_family {
 	case "rbxasset://fonts/families/RobotoMono.json":
-		return TextLabel_Find_Builtin_Font("RobotoMono-Regular.ttf")
+		return "RobotoMono-Regular.ttf", true
 	case "rbxasset://fonts/families/Montserrat.json":
-		return TextLabel_Find_Builtin_Font("Montserrat-Regular.ttf")
+		return "Montserrat-Regular.ttf", true
 	case "rbxasset://fonts/families/Inconsolata.json":
-		return TextLabel_Find_Builtin_Font("Inconsolata-Regular.ttf")
+		return "Inconsolata-Regular.ttf", true
 	case "rbxasset://fonts/families/Arial.json", "rbxasset://fonts/families/LegacyArial.json":
-		return TextLabel_Find_Builtin_Font("Arimo-Regular.ttf")
+		return "Arimo-Regular.ttf", true
 	case "rbxasset://fonts/families/GothamSSm.json":
-		return TextLabel_Find_Builtin_Font("Montserrat-Regular.ttf")
+		return "Montserrat-Regular.ttf", true
 	case "rbxasset://fonts/families/SourceSansPro.json":
-		return TextLabel_Find_Builtin_Font("SourceSans3-Regular.ttf")
+		return "SourceSans3-Regular.ttf", true
 	case "rbxasset://fonts/families/Zekton.json":
-		return TextLabel_Find_Builtin_Font("Michroma-Regular.ttf")
+		return "Michroma-Regular.ttf", true
 	}
 	if !strings.has_prefix(resolved_family, BUILTIN_FONT_PREFIX) {
-		return nil, false
+		return "", false
 	}
 
-	name := resolved_family[len(BUILTIN_FONT_PREFIX):]
-
-	return TextLabel_Find_Builtin_Font(name)
+	return resolved_family[len(BUILTIN_FONT_PREFIX):], true
 }
+
+TextLabel_Find_Builtin_Font_Alias :: proc(name: string) -> (alias: ^Builtin_Font_Alias, ok: bool) {
+	for &entry in BUILTIN_FONT_ALIASES {
+		if entry.name == name {return &entry, true}
+	}
+	return nil, false
+}
+
+TextLabel_Builtin_Font_Exists :: proc(name: string) -> bool {
+	if _, ok := TextLabel_Find_Builtin_Font(name); ok {return true}
+	alias, aliased := TextLabel_Find_Builtin_Font_Alias(name)
+	if !aliased {return false}
+	_, ok := TextLabel_Find_Builtin_Font(alias.variable)
+	return ok
+}
+
+TextLabel_Builtin_Font_File :: proc(name: string) -> string {
+	when ODIN_OS != .JS {
+		if _, ok := TextLabel_Find_Builtin_Font(name); ok {return name}
+	}
+	if alias, ok := TextLabel_Find_Builtin_Font_Alias(name); ok {return alias.variable}
+	return name
+}
+
+TextLabel_Load_Builtin_Typeface :: proc(name: string) -> (face: ^kineffi.KineSkiaTypeface, found: bool) {
+	if data, ok := TextLabel_Find_Builtin_Font(name); ok {
+		if len(data) == 0 {return nil, true}
+		return kineffi.Kine_Skia_Typeface_LoadFromMemory(&data[0], uintptr(len(data))), true
+	}
+	alias, aliased := TextLabel_Find_Builtin_Font_Alias(name)
+	if !aliased {return nil, false}
+	data, ok := TextLabel_Find_Builtin_Font(alias.variable)
+	if !ok || len(data) == 0 {return nil, false}
+	tags: [len(alias.axes)]u32
+	values: [len(alias.axes)]f32
+	for i in 0 ..< int(alias.axis_count) {
+		tags[i] = alias.axes[i].tag
+		values[i] = alias.axes[i].value
+	}
+	return kineffi.Kine_Skia_Typeface_LoadFromMemoryWithVariation(
+			&data[0],
+			uintptr(len(data)),
+			&tags[0],
+			&values[0],
+			alias.axis_count,
+		),
+		true
+}
+
+
 
 TEXT_LABEL_FALLBACK_FONTS :: [?]string {
 	"NotoNaskhArabicUI-Regular.ttf",
@@ -173,20 +221,20 @@ TextLabel_Load_Typeface_From_Family :: proc(family: string) -> ^kineffi.KineSkia
 	when ODIN_OS == .JS {
 		if strings.has_prefix(resolved_family, BUILTIN_FONT_PREFIX) ||
 		   resolved_family == "rbxasset://fonts/families/RobotoMono.json" {
-			path := resolved_family
-			if path ==
-			   "rbxasset://fonts/families/RobotoMono.json" {path = "builtin://fonts/RobotoMono-Regular.ttf"}
+			name := "RobotoMono-Regular.ttf"
+			if resolved_family !=
+			   "rbxasset://fonts/families/RobotoMono.json" {name = resolved_family[len(BUILTIN_FONT_PREFIX):]}
+			path := strings.concatenate({BUILTIN_FONT_PREFIX, TextLabel_Builtin_Font_File(name)})
+			defer delete(path)
 			cpath := strings.clone_to_cstring(path)
 			defer delete(cpath)
 			return kineffi.Kine_Skia_Typeface_LoadFromFile(cpath)
 		}
 	}
-	if data, ok := TextLabel_Resolve_Font_Memory(resolved_family); ok {
-		if len(data) == 0 {
-			return nil
+	if name, ok := TextLabel_Resolve_Builtin_Font_Name(resolved_family); ok {
+		if face, found := TextLabel_Load_Builtin_Typeface(name); found {
+			return face
 		}
-
-		return kineffi.Kine_Skia_Typeface_LoadFromMemory(&data[0], uintptr(len(data)))
 	}
 
 	if data, found := assetstore.Resolve_Bytes(resolved_family); found && len(data) > 0 {

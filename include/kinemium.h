@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 12u
+#define KINEMIUM_ABI_MINOR 13u
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -285,6 +285,10 @@ KINEMIUM_API bool Kinemium_SetFramebufferEx(Kinemium_Context *context, const voi
 KINEMIUM_API bool Kinemium_ResizeRenderer(Kinemium_Context *context, int32_t width, int32_t height);
 KINEMIUM_API bool Kinemium_GetRendererSize(Kinemium_Context *context, int32_t *width, int32_t *height);
 KINEMIUM_API void *Kinemium_GetNativeRenderer(Kinemium_Context *context);
+/* Returns the borrowed filament::Scene* for this context's renderer as an opaque pointer.
+   The pointer is NULL when the context has no renderer and remains valid only until
+   Kinemium_Destroy(context). The SDK does not transfer ownership of the Filament scene. */
+KINEMIUM_API void *Kinemium_GetFilamentScene(Kinemium_Context *context);
 /* Copies the latest headless GUI frame as premultiplied RGBA8. row_bytes includes any row padding.
    Pass a null buffer to query required_bytes and row_bytes before allocating. */
 KINEMIUM_API bool Kinemium_CopyHeadlessPixels(Kinemium_Context *context, void *buffer,

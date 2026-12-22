@@ -619,7 +619,7 @@ For example, a service can opt into a global with:
 
 ```odin
 package services
-// wire:service global="counterService"
+// wire:service
 ```
 
 Without the `global` option, it is still accessible through `game:GetService("CounterService")`; the global is optional.

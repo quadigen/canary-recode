@@ -106,6 +106,12 @@ Restore_Map :: proc(
 	for source in root.children {
 		class_name := classes.Get_Class_Name(source)
 		if !classes.Is_A(source, "Service") || !Map_Content_Service(class_name) {continue}
+
+
+		if keep_scenes && class_name == "SharedStorage" {
+			classes.Destroy_Hierarchy(source)
+			continue
+		}
 		if class_name not_in saved_services || source.name == class_name {
 			saved_services[class_name] = source
 		}
@@ -187,6 +193,7 @@ Restore_Map :: proc(
 Clear_Map_Content :: proc(registry: ^Registry, L: ^vm.State) {
 	clear_editor_selection(registry, L)
 	for name in MAP_CONTENT_SERVICES {
+		if name == "SharedStorage" {continue}
 		target := Ensure_Service(registry, name)
 		if target == nil {continue}
 		for i := len(target.children) - 1; i >= 0; i -= 1 {

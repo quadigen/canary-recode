@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="marketplaceService"
+// wire:service
 
 import "core:strings"
 

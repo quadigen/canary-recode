@@ -621,7 +621,7 @@ read_f32 :: proc(r: ^Reader) -> (f32, bool) {
 
 PATH2D_POINT_BYTES :: 3 * 4 * 4
 
-// Control points are three UDim2s (scale, offset per axis) of f32 each.
+
 read_path2d_control_points :: proc(r: ^Reader, object: ^classes.Object) -> bool {
 	tag, tag_ok := read_u8(r)
 	length, length_ok := read_var_u32(r)
@@ -2661,7 +2661,6 @@ write_instance :: proc(
 	}
 	for property in properties {
 
-
 		if classes.Is_A_Class(object, &classes.Part_Class) && property == "BrickColor" {
 			continue
 		}
@@ -3388,6 +3387,16 @@ read_instance :: proc(
 			)
 		}
 		value_index := vm.StackTop(L)
+
+
+		if key == "UniqueId" {
+			if registry.datatypes != nil &&
+			   vm.IsUserdataType(L, value_index, &registry.datatypes.unique_id) {
+				object.unique_id = datatypes.Arg_UniqueId(L, value_index, registry.datatypes)
+			}
+			vm.Pop(L)
+			continue
+		}
 
 		if key == "IsLoaded" ||
 		   unsupported_class != "" ||

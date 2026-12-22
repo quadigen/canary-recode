@@ -1,5 +1,5 @@
 package services
-// wire:service global="terrain"
+// wire:service
 
 import assetstore "../assetstore"
 import kineffi "../bindings"

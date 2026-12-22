@@ -70,6 +70,7 @@ typedef unsigned char KGLboolean;
 #define KGL_LINK_STATUS          0x8B82
 #define KGL_INFO_LOG_LENGTH      0x8B84
 #define KGL_FRAMEBUFFER          0x8D40
+#define KGL_FRAMEBUFFER_BINDING   0x8CA6
 #define KGL_COLOR_ATTACHMENT0    0x8CE0
 #define KGL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define KGL_RENDERER             0x1F01
@@ -121,6 +122,8 @@ typedef void (SDLCALL *PFN_glUniform1i)(KGLint, KGLint);
 typedef void (SDLCALL *PFN_glUniform2f)(KGLint, KGLfloat, KGLfloat);
 typedef void (SDLCALL *PFN_glUniform4f)(KGLint, KGLfloat, KGLfloat, KGLfloat, KGLfloat);
 typedef const unsigned char *(SDLCALL *PFN_glGetString)(KGLenum);
+typedef void (SDLCALL *PFN_glGetIntegerv)(KGLenum, KGLint *);
+typedef void (SDLCALL *PFN_glReadPixels)(KGLint, KGLint, KGLsizei, KGLsizei, KGLenum, KGLenum, void *);
 
 struct KineGLProcs {
 	PFN_glCreateShader CreateShader;
@@ -166,6 +169,8 @@ struct KineGLProcs {
 	PFN_glBlendFunc BlendFunc;
 	PFN_glActiveTexture ActiveTexture;
 	PFN_glGetString GetString;
+	PFN_glGetIntegerv GetIntegerv;
+	PFN_glReadPixels ReadPixels;
 	bool loaded;
 };
 
@@ -225,6 +230,8 @@ static bool kine_gl_load_procs(char *error, size_t errorSize) {
 	KINE_GL_REQUIRE(BlendFunc, "glBlendFunc");
 	KINE_GL_REQUIRE(ActiveTexture, "glActiveTexture");
 	KINE_GL_REQUIRE(GetString, "glGetString");
+	KINE_GL_REQUIRE(GetIntegerv, "glGetIntegerv");
+	KINE_GL_REQUIRE(ReadPixels, "glReadPixels");
 #undef KINE_GL_REQUIRE
 
 	g_procs.loaded = true;
@@ -687,6 +694,35 @@ extern "C" void Kine_GL_Compositor_SetViewportRect(
 	c->viewportHeight = height;
 }
 
+extern "C" int Kine_GL_Compositor_ReadTexturePixels(
+	KineGLCompositor *c,
+	uint32_t textureId,
+	uint8_t *outRGBA,
+	size_t outCapacity) {
+	if (!c || !c->ready || textureId == 0 || !outRGBA) return 0;
+	const size_t required = size_t(c->width) * size_t(c->height) * 4u;
+	if (outCapacity < required) return 0;
+
+	SDL_GL_MakeCurrent(c->window, c->glContext);
+	KGLint previousFramebuffer = 0;
+	g_procs.GetIntegerv(KGL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+	KGLuint readFramebuffer = 0;
+	g_procs.GenFramebuffers(1, &readFramebuffer);
+	if (readFramebuffer == 0) return 0;
+
+	g_procs.BindFramebuffer(KGL_FRAMEBUFFER, readFramebuffer);
+	g_procs.FramebufferTexture2D(
+		KGL_FRAMEBUFFER, KGL_COLOR_ATTACHMENT0, KGL_TEXTURE_2D, textureId, 0);
+	const bool complete =
+		g_procs.CheckFramebufferStatus(KGL_FRAMEBUFFER) == KGL_FRAMEBUFFER_COMPLETE;
+	if (complete) {
+		g_procs.ReadPixels(0, 0, c->width, c->height, KGL_RGBA, KGL_UNSIGNED_BYTE, outRGBA);
+	}
+	g_procs.BindFramebuffer(KGL_FRAMEBUFFER, static_cast<KGLuint>(previousFramebuffer));
+	g_procs.DeleteFramebuffers(1, &readFramebuffer);
+	return complete ? 1 : 0;
+}
+
 extern "C" void *Kine_GL_Compositor_BeginFrame(KineGLCompositor *c) {
 	if (c == nullptr || !c->ready) {
 		return nullptr;
@@ -891,6 +927,15 @@ extern "C" void Kine_GL_Compositor_SetViewportRect(
 	(void)y;
 	(void)width;
 	(void)height;
+}
+
+extern "C" int Kine_GL_Compositor_ReadTexturePixels(
+	KineGLCompositor *c,
+	uint32_t textureId,
+	uint8_t *outRGBA,
+	size_t outCapacity) {
+	(void)c; (void)textureId; (void)outRGBA; (void)outCapacity;
+	return 0;
 }
 
 extern "C" void *Kine_GL_Compositor_BeginFrame(KineGLCompositor *c) {

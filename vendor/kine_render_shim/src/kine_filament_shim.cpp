@@ -1778,6 +1778,48 @@ class KineFilamentCompositorVulkanPlatform final : public KineFilamentVulkanPlat
 			}
 		}
 
+#if defined(__linux__) && !defined(__ANDROID__)
+		{
+			auto getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+				SDL_Vulkan_GetVkGetInstanceProcAddr());
+			auto enumerate = getInstanceProcAddr
+				? reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+					  getInstanceProcAddr(this->getInstance(), "vkEnumerateDeviceExtensionProperties"))
+				: nullptr;
+			uint32_t count = 0;
+			if (enumerate && this->getPhysicalDevice() &&
+				enumerate(this->getPhysicalDevice(), nullptr, &count, nullptr) == VK_SUCCESS) {
+				std::vector<VkExtensionProperties> available(count);
+				if (enumerate(this->getPhysicalDevice(), nullptr, &count, available.data()) == VK_SUCCESS) {
+					auto isAvailable = [&](const char *name) {
+						return std::any_of(available.begin(), available.end(), [name](const VkExtensionProperties &p) {
+							return std::strcmp(p.extensionName, name) == 0;
+						});
+					};
+					auto isEnabled = [&](const char *name) {
+						return std::any_of(extensions.begin(), extensions.end(), [name](const char *e) {
+							return e && std::strcmp(e, name) == 0;
+						});
+					};
+					const char *interop[] = {
+						VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
+						VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+						VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
+						VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+						VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME,
+						VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
+					};
+					bool complete = true;
+					for (const char *name : interop) complete = complete && isAvailable(name);
+					if (complete) {
+						for (const char *name : interop) {
+							if (!isEnabled(name)) extensions.push_back(name);
+						}
+					}
+				}
+			}
+		}
+#endif
 #if KINE_XR_COMPILED
 		if (mXrVulkanReady) {
 			uint32_t count = 0;
@@ -8644,7 +8686,10 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 
 #if KINE_FILAMENT_USE_VULKAN && KINE_FILAMENT_ENABLE_VULKAN_READBACK
 
-		if (!ctx->renderToSwapChain && ctx->renderTarget &&
+		// This readback queue is Vulkan-only. Vulkan-configured builds can
+		// still create a forced OpenGL engine for the GL compositor, whose
+		// imported colour target is not a Vulkan BLIT_SRC image.
+		if (!ctx->glEngine && !ctx->renderToSwapChain && ctx->renderTarget &&
 			!ctx->readbackPending && !ctx->readbackReady) {
 			ctx->readbackPixels.resize((size_t)ctx->width * (size_t)ctx->height * 4);
 			ctx->readbackReady = false;
@@ -8881,6 +8926,7 @@ KINE_API void Kine_Filament_SetViewport(KineFilamentContext *ctx, int x, int y, 
 }
 
 KINE_API void *Kine_Filament_GetEngine(KineFilamentContext *ctx) { return ctx ? (void *)ctx->engine : nullptr; }
+KINE_API bool Kine_Filament_IsOpenGL(KineFilamentContext *ctx) { return ctx != nullptr && ctx->glEngine; }
 KINE_API void *Kine_Filament_GetScene(KineFilamentContext *ctx) { return ctx ? (void *)ctx->scene : nullptr; }
 KINE_API void *Kine_Filament_GetView(KineFilamentContext *ctx) { return ctx ? (void *)ctx->view : nullptr; }
 KINE_API void *Kine_Filament_GetCamera(KineFilamentContext *ctx) { return ctx ? (void *)ctx->camera : nullptr; }

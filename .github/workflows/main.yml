@@ -134,7 +134,35 @@ jobs:
             vendor/build/**/*.dylib
             vendor/build/**/*.dll
             vendor/build/lib/*.anchor
-          key: native-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.skia.outputs.cache-key }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.dependency-hash.outputs.workspace }}
+            !vendor/build/kine_servo-target/**
+          key: native-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.skia.outputs.cache-key }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.dependency-hash.outputs.workspace }}
+      - name: Setup Rust (Servo HTML backend)
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Show Rust version
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          rustc --version
+          cargo --version
+      - name: Cache Cargo downloads (Servo HTML backend)
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/kine_servo/Cargo.lock') }}
+          restore-keys: |
+            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Configure Servo build environment (Windows)
+        if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $llvm = 'C:/Program Files/LLVM/bin'
+          if (!(Test-Path -LiteralPath "$llvm/libclang.dll")) { throw "libclang.dll was not found in $llvm" }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         shell: bash
@@ -143,6 +171,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             clang \
+            libclang-dev \
             cmake \
             git \
             glslc \
@@ -364,7 +393,7 @@ jobs:
           $rocksdbLibs = @(Get-ChildItem -Path (Join-Path $PWD 'build/rocksdb-prebuilt/lib') -Filter 'rocksdb*.lib' -File -ErrorAction SilentlyContinue)
           if ($rocksdbLibs.Count -ne 1) { throw "Expected one prebuilt RocksDB library, found $($rocksdbLibs.Count)" }
           $rocksdb = $rocksdbLibs[0].FullName -replace '\\', '/'
-          cmake -S . -B vendor/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON -DKINE_MSVC_DISABLE_COMPILER_CACHE=ON "-DKINE_ROCKSDB_PREBUILT=$rocksdb" "-DCMAKE_TOOLCHAIN_FILE=$env:KINE_GNS_VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_INSTALLED_DIR=$env:KINE_GNS_INSTALLED" -C '${{ steps.skia.outputs.cmake }}'
+          cmake -S . -B vendor/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON -DKINE_MSVC_DISABLE_COMPILER_CACHE=ON -DKINE_REQUIRE_SERVO=ON "-DKINE_ROCKSDB_PREBUILT=$rocksdb" "-DCMAKE_TOOLCHAIN_FILE=$env:KINE_GNS_VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_INSTALLED_DIR=$env:KINE_GNS_INSTALLED" -C '${{ steps.skia.outputs.cmake }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/check_msvc_debug_information.py vendor/build/compile_commands.json --no-compiler-cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -398,6 +427,8 @@ jobs:
             -C '${{ steps.skia.outputs.cmake }}' \
             -DCMAKE_BUILD_TYPE=Release \
             -DPORTABLE=ON \
+            -DKINE_REQUIRE_SERVO=ON \
+            -DKINE_SERVO_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)" \
             "${cmake_platform_args[@]}"
           for attempt in 1 2 3; do
             if cmake --build vendor/build --config Release --parallel; then
@@ -422,6 +453,7 @@ jobs:
             'vendor/build/lib/kine_jolt.lib',
             'vendor/build/lib/kine_jolt_core.lib',
             'vendor/build/lib/kine_luau.lib',
+            'vendor/build/lib/kine_html.lib',
             'vendor/build/vendor/luau/Luau.Compiler.lib',
             'vendor/build/vendor/luau/Luau.VM.lib',
             'vendor/build/_deps/tracy-build/TracyClient.lib'
@@ -431,6 +463,8 @@ jobs:
               throw "Missing native library: $library"
             }
           }
+          $html = (Get-Item -LiteralPath 'vendor/build/lib/kine_html.lib').Length
+          if ($html -lt 50MB) { throw "kine_html.lib is $html bytes; the Servo HTML backend was replaced by the stub" }
       - name: Isolate Skia Vulkan allocator (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -447,6 +481,7 @@ jobs:
           required=(
             vendor/build/lib/KinemiumLibs.a
             vendor/build/lib/kine_luau.a
+            vendor/build/lib/libkine_html.a
             vendor/build/vendor/luau/libLuau.Compiler.a
             vendor/build/vendor/luau/libLuau.VM.a
             vendor/build/_deps/tracy-build/libTracyClient.a
@@ -454,6 +489,8 @@ jobs:
           for library in "${required[@]}"; do
             test -f "$library" || { echo "Missing native library: $library"; exit 1; }
           done
+          python -c "import os, sys; size = os.path.getsize('vendor/build/lib/libkine_html.a'); print('libkine_html.a', size); sys.exit(size < 50 * 1024 * 1024)" \
+            || { echo 'libkine_html.a is the HTML stub, not the Servo backend'; exit 1; }
           file vendor/build/lib/KinemiumLibs.a
           if [[ "${{ runner.os }}" == 'Linux' ]]; then
             grep -q '^GROUP (' vendor/build/lib/KinemiumLibs.a
@@ -475,6 +512,7 @@ jobs:
             vendor/build/**/*.dylib
             vendor/build/**/*.dll
             vendor/build/lib/*.anchor
+            !vendor/build/kine_servo-target/**
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Flush desktop compiler cache
         if: runner.os != 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
@@ -673,7 +711,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
           cp -a vendor/build/_deps/sdl3-build/libSDL3.so* "dist/${{ matrix.folder }}/"
           cp -a vendor/build/lib/libGameNetworkingSockets.so* "dist/${{ matrix.folder }}/"
           for soname in libc++.so.1 libc++abi.so.1; do
@@ -699,7 +737,7 @@ jobs:
               -define:RUNTIME_GIT_ENABLED=true \
               -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
               -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
+              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
           chmod +x "dist/${{ matrix.folder }}/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
@@ -726,7 +764,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $webview_link_flags"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $webview_link_flags"
           cp -a "dist/${{ matrix.folder }}"/lib*.so* "dist-debug/${{ matrix.folder }}/"
           chmod +x "dist-debug/${{ matrix.folder }}/${{ matrix.executable }}"
           file "dist-debug/${{ matrix.folder }}/${{ matrix.executable }}"

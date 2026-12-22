@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="teleportService"
+// wire:service
 
 import "core:fmt"
 import "core:strings"

@@ -6,16 +6,32 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import sdl3 "../platform"
+import signals "../signals"
 import vm "../vm"
+import "core:fmt"
+import "core:strings"
 
 ConsoleService_Class := classes.Class_Info {
 	name   = "ConsoleService",
 	parent = &Service_Class,
 }
 
+Console_Command :: struct {
+	name:         string,
+	description:  string,
+	callback_ref: i32,
+	session:      u32,
+	capabilities: vm.Thread_Security_Capabilities,
+}
+
 ConsoleService :: struct {
-	using service: Service,
-	enabled:       bool,
+	using service:           Service,
+	enabled:                 bool,
+	commands_enabled:        bool,
+	commands:                [dynamic]Console_Command,
+	remote_command_count:    int,
+	remote_command_revision: u64,
+	command_revision:        u64,
 }
 
 console_service_construct :: proc(
@@ -28,8 +44,153 @@ console_service_construct :: proc(
 }
 
 console_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	service := cast(^ConsoleService)object
+	L: ^vm.State
+	if service.data_model != nil &&
+	   service.data_model.registry != nil &&
+	   service.data_model.registry.vm_state != nil {L = service.data_model.registry.vm_state.L}
+	for &command in service.commands {
+		if command.callback_ref > 0 && L != nil {vm.ReleaseValue(L, command.callback_ref)}
+		delete(command.name)
+		delete(command.description)
+	}
+	delete(service.commands)
 	classes.Object_Destroy(object)
-	free(cast(^ConsoleService)object)
+	free(service)
+}
+
+console_command_release :: proc(L: ^vm.State, command: ^Console_Command) {
+	if command.callback_ref > 0 && L != nil {vm.ReleaseValue(L, command.callback_ref)}
+	command.callback_ref = 0
+	delete(command.name)
+	delete(command.description)
+}
+
+console_service_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Context) {
+	service := cast(^ConsoleService)object
+	if service == nil || ctx == nil || ctx.L == nil {return}
+	changed := false
+	for index := len(service.commands) - 1; index >= 0; index -= 1 {
+		if signals.Session_Expired(
+			service.data_model.registry.signal_registry,
+			service.commands[index].session,
+		) {
+			console_command_release(ctx.L, &service.commands[index])
+			ordered_remove(&service.commands, index)
+			changed = true
+		}
+	}
+	if changed {
+		service.command_revision += 1
+		if len(service.commands) == 0 &&
+		   service.remote_command_count == 0 {service.commands_enabled = false}
+	}
+}
+
+console_command_valid_name :: proc(name: string) -> bool {
+	if len(name) == 0 || len(name) > 32 {return false}
+	for c in transmute([]u8)name {
+		if !((c >= 'a' && c <= 'z') ||
+			   (c >= 'A' && c <= 'Z') ||
+			   (c >= '0' && c <= '9') ||
+			   c == '_' ||
+			   c == '-') {return false}
+	}
+	return true
+}
+
+console_command_find :: proc(service: ^ConsoleService, name: string) -> int {
+	if service == nil {return -1}
+	for command, index in service.commands {
+		if command.name == name {return index}
+	}
+	return -1
+}
+
+console_tokenize_command :: proc(input: string) -> (tokens: [dynamic]string, problem: string) {
+	current: [dynamic]u8
+	quoted := false
+	escaped := false
+	started := false
+	for c in transmute([]u8)input {
+		if escaped {
+			append(&current, c)
+			escaped = false
+			started = true
+			continue
+		}
+		if quoted && c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			quoted = !quoted
+			started = true
+			continue
+		}
+		if !quoted && (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+			if started {
+				append(&tokens, strings.clone(string(current[:])))
+				clear(&current)
+				started = false
+			}
+			continue
+		}
+		append(&current, c)
+		started = true
+	}
+	if quoted {
+		delete(current)
+		console_tokens_destroy(&tokens)
+		return nil, "unclosed quoted argument"
+	}
+	if started {append(&tokens, strings.clone(string(current[:])))}
+	delete(current)
+	return tokens, ""
+}
+
+console_tokens_destroy :: proc(tokens: ^[dynamic]string) {
+	for token in tokens^ {delete(token)}
+	delete(tokens^)
+	tokens^ = nil
+}
+
+console_command_run :: proc(L: ^vm.State, service: ^ConsoleService, input: string) -> string {
+	tokens, problem := console_tokenize_command(input)
+	if problem != "" {return strings.clone(problem)}
+	defer console_tokens_destroy(&tokens)
+	if len(tokens) == 0 {return ""}
+	name := strings.to_lower(tokens[0])
+	defer delete(name)
+	index := console_command_find(service, name)
+	if index <
+	   0 {return strings.clone(fmt.tprintf("unknown command %q; press F3 to view registered commands", name))}
+	command := service.commands[index]
+	if vm.CapabilitiesRevoked(
+		command.capabilities,
+	) {return strings.clone(fmt.tprintf("command %q is no longer available", name))}
+	if signals.Session_Expired(service.data_model.registry.signal_registry, command.session) {
+		return strings.clone(fmt.tprintf("command %q has expired", name))
+	}
+
+	stack_top := vm.StackTop(L)
+	defer vm.SetStackTop(L, stack_top)
+	vm.PushRegistryReference(L, command.callback_ref)
+	vm.NewTable(L, len(tokens) - 1)
+	for index := 1; index < len(tokens); index += 1 {
+		vm.PushString(L, tokens[index])
+		vm.SetArrayValue(L, -2, index)
+	}
+	previous := vm.GetThreadSecurityCapabilities(L)
+	vm.SetThreadSecurityCapabilities(L, command.capabilities)
+	ok, err := vm.ProtectedCall(L, 1, 0)
+	vm.SetThreadSecurityCapabilities(L, previous)
+	if !ok {
+		message := strings.clone(fmt.tprintf("command %q failed: %s", name, err))
+		delete(err)
+		return message
+	}
+	return ""
 }
 
 console_service_get :: proc(
@@ -43,7 +204,18 @@ console_service_get :: proc(
 	switch key {
 	case "Enabled":
 		vm.PushBoolean(L, service.enabled)
-	case "SetEnabled":
+	case "CommandsEnabled":
+		vm.PushBoolean(L, service.commands_enabled)
+	case "HasCommands":
+		vm.PushBoolean(L, len(service.commands) > 0 || service.remote_command_count > 0)
+	case "CommandRevision":
+		vm.PushNumber(L, f64(service.command_revision))
+	case "SetEnabled",
+	     "SetRemoteCommandCount",
+	     "RegisterCommand",
+	     "UnregisterCommand",
+	     "GetCommands",
+	     "RunCommand":
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -61,13 +233,123 @@ console_service_namecall :: proc(
 	i32,
 	bool,
 ) {
+	service := cast(^ConsoleService)object
 	switch method {
 	case "SetEnabled":
 		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
 			return vm.RaiseError(L, "ConsoleService:SetEnabled requires internal privileges"), true
 		}
-		service := cast(^ConsoleService)object
 		service.enabled = vm.ArgBoolean(L, 2)
+		return 0, true
+
+	case "SetRemoteCommandCount":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			return vm.RaiseError(
+					L,
+					"ConsoleService:SetRemoteCommandCount requires internal privileges",
+				),
+				true
+		}
+		if !vm.IsNumber(L, 2) || !vm.IsNumber(L, 3) {
+			return vm.RaiseError(
+					L,
+					"ConsoleService:SetRemoteCommandCount expects a count and revision",
+				),
+				true
+		}
+		count_value := vm.ArgNumber(L, 2)
+		revision_value := vm.ArgNumber(L, 3)
+		if count_value < 0 ||
+		   count_value > 512 ||
+		   f64(i64(count_value)) != count_value ||
+		   revision_value < 0 ||
+		   revision_value > 9007199254740991.0 ||
+		   f64(i64(revision_value)) != revision_value {
+			return vm.RaiseError(
+					L,
+					"ConsoleService:SetRemoteCommandCount received an invalid count or revision",
+				),
+				true
+		}
+		count := int(count_value)
+		revision := u64(revision_value)
+		if service.remote_command_count != count || service.remote_command_revision != revision {
+			service.remote_command_count = count
+			service.remote_command_revision = revision
+			service.command_revision += 1
+			if len(service.commands) == 0 &&
+			   service.remote_command_count == 0 {service.commands_enabled = false}
+		}
+		return 0, true
+
+	case "RegisterCommand":
+		name := strings.to_lower(vm.ArgString(L, 2))
+		if !console_command_valid_name(name) {
+			delete(name)
+			return vm.RaiseError(
+					L,
+					"ConsoleService:RegisterCommand expects a 1-32 character command name using letters, digits, '_' or '-'",
+				),
+				true
+		}
+		if vm.TypeOf(L, 3) != .Function {
+			delete(name)
+			return vm.RaiseError(L, "ConsoleService:RegisterCommand expects a callback function"),
+				true
+		}
+		if console_command_find(service, name) >= 0 {
+			delete(name)
+			return vm.RaiseError(L, "that console command is already registered"), true
+		}
+		description := vm.ArgOptionalString(L, 4, "")
+		append(
+			&service.commands,
+			Console_Command {
+				name = name,
+				description = strings.clone(description),
+				callback_ref = vm.RetainValue(L, 3),
+				session = signals.Thread_Session(service.data_model.registry.signal_registry, L),
+				capabilities = vm.GetThreadSecurityCapabilities(L),
+			},
+		)
+		service.command_revision += 1
+		return 0, true
+
+	case "UnregisterCommand":
+		name := strings.to_lower(vm.ArgString(L, 2))
+		defer delete(name)
+		index := console_command_find(service, name)
+		if index < 0 {
+			vm.PushBoolean(L, false)
+		} else {
+			command := &service.commands[index]
+			console_command_release(L, command)
+			ordered_remove(&service.commands, index)
+			service.command_revision += 1
+			if len(service.commands) == 0 &&
+			   service.remote_command_count == 0 {service.commands_enabled = false}
+			vm.PushBoolean(L, true)
+		}
+		return 1, true
+
+	case "GetCommands":
+		vm.NewTable(L, len(service.commands))
+		for command, index in service.commands {
+			vm.NewTable(L, 2)
+			vm.PushString(L, command.name)
+			vm.SetField(L, -2, "Name")
+			vm.PushString(L, command.description)
+			vm.SetField(L, -2, "Description")
+			vm.SetArrayValue(L, -2, index + 1)
+		}
+		return 1, true
+
+	case "RunCommand":
+		message := console_command_run(L, service, vm.ArgString(L, 2))
+		if message != "" {
+			defer delete(message)
+			return vm.RaiseError(L, message), true
+		}
 		return 0, true
 	}
 	return 0, false
@@ -80,23 +362,36 @@ Register_ConsoleService_Class :: proc(registry: ^classes.Registry) {
 		console_service_construct,
 		console_service_destroy,
 		creatable = false,
+		_step = console_service_step,
 		get = console_service_get,
 		namecall = console_service_namecall,
-		methods = []string{"SetEnabled"},
+		properties = []string{"Enabled", "CommandsEnabled", "HasCommands", "CommandRevision"},
+		methods = []string {
+			"SetEnabled",
+			"SetRemoteCommandCount",
+			"RegisterCommand",
+			"UnregisterCommand",
+			"GetCommands",
+			"RunCommand",
+		},
 	)
 }
 
 Console_Handle_Event :: proc(registry: ^Registry, event: sdl3.Event) {
-	if registry == nil || registry.mode == .Server || registry.classes.renderer == nil {
-		return
-	}
-	if event.type != .KEY_DOWN || event.key.scancode != .F9 || event.key.repeat {
-		return
-	}
+	if registry == nil ||
+	   registry.mode == .Server ||
+	   registry.classes.renderer == nil ||
+	   event.type != .KEY_DOWN ||
+	   event.key.repeat {return}
 	descriptor := Find_Service(registry, "ConsoleService")
-	if descriptor != nil && descriptor.object != nil {
-		service := cast(^ConsoleService)descriptor.object
+	if descriptor == nil || descriptor.object == nil {return}
+	service := cast(^ConsoleService)descriptor.object
+	#partial switch event.key.scancode {
+	case .F9:
 		service.enabled = !service.enabled
+	case .F3:
+		if len(service.commands) > 0 ||
+		   service.remote_command_count > 0 {service.commands_enabled = !service.commands_enabled}
 	}
 }
 
@@ -354,12 +649,172 @@ local function refresh()
 	renderRows(true)
 end
 
+local commandScreen = make("ScreenGui", "CommandOverlay", game:GetService("CoreGui"))
+commandScreen.Enabled = false
+commandScreen.RenderOnTop = true
+commandScreen.IgnoreGuiInset = true
+commandScreen.ResetOnSpawn = false
+commandScreen.DisplayOrder = 10002
+
+local commandPanel = make("Frame", "Panel", commandScreen)
+commandPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+commandPanel.Position = UDim2.fromScale(0.5, 0.5)
+commandPanel.Size = UDim2.fromOffset(680, 360)
+commandPanel.BackgroundColor3 = Color3.new(0, 0, 0)
+commandPanel.BackgroundTransparency = 0.08
+commandPanel.BorderSizePixel = 0
+commandPanel.Active = true
+
+Instance.new("UIBackdrop").Parent = commandPanel
+
+local commandHeading = label("Headline", commandPanel, "Command Console", 19, white)
+commandHeading.Position = UDim2.fromOffset(14, 8)
+commandHeading.Size = UDim2.new(1, -28, 0, 28)
+local commandHint = label("Hint", commandPanel, "F3 close   Enter run   Arguments support double quotes", 11, dim)
+commandHint.Position = UDim2.fromOffset(14, 38)
+commandHint.Size = UDim2.new(1, -28, 0, 20)
+local commandList = make("ScrollingFrame", "Commands", commandPanel)
+commandList.Position = UDim2.fromOffset(14, 66)
+commandList.Size = UDim2.new(1, -28, 1, -126)
+commandList.BackgroundTransparency = 1
+commandList.BorderSizePixel = 0
+commandList.ScrollBarThickness = 4
+commandList.CanvasSize = UDim2.fromOffset(0, 0)
+local commandInput = make("TextBox", "Input", commandPanel)
+commandInput.Position = UDim2.new(0, 14, 1, -48)
+commandInput.Size = UDim2.new(1, -28, 0, 34)
+commandInput.BackgroundColor3 = Color3.new(0, 0, 0)
+commandInput.BackgroundTransparency = 0.2
+commandInput.BorderSizePixel = 0
+commandInput.TextColor3 = white
+commandInput.PlaceholderColor3 = dim
+commandInput.TextSize = 14
+commandInput.TextXAlignment = Enum.TextXAlignment.Left
+commandInput.Font = Enum.Font.Code
+commandInput.Text = ""
+commandInput.PlaceholderText = "Type a command and press Enter..."
+commandInput.ClearTextOnFocus = false
+commandInput.MultiLine = false
+commandInput.MaxLength = 2048
+commandInput.Active = true
+commandInput.InputSink = true
+
+local commandRevision = -1
+local commandRows = {}
+local serverCommands = {}
+local serverCommandRevision = -1
+local serverRequestPending = false
+local serverPollElapsed = 0
+local serverEndpoint = nil
+
+local function refreshServerCommands()
+	if not isPlaytest or serverRequestPending then return end
+	local folder = game:GetService("ReplicatedStorage"):FindFirstChild("__KinemiumConsoleCommands")
+	local endpoint = folder and folder:FindFirstChild("Commands")
+	if not endpoint or endpoint.ClassName ~= "RemoteFunction" then
+		serverEndpoint = nil
+		return
+	end
+	serverEndpoint = endpoint
+	serverRequestPending = true
+	task.spawn(function()
+		local ok, commands, revision = pcall(function()
+			return endpoint:InvokeServer("list")
+		end)
+		if ok and type(commands) == "table" and type(revision) == "number" then
+			if revision ~= serverCommandRevision then
+				serverCommands = commands
+				serverCommandRevision = revision
+				console:SetRemoteCommandCount(#commands, revision)
+			end
+		end
+		serverRequestPending = false
+	end)
+end
+
+local function refreshCommands()
+	for _, row in ipairs(commandRows) do row:Destroy() end
+	table.clear(commandRows)
+	local commands = console:GetCommands()
+	for _, entry in ipairs(serverCommands) do
+		table.insert(commands, {Name = entry.Name, Description = entry.Description, Server = true})
+	end
+	for i, entry in ipairs(commands) do
+		local row = label("Command" .. i, commandList, "", 13, white)
+		row.Font = Enum.Font.Code
+		row.Position = UDim2.fromOffset(4, (i - 1) * 24)
+		row.Size = UDim2.new(1, -8, 0, 22)
+		local prefix = entry.Server and "[SERVER] " or ""
+		row.Text = prefix .. entry.Name .. (entry.Description ~= "" and "   -   " .. entry.Description or "")
+		commandRows[#commandRows + 1] = row
+	end
+	commandList.CanvasSize = UDim2.fromOffset(0, #commands * 24)
+	commandRevision = console.CommandRevision
+end
+
+refreshServerCommands()
+
+commandInput.FocusLost:Connect(function(enterPressed)
+	if not enterPressed then return end
+	local line = commandInput.Text
+	commandInput.Text = ""
+	if line ~= "" then
+		local commandName = string.match(line, "^%s*([^%s]+)")
+		local isServerCommand = false
+		for _, entry in ipairs(serverCommands) do
+			if string.lower(entry.Name) == string.lower(commandName or "") then
+				isServerCommand = true
+				break
+			end
+		end
+		if isServerCommand then
+			local endpoint = serverEndpoint
+			if not endpoint then
+				local folder = game:GetService("ReplicatedStorage"):FindFirstChild("__KinemiumConsoleCommands")
+				endpoint = folder and folder:FindFirstChild("Commands")
+			end
+			if not endpoint then
+				logs:Error("Server command connection is unavailable")
+			else
+				task.spawn(function()
+					local ok, success, message = pcall(function()
+						return endpoint:InvokeServer("run", line)
+					end)
+					if not ok then
+						logs:Error(tostring(success))
+					elseif not success then
+						logs:Error(tostring(message or "Server command failed"))
+					end
+				end)
+			end
+		else
+			local ok, err = pcall(function()
+				console:RunCommand(line)
+			end)
+			if not ok then logs:Error(tostring(err)) end
+		end
+	end
+	if commandScreen.Enabled then commandInput:CaptureFocus() end
+end)
+
 local lastCount, lastGeneration = -1, -1
 local lastWidth, lastHeight = 0, 0
 local elapsed = 0.2
 local searchElapsed = 0
 local pendingQuery = ""
 while true do
+	local commandEnabled = console.CommandsEnabled
+	if commandScreen.Enabled ~= commandEnabled then
+		commandScreen.Enabled = commandEnabled
+		if commandEnabled then
+			refreshCommands()
+			commandInput:CaptureFocus()
+		else
+			if commandInput:IsFocused() then commandInput:ReleaseFocus(false) end
+		end
+	end
+	if commandEnabled and commandRevision ~= console.CommandRevision then refreshCommands() end
+
 	local enabled = console.Enabled
 	if screen.Enabled ~= enabled then
 		if not enabled and search:IsFocused() then search:ReleaseFocus(false) end
@@ -423,8 +878,67 @@ while true do
 	local dt = task.wait(enabled and 0 or 0.1)
 	elapsed += dt
 	searchElapsed += dt
+	serverPollElapsed += dt
+	if serverPollElapsed >= 0.5 then
+		serverPollElapsed = 0
+		refreshServerCommands()
+	end
 end
 `
+
+CONSOLE_SERVER_BRIDGE_SOURCE :: `if type(IsPlaytest) ~= "boolean" or not IsPlaytest then return end
+
+local console = game:GetService("ConsoleService")
+local storage = game:GetService("ReplicatedStorage")
+local previous = storage:FindFirstChild("__KinemiumConsoleCommands")
+if previous then previous:Destroy() end
+
+local folder = Instance.new("Folder")
+folder.Name = "__KinemiumConsoleCommands"
+folder.Archivable = false
+folder.Parent = storage
+
+local endpoint = Instance.new("RemoteFunction")
+endpoint.Name = "Commands"
+endpoint.RateLimit = 5
+endpoint.Parent = folder
+endpoint.OnServerInvoke = function(player, action, payload)
+	if action == "list" then
+		return console:GetCommands(), console.CommandRevision
+	end
+	if action == "run" then
+		if type(payload) ~= "string" or #payload > 2048 then
+			return false, "Invalid command input"
+		end
+		local ok, err = pcall(function()
+			console:RunCommand(payload)
+		end)
+		if not ok then return false, tostring(err) end
+		return true, ""
+	end
+	return false, "Unknown console request"
+end
+`
+
+Register_ConsoleServerBridge :: proc(registry: ^Registry, vm_state: ^vm.VM) {
+	if registry == nil || registry.mode != .Server {return}
+	script_object, script_ok := classes.Push_New(registry.classes, vm_state, "Script", false)
+	assert(script_ok && script_object != nil)
+	defer vm.Pop(vm_state.L)
+
+	classes.Set_Name(script_object, "ConsoleServerBridge")
+	script_object.archivable = false
+	classes.Set_Can_Replicate(script_object, false)
+	script := cast(^classes.Script)script_object
+	script.run_as_plugin = true
+	script.common.security_capabilities = vm.ThreadSecurityAddCapability(
+		vm.THREAD_SECURITY_NONE,
+		datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+	)
+	script.run_context = .Server
+	classes.Script_Set_Source(script, CONSOLE_SERVER_BRIDGE_SOURCE)
+	classes.Set_Parent(script_object, &registry.data_model.object)
+}
 
 Register_ConsoleOverlay :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	if registry.classes.renderer == nil || registry.mode == .Server {

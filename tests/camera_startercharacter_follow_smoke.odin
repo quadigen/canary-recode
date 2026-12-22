@@ -252,7 +252,17 @@ assert(characters:UnloadCharacter(game:GetService("Players").LocalPlayer))
 		"camera_follow_unload",
 	)
 	assert(camera.CameraSubject == nil, "respawn: unload left a dangling CameraSubject")
+	assert(camera.subject_pending, "respawn: camera did not enter the subject-rebind state")
+	camera.velocity = datatypes.Vector3{8, 0, 0}
+	camera_before = datatypes.CFrame_Position(camera.CFrame)
+	camera_step(&script_vm, &renderer_object, camera)
+	assert(
+		datatypes.CFrame_Position(camera.CFrame) == camera_before,
+		"camera drifted into freecam while waiting for the replacement character",
+	)
+	assert(camera.subject_pending, "camera left the pending state before a character rebound")
 	services.CharacterService_Load_Local_Player(&env.services)
+	assert(!camera.subject_pending, "respawn: rebinding did not release the pending camera state")
 	assert(
 		player.character != nil && player.character != original_character,
 		"respawn: replacement starter character did not load",

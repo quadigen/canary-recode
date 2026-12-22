@@ -125,6 +125,7 @@
     X(bool, ResizeRenderer, (Kinemium_Context *context, int32_t width, int32_t height)) \
     X(bool, GetRendererSize, (Kinemium_Context *context, int32_t *width, int32_t *height)) \
     X(void *, GetNativeRenderer, (Kinemium_Context *context)) \
+    X(void *, GetFilamentScene, (Kinemium_Context *context)) \
     X(bool, CopyHeadlessPixels, (Kinemium_Context *context, void *buffer, uint64_t capacity, uint64_t *required_bytes, uint32_t *row_bytes)) \
     X(bool, HandleGetValue, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, Kinemium_Value *output, char *text_buffer, uint64_t text_capacity)) \
     X(bool, HandleSetValue, (Kinemium_Context *context, Kinemium_Handle handle, const char *property, const Kinemium_Value *value)) \
@@ -321,6 +322,6 @@
     X(bool, GPUComputeDispatchMaterialTexture, (Kinemium_Context *context, Kinemium_Handle material_variant, const char *sampler_name, const char *glsl_source, uint32_t width, uint32_t height)) \
     X(bool, GPUComputeGetRenderStats, (Kinemium_GPUComputeRenderStats *output))
 
-#define KINEMIUM_RUNTIME_SYMBOL_COUNT 318u
+#define KINEMIUM_RUNTIME_SYMBOL_COUNT 319u
 
 #endif

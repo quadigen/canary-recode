@@ -355,6 +355,8 @@ Registry :: struct {
 		camera: ^Camera,
 		target, desired: datatypes.Vector3,
 	) -> datatypes.Vector3,
+	camera_subject_part:        proc(ctx: rawptr, subject: ^Object) -> ^Part,
+	camera_subject_part_ctx:    rawptr,
 	remote_call:                Remote_Call_Dispatch,
 	remote_call_ctx:            rawptr,
 	part_body:                  Part_Body_Access,

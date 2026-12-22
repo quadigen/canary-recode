@@ -63,6 +63,9 @@ GetWindowID :: sdl.GetWindowID
 GetWindowFromID :: sdl.GetWindowFromID
 GetWindowSizeInPixels :: sdl.GetWindowSizeInPixels
 GetWindowSize :: sdl.GetWindowSize
+SetWindowSize :: sdl.SetWindowSize
+GetWindowTitle :: sdl.GetWindowTitle
+SetWindowTitle :: sdl.SetWindowTitle
 PollEvent :: sdl.PollEvent
 GetTicksNS :: sdl.GetTicksNS
 Delay :: sdl.Delay

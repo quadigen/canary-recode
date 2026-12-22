@@ -1,5 +1,6 @@
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -8,27 +9,47 @@ arguments = [argument for argument in sys.argv[1:] if argument != "--static"]
 if len(arguments) != 2:
     raise SystemExit("usage: verify_exports.py HEADER LIBRARY [--static]")
 
-header = pathlib.Path(arguments[0]).read_text()
+header = pathlib.Path(arguments[0]).read_text(encoding="utf-8")
 library = pathlib.Path(arguments[1])
 declared = set(re.findall(r"KINEMIUM_API[^;]*?\b(Kinemium_[A-Za-z0-9_]+)\s*\(", header, re.S))
 if not declared:
     raise SystemExit("No Kinemium API declarations found")
 
-if sys.platform == "darwin":
-    command = ["nm", "-gU", str(library)]
-elif static:
-    command = ["nm", "-g", "--defined-only", str(library)]
+if sys.platform == "win32" and not static:
+    readobj = shutil.which("llvm-readobj")
+    dumpbin = shutil.which("dumpbin")
+    if readobj:
+        command = [readobj, "--coff-exports", str(library)]
+        symbols = subprocess.check_output(command, text=True)
+        exported = set(re.findall(r"(?m)^\s*Name:\s*(Kinemium_[A-Za-z0-9_]+)\s*$", symbols))
+    elif dumpbin:
+        command = [dumpbin, "/exports", str(library)]
+        symbols = subprocess.check_output(command, text=True)
+        exported = set(re.findall(r"(?m)^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(Kinemium_[A-Za-z0-9_]+)\s*$", symbols))
+    else:
+        raise SystemExit("Windows export verification requires llvm-readobj or dumpbin")
 else:
-    command = ["nm", "-D", "--defined-only", str(library)]
+    if sys.platform == "darwin":
+        nm = shutil.which("nm")
+        command = [nm or "nm", "-gU", str(library)]
+    else:
+        nm = shutil.which("llvm-nm") or shutil.which("nm")
+        if not nm:
+            raise SystemExit("Export verification requires llvm-nm or nm")
+        if sys.platform == "win32":
+            command = [nm, "-g", "--defined-only", str(library)]
+        elif static:
+            command = [nm, "-g", "--defined-only", str(library)]
+        else:
+            command = [nm, "-D", "-g", "--defined-only", str(library)]
 
-symbols = subprocess.check_output(command, text=True)
-exported = set()
-for line in symbols.splitlines():
-    name = line.split()[-1] if line.split() else ""
-    if name.startswith("_Kinemium_"):
-        name = name[1:]
-    if name.startswith("Kinemium_"):
-        exported.add(name)
+    symbols = subprocess.check_output(command, text=True)
+    exported = set()
+    for line in symbols.splitlines():
+        name = line.split()[-1] if line.split() else ""
+        name = name.lstrip("_")
+        if name.startswith("Kinemium_"):
+            exported.add(name)
 
 missing = declared - exported
 if missing:

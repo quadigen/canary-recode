@@ -44,6 +44,10 @@
 build/
 Build/
 build-*/
+
+# Local datastore contents (never source fixtures)
+/kinemium_datastore/
+/kinemium_datastore_*/
 android/.gradle/
 
 # CMake generated files
@@ -70,6 +74,9 @@ vcpkg_installed/
 Testing/
 .cache/
 __pycache__/
+
+# Local project metadata
+/.freebuff/
 
 .git/
 .clang-format

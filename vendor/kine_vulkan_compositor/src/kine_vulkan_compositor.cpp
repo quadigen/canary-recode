@@ -7,6 +7,9 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <vulkan/vulkan.h>
+#if defined(__unix__)
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -671,6 +674,23 @@ static bool kine_vk_create_device(KineVulkanCompositor* compositor)
     if (deviceExtensionAvailable(portabilitySubset)) {
         extensions.push_back(portabilitySubset);
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    {
+        const char* interop[] = {
+            VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
+            VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+            VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
+            VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+            VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME,
+            VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
+        };
+        bool complete = true;
+        for (const char* name : interop) complete = complete && deviceExtensionAvailable(name);
+        if (complete) {
+            for (const char* name : interop) extensions.push_back(name);
+        }
+    }
+#endif
 
 
     VkPhysicalDeviceDescriptorIndexingFeaturesEXT indexingFeatures{};
@@ -2293,6 +2313,167 @@ Kine_VulkanCompositor_GetInfo(
     outInfo->width = compositor->width;
     outInfo->height = compositor->height;
     return 1;
+}
+
+KINE_VULKAN_COMPOSITOR_API void
+Kine_VulkanCompositor_DestroySharedImage(
+    KineVulkanCompositor* compositor,
+    KineVulkanSharedImage* image)
+{
+    if (!compositor || !compositor->device || !image) return;
+    auto vkDeviceWaitIdle = kine_vk_device_proc<PFN_vkDeviceWaitIdle>(compositor, "vkDeviceWaitIdle");
+    auto vkDestroyImage = kine_vk_device_proc<PFN_vkDestroyImage>(compositor, "vkDestroyImage");
+    auto vkFreeMemory = kine_vk_device_proc<PFN_vkFreeMemory>(compositor, "vkFreeMemory");
+    auto vkDestroySemaphore = kine_vk_device_proc<PFN_vkDestroySemaphore>(compositor, "vkDestroySemaphore");
+    if (vkDeviceWaitIdle && (image->image || image->memory || image->semaphore)) vkDeviceWaitIdle(compositor->device);
+    if (image->image && vkDestroyImage) vkDestroyImage(compositor->device, reinterpret_cast<VkImage>(image->image), nullptr);
+    if (image->memory && vkFreeMemory) vkFreeMemory(compositor->device, reinterpret_cast<VkDeviceMemory>(image->memory), nullptr);
+    if (image->semaphore && vkDestroySemaphore) vkDestroySemaphore(compositor->device, reinterpret_cast<VkSemaphore>(image->semaphore), nullptr);
+#if defined(__unix__)
+    if (image->memoryFd >= 0) close(image->memoryFd);
+    if (image->semaphoreFd >= 0) close(image->semaphoreFd);
+#endif
+    std::memset(image, 0, sizeof(*image));
+    image->memoryFd = -1;
+    image->semaphoreFd = -1;
+}
+
+KINE_VULKAN_COMPOSITOR_API int
+Kine_VulkanCompositor_CreateSharedImage(
+    KineVulkanCompositor* compositor,
+    uint32_t width,
+    uint32_t height,
+    KineVulkanSharedImage* outImage)
+{
+    if (!outImage) return 0;
+    std::memset(outImage, 0, sizeof(*outImage));
+    outImage->memoryFd = -1;
+    outImage->semaphoreFd = -1;
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!compositor || !compositor->device || width == 0 || height == 0) return 0;
+    auto vkGetMemoryFdKHR = kine_vk_device_proc<PFN_vkGetMemoryFdKHR>(compositor, "vkGetMemoryFdKHR");
+    auto vkGetSemaphoreFdKHR = kine_vk_device_proc<PFN_vkGetSemaphoreFdKHR>(compositor, "vkGetSemaphoreFdKHR");
+    auto vkCreateImage = kine_vk_device_proc<PFN_vkCreateImage>(compositor, "vkCreateImage");
+    auto vkGetImageMemoryRequirements = kine_vk_device_proc<PFN_vkGetImageMemoryRequirements>(compositor, "vkGetImageMemoryRequirements");
+    auto vkAllocateMemory = kine_vk_device_proc<PFN_vkAllocateMemory>(compositor, "vkAllocateMemory");
+    auto vkBindImageMemory = kine_vk_device_proc<PFN_vkBindImageMemory>(compositor, "vkBindImageMemory");
+    auto vkCreateSemaphore = kine_vk_device_proc<PFN_vkCreateSemaphore>(compositor, "vkCreateSemaphore");
+    auto vkGetPhysicalDeviceProperties2 = kine_vk_instance_proc<PFN_vkGetPhysicalDeviceProperties2>(compositor, "vkGetPhysicalDeviceProperties2");
+    if (!vkGetPhysicalDeviceProperties2)
+        vkGetPhysicalDeviceProperties2 = kine_vk_instance_proc<PFN_vkGetPhysicalDeviceProperties2>(compositor, "vkGetPhysicalDeviceProperties2KHR");
+    if (!vkGetMemoryFdKHR || !vkGetSemaphoreFdKHR || !vkCreateImage || !vkGetImageMemoryRequirements ||
+        !vkAllocateMemory || !vkBindImageMemory || !vkCreateSemaphore || !vkGetPhysicalDeviceProperties2) {
+        return 0;
+    }
+
+    VkPhysicalDeviceIDProperties idProperties{};
+    idProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &idProperties;
+    vkGetPhysicalDeviceProperties2(compositor->physicalDevice, &properties);
+    std::memcpy(outImage->deviceUUID, idProperties.deviceUUID, VK_UUID_SIZE);
+    std::memcpy(outImage->driverUUID, idProperties.driverUUID, VK_UUID_SIZE);
+
+    const VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    VkExternalMemoryImageCreateInfo externalImage{};
+    externalImage.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+    externalImage.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.pNext = &externalImage;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {width, height, 1};
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = usage;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage image = VK_NULL_HANDLE;
+    if (vkCreateImage(compositor->device, &imageInfo, nullptr, &image) != VK_SUCCESS) return 0;
+    outImage->image = image;
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(compositor->device, image, &requirements);
+    const uint32_t memoryType = kine_vk_find_memory_type(
+        compositor, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memoryType == UINT32_MAX) {
+        Kine_VulkanCompositor_DestroySharedImage(compositor, outImage);
+        return 0;
+    }
+    VkMemoryDedicatedAllocateInfo dedicated{};
+    dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+    dedicated.image = image;
+    VkExportMemoryAllocateInfo exportInfo{};
+    exportInfo.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+    exportInfo.pNext = &dedicated;
+    exportInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    VkMemoryAllocateInfo allocateInfo{};
+    allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocateInfo.pNext = &exportInfo;
+    allocateInfo.allocationSize = requirements.size;
+    allocateInfo.memoryTypeIndex = memoryType;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (vkAllocateMemory(compositor->device, &allocateInfo, nullptr, &memory) != VK_SUCCESS) {
+        Kine_VulkanCompositor_DestroySharedImage(compositor, outImage);
+        return 0;
+    }
+    outImage->memory = memory;
+    outImage->allocationSize = requirements.size;
+    if (vkBindImageMemory(compositor->device, image, memory, 0) != VK_SUCCESS) {
+        Kine_VulkanCompositor_DestroySharedImage(compositor, outImage);
+        return 0;
+    }
+
+    VkMemoryGetFdInfoKHR memoryFdInfo{};
+    memoryFdInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+    memoryFdInfo.memory = memory;
+    memoryFdInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    int memoryFd = -1;
+    if (vkGetMemoryFdKHR(compositor->device, &memoryFdInfo, &memoryFd) != VK_SUCCESS || memoryFd < 0) {
+        Kine_VulkanCompositor_DestroySharedImage(compositor, outImage);
+        return 0;
+    }
+    outImage->memoryFd = memoryFd;
+
+    VkExportSemaphoreCreateInfo exportSemaphore{};
+    exportSemaphore.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO;
+    exportSemaphore.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    semaphoreInfo.pNext = &exportSemaphore;
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    if (vkCreateSemaphore(compositor->device, &semaphoreInfo, nullptr, &semaphore) != VK_SUCCESS) {
+        Kine_VulkanCompositor_DestroySharedImage(compositor, outImage);
+        return 0;
+    }
+    outImage->semaphore = semaphore;
+    VkSemaphoreGetFdInfoKHR semaphoreFdInfo{};
+    semaphoreFdInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR;
+    semaphoreFdInfo.semaphore = semaphore;
+    semaphoreFdInfo.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+    int semaphoreFd = -1;
+    if (vkGetSemaphoreFdKHR(compositor->device, &semaphoreFdInfo, &semaphoreFd) != VK_SUCCESS || semaphoreFd < 0) {
+        Kine_VulkanCompositor_DestroySharedImage(compositor, outImage);
+        return 0;
+    }
+    outImage->semaphoreFd = semaphoreFd;
+    outImage->width = width;
+    outImage->height = height;
+    outImage->format = static_cast<uint32_t>(format);
+    outImage->layout = static_cast<uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    outImage->usage = static_cast<uint32_t>(usage);
+    return 1;
+#else
+    (void)compositor; (void)width; (void)height;
+    return 0;
+#endif
 }
 
 KINE_VULKAN_COMPOSITOR_API int

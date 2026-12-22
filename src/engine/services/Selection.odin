@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="Selection"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"

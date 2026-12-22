@@ -92,7 +92,7 @@ BillboardGui_Project :: proc(
 	f32,
 	bool,
 ) {
-	if !g.enabled {return 0, 0, 0, 0, false}
+	if !g.enabled || !Gui_Object_Can_Display(&g.object) {return 0, 0, 0, 0, false}
 	ren := ctx.renderer
 	if ren == nil && g.signal_registry != nil {ren = g.signal_registry.renderer}
 	if ren == nil || ren.ActiveCamera == nil {return 0, 0, 0, 0, false}

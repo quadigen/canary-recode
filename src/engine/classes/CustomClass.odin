@@ -13,7 +13,16 @@ CUSTOM_CLASS_MAX_PROPERTIES :: 64
 CUSTOM_CLASS_MAX_EVENTS :: 32
 CUSTOM_CLASS_MAX_NAME :: 64
 
-CUSTOM_CLASS_BASES := [?]string{"Folder", "Model", "Configuration", "Part", "Frame"}
+CUSTOM_CLASS_BASES := [?]string {
+	"Folder",
+	"Model",
+	"Configuration",
+	"Part",
+	"Part2D",
+	"Model2D",
+	"Frame",
+	"Instance",
+}
 
 Custom_Property :: struct {
 	name:         string,
@@ -241,7 +250,11 @@ custom_member_taken :: proc(registry: ^Registry, base: ^Class_Descriptor, name: 
 	return false
 }
 
-custom_inherited_method_exists :: proc(L: ^vm.State, base: ^Class_Descriptor, name: string) -> bool {
+custom_inherited_method_exists :: proc(
+	L: ^vm.State,
+	base: ^Class_Descriptor,
+	name: string,
+) -> bool {
 	if L == nil || base == nil {return false}
 	top := vm.StackTop(L)
 	for info := base.info; info != nil; info = info.parent {

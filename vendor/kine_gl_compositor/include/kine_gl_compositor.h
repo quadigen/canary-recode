@@ -1,6 +1,7 @@
 #ifndef KINE_GL_COMPOSITOR_H
 #define KINE_GL_COMPOSITOR_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(_WIN32) && (defined(KINE_BUILD_SHARED) || defined(KINE_GL_COMPOSITOR_BUILD_SHARED))
@@ -56,6 +57,13 @@ Kine_GL_Compositor_SetViewportRect(
     int y,
     int width,
     int height);
+
+KINE_GL_COMPOSITOR_API int
+Kine_GL_Compositor_ReadTexturePixels(
+    KineGLCompositor* compositor,
+    uint32_t textureId,
+    uint8_t* outRGBA,
+    size_t outCapacity);
 
 
 KINE_GL_COMPOSITOR_API void*

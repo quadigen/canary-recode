@@ -1321,6 +1321,7 @@
     Kine_Skia_Surface_MeasureText: (text, size) => measureWithFallback(defaultTypeface, 0, size, cstr(text)),
     Kine_Skia_Surface_GetFontAscent: size => -size * .8, Kine_Skia_Surface_GetFontLineHeight: size => size * 1.2,
     Kine_Skia_Typeface_LoadFromMemory: (ptr, size) => { const bytes = heap8().slice(ptr, ptr + size); const tf = CanvasKit.Typeface.MakeFreeTypeFaceFromData(bytes.buffer); return tf ? handle(typefaces, tf) : 0; },
+    Kine_Skia_Typeface_LoadFromMemoryWithVariation: (ptr, size) => { const bytes = heap8().slice(ptr, ptr + size); const tf = CanvasKit.Typeface.MakeFreeTypeFaceFromData(bytes.buffer); return tf ? handle(typefaces, tf) : 0; },
     Kine_Skia_Typeface_SetFallback: id => { fallbackTypefaces.length = 0; if (id) fallbackTypefaces.push(id); },
     Kine_Skia_Typeface_AddFallback: id => { if (id && !fallbackTypefaces.includes(id)) fallbackTypefaces.push(id); },
     Kine_Skia_Typeface_LoadFromFile: ptr => {const path=cstr(ptr);return path.startsWith("builtin://fonts/")?getBuiltinFont(path.slice(16)):0;},

@@ -501,6 +501,7 @@ KINE_API KineFilamentTex *Kine_Filament_CreateTerrainTextureSet(
 	KineFilamentTex *const *layers,
 	int32_t layerCount);
 KINE_API void *Kine_Filament_GetEngine(KineFilamentContext *ctx);
+KINE_API bool Kine_Filament_IsOpenGL(KineFilamentContext *ctx);
 KINE_API void *Kine_Filament_GetScene(KineFilamentContext *ctx);
 KINE_API void *Kine_Filament_GetView(KineFilamentContext *ctx);
 KINE_API void *Kine_Filament_GetCamera(KineFilamentContext *ctx);

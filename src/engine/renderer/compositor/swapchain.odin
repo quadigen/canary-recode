@@ -56,6 +56,9 @@ select_present_mode :: proc(
 	requested := vk.PresentModeKHR.FIFO
 	switch policy {
 	case .Performance:
+		when ODIN_OS == .Windows {
+			for mode in modes {if mode == .MAILBOX {return .MAILBOX}}
+		}
 		for mode in modes {if mode == .IMMEDIATE {return .IMMEDIATE}}
 		requested = .MAILBOX
 	case .Fast:

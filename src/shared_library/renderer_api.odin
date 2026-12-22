@@ -300,37 +300,26 @@ framebuffer_read_pixel :: proc(
 	a = 255
 	switch format {
 	case 0:
-		// RGBA8
 		r, g, b, a = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
 	case 1:
-		// BGRA8
 		b, g, r, a = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
 	case 2:
-		// ARGB8
 		a, r, g, b = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
 	case 3:
-		// ABGR8
 		a, b, g, r = source[offset], source[offset + 1], source[offset + 2], source[offset + 3]
 	case 4:
-		// RGB8
 		r, g, b = source[offset], source[offset + 1], source[offset + 2]
 	case 5:
-		// BGR8
 		b, g, r = source[offset], source[offset + 1], source[offset + 2]
 	case 6:
-		// RGBX8
 		r, g, b = source[offset], source[offset + 1], source[offset + 2]
 	case 7:
-		// BGRX8
 		b, g, r = source[offset], source[offset + 1], source[offset + 2]
 	case 8:
-		// XRGB8
 		r, g, b = source[offset + 1], source[offset + 2], source[offset + 3]
 	case 9:
-		// XBGR8
 		b, g, r = source[offset + 1], source[offset + 2], source[offset + 3]
 	case 10, 11, 12, 13:
-		// RGB/BGR 5:6:5, with explicit byte order
 		word: u16
 		if format == 10 || format == 11 {
 			word = u16(source[offset]) | (u16(source[offset + 1]) << 8)
@@ -346,7 +335,6 @@ framebuffer_read_pixel :: proc(
 			b, g, r = first, middle, last
 		}
 	case 14, 15, 16, 17:
-		// 10:10:10:2, packed little-endian
 		word :=
 			u32(source[offset]) |
 			(u32(source[offset + 1]) << 8) |
@@ -364,7 +352,6 @@ framebuffer_read_pixel :: proc(
 			a = u8(((word >> 30) & 3) * 85)
 		}
 	case 18, 19, 20, 21, 22, 23:
-		// 16-bit normalized channels, little-endian
 		c0 := framebuffer_read_u16_channel(source, offset, 0)
 		c1 := framebuffer_read_u16_channel(source, offset, 1)
 		c2 := framebuffer_read_u16_channel(source, offset, 2)
@@ -505,7 +492,7 @@ Kinemium_SetFramebuffer :: proc "c" (
 	flip_y: bool,
 	alpha: u8,
 ) -> bool {
-	// Preserve the original API's premultiplied RGBA8/BGRA8 behavior.
+
 	return Kinemium_SetFramebufferEx(
 		ctx,
 		pixels,
@@ -566,6 +553,14 @@ Kinemium_GetNativeRenderer :: proc "c" (ctx: ^Context) -> rawptr {
 	owned := owned_context(ctx)
 	if owned == nil || owned.sdk_renderer.Filament == nil {return nil}
 	return owned.sdk_renderer.Filament
+}
+
+@(export)
+Kinemium_GetFilamentScene :: proc "c" (ctx: ^Context) -> rawptr {
+	context = odin_runtime.default_context()
+	owned := owned_context(ctx)
+	if owned == nil || owned.sdk_renderer.Filament == nil {return nil}
+	return cast(rawptr)kineffi.Kine_Filament_GetScene(owned.sdk_renderer.Filament)
 }
 
 @(export)

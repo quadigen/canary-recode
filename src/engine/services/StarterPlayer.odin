@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="StarterPlayer"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -34,12 +34,6 @@ starter_player_construct :: proc(
 	service.character_max_slope_angle = 89
 	service.load_character_appearance = true
 
-	// The starter template containers exist as soon as the service does, on
-	// every runtime, so places and scripts can author into them immediately
-	// (mirroring Roblox's default hierarchy) instead of silently parenting to
-	// nil on runtimes that have not prepared a local player yet. The class/name
-	// pairs match what ClientScripts uses when preparing player containers:
-	// "StarterPlayerScripts" is an instance name; its class is PlayerScripts.
 	if model := cast(^DataModel)data_model;
 	   model != nil && model.registry != nil && model.registry.vm_state != nil {
 		containers := [?]struct {

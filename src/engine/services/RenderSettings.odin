@@ -1,5 +1,5 @@
 package services
-// wire:service global="RenderSettings"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -12,23 +12,6 @@ RenderSettings_Class := classes.Class_Info {
 	parent = &Service_Class,
 }
 
-// RenderSettings holds the live VSync and frame-rate cap chosen for this
-// process. The renderer asks for the effective values every frame (through
-// the callbacks wired up in main), so changes made here — or by the editor
-// settings UI, project settings, CLI flags, or an export payload — take
-// effect without restarting.
-//
-// VSync:    true presents frames on the display refresh (FIFO); false uses
-//           the low-latency performance policy.
-// MaxFPS:   frames per second cap; 0 means unlimited.
-// Backend:  "Vulkan" or "OpenGL". The backend is chosen when the renderer
-//           starts, so changing it takes effect on the next launch.
-//           Reading it returns the requested backend once set, otherwise
-//           the backend actually in use.
-// Potato:   extremely low quality mode for very weak devices. Renders the
-//           3D view at quarter resolution with post-processing, shadows,
-//           and effects disabled, and caps the frame rate at 30 unless a
-//           lower cap already applies.
 RenderSettings :: struct {
 	using service:          Service,
 	vsync:                  bool,
@@ -78,9 +61,7 @@ Render_Settings_Service :: proc(registry: ^Registry) -> ^RenderSettings {
 	return cast(^RenderSettings)descriptor.object
 }
 
-// Effective values delegate to the renderer callbacks (wired in main) when
-// this service has not been given an explicit value, so scripts always read
-// back what is actually being applied.
+
 render_settings_effective_vsync :: proc(service: ^RenderSettings) -> bool {
 	if service == nil {return false}
 	if service.vsync_set {return service.vsync}

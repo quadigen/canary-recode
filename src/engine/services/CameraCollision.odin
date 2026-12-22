@@ -6,6 +6,17 @@ import datatypes "../datatypes"
 import jolt "../physics"
 import "core:math"
 
+camera_resolve_subject_part :: proc(ctx: rawptr, subject: ^classes.Object) -> ^classes.Part {
+	if subject == nil || subject.destroyed {return nil}
+	if subject.class == &Player_Class {
+		player := cast(^Player)subject
+		if player.character != nil && !player.character.destroyed {
+			return classes.CharacterModel_Root(player.character)
+		}
+	}
+	return nil
+}
+
 camera_resolve_obstruction :: proc(
 	ctx: rawptr,
 	camera: ^classes.Camera,

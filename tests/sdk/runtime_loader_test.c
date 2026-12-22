@@ -45,10 +45,12 @@ int main(int argc, char **argv) {
     assert(api.GetABIVersion() == KINEMIUM_ABI_MAJOR);
     assert(api.resolved_count == KINEMIUM_RUNTIME_SYMBOL_COUNT && api.missing_count == 0);
     assert(Kinemium_RuntimeHasSymbol(&api, "Kinemium_HandleCreateInstance"));
+    assert(Kinemium_RuntimeHasSymbol(&api, "Kinemium_GetFilamentScene"));
     assert(!Kinemium_RuntimeHasSymbol(&api, "Kinemium_MadeUpSymbol"));
 
     Kinemium_Context *ctx = api.Create();
     assert(ctx);
+    assert(api.GetFilamentScene(ctx) == NULL);
     Kinemium_Handle world = api.HandleService(ctx, "Workspace");
     assert(world != 0);
     Kinemium_Handle part = api.HandleCreateInstance(ctx, "Part");

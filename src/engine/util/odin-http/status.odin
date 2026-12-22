@@ -25,8 +25,8 @@ Status :: enum {
 	Found                           = 302,
 	See_Other                       = 303,
 	Not_Modified                    = 304,
-	Use_Proxy                       = 305, // Deprecated.
-	Unused                          = 306, // Deprecated.
+	Use_Proxy                       = 305,
+	Unused                          = 306,
 	Temporary_Redirect              = 307,
 	Permanent_Redirect              = 308,
 	Bad_Request                     = 400,
@@ -73,8 +73,7 @@ Status :: enum {
 
 _status_strings: [max(Status) + Status(1)]string
 
-// Populates the status_strings like a map from status to their string representation.
-// Where an empty string means an invalid code.
+
 @(init, private)
 status_strings_init :: proc "contextless" () {
 	context = runtime.default_context()
@@ -86,7 +85,7 @@ status_strings_init :: proc "contextless" () {
 		strings.write_int(&b, int(field))
 		strings.write_byte(&b, ' ')
 
-		// Some edge cases aside, replaces underscores in the enum name with spaces.
+
 		#partial switch field {
 		case .Non_Authoritative_Information:
 			strings.write_string(&b, "Non-Authoritative Information")
@@ -111,22 +110,33 @@ status_strings_init :: proc "contextless" () {
 
 status_string :: proc(s: Status) -> string {
 	if s >= Status(0) && s <= max(Status) {
-		return _status_strings[s]
+		if value := _status_strings[s]; value != "" {
+			return value
+		}
+	}
+
+	if status_valid(s) {
+		return fmt.tprintf("%d Unknown Status", int(s))
 	}
 
 	return ""
 }
 
 status_valid :: proc(s: Status) -> bool {
-	return status_string(s) != ""
+
+
+	return s >= Status(100) && s <= Status(599)
 }
 
 status_from_string :: proc(s: string) -> (Status, bool) {
 	if len(s) < 3 {return {}, false}
 
-	code_int := int(s[0] - '0') * 100 + (int(s[1] - '0') * 10) + int(s[2] - '0')
+	for ch in s[:3] {
+		if ch < '0' || ch > '9' {return {}, false}
+	}
 
-	if !status_valid(Status(code_int)) {
+	code_int := int(s[0] - '0') * 100 + (int(s[1] - '0') * 10) + int(s[2] - '0')
+	if code_int < 100 || code_int > 599 {
 		return {}, false
 	}
 

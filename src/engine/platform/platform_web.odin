@@ -323,6 +323,10 @@ GetWindowSize :: proc(value: ^Window, width, height: ^i32) -> bool {
 	return true
 }
 
+SetWindowSize :: proc(value: ^Window, width, height: i32) -> bool {return false}
+GetWindowTitle :: proc(value: ^Window) -> cstring {return cstring("Kinemium")}
+SetWindowTitle :: proc(value: ^Window, title: cstring) -> bool {return false}
+
 PollEvent :: proc(event: ^Event) -> bool {
 	if event == nil {return false}
 	event_type := EventType(host_poll_event())

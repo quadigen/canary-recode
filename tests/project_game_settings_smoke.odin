@@ -5,6 +5,21 @@ import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
 import "core:os"
+import "core:time"
+
+wait_filesystem_job :: proc(
+	filesystem: ^services.Filesystem,
+	request_id: i64,
+) -> ^services.Filesystem_Async_Job {
+	for attempt in 0 ..< 200 {
+		job, found := services.Filesystem_Poll_Async(filesystem, request_id)
+		if found && job != nil && job.complete {
+			return job
+		}
+		time.sleep(5 * time.Millisecond)
+	}
+	panic("filesystem worker request timed out")
+}
 
 main :: proc() {
 	project_dir, dir_err := os.make_directory_temp(
@@ -47,7 +62,325 @@ main :: proc() {
 		"could not activate the temporary project",
 	)
 
-	// A minimal PNG-header file so the cross-platform icon path is exercised.
+	filesystem_object := services.Ensure_Service(&environment.services, "Filesystem")
+	assert(filesystem_object != nil, "Filesystem service is unavailable")
+	filesystem := cast(^services.Filesystem)filesystem_object
+
+
+	queued_ids: [dynamic]i64
+	for index in 0 ..< services.FILESYSTEM_ASYNC_MAX_WORKERS + 2 {
+		request_id, request_ok := services.Filesystem_Request_Async(
+			filesystem,
+			"PathExists",
+			project_dir,
+			"",
+			"",
+		)
+		assert(request_ok && request_id > 0, "could not queue async PathExists")
+		append(&queued_ids, request_id)
+	}
+	for request_id in queued_ids {
+		job := wait_filesystem_job(filesystem, request_id)
+		assert(job.result_bool, "queued async PathExists returned false for the project root")
+		services.Filesystem_Consume_Async(filesystem, job)
+	}
+	delete(queued_ids)
+
+
+	request_id, request_ok := services.Filesystem_Request_Async(
+		filesystem,
+		"PathExists",
+		project_dir,
+		"",
+		"",
+	)
+	assert(request_ok && request_id > 0, "could not queue async PathExists")
+	job := wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async PathExists returned false for the project root")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CreateFolder",
+		project_dir,
+		"async-filesystem",
+		"",
+	)
+	assert(request_ok, "could not queue async CreateFolder")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "async CreateFolder failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	async_dir := fmt.aprintf("%s/async-filesystem", project_dir)
+	defer delete(async_dir)
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"IsDirectory",
+		async_dir,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue async IsDirectory")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async IsDirectory returned false for a created folder")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CreateFile",
+		async_dir,
+		"payload.txt",
+		"",
+	)
+	assert(request_ok, "could not queue async CreateFile")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "async CreateFile failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	async_file := fmt.aprintf("%s/payload.txt", async_dir)
+	defer delete(async_file)
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"WriteFile",
+		async_file,
+		"",
+		"async payload",
+	)
+	assert(request_ok, "could not queue async WriteFile")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async WriteFile failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"ReadFile",
+		async_file,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue async ReadFile")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(
+		!job.result_nil && string(job.result_bytes) == "async payload",
+		"async ReadFile returned incorrect data",
+	)
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"WriteFileAtomic",
+		async_file,
+		"",
+		"atomic payload",
+	)
+	assert(request_ok, "could not queue async WriteFileAtomic")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async WriteFileAtomic failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"ReadFile",
+		async_file,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue async ReadFile after atomic write")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(
+		!job.result_nil && string(job.result_bytes) == "atomic payload",
+		"async WriteFileAtomic produced incorrect data",
+	)
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"GetFileVersion",
+		async_file,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue async GetFileVersion")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(!job.result_nil && job.result_string != "", "async GetFileVersion returned no version")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"DeleteFile",
+		async_file,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue async DeleteFile")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async DeleteFile failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"DeletePath",
+		async_dir,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue async DeletePath")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async DeletePath failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CreateFolder",
+		project_dir,
+		"tree-source",
+		"",
+	)
+	assert(request_ok, "could not queue source directory")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "could not create source directory")
+	services.Filesystem_Consume_Async(filesystem, job)
+	tree_source := fmt.aprintf("%s/tree-source", project_dir)
+	defer delete(tree_source)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CreateFile",
+		tree_source,
+		"nested.txt",
+		"",
+	)
+	assert(request_ok, "could not queue nested file")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "could not create nested file")
+	services.Filesystem_Consume_Async(filesystem, job)
+	tree_file := fmt.aprintf("%s/nested.txt", tree_source)
+	defer delete(tree_file)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"WriteFile",
+		tree_file,
+		"",
+		"copy test",
+	)
+	assert(request_ok, "could not queue nested write")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "could not write nested file")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CreateFolder",
+		project_dir,
+		"copy-target",
+		"",
+	)
+	assert(request_ok, "could not queue copy destination")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "could not create copy destination")
+	services.Filesystem_Consume_Async(filesystem, job)
+	copy_target := fmt.aprintf("%s/copy-target", project_dir)
+	defer delete(copy_target)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CopyPath",
+		tree_source,
+		copy_target,
+		"",
+	)
+	assert(request_ok, "could not queue recursive copy")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "async recursive copy failed")
+	copied_tree := fmt.aprintf("%s/tree-source", copy_target)
+	services.Filesystem_Consume_Async(filesystem, job)
+	defer delete(copied_tree)
+	copied_file := fmt.aprintf("%s/nested.txt", copied_tree)
+	defer delete(copied_file)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"PathExists",
+		copied_file,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue copied child check")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "recursive copy did not copy child file")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"CreateFolder",
+		project_dir,
+		"move-target",
+		"",
+	)
+	assert(request_ok, "could not queue move destination")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_string != "", "could not create move destination")
+	services.Filesystem_Consume_Async(filesystem, job)
+	move_target := fmt.aprintf("%s/move-target", project_dir)
+	defer delete(move_target)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"MovePath",
+		copied_tree,
+		move_target,
+		"",
+	)
+	assert(request_ok, "could not queue recursive move")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async recursive move failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+	moved_tree := fmt.aprintf("%s/tree-source", move_target)
+	defer delete(moved_tree)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"RenamePath",
+		moved_tree,
+		"renamed-tree",
+		"",
+	)
+	assert(request_ok, "could not queue directory rename")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "async directory rename failed")
+	services.Filesystem_Consume_Async(filesystem, job)
+	renamed_tree := fmt.aprintf("%s/renamed-tree", move_target)
+	defer delete(renamed_tree)
+
+	request_id, request_ok = services.Filesystem_Request_Async(
+		filesystem,
+		"PathExists",
+		renamed_tree,
+		"",
+		"",
+	)
+	assert(request_ok, "could not queue renamed directory check")
+	job = wait_filesystem_job(filesystem, request_id)
+	assert(job.result_bool, "renamed directory does not exist")
+	services.Filesystem_Consume_Async(filesystem, job)
+
+
+	entries, ready := services.Project_Get_Cached_Entries(project, project_dir)
+	assert(!ready && entries == nil, "project directory scan did not start asynchronously")
+	for attempt in 0 ..< 100 {
+		time.sleep(5 * time.Millisecond)
+		entries, ready = services.Project_Get_Cached_Entries(project, project_dir)
+		if ready {break}
+	}
+	assert(ready, "background project directory scan did not finish")
+	assert(
+		len(entries) >= 3,
+		"background scan omitted directories created by async filesystem jobs",
+	)
+
+
 	assets_dir := fmt.aprintf("%s/assets", project_dir)
 	defer delete(assets_dir)
 	assert(os.make_directory(assets_dir, {.Read_User, .Write_User, .Execute_User}) == nil)
@@ -58,6 +391,9 @@ main :: proc() {
 
 	source := `
 local project = game:GetService("Project")
+local root = project:GetActiveProject().Path
+assert(type(project:GetProjectEntries(root)) == "table", "sync Project:GetProjectEntries compatibility broke")
+assert(type(project:GetProjectEntriesAsync(root)) == "table", "async Project:GetProjectEntriesAsync did not return cached entries")
 local defaults = project:GetGameSettings()
 assert(defaults ~= nil, "missing default game settings")
 assert(defaults.Icon == "")
@@ -118,8 +454,7 @@ assert(project:GetGameSettings().Version == "2.4.1")
 	}
 	if run_error != "" {delete(run_error)}
 
-	// Older project files carry removed metadata keys; they are ignored
-	// and missing render settings fall back to stable defaults.
+
 	legacy_path := fmt.aprintf("%s/.kinemium/game-settings.json", project_dir)
 	defer delete(legacy_path)
 	legacy_json := `{"schemaVersion":1,"name":"Legacy Game","description":"Old project","creator":"Old Studio","genre":"Adventure","website":"https://example.com","tags":"a, b","version":"1.0.0","icon":""}`

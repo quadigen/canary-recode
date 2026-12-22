@@ -28,7 +28,9 @@ Classes.define("Door", {
 })
 `
 
-FIRST :: DEFINE_DOOR + `
+FIRST ::
+	DEFINE_DOOR +
+	`
 local door = Instance.new("Door")
 assert(door.ClassName == "Door", "ClassName")
 assert(door:IsA("Door") and door:IsA("Model") and door:IsA("Instance"), "IsA chain")
@@ -69,6 +71,29 @@ assert(lone:Clone().Hinge == part, "clone keeps external references")
 local inst = Instance.new("Door")
 assert(inst.Speed == 4, "new instances keep defaults")
 
+Classes.define("CustomPart2D", {
+    Extends = "Part2D",
+    Properties = {
+        Layer = { Type = "number", Default = 3 },
+        Tint2D = { Type = "Color3", Default = Color3.new(0, 1, 0) },
+    },
+    Methods = {
+        MoveBy = function(self, offset)
+            self.Position = UDim2.fromOffset(self.Position.X.Offset + offset.X, self.Position.Y.Offset + offset.Y)
+        end,
+    },
+})
+local custom2d = Instance.new("CustomPart2D")
+assert(custom2d:IsA("CustomPart2D") and custom2d:IsA("Part2D") and custom2d:IsA("GuiObject"), "2D custom class inheritance")
+assert(custom2d.Layer == 3 and custom2d.Tint2D == Color3.new(0, 1, 0), "2D custom defaults")
+custom2d.Position = UDim2.fromOffset(10, 20)
+custom2d.Size = UDim2.fromOffset(30, 40)
+custom2d:MoveBy(Vector2.new(5, 7))
+assert(custom2d.Position == UDim2.fromOffset(15, 27), "2D custom methods preserve base behavior")
+assert(custom2d.Position == UDim2.fromOffset(15, 27) and custom2d.Size == UDim2.fromOffset(30, 40), "2D custom instance preserves GuiObject properties")
+local custom2dClone = custom2d:Clone()
+assert(custom2dClone:IsA("Part2D") and custom2dClone.Layer == 3 and custom2dClone.Size == custom2d.Size, "2D custom clone")
+
 assert(not pcall(Classes.define, "Script2", { Extends = "Script" }), "script base rejected")
 assert(not pcall(Classes.define, "Bad", { Extends = "Model", Properties = { Name = { Type = "string", Default = "" } } }), "member clash")
 assert(not pcall(Classes.define, "lower", {}), "lowercase name rejected")
@@ -108,7 +133,7 @@ local schema = Classes.get("Door")
 assert(schema.Extends == "Model" and #schema.Properties == 7 and schema.Events[1] == "Opened", "schema")
 assert(schema.Methods[1] == "Toggle", "schema methods")
 local names = Classes.list()
-assert(#names == 2 and names[1] == "Door" and names[2] == "SlidingDoor", "list")
+assert(#names == 3 and names[1] == "CustomPart2D" and names[2] == "Door" and names[3] == "SlidingDoor", "list")
 
 local holder = Instance.new("Folder")
 door.Parent = holder
@@ -122,14 +147,17 @@ assert(loaded.Hinge and loaded.Hinge.Parent == loaded, "instance reference survi
 assert(loaded.Secret == "hidden", "non-replicated values still save")
 `
 
-SECOND :: `
+SECOND ::
+	`
 local serializer = game:GetService("SerializationService")
 local holder = serializer:DeserializeInstancesAsync(buffer.fromstring(SAVED))[1]
 local door = holder:FindFirstChild("Door")
 assert(door and door.ClassName == "Model", "loads as base class before definition")
 door.Name = "Front"
 local resaved = serializer:SerializeInstancesAsync({ holder })
-` + DEFINE_DOOR + `
+` +
+	DEFINE_DOOR +
+	`
 assert(door.ClassName == "Door", "placeholder adopted")
 assert(door.Speed == 9 and door.Open == true and door.Secret == "hidden", "placeholder values kept")
 assert(door.Hinge and door.Hinge:IsA("Part"), "placeholder instance reference kept")

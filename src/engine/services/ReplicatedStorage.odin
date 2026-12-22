@@ -1,9 +1,8 @@
 package services
 
-// object container, will be used by NetworkService
 
 import "core:fmt"
-// wire:service global="ReplicatedStorage"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"

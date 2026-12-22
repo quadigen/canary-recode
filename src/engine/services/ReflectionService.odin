@@ -1,6 +1,6 @@
 package services
 
-// wire:service global="ReflectionService"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -94,10 +94,7 @@ reflection_class_is_a :: proc(
 	return false
 }
 
-// reflection_push_permit writes one SecurityCapabilities entry into a Permits
-// table, or leaves the field absent when the filter's capabilities do not cover
-// the requirement. Roblox omits a Permit entirely in that case rather than
-// reporting an empty requirement.
+
 reflection_push_permit :: proc(
 	L: ^vm.State,
 	datatype_registry: ^datatypes.Registry,
@@ -115,9 +112,7 @@ reflection_push_permit :: proc(
 	vm.SetField(L, permits_index, field)
 }
 
-// reflection_push_display writes the Studio display block unless the filter
-// asked for it to be excluded. Category defaults to "General" because the engine
-// does not track per-class categories.
+
 reflection_push_display :: proc(L: ^vm.State, table_index: int, filter: Reflection_Filter) {
 	if filter.exclude_display {
 		return
@@ -129,10 +124,7 @@ reflection_push_display :: proc(L: ^vm.State, table_index: int, filter: Reflecti
 	vm.SetField(L, table_index, "Display")
 }
 
-// reflection_class_visible reports whether the filter's capabilities cover
-// whatever is required to reach `descriptor`. Services carry a GetService
-// requirement, so a script without that capability cannot see the class at all;
-// ordinary classes are always visible.
+
 reflection_class_visible :: proc(
 	services_registry: ^Registry,
 	registry: ^classes.Registry,
@@ -152,7 +144,7 @@ reflection_class_visible :: proc(
 	return datatypes.SecurityCapabilities_Contains(filter.security, required)
 }
 
-// reflection_push_class builds one ReflectedClass dictionary.
+
 reflection_push_enums :: proc(
 	L: ^vm.State,
 	services_registry: ^Registry,
@@ -193,8 +185,7 @@ reflection_push_class :: proc(
 	vm.PushString(L, descriptor.info.name)
 	vm.SetField(L, -2, "Name")
 
-	// The engine has no per-class serialized flag, so this follows the same rule
-	// the place serializer uses: every registered class can be written to disk.
+
 	vm.PushBoolean(L, true)
 	vm.SetField(L, -2, "Serialized")
 
@@ -205,7 +196,7 @@ reflection_push_class :: proc(
 	}
 	vm.SetField(L, -2, "Superclass")
 
-	// Subclasses lists the direct children in the class hierarchy.
+
 	subclasses: [dynamic]string
 	for other in registry.classes {
 		if other.info.parent == descriptor.info {
@@ -224,8 +215,7 @@ reflection_push_class :: proc(
 	vm.NewTable(L, 0, 2)
 	permits := vm.StackTop(L)
 
-	// GetService only applies to classes registered as services, and reports the
-	// capabilities a script needs before `game:GetService` will hand it over.
+
 	if service := Find_Service(services_registry, descriptor.info.name); service != nil {
 		reflection_push_permit(
 			L,
@@ -237,7 +227,7 @@ reflection_push_class :: proc(
 		)
 	}
 
-	// New applies to classes a script may construct through Instance.new().
+
 	if descriptor.creatable {
 		reflection_push_permit(
 			L,
@@ -254,9 +244,7 @@ reflection_push_class :: proc(
 	reflection_push_display(L, -2, filter)
 }
 
-// reflection_push_parameters writes the Parameters list shared by reflected
-// methods and events. The engine does not track parameter names or signatures,
-// so a single entry describes the member using its own name and a generic type.
+
 reflection_push_parameters :: proc(L: ^vm.State, name: string) {
 	vm.NewTable(L, 1)
 
@@ -268,9 +256,7 @@ reflection_push_parameters :: proc(L: ^vm.State, name: string) {
 	vm.SetArrayValue(L, -3, 1)
 }
 
-// reflection_push_member renders a single ReflectedMethod/ReflectedEvent/
-// ReflectedProperty dictionary. Security requirements come from the class's
-// member_security rules so a restricted member is reported as restricted.
+
 reflection_push_member :: proc(
 	L: ^vm.State,
 	datatype_registry: ^datatypes.Registry,
@@ -295,8 +281,7 @@ reflection_push_member :: proc(
 		vm.PushString(L, "any")
 		vm.SetField(L, -2, "ReturnType")
 
-		// The engine has no yielding-method metadata, so this is reported
-		// conservatively rather than guessed per method.
+
 		vm.PushBoolean(L, false)
 		vm.SetField(L, -2, "CanYield")
 
@@ -343,8 +328,7 @@ reflection_push_member :: proc(
 		vm.PushString(L, "any")
 		vm.SetField(L, -2, "Type")
 
-		// ContentType only applies to asset-backed properties, which this
-		// engine does not model, so the field is present but unset.
+
 		vm.PushNil(L)
 		vm.SetField(L, -2, "ContentType")
 
@@ -377,8 +361,7 @@ reflection_push_member :: proc(
 	reflection_push_display(L, -2, filter)
 }
 
-// reflection_push_members renders the member list shared by
-// GetPropertiesOfClass, GetMethodsOfClass, and GetEventsOfClass.
+
 reflection_push_members :: proc(
 	L: ^vm.State,
 	datatype_registry: ^datatypes.Registry,
@@ -395,7 +378,7 @@ reflection_push_members :: proc(
 
 	output := 1
 	for entry in entries {
-		// ExcludeInherited drops everything the class did not declare itself.
+
 		if filter.exclude_inherited && entry.owner != class_name {
 			continue
 		}
@@ -411,9 +394,7 @@ reflection_push_members :: proc(
 	}
 }
 
-// reflection_registries resolves the service and class registries a live
-// ReflectionService reads from. Both hang off the DataModel the service was
-// constructed against, so a detached service reports nil instead of crashing.
+
 reflection_registries :: proc(service: ^ReflectionService) -> (^Registry, ^classes.Registry) {
 	if service == nil || service.data_model == nil || service.data_model.registry == nil {
 		return nil, nil
@@ -476,9 +457,8 @@ reflection_service_namecall :: proc(
 		filter := reflection_read_filter(L, 3, datatype_registry)
 
 		descriptor := classes.Find_Class(class_registry, class_name)
-		// An unknown class, a class filtered out by IsA, and a class the caller
-		// lacks the capabilities to reach are all reported as "no such class",
-		// which is what the nil return documents.
+
+
 		if descriptor == nil ||
 		   !reflection_class_is_a(class_registry, class_name, filter.is_a) ||
 		   !reflection_class_visible(services_registry, class_registry, descriptor, filter) {

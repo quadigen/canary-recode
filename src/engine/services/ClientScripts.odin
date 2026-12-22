@@ -454,14 +454,14 @@ PlayerGui_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
 	return object
 }
 
-// Templates remain visible in the editor. A running player's view uses their
-// own PlayerGui once the initial scene has arrived.
 PlayerGui_Can_Display :: proc(object: ^classes.Object, data_model: rawptr) -> bool {
 	model := cast(^DataModel)data_model
 	if model == nil || model.registry == nil {return true}
 	for ancestor := object.parent; ancestor != nil; ancestor = ancestor.parent {
 		if ancestor.class == &StarterGui_Class && ancestor.name == "CoreGui" {return true}
-		if ancestor.class == &ReplicatedStorage_Class {return false}
+		if ancestor.class == &ReplicatedStorage_Class || ancestor.class == &ReplicatedFirst_Class {
+			return false
+		}
 		player_gui := ancestor.class == &PlayerGui_Class
 		starter_gui := ancestor.class == &StarterGui_Class && ClientScripts_Is_Template(ancestor)
 		if !player_gui && !starter_gui {continue}

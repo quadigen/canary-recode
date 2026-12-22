@@ -327,8 +327,26 @@ CONSTRUCTORS = {
     'UDim': '(scale: number?, offset: number?) -> UDim',
     'UDim2': '(xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2',
     'Color3': '(r: number?, g: number?, b: number?) -> Color3',
-    'CFrame': '(...number) -> CFrame',
-    'BrickColor': '(value: any) -> BrickColor',
+    'CFrame': ('((position: Vector3?) -> CFrame) & ((position: Vector3, lookAt: Vector3) -> CFrame) & '
+               '((x: number, y: number, z: number) -> CFrame) & '
+               '((x: number, y: number, z: number, qX: number, qY: number, qZ: number, qW: number) -> CFrame) & '
+               '((x: number, y: number, z: number, R00: number, R01: number, R02: number, R10: number, R11: number, R12: number, R20: number, R21: number, R22: number) -> CFrame)'),
+    'BrickColor': ('((value: number | string | Color3?) -> BrickColor) & '
+                   '((r: number, g: number, b: number) -> BrickColor)'),
+    'NumberSequence': ('((value: number) -> NumberSequence) & ((start: number, finish: number) -> NumberSequence) & '
+                       '((keypoints: {NumberSequenceKeypoint}) -> NumberSequence)'),
+    'ColorSequence': ('((color: Color3) -> ColorSequence) & ((start: Color3, finish: Color3) -> ColorSequence) & '
+                      '((keypoints: {ColorSequenceKeypoint}) -> ColorSequence)'),
+    'NumberSequenceKeypoint': '(time: number, value: number, envelope: number?) -> NumberSequenceKeypoint',
+    'ColorSequenceKeypoint': '(time: number, color: Color3) -> ColorSequenceKeypoint',
+    'TweenInfo': ('(time: number?, easingStyle: EnumEasingStyle?, easingDirection: EnumEasingDirection?, '
+                  'repeatCount: number?, reverses: boolean?, delayTime: number?) -> TweenInfo'),
+    'PhysicalProperties': ('(density: number, friction: number, elasticity: number, '
+                           'frictionWeight: number?, elasticityWeight: number?) -> PhysicalProperties'),
+    'Quaternion': '(x: number?, y: number?, z: number?, w: number?) -> Quaternion',
+    'Region3': '(min: Vector3, max: Vector3) -> Region3',
+    'Axes': '(...(EnumAxis | EnumNormalId)) -> Axes',
+    'Faces': '(...EnumNormalId) -> Faces',
     'NumberRange': '(min: number, max: number?) -> NumberRange',
     'Ray': '(origin: Vector3, direction: Vector3) -> Ray',
     'Rect': '(min: Vector2, max: Vector2) -> Rect',
@@ -426,12 +444,19 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
     output = ['-- Generated from Kinemium Odin runtime registrations; do not edit manually.',
               '-- Generator: canary-recode/tools/vscode-kinemium/generate_definitions.py',
               '--#METADATA#' + metadata, '',
-              'declare extern type RBXScriptConnection with',
+              'declare extern type KinemiumConnection with',
               '    Connected: boolean', '    function Disconnect(self): ()', 'end',
-              'export type RBXScriptSignal<T... = ...any> = {',
-              '    Connect: (self: RBXScriptSignal<T...>, callback: (T...) -> ()) -> RBXScriptConnection,',
-              '    Once: (self: RBXScriptSignal<T...>, callback: (T...) -> ()) -> RBXScriptConnection,',
-              '    Wait: (self: RBXScriptSignal<T...>) -> T...,', '}', '',
+              'declare extern type KinemiumSignal with',
+              '    function Connect(self, callback: (...any) -> ()): KinemiumConnection',
+              '    function ConnectParallel(self, callback: (...any) -> ()): KinemiumConnection',
+              '    function Once(self, callback: (...any) -> ()): KinemiumConnection',
+              '    function Wait(self): ...any',
+              '    function Fire(self, ...: any): ()',
+              '    function DisconnectAll(self): ()',
+              'end',
+              'export type KinemiumRuntimeSignal = KinemiumSignal',
+              'export type RBXScriptSignal<T... = ...any> = KinemiumSignal',
+              'export type RBXScriptConnection = KinemiumConnection', '',
               'declare extern type Enum with', '    function GetEnumItems(self): {EnumItem}', 'end',
               'declare extern type EnumItem with', '    Name: string', '    Value: number', '    EnumType: Enum',
               '    function IsA(self, name: string): boolean', 'end', '']
@@ -509,7 +534,7 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
             output.append(f'    {field}: {typ}')
         for field in sorted(events):
             if IDENT.fullmatch(field) and field not in methods:
-                output.append(f'    {field}: RBXScriptSignal')
+                output.append(f'    {field}: KinemiumSignal')
         for field in sorted(desc['methods']):
             if not IDENT.fullmatch(field):
                 continue
@@ -560,10 +585,12 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
         for fname in sorted(funcs):
             signature = CONSTRUCTORS.get(name) if fname == 'new' else None
             if signature is None:
-                inferred = STATIC_DATATYPE_OVERRIDES.get(name, {}).get(fname)
-                if inferred is None:
+                override = STATIC_DATATYPE_OVERRIDES.get(name, {}).get(fname)
+                if override is not None:
+                    signature = f'({override.params}) -> {override.returns}'
+                else:
                     inferred = infer_method_signature(fname, data['function_bodies'].get(fname, ''), first_index=1)
-                signature = '(' + (inferred.params or '') + f') -> {name}' if inferred.params != '...: any' else f'(...any) -> {name}'
+                    signature = '(' + (inferred.params or '') + f') -> {name}' if inferred.params != '...: any' else f'(...any) -> {name}'
             output.append(f'    {fname}: {signature},')
         for field in sorted(fields - funcs):
             if IDENT.fullmatch(field):
@@ -630,18 +657,136 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
         '    fire: (instance: Instance, eventName: string, ...any) -> (),',
         '}',
         ''])
-    output.extend(['declare script: any' if studio else 'declare script: Instance', 'declare plugin: Instance',
-                   'declare shared: {[any]: any}',
-                   'declare _KINEMIUM_VERSION: string',
-                   'declare _RUNTIME: {name: string, version: {display: string}, url: string?}',
-                   'declare _LUAU: {version: {display: string, major: number, minor: number}, url: string?}',
-                   'declare function tick(): number', 'declare function time(): number',
-                   'declare function version(): string',
-                   ''])
+    output.extend([
+        'export type KinemiumTaskLibrary = {',
+        '    spawn: (callback: ((...any) -> ...any) | thread, ...any) -> thread,',
+        '    defer: (callback: ((...any) -> ...any) | thread, ...any) -> thread,',
+        '    delay: (duration: number, callback: ((...any) -> ...any) | thread, ...any) -> thread,',
+        '    wait: (duration: number?) -> number,',
+        '    cancel: (thread: thread) -> (),',
+        '    synchronize: () -> (),',
+        '    desynchronize: () -> (),',
+        '}',
+        'export type KinemiumUserGameSettings = {ControlMode: EnumControlMode?, ComputerMovementMode: EnumComputerMovementMode?}',
+        'export type KinemiumRuntimeUserSettings = {',
+        '    GameSettings: KinemiumUserGameSettings,',
+        '    IsUserFeatureEnabled: (name: string) -> boolean,',
+        '}',
+        'export type KinemiumSignalFactory = {new: () -> KinemiumSignal}',
+        'export type KinemiumRendererRect = {x: number, y: number, width: number, height: number}',
+        'export type KinemiumRendererFont = {name: string, path: string, size: number}',
+        'export type KinemiumRendererFunction = (...any) -> ...any',
+        'export type KinemiumRendererPool = {',
+        '    new: (phase: "2d" | "2da" | "3d" | "gizmo", callback: KinemiumRendererFunction, priority: number?) -> number,',
+        '    remove: (id: number) -> (),',
+        '}',
+        'export type KinemiumRendererHook = {new: (name: string, callback: KinemiumRendererFunction) -> number}',
+        'export type KinemiumRendererFontLibrary = {',
+        '    new: (name: string, path: string, size: number?) -> KinemiumRendererFont,',
+        '    Get: (name: string) -> KinemiumRendererFont?,',
+        '    getFontTexture: (name: string) -> KinemiumRendererFont?,',
+        '    Remove: (name: string) -> (),',
+        '    SetResolver: (resolver: (name: string) -> KinemiumRendererFont?) -> (),',
+        '}',
+        'export type KinemiumRendererMeshLibrary = {',
+        '    LoadMesh: KinemiumRendererFunction, UnloadMesh: KinemiumRendererFunction,',
+        '    GetMesh: KinemiumRendererFunction, GenerateMesh: KinemiumRendererFunction,',
+        '    PreloadStandardMeshes: KinemiumRendererFunction, GetModelRegistry: KinemiumRendererFunction,',
+        '    drawModel: KinemiumRendererFunction, loadMaterialOnModel: KinemiumRendererFunction,',
+        '}',
+        'export type KinemiumRendererShaderLibrary = {',
+        '    LoadShader: KinemiumRendererFunction, LoadShaderCode: KinemiumRendererFunction,',
+        '    GetShaderUniformLocation: KinemiumRendererFunction, SetShaderUniform: KinemiumRendererFunction,',
+        '    SetShaderValueRaw: KinemiumRendererFunction, SetShaderTextureRaw: KinemiumRendererFunction,',
+        '    SetShaderTexture: KinemiumRendererFunction, UnloadShader: KinemiumRendererFunction,',
+        '}',
+        'export type KinemiumRendererFreecam = {',
+        '    Update: KinemiumRendererFunction, SetSpeed: KinemiumRendererFunction,',
+        '    SetSensitivity: KinemiumRendererFunction, SetCFrame: KinemiumRendererFunction,',
+        '    GetCFrame: KinemiumRendererFunction, GetPos: KinemiumRendererFunction,',
+        '}',
+        'export type KinemiumRendererTextureLibrary = {',
+        '    LoadTextureFromFile: KinemiumRendererFunction,',
+        '    LoadTextureFromFileAsync: KinemiumRendererFunction, Materials: {[string]: any},',
+        '}',
+        'export type KinemiumRendererBlur = {',
+        '    SetBlurRadius: KinemiumRendererFunction, BeginCapture: KinemiumRendererFunction,',
+        '    EndCapture: KinemiumRendererFunction, ApplyBlur: KinemiumRendererFunction,',
+        '    DrawFullBlur: KinemiumRendererFunction, DrawMixed: KinemiumRendererFunction,',
+        '    DrawBlurredRegion: KinemiumRendererFunction, DrawUnblurred: KinemiumRendererFunction,',
+        '    Enable: KinemiumRendererFunction, Disable: KinemiumRendererFunction,',
+        '    Cleanup: KinemiumRendererFunction, enabled: boolean,',
+        '}',
+        'export type KinemiumRendererMeshPool = {',
+        '    DrawMesh: KinemiumRendererFunction, DrawMeshList: KinemiumRendererFunction,',
+        '    CreateInstanceBatch: KinemiumRendererFunction, UpdateInstanceTransforms: KinemiumRendererFunction,',
+        '    DestroyInstanceBatch: KinemiumRendererFunction, DrawMeshInstanced: KinemiumRendererFunction,',
+        '    CreateMaterial: KinemiumRendererFunction, AddMesh: KinemiumRendererFunction,',
+        '    RemoveMesh: KinemiumRendererFunction,',
+        '}',
+        'export type KinemiumRendererRuntimeLibrary = {dt: number, time: number, perf: {[string]: any}}',
+        'export type KinemiumRenderer = {',
+        '    Width: number, Height: number, Dimension: "2D" | "3D", Window: any,',
+        '    UpdateCamera: boolean, Enable3D: boolean, Enable3DRT: boolean,',
+        '    DrawFps: boolean, ShowPerfOverlay: boolean, TDRT: any, tex3d_rect: any,',
+        '    RuntimeLibrary: KinemiumRendererRuntimeLibrary,',
+        '    PerfStats: {[string]: any},',
+        '    Pool: KinemiumRendererPool,',
+        '    Hook: KinemiumRendererHook,',
+        '    Font: KinemiumRendererFontLibrary,',
+        '    HasClicked: (rect: KinemiumRendererRect) -> boolean,',
+        '    isMouseInRect: (rect: KinemiumRendererRect) -> boolean,',
+        '    GetMousePosition: () -> {X: number, Y: number},',
+        '    SetDimension: (dimension: "2D" | "3D") -> boolean,',
+        '    WatchKey: KinemiumRendererFunction, StopWatchingKey: KinemiumRendererFunction,',
+        '    UseRlCamera: (camera: Instance?) -> (), GetActiveCamera: () -> Instance?,',
+        '    SetProfiler: (profiler: any?) -> (),',
+        '    GetViewMatrix: KinemiumRendererFunction, GetProjectionMatrix: KinemiumRendererFunction,',
+        '    GetInverseProjectionMatrix: KinemiumRendererFunction,',
+        '    Resize: (width: number, height: number) -> (), SyncWindowSize: () -> (),',
+        '    Stop: () -> (), Set3DTexProps: (x: number, y: number, width: number, height: number) -> (),',
+        '    SetViewportRect: (x: number, y: number, width: number, height: number) -> (),',
+        '    MakeDepthBuffer: KinemiumRendererFunction, SetGlobalShader: KinemiumRendererFunction,',
+        '    SetIcon: KinemiumRendererFunction, SetResizable: KinemiumRendererFunction,',
+        '    Include: KinemiumRendererFunction, InitAudioDevice: KinemiumRendererFunction,',
+        '    Render3D: KinemiumRendererFunction, Render2D: KinemiumRendererFunction,',
+        '    Render2DAbove: KinemiumRendererFunction, Step: KinemiumRendererFunction, Run: KinemiumRendererFunction,',
+        '    Mesh: KinemiumRendererMeshLibrary, Shader: KinemiumRendererShaderLibrary,',
+        '    Freecam: KinemiumRendererFreecam, Texture: KinemiumRendererTextureLibrary,',
+        '    Blur: KinemiumRendererBlur, MeshPool: KinemiumRendererMeshPool,',
+        '    Skybox: {[string]: any}, Raylib: {[string]: any}, Draw: {[string]: any},',
+        '}',
+        'declare script: any' if studio else 'declare script: Instance',
+        'declare plugin: Instance',
+        'declare Game: DataModel',
+        'declare Workspace: Workspace',
+        'declare shared: {[any]: any}',
+        'declare ishared: {[string]: any}',
+        'declare task: KinemiumTaskLibrary',
+        'declare Signal: KinemiumSignalFactory',
+        'declare KinemiumSignal: KinemiumSignalFactory',
+        'declare KinemiumScriptSignal: KinemiumSignalFactory',
+        'declare renderer: KinemiumRenderer',
+        'declare function warn<T...>(...: T...): ()',
+        'declare function collectgarbage(option: string?): number?',
+        'declare function UserSettings(): KinemiumRuntimeUserSettings',
+        'declare function wait(duration: number?): number',
+        'declare function spawn(callback: ((...any) -> ...any) | thread, ...: any): thread',
+        'declare function delay(duration: number, callback: ((...any) -> ...any) | thread, ...: any): thread',
+        'declare IsServer: boolean',
+        'declare IsClient: boolean',
+        'declare IsEditor: boolean',
+        'declare IsWeb: boolean',
+        'declare BuildTarget: string',
+        'declare _KINEMIUM_VERSION: string',
+        'declare _RUNTIME: {name: string, version: {display: string}, url: string?}',
+        'declare _LUAU: {version: {display: string, major: number, minor: number}, url: string?}',
+        'declare function tick(): number', 'declare function time(): number',
+        'declare function version(): string',
+        ''])
     if studio:
         output.extend([
-            'export type KinemiumScriptSignal<T... = ...any> = RBXScriptSignal<T...>',
-            'export type KinemiumConnection = RBXScriptConnection',
+            'export type KinemiumScriptSignal<T... = ...any> = KinemiumSignal',
         ])
     return '\n'.join(output)
 

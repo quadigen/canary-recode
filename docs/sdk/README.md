@@ -94,7 +94,7 @@ cc -std=c11 -DKINEMIUM_STATIC \
   -o MyApp
 ```
 
-The static archive and exported-symbol list are checked by the SDK packaging script. The Linux packaging workflow also compiles and runs a static headless smoke test. Windows static packaging and macOS static-link execution have not yet been verified.
+The static archive and exported-symbol list are checked by the SDK packaging script. The Linux packaging workflow also compiles and runs a static headless smoke test. The packaging script now has Windows and macOS branches as well as Linux; run the package and export checks on each target toolchain before distributing those platform builds.
 
 ## Main example: visible SDL3 window
 
@@ -112,15 +112,15 @@ For non-GUI tests use `examples/kinemium_sdk/headless.c` or `build/sdk-example/k
 
 To verify windowed rendering, build the CMake examples above and launch `kinemium_sdk_example` in a desktop session. The offscreen GPUCompute example is also included in the packaged SDK.
 
-The Kinemium shared library exposes the engine, instance tree, Luau runtime, physics, rendering, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2` (ABI minor `7`).
+The Kinemium shared library exposes the engine, instance tree, Luau runtime, physics, rendering, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2`; the header records ABI minor version `13` for SDK/API tracking.
 
 `Kinemium_Value` carries nil, boolean, double, exact 64-bit integer, string, Vector3, Color3, and Instance values. `Color3` uses the `vector` triple as RGB; `Integer` uses the `integer` member. The generic `Kinemium_HandleGetValue` / `Kinemium_HandleSetValue` functions support typed property access, with a caller-owned buffer for copied string results.
 
-The SDK is **experimental**. Linux shared and static linking are compiled and integration-tested. The macOS build recipe is provided but has not been tested. Windows binary packaging and static-link integration, browser/WASM exports, and ABI freeze are not implemented or verified.
+The SDK is **experimental**. Linux shared and static linking have compiled and integration-tested. The packaging tool now emits host-native Linux, macOS, and Windows shared/static artifacts; the Windows path includes DLL/import-library packaging and Windows export inspection, but must still be run on a Windows build host before it can be considered verified. Browser/WASM exports and ABI freeze are not implemented.
 
-## Build and package on Linux
+## Build and package
 
-Prerequisites: the Kinemium build toolchain and vendor libraries built under `vendor/build/lib`, a C11 compiler, SDL3 development files for the windowed main example, Python 3, Vulkan/graphics drivers for rendering, and the existing Kinemium Linux runtime dependencies.
+Prerequisites: the Kinemium build toolchain and vendor libraries built for the current host under `vendor/build`, a C11 compiler, Python 3, Vulkan/graphics drivers for rendering, and the platform runtime dependencies. On Windows, run from a Visual Studio x64 Developer shell and set `KINE_GNS_INSTALLED` to the vcpkg installed directory used by the engine build.
 
 From the repository root:
 
@@ -134,8 +134,9 @@ The generated `dist/kinemium/` contains:
 - `include/kinemium_game.h` (optional native game-library entry point)
 - `include/kinemium_plugin.h` (native plugin ABI for `NativePluginLoader`)
 - `include/kinemium_runtime.h` and `include/kinemium_runtime_symbols.h`
-- `lib/libkinemium.so` and `lib/libkinemium_static.a`
-- `lib/libGameNetworkingSockets.so` (still a runtime dependency for static consumers)
+- Linux: `lib/libkinemium.so`, `lib/libkinemium_static.a`, and `lib/libGameNetworkingSockets.so`.
+- macOS: `lib/libkinemium.dylib` and `lib/libkinemium_static.a`, with `lib/libGameNetworkingSockets.dylib` when present.
+- Windows: `bin/kinemium.dll`, `lib/kinemium.lib`, and `lib/kinemium_static.lib`; vcpkg runtime DLLs are copied into `bin/`, and the GNS import library is copied into `lib/`.
 - `examples/main.c` (visible SDL3 window), `examples/dynamic.c`, `examples/dynamic_windowed.c` and `examples/gpu_compute.c` (runtime linking), `examples/headless.c`, `examples/class_gui.c`, and `examples/native_game.c`
 - `lib/pkgconfig/kinemium.pc` and `lib/pkgconfig/kinemium-static.pc`
 - `lib/cmake/Kinemium/KinemiumConfig.cmake` and `KinemiumStaticDependencies.cmake`
@@ -143,7 +144,7 @@ The generated `dist/kinemium/` contains:
 - `bin/kinemium_sdk_dynamic` (runtime link, no -lkinemium) and `bin/kinemium_sdk_dynamic_windowed` (when SDL3 is available)
 - `bin/kinemium_sdk_example` (windowed, when SDL3 is available) and `bin/kinemium_sdk_headless`
 
-The packaging script strips debug data from the packaged binary by default. Set `KINEMIUM_SDK_KEEP_SYMBOLS=1` to retain it. The package **is not a fully self-contained Linux runtime**: system libraries such as Vulkan, SDL3, GTK, and OpenSSL remain dynamic dependencies. Inspect them with `ldd dist/kinemium/lib/libkinemium.so`.
+The packaging script strips debug data from Linux/macOS shared libraries by default. Set `KINEMIUM_SDK_KEEP_SYMBOLS=1` to retain it. Packages are not fully self-contained: platform system libraries such as Vulkan, SDL3, GTK, and OpenSSL remain runtime dependencies. Inspect Linux dependencies with `ldd dist/kinemium/lib/libkinemium.so`, macOS dependencies with `otool -L`, and Windows dependencies with `dumpbin /dependents`.
 
 Run the packaged example:
 
@@ -353,7 +354,29 @@ You can verify GPU output using the packaged `kinemium_sdk_gpu_compute` example.
 ### Physics and rendering
 
 - `PhysicsGetGravity`, `PhysicsSetGravity`, `HandleApplyImpulse`, `HandleApplyAngularImpulse`, and `Raycast` use the existing engine simulation.
-- `CreateHeadlessRenderer`, `RenderFrame`, `ResizeRenderer`, `GetRendererSize`, and `GetNativeRenderer` expose headless rendering. Headless frames also render the ScreenGui/overlay pipeline. `CopyHeadlessPixels` copies the latest premultiplied RGBA8 GUI framebuffer; pass a null buffer with capacity zero to query the required byte count and row stride, then allocate and call again to copy the pixels. Resizing recreates this surface automatically.
+- `CreateHeadlessRenderer`, `RenderFrame`, `ResizeRenderer`, `GetRendererSize`, and `GetNativeRenderer` expose headless rendering. `GetFilamentScene` returns the renderer's current borrowed `filament::Scene*` as `void*` for C compatibility; cast it to `filament::Scene*` in C++ with the matching Filament headers. It returns `NULL` when the context has no renderer. The pointer is owned by Kinemium, must not be destroyed by the caller, and must not be used after `Kinemium_Destroy(context)`. Access and mutation must follow the renderer's thread-affinity rules. Headless frames also render the ScreenGui/overlay pipeline. `CopyHeadlessPixels` copies the latest premultiplied RGBA8 GUI framebuffer; pass a null buffer with capacity zero to query the required byte count and row stride, then allocate and call again to copy the pixels. Resizing recreates this surface automatically.
+
+A C++ host can access the Filament scene while keeping renderer ownership with Kinemium:
+
+```cpp
+#include "kinemium.h"
+#include <filament/Scene.h>
+
+Kinemium_Context *context = Kinemium_CreateHeadlessRenderer(1280, 720, KINEMIUM_MODE_EDITOR);
+if (!context) return 1;
+
+filament::Scene *scene = static_cast<filament::Scene *>(Kinemium_GetFilamentScene(context));
+if (!scene) {
+    Kinemium_Destroy(context);
+    return 1;
+}
+
+// Read or modify the scene on the renderer's owning thread.
+// Do not call filament::Engine::destroy(scene); Kinemium owns it.
+Kinemium_Destroy(context);
+```
+
+`tests/sdk/filament_scene_smoke.c` is a standalone runtime check for a non-null scene from a headless renderer context.
 - `CreateForSDLWindow` can attach to a caller-owned SDL3 window; `ProcessSDLEvent` passes an SDL3 event to Kinemium. The native host retains responsibility for creating/destroying the SDL window, pumping events, presenting any additional UI, and managing its own application loop.
 - `RenderFrame` returns whether a frame request was accepted, not confirmation that the frame was presented. This SDK does not expose reliable GPU readback.
 

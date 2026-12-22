@@ -1,9 +1,8 @@
 package services
 
-// object container, will be used by ScriptContext
 
 import "core:fmt"
-// wire:service global="ServerScriptService"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"

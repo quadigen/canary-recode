@@ -1,6 +1,6 @@
 #+build !js
 package services
-// wire:service global="GitService"
+// wire:service
 
 import classes "../classes"
 import datatypes "../datatypes"

@@ -288,6 +288,7 @@ MAP_CONTENT_SERVICES := [?]string {
 	"Workspace",
 	"ReplicatedFirst",
 	"ReplicatedStorage",
+	"SharedStorage",
 	"Lighting",
 	"SoundService",
 	"StarterGui",
@@ -346,6 +347,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Filesystem_Class(registry.classes) }
 	when ODIN_OS != .JS { Register_GitService_Class(registry.classes) }
 	Register_GuiService_Class(registry.classes)
+	Register_HTMLRenderer_Class(registry.classes)
 	when ODIN_OS != .JS { Register_HttpService_Class(registry.classes) }
 	Register_IconService_Class(registry.classes)
 	Register_InsertService_Class(registry.classes)
@@ -389,6 +391,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_SerializationService_Class(registry.classes)
 	Register_ServerScriptService_Class(registry.classes)
 	Register_ServerStorage_Class(registry.classes)
+	Register_SharedStorage_Class(registry.classes)
 	Register_SharedTableRegistry_Class(registry.classes)
 	Register_SoundService_Class(registry.classes)
 	when ODIN_OS != .JS { Register_SpaceService_Class(registry.classes) }
@@ -416,6 +419,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_VRService_Class(registry.classes)
 	Register_WebviewService_Class(registry.classes)
 	Register_Window_Class(registry.classes)
+	Register_WindowService_Class(registry.classes)
 	Register_Workspace_Class(registry.classes)
 	Register_Workspace2D_Class(registry.classes)
 	when ODIN_OS != .JS { Register_ZipService_Class(registry.classes) }
@@ -427,42 +431,43 @@ Register_Default_Services :: proc(registry: ^Registry) {
 		   target.IS_EDITOR {Register_TerminalService_Class(registry.classes)}
 	}
 	// wire:begin services
-	when ODIN_OS != .JS { Register_Service(registry, "AccountService", "AccountService", "accountService") }
+	when ODIN_OS != .JS { Register_Service(registry, "AccountService", "AccountService") }
 	Register_Service(registry, "Aerodynamics", "Aerodynamics")
 	Register_Service(registry, "AsepriteService", "AsepriteService")
 	Register_Service(registry, "AssetService", "AssetService")
 	Register_Service(registry, "ChangeHistoryService", "ChangeHistoryService")
 	Register_Service(registry, "CharacterService", "CharacterService")
 	when ODIN_OS != .JS { Register_Service(registry, "CollaborationService", "CollaborationService") }
-	Register_Service(registry, "CollectionService", "CollectionService", "CollectionService")
+	Register_Service(registry, "CollectionService", "CollectionService")
 	Register_Service(registry, "ConsoleService", "ConsoleService")
-	when ODIN_OS != .JS { Register_Service(registry, "ContentProvider", "ContentProvider", "ContentProvider") }
+	when ODIN_OS != .JS { Register_Service(registry, "ContentProvider", "ContentProvider") }
 	Register_Service(registry, "ContextActionService", "ContextActionService")
 	when ODIN_OS != .JS { Register_Service(registry, "DataStoreService", "DataStoreService") }
 	Register_Service(registry, "Debris", "Debris")
-	when ODIN_OS != .JS { Register_Service(registry, "DialogService", "DialogService", "DialogService") }
+	when ODIN_OS != .JS { Register_Service(registry, "DialogService", "DialogService") }
 	when ODIN_OS != .JS { Register_Service(registry, "DiscordRPC", "DiscordRPC") }
-	when ODIN_OS != .JS { Register_Service(registry, "EditorService", "EditorService", "EditorService") }
-	Register_Service(registry, "EncodingService", "EncodingService", "EncodingService")
+	when ODIN_OS != .JS { Register_Service(registry, "EditorService", "EditorService") }
+	Register_Service(registry, "EncodingService", "EncodingService")
 	Register_Service(registry, "ExampleService", "ExampleService")
-	when ODIN_OS != .JS { Register_Service(registry, "ExporterService", "ExporterService", "ExporterService") }
-	when ODIN_OS != .JS { Register_Service(registry, "ExportService", "ExportService", "ExportService") }
-	when ODIN_OS != .JS { Register_Service(registry, "Filesystem", "Filesystem", "Filesystem") }
-	when ODIN_OS != .JS { Register_Service(registry, "GitService", "GitService", "GitService") }
+	when ODIN_OS != .JS { Register_Service(registry, "ExporterService", "ExporterService") }
+	when ODIN_OS != .JS { Register_Service(registry, "ExportService", "ExportService") }
+	when ODIN_OS != .JS { Register_Service(registry, "Filesystem", "Filesystem") }
+	when ODIN_OS != .JS { Register_Service(registry, "GitService", "GitService") }
 	Register_Service(registry, "GuiService", "GuiService")
+	Register_Service(registry, "HTMLRenderer", "HTMLRenderer")
 	when ODIN_OS != .JS { Register_Service(registry, "HttpService", "HttpService") }
 	Register_Service(registry, "IconService", "IconService")
 	Register_Service(registry, "InsertService", "InsertService")
 	when ODIN_OS != .JS { Register_Service(registry, "KinemiumService", "KinemiumService") }
 	Register_Service(registry, "Lighting", "Lighting")
-	Register_Service(registry, "LocalizationService", "LocalizationService", "LocalizationService")
+	Register_Service(registry, "LocalizationService", "LocalizationService")
 	Register_Service(registry, "LogService", "LogService")
 	Register_Service(registry, "LuauService", "LuauService")
-	Register_Service(registry, "MarketplaceService", "MarketplaceService", "marketplaceService")
+	Register_Service(registry, "MarketplaceService", "MarketplaceService")
 	Register_Service(registry, "MaterialService", "MaterialService")
 	when ODIN_OS != .JS { Register_Service(registry, "MatrixService", "MatrixService") }
-	Register_Service(registry, "MemoryStoreService", "MemoryStoreService", "memoryStoreService")
-	Register_Service(registry, "MessagingService", "MessagingService", "messagingService")
+	Register_Service(registry, "MemoryStoreService", "MemoryStoreService")
+	Register_Service(registry, "MessagingService", "MessagingService")
 	Register_Service(registry, "ModService", "ModService")
 	when ODIN_OS != .JS { Register_Service(registry, "NativePluginLoader", "NativePluginLoader") }
 	when ODIN_OS != .JS { Register_Service(registry, "Packages", "Packages") }
@@ -472,45 +477,47 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	Register_Service(registry, "Players", "Players")
 	when ODIN_OS != .JS { Register_Service(registry, "PlaytestService", "PlaytestService") }
 	when ODIN_OS != .JS { Register_Service(registry, "Plugin", "Plugin", "plugin") }
-	when ODIN_OS != .JS { Register_Service(registry, "PluginMarketplace", "PluginMarketplace", "PluginMarketplace") }
+	when ODIN_OS != .JS { Register_Service(registry, "PluginMarketplace", "PluginMarketplace") }
 	Register_Service(registry, "ProfilerService", "ProfilerService")
 	when ODIN_OS != .JS { Register_Service(registry, "Project", "Project") }
-	Register_Service(registry, "ReflectionService", "ReflectionService", "ReflectionService")
-	Register_Service(registry, "RenderSettings", "RenderSettings", "RenderSettings")
-	Register_Service(registry, "ReplicatedFirst", "ReplicatedFirst", "ReplicatedFirst")
-	Register_Service(registry, "ReplicatedStorage", "ReplicatedStorage", "ReplicatedStorage")
+	Register_Service(registry, "ReflectionService", "ReflectionService")
+	Register_Service(registry, "RenderSettings", "RenderSettings")
+	Register_Service(registry, "ReplicatedFirst", "ReplicatedFirst")
+	Register_Service(registry, "ReplicatedStorage", "ReplicatedStorage")
 	Register_Service(registry, "ReplicatorService", "ReplicatorService")
 	Register_Service(registry, "RunService", "RunService")
 	Register_Service(registry, "SceneService", "SceneService")
 	Register_Service(registry, "ScriptContext", "ScriptContext")
 	Register_Service(registry, "ScriptEditorService", "ScriptEditorService")
-	Register_Service(registry, "Selection", "Selection", "Selection")
+	Register_Service(registry, "Selection", "Selection")
 	Register_Service(registry, "SerializationService", "SerializationService")
-	Register_Service(registry, "ServerScriptService", "ServerScriptService", "ServerScriptService")
-	Register_Service(registry, "ServerStorage", "ServerStorage", "ServerStorage")
+	Register_Service(registry, "ServerScriptService", "ServerScriptService")
+	Register_Service(registry, "ServerStorage", "ServerStorage")
+	Register_Service(registry, "SharedStorage", "SharedStorage")
 	Register_Service(registry, "SharedTableRegistry", "SharedTableRegistry")
-	Register_Service(registry, "SoundService", "SoundService", "SoundService")
+	Register_Service(registry, "SoundService", "SoundService")
 	when ODIN_OS != .JS { Register_Service(registry, "SpaceService", "SpaceService") }
 	Register_Service(registry, "StarterGui", "StarterGui")
-	Register_Service(registry, "StarterPack", "StarterPack", "StarterPack")
-	Register_Service(registry, "StarterPlayer", "StarterPlayer", "StarterPlayer")
+	Register_Service(registry, "StarterPack", "StarterPack")
+	Register_Service(registry, "StarterPlayer", "StarterPlayer")
 	Register_Service(registry, "Stats", "Stats")
 	Register_Service(registry, "Studio", "Studio")
 	Register_Service(registry, "StudioService", "StudioService")
 	Register_Service(registry, "StudioThemeService", "StudioThemeService")
 	Register_Service(registry, "TaskScheduler", "TaskScheduler")
-	Register_Service(registry, "Teams", "Teams", "team")
-	Register_Service(registry, "TeleportService", "TeleportService", "teleportService")
+	Register_Service(registry, "Teams", "Teams")
+	Register_Service(registry, "TeleportService", "TeleportService")
 	when ODIN_OS != .JS { Register_Service(registry, "TemplateService", "TemplateService") }
-	Register_Service(registry, "Terrain", "Terrain", "terrain")
+	Register_Service(registry, "Terrain", "Terrain")
 	Register_Service(registry, "TextChatService", "TextChatService")
 	Register_Service(registry, "TextService", "TextService")
-	Register_Service(registry, "TweenService", "TweenService", "TweenService")
+	Register_Service(registry, "TweenService", "TweenService")
 	when ODIN_OS != .JS { Register_Service(registry, "UpdateService", "UpdateService") }
 	Register_Service(registry, "UserInputService", "UserInputService")
 	Register_Service(registry, "VRService", "VRService")
 	Register_Service(registry, "WebviewService", "WebviewService")
 	Register_Service(registry, "Window", "Window")
+	Register_Service(registry, "WindowService", "WindowService")
 	Register_Service(registry, "Workspace", "Workspace", "workspace")
 	Register_Service(registry, "Workspace2D", "Workspace2D")
 	when ODIN_OS != .JS { Register_Service(registry, "ZipService", "ZipService") }
@@ -632,7 +639,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 			),
 		)
 	}
-	for name in ([11]string{"TaskScheduler", "CoreGui", "ScriptEditorService", "Studio", "StudioService", "StudioThemeService", "Window", "ProfilerService", "ConsoleService", "ReflectionService", "WebviewService"}) {
+	for name in ([10]string{"TaskScheduler", "CoreGui", "ScriptEditorService", "Studio", "StudioService", "StudioThemeService", "Window", "ProfilerService", "ReflectionService", "WebviewService"}) {
 		assert(
 			Set_Service_Security(
 				registry,
@@ -654,6 +661,9 @@ Register_Default_Services :: proc(registry: ^Registry) {
 			),
 		)
 	}
+
+
+	assert(Set_Service_Security(registry, "ConsoleService", vm.SECURITY_REQUIREMENT_NONE))
 }
 
 Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
@@ -792,6 +802,7 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 
 Set_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Event) {
 	Console_Handle_Event(registry, event)
+	when ODIN_OS != .JS {AssetService_Handle_Drop(registry, L, event)}
 	user_input_service := Find_Service(registry, "UserInputService")
 	if user_input_service != nil && user_input_service.object != nil {
 		user_input_service_step(cast(^UserInputService)user_input_service.object, L, event)
@@ -926,6 +937,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	classes.Set_Remote_Call(registry.classes, remote_call_dispatch, registry.data_model)
 	registry.classes.model_pivoted = replication_model_pivoted
 	registry.classes.camera_obstruction = camera_resolve_obstruction
+	registry.classes.camera_subject_part = camera_resolve_subject_part
 	vm.Pop(vm_state.L)
 
 	for service in registry.services {
@@ -963,6 +975,7 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 
 	when ODIN_OS != .JS {
 		Register_ProfilerOverlay(registry, vm_state)
+		Register_ConsoleServerBridge(registry, vm_state)
 		Register_ConsoleOverlay(registry, vm_state)
 	}
 }
@@ -1047,8 +1060,7 @@ services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 				classes.WeldConstraint_release(weld)
 			}
 		}
-		if descriptor := classes.Find_Class(registry.classes, "Weld");
-		   descriptor != nil {
+		if descriptor := classes.Find_Class(registry.classes, "Weld"); descriptor != nil {
 			for instance in descriptor.instances {
 				if instance == nil {continue}
 				joint := cast(^classes.JointInstance)instance

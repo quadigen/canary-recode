@@ -614,6 +614,7 @@ foreign kine_filament {
 	Kine_Filament_GetCamera :: proc(ctx: ^KineFilamentContext) -> ^i32 ---
 
 
+	Kine_Filament_IsOpenGL :: proc(ctx: ^KineFilamentContext) -> bool ---
 	Kine_Filament_SetCameraLookAt :: proc(ctx: ^KineFilamentContext, eyeX: f32, eyeY: f32, eyeZ: f32, targetX: f32, targetY: f32, targetZ: f32, upX: f32, upY: f32, upZ: f32) ---
 
 

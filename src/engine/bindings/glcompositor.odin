@@ -23,6 +23,7 @@ foreign kine_gl {
 	Kine_GL_Compositor_GetLastError :: proc(compositor: ^KineGLCompositor) -> cstring ---
 	Kine_GL_Compositor_SetSceneTexture :: proc(compositor: ^KineGLCompositor, textureId: u32, width, height: i32) ---
 	Kine_GL_Compositor_SetViewportRect :: proc(compositor: ^KineGLCompositor, x, y, width, height: i32) ---
+	Kine_GL_Compositor_ReadTexturePixels :: proc(compositor: ^KineGLCompositor, textureId: u32, outRGBA: ^u8, outCapacity: uintptr) -> i32 ---
 	Kine_GL_Compositor_BeginFrame :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 	Kine_GL_Compositor_BeginOverlay :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 	Kine_GL_Compositor_BeginBackdrop :: proc(compositor: ^KineGLCompositor) -> rawptr ---

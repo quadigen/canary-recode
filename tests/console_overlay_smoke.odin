@@ -10,6 +10,7 @@ import "core:fmt"
 run_script :: proc(script_vm: ^vm.VM, source: string) {
 	ok, err := vm.RunInternal(script_vm, source, "console_overlay_smoke")
 	if !ok {
+		fmt.eprintln("Console overlay smoke script failed: ", source)
 		fmt.eprintln(err)
 		delete(err)
 		panic("Console overlay smoke failed")
@@ -46,12 +47,25 @@ logs:Info("console test info")
 warn("console test warning")
 logs:Error("console test error")
 task.defer(function() error("scheduled console error") end)
+console:RegisterCommand("echo", function(args)
+    ConsoleTestResult = table.concat(args, "|")
+end, "Echo the supplied arguments")
+local commandOk, commandError = pcall(function() console:RunCommand('echo hello "world test"') end)
+assert(commandOk, tostring(commandError))
+assert(ConsoleTestResult == "hello|world test")
+assert(#console:GetCommands() == 1)
+local ok, err = pcall(function() console:RunCommand('echo "unfinished') end)
+assert(not ok and string.find(err, "unclosed quoted argument", 1, true))
 `,
 	)
 	event := sdl3.Event{}
 	event.type = .KEY_DOWN
 	event.key.scancode = .F9
 	engine_runtime.Environment_SetEvent(&environment, &script_vm, event)
+	command_event := sdl3.Event{}
+	command_event.type = .KEY_DOWN
+	command_event.key.scancode = .F3
+	engine_runtime.Environment_SetEvent(&environment, &script_vm, command_event)
 	for _ in 0 ..< 30 {
 		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_2D(
@@ -96,13 +110,72 @@ local inputs = 0
 for _, item in ipairs(gui:GetDescendants()) do
 	if item:IsA("TextBox") then
 		inputs += 1
-		assert(item == p.Search and not item.MultiLine, "unexpected console input")
+		assert((item == p.Search or item == game.CoreGui.CommandOverlay.Panel.Input) and not item.MultiLine, "unexpected console input")
 	end
 end
 assert(inputs == 1)
+assert(game.CoreGui.CommandOverlay.Enabled)
+assert(game.CoreGui.CommandOverlay.Panel.Input:IsA("TextBox"))
+assert(game.CoreGui.CommandOverlay.Panel.Commands.Command1.Text:find("echo", 1, true))
 p.Search:CaptureFocus()
 `,
 	)
+
+
+	engine_runtime.Environment_SetEvent(&environment, &script_vm, command_event)
+	for _ in 0 ..< 12 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(&script_vm, `assert(not game.CoreGui.CommandOverlay.Enabled)`)
+
+
+	run_script(
+		&script_vm,
+		`
+local console = game:GetService("ConsoleService")
+assert(console:UnregisterCommand("echo"))
+console:SetRemoteCommandCount(0, 1)
+assert(not console.HasCommands)
+`,
+	)
+	engine_runtime.Environment_SetEvent(&environment, &script_vm, command_event)
+	for _ in 0 ..< 12 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(&script_vm, `assert(not game.CoreGui.CommandOverlay.Enabled)`)
+
+
+	run_script(
+		&script_vm,
+		`
+local console = game:GetService("ConsoleService")
+console:SetRemoteCommandCount(1, 2)
+assert(console.HasCommands)
+`,
+	)
+	engine_runtime.Environment_SetEvent(&environment, &script_vm, command_event)
+	for _ in 0 ..< 12 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(
+		&script_vm,
+		`
+assert(game.CoreGui.CommandOverlay.Enabled)
+assert(game:GetService("ConsoleService").CommandsEnabled)
+`,
+	)
+	engine_runtime.Environment_SetEvent(&environment, &script_vm, command_event)
+	for _ in 0 ..< 12 {
+		engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
+	}
+	run_script(
+		&script_vm,
+		`
+assert(not game.CoreGui.CommandOverlay.Enabled)
+game.CoreGui.ConsoleOverlay.Panel.Search:CaptureFocus()
+`,
+	)
+
 	input: sdl3.Event
 	input.type = .TEXT_INPUT
 	input.text.text = cstring("SCHEDULED CONSOLE")
@@ -188,9 +261,7 @@ assert(not p.Empty.Visible)
 	}
 	run_script(&script_vm, `assert(not game.CoreGui.ConsoleOverlay.Enabled)`)
 
-	// Reopen with a tall log list: scrolling away from the bottom must stop
-	// follow mode (new logs must not yank the view away), and scrolling back
-	// to the bottom must resume it. Identical consecutive lines coalesce.
+
 	event.key.repeat = false
 	engine_runtime.Environment_SetEvent(&environment, &script_vm, event)
 	run_script(

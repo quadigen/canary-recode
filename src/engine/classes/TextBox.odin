@@ -28,6 +28,7 @@ TextBox_Diagnostic :: struct {
 	start_column: int,
 	end_column:   int,
 	message:      string,
+	warning:      bool,
 }
 
 Undo_Entry :: struct {
@@ -143,6 +144,30 @@ TextBox :: struct {
 	scrollbar_drag_offset:         f32,
 	code_editor:                   bool,
 	multi_line:                    bool,
+	html_view_handle:              u64,
+	html_view_width:               i32,
+	html_view_height:              i32,
+	html_view_text_revision:       u64,
+	html_view_has_text:            bool,
+	html_view_has_frame:           bool,
+	html_render_timer:             f32,
+	html_shared_images:            [3]kineffi.KineVulkanSharedImage,
+	html_shared_count:             i32,
+	html_shared_compositor:        ^kineffi.KineVulkanCompositor,
+	html_shared_width:             u32,
+	html_shared_height:            u32,
+	html_shared_failed:            bool,
+	html_editor_language:          string,
+	html_view_language:            string,
+	html_editor_symbols:           string,
+	html_editor_symbols_revision:  u64,
+	html_view_symbols_revision:    u64,
+	html_editor_theme:             string,
+	html_editor_theme_revision:    u64,
+	html_view_theme_revision:      u64,
+	html_sync_timer:               f32,
+	diagnostics_revision:          u64,
+	html_diagnostics_revision:     u64,
 	show_line_numbers:             bool,
 	show_minimap:                  bool,
 	tab_size:                      int,
@@ -3135,6 +3160,8 @@ text_box_clear_diagnostics :: proc(box: ^TextBox) {
 		return
 	}
 
+	box.diagnostics_revision += 1
+
 	for &diagnostic in box.diagnostics {
 		if diagnostic.message != "" {
 			delete(diagnostic.message)
@@ -3162,6 +3189,7 @@ text_box_append_diagnostic :: proc(
 			start_column = max(start_column, 1),
 			end_column = max(end_column, start_column),
 			message = strings.clone(message),
+			warning = false,
 		},
 	)
 }
@@ -3846,6 +3874,9 @@ TextBox_focus :: proc(box: ^TextBox, notify := true) {
 
 	if text_box_focused == box {
 		box.focused = true
+		if box.html_view_handle != 0 {
+			kineffi.Kine_Html_Focus(box.html_view_handle, true)
+		}
 		text_box_restart_caret(box)
 		return
 	}
@@ -3859,6 +3890,9 @@ TextBox_focus :: proc(box: ^TextBox, notify := true) {
 
 	text_box_focused = box
 	box.focused = true
+	if box.html_view_handle != 0 {
+		kineffi.Kine_Html_Focus(box.html_view_handle, true)
+	}
 	box.caret_visual_valid = false
 	box.drag_selecting = false
 
@@ -3895,6 +3929,9 @@ TextBox_blur :: proc(box: ^TextBox, enter_pressed: bool = false) {
 
 	was_focused := box.focused
 	box.focused = false
+	if box.html_view_handle != 0 {
+		kineffi.Kine_Html_Focus(box.html_view_handle, false)
+	}
 	box.caret_visual_valid = false
 	gui_invalidate_draw(&box.object)
 	box.drag_selecting = false
@@ -4052,8 +4089,17 @@ TextBox_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	if text_box_focused == box {
 		TextBox_blur(box)
 	}
+	text_box_html_shared_release(box)
+	if box.html_view_handle != 0 {
+		kineffi.Kine_Html_Destroy_View(box.html_view_handle)
+		box.html_view_handle = 0
+	}
 
 	if len(box.text_buffer) > 0 {delete(box.text_buffer)}
+	if len(box.html_editor_language) > 0 {delete(box.html_editor_language)}
+	if len(box.html_view_language) > 0 {delete(box.html_view_language)}
+	if len(box.html_editor_symbols) > 0 {delete(box.html_editor_symbols)}
+	if len(box.html_editor_theme) > 0 {delete(box.html_editor_theme)}
 	delete(box.line_starts)
 	delete(box.line_widths)
 	delete(box.visual_lines)
@@ -5110,6 +5156,91 @@ TextBox_namecall :: proc(
 
 		return 0, true
 
+	case "SetEditorLanguage":
+		language := vm.ArgString(L, 2)
+		valid := len(language) > 0 && len(language) <= 64
+		for character in transmute([]u8)language {
+			if !((character >= 'a' && character <= 'z') ||
+				   (character >= 'A' && character <= 'Z') ||
+				   (character >= '0' && character <= '9') ||
+				   character == '_' ||
+				   character == '-') {
+				valid = false
+				break
+			}
+		}
+		if valid && language != box.html_editor_language {
+			if len(box.html_editor_language) > 0 {delete(box.html_editor_language)}
+			box.html_editor_language = strings.clone(language)
+		}
+		return 0, true
+
+	case "SetEditorSymbols":
+		symbols_json := vm.ArgString(L, 2)
+		if len(symbols_json) > 0 &&
+		   len(symbols_json) <= 1024 * 1024 &&
+		   symbols_json[0] == '[' &&
+		   symbols_json[len(symbols_json) - 1] == ']' {
+			if symbols_json != box.html_editor_symbols {
+				if len(box.html_editor_symbols) > 0 {delete(box.html_editor_symbols)}
+				box.html_editor_symbols = strings.clone(symbols_json)
+				box.html_editor_symbols_revision += 1
+			}
+		}
+		return 0, true
+
+	case "SetEditorTheme":
+		theme_json := vm.ArgString(L, 2)
+		if len(theme_json) > 0 &&
+		   len(theme_json) <= 64 * 1024 &&
+		   theme_json[0] == '{' &&
+		   theme_json[len(theme_json) - 1] == '}' {
+			if theme_json != box.html_editor_theme {
+				if len(box.html_editor_theme) > 0 {delete(box.html_editor_theme)}
+				box.html_editor_theme = strings.clone(theme_json)
+				box.html_editor_theme_revision += 1
+			}
+		}
+		return 0, true
+
+	case "SetEditorFont":
+		font_data := vm.ArgString(L, 2)
+		extension := strings.to_lower(vm.ArgString(L, 3))
+		if len(font_data) == 0 || len(font_data) > 16 * 1024 * 1024 {
+			vm.PushNil(L)
+			return 1, true
+		}
+		if extension != "otf" {extension = "ttf"}
+
+		hash: u64 = 1469598103934665603
+		font_bytes := transmute([]u8)font_data
+		for character in font_bytes {
+			hash = hash ~ u64(character)
+			hash = hash * 1099511628211
+		}
+		hex_digits := "0123456789abcdef"
+		hex_buffer: [16]u8
+		for index in 0 ..< 16 {
+			shift := u64((15 - index) * 4)
+			hex_buffer[index] = hex_digits[int((hash >> shift) & 0xF)]
+		}
+		hash_string := transmute(string)hex_buffer[:]
+		path := strings.concatenate({"kinemium-fonts/", hash_string, ".", extension})
+		cpath := strings.clone_to_cstring(path)
+		registered := kineffi.Kine_Html_Register_Embedded_File(
+			cpath,
+			raw_data(font_bytes),
+			u64(len(font_bytes)),
+		)
+		delete(cpath)
+		if registered {
+			vm.PushString(L, path)
+		} else {
+			vm.PushNil(L)
+		}
+		delete(path)
+		return 1, true
+
 	case "ClearDiagnostics":
 		text_box_clear_diagnostics(box)
 		return 0, true
@@ -5126,6 +5257,13 @@ TextBox_namecall :: proc(
 					start_column := 1
 					end_column := 1
 					message := ""
+					warning := false
+
+					vm.GetField(L, -1, "Kind")
+					if value, ok := vm.ToString(L, -1); ok {
+						warning = value == "Lint warning" || value == "Warning"
+					}
+					vm.Pop(L)
 
 					vm.GetField(L, -1, "Line")
 					if number, ok := vm.ToNumber(L, -1); ok {
@@ -5152,6 +5290,9 @@ TextBox_namecall :: proc(
 					vm.Pop(L)
 
 					text_box_append_diagnostic(box, line, start_column, end_column, message)
+					if len(box.diagnostics) > 0 {
+						box.diagnostics[len(box.diagnostics) - 1].warning = warning
+					}
 				}
 
 				vm.Pop(L)
@@ -5269,6 +5410,764 @@ TextBox_namecall :: proc(
 }
 
 
+TEXTBOX_MONACO_HTML :: `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body,#editor{width:100%;height:100%;margin:0;padding:0;overflow:hidden;background:transparent}
+body{font-family:Consolas,"Courier New",monospace;background:transparent}
+.monaco-editor,.monaco-editor .overflow-guard,.monaco-editor-background,.monaco-editor .margin{background-color:transparent!important}
+</style>
+</head>
+<body>
+<div id="editor"></div>
+<script>
+window.__kinePendingText = window.__kinePendingText || "";
+(function(){
+    var map={8:"Backspace",9:"Tab",13:"Enter",27:"Escape",32:"Space",33:"PageUp",34:"PageDown",35:"End",36:"Home",37:"ArrowLeft",38:"ArrowUp",39:"ArrowRight",40:"ArrowDown",45:"Insert",46:"Delete",16:"ShiftLeft",17:"ControlLeft",18:"AltLeft",91:"MetaLeft",92:"MetaRight",93:"ContextMenu",20:"CapsLock",144:"NumLock",145:"ScrollLock",186:"Semicolon",187:"Equal",188:"Comma",189:"Minus",190:"Period",191:"Slash",192:"Backquote",219:"BracketLeft",220:"Backslash",221:"BracketRight",222:"Quote"};
+    function fillCode(e){
+        if(e.code)return;
+        var code=map[e.keyCode];
+        if(!code&&e.keyCode>=65&&e.keyCode<=90)code="Key"+String.fromCharCode(e.keyCode);
+        else if(!code&&e.keyCode>=48&&e.keyCode<=57)code="Digit"+String.fromCharCode(e.keyCode);
+        else if(!code&&e.keyCode>=112&&e.keyCode<=123)code="F"+(e.keyCode-111);
+        if(code){try{Object.defineProperty(e,"code",{value:code});}catch(err){}}
+    }
+    window.__kineZoom=function(step){
+        var ed=window.__kineEditor;
+        if(!ed)return false;
+        var current=ed.getOption(window.monaco.editor.EditorOption.fontSize);
+        var next=step===0?14:Math.max(8,Math.min(40,current+step));
+        ed.updateOptions({fontSize:next});
+        try{window.localStorage.setItem("kineEditorFontSize",String(next));}catch(err){}
+        return true;
+    };
+    window.addEventListener("keydown",function(e){
+        fillCode(e);
+        if((e.ctrlKey||e.metaKey)&&!e.altKey){
+            var zoom=e.keyCode===187||e.keyCode===107?1:e.keyCode===189||e.keyCode===109?-1:(e.keyCode===48||e.keyCode===96)&&!e.shiftKey?0:null;
+            if(zoom!==null&&window.__kineZoom&&window.__kineZoom(zoom)){
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
+        }
+        if(e.key!=="Enter"||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+        if(!e.target||!e.target.classList||!e.target.classList.contains("inputarea"))return;
+        var ed=window.__kineEditor;
+        if(!ed)return;
+        if(document.querySelector(".monaco-editor .suggest-widget.visible"))return;
+        var model=ed.getModel();
+        if(!model)return;
+        var selection=ed.getSelection();
+        var position=selection?selection.getStartPosition():ed.getPosition();
+        var endPosition=selection?selection.getEndPosition():position;
+        var line=model.getLineContent(position.lineNumber);
+        var baseIndent=(line.match(/^\s*/) || [""])[0];
+        var before=line.slice(0,position.column-1).replace(/\s+$/,"");
+        var rest=model.getLineContent(endPosition.lineNumber).slice(endPosition.column-1);
+        var restIndent=(rest.match(/^\s*/) || [""])[0].length;
+        var options=model.getOptions();
+        var tabSize=options.tabSize || 4;
+        var indentUnit=options.insertSpaces ? new Array(tabSize+1).join(" ") : "\t";
+        var opensBlock=/(?:\bfunction\b\s*[\w.:]*\s*\([^()]*\)|\bthen|\bdo|\brepeat|\belse|[{(\[])\s*(?:--.*)?$/.test(before);
+        var closesBlock=opensBlock&&/^\s*(?:(?:end|until|else|elseif)\b|[}\)\]])/.test(rest);
+        var nextIndent=baseIndent+(opensBlock?indentUnit:"");
+        var startColumn=before.length>0?before.length+1:position.column;
+        var range=new monaco.Range(position.lineNumber,startColumn,endPosition.lineNumber,endPosition.column+restIndent);
+        var inserted="\n"+nextIndent+(closesBlock?"\n"+baseIndent:"");
+        ed.executeEdits("kine-enter",[{range:range,text:inserted,forceMoveMarkers:true}]);
+        var nextPosition={lineNumber:position.lineNumber+1,column:nextIndent.length+1};
+        ed.setPosition(nextPosition);
+        ed.revealPositionInCenterIfOutsideViewport(nextPosition);
+        ed.focus();
+        e.preventDefault();
+        e.stopPropagation();
+    },true);
+    window.addEventListener("keyup",fillCode,true);
+})();
+</script>
+<script src="kinemium-monaco.js"></script>
+<script src="monaco/vs/loader.js"></script>
+<script>
+require.config({paths:{vs:"monaco/vs"}});
+require(["vs/editor/editor.main"],function(){
+    if(window.__kineRegisterKinemiumLanguage)window.__kineRegisterKinemiumLanguage(monaco);
+    window.__kineSetTheme=function(theme){
+        if(!theme||typeof theme!=="object"||!theme.colors)return false;
+        var source=theme.colors;
+        function color(name,fallback){
+            var value=source[name];
+            return typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;
+        }
+        var c={
+            panel:color("panel","#252526"),
+            panelRaised:color("panelRaised","#2d2d30"),
+            surface:color("surface","#333337"),
+            surfaceAlt:color("surfaceAlt","#3a3a3e"),
+            hover:color("hover","#45454a"),
+            border:color("border","#45454a"),
+            text:color("text","#cccccc"),
+            subtext:color("subtext","#aaaaaa"),
+            muted:color("muted","#858585"),
+            accent:color("accent","#569cd6"),
+            selection:color("selection","#264f78"),
+            focus:color("focus","#007acc"),
+            warning:color("warning","#e0a84a"),
+            error:color("error","#e75b5b"),
+            success:color("success","#51b87a"),
+            syntaxPlain:color("syntaxPlain","#cccccc"),
+            syntaxLocal:color("syntaxLocal","#75beff"),
+            syntaxType:color("syntaxType","#ee9d28"),
+            syntaxFunction:color("syntaxFunction","#b180d7")
+        };
+        monaco.editor.defineTheme("kine-engine",{
+            base:theme.base==="vs"?"vs":"vs-dark",
+            inherit:true,
+            rules:[
+                {token:"keyword",foreground:c.accent.slice(1)},
+                {token:"identifier",foreground:c.syntaxPlain.slice(1)},
+                {token:"variable.predefined",foreground:c.syntaxLocal.slice(1)},
+                {token:"type",foreground:c.syntaxType.slice(1)},
+                {token:"function",foreground:c.syntaxFunction.slice(1)},
+                {token:"string",foreground:c.success.slice(1)},
+                {token:"comment",foreground:c.muted.slice(1),fontStyle:"italic"},
+                {token:"number",foreground:c.warning.slice(1)},
+                {token:"operator",foreground:c.subtext.slice(1)}
+            ],
+            colors:{
+                "editor.background":"#00000000",
+                "editor.foreground":c.syntaxPlain,
+                "editor.selectionBackground":c.selection+"88",
+                "editor.inactiveSelectionBackground":c.selection+"55",
+                "editor.selectionHighlightBackground":c.selection+"33",
+                "editor.lineHighlightBackground":c.surfaceAlt+"66",
+                "editorCursor.foreground":c.text,
+                "editorLineNumber.foreground":c.muted,
+                "editorLineNumber.activeForeground":c.text,
+                "editorWhitespace.foreground":c.border,
+                "editorIndentGuide.background":c.border,
+                "editorIndentGuide.activeBackground":c.focus,
+                "editorBracketMatch.background":c.selection+"33",
+                "editorBracketMatch.border":c.focus,
+                "editorOverviewRuler.border":c.border,
+                "editorOverviewRuler.background":"#00000000",
+                "editorGutter.background":"#00000000",
+                "minimap.background":c.panel,
+                "minimap.errorHighlight":c.error+"66",
+                "minimap.warningHighlight":c.warning+"55",
+                "minimap.selectionHighlight":c.selection+"88",
+                "scrollbarSlider.background":c.muted+"44",
+                "scrollbarSlider.hoverBackground":c.muted+"77",
+                "scrollbarSlider.activeBackground":c.accent+"88",
+                "editorWidget.background":c.panelRaised,
+                "editorWidget.border":c.border,
+                "editorSuggestWidget.background":c.panelRaised,
+                "editorSuggestWidget.border":c.border,
+                "editorSuggestWidget.foreground":c.text,
+                "editorSuggestWidget.selectedBackground":c.hover,
+                "editorSuggestWidget.selectedForeground":c.text,
+                "editorSuggestWidget.highlightForeground":c.accent,
+                "editorHoverWidget.background":c.panelRaised,
+                "editorHoverWidget.border":c.border,
+                "editorHoverWidget.foreground":c.text,
+                "editorHoverWidget.statusBarBackground":c.surface
+            }
+        });
+        monaco.editor.setTheme("kine-engine");
+        var font=theme.font||{};
+        var fontURL=typeof font.url==="string"?font.url:"";
+        var validFontURL=/^fonts\/[A-Za-z0-9_.-]+\.(ttf|otf)$/i.test(fontURL)||
+            /^kinemium-fonts\/[a-f0-9]{16}\.(ttf|otf)$/i.test(fontURL);
+        if(validFontURL){
+            var format=/\.otf$/i.test(fontURL)?"opentype":"truetype";
+            var faceWeight={
+                Thin:"100",ExtraLight:"200",Light:"300",Regular:"400",Medium:"500",
+                SemiBold:"600",Bold:"700",ExtraBold:"800",Black:"900",Heavy:"900"
+            };
+            var weight=faceWeight[font.weight]||"400";
+            var fontStyle=document.getElementById("kine-monaco-font");
+            if(!fontStyle){
+                fontStyle=document.createElement("style");
+                fontStyle.id="kine-monaco-font";
+                document.head.appendChild(fontStyle);
+            }
+            fontStyle.textContent='@font-face{font-family:"KineEditorFont";src:url("'+fontURL+
+                '") format("'+format+'");font-weight:'+weight+';font-style:normal;font-display:block;}'+
+                '.monaco-editor,.monaco-editor .suggest-widget,.monaco-editor .parameter-hints-widget,'+
+                '.monaco-editor .monaco-hover{font-family:"KineEditorFont",monospace!important;}';
+            if(window.__kineEditor){
+                window.__kineEditor.updateOptions({
+                    fontFamily:'"KineEditorFont",monospace',
+                    fontWeight:weight
+                });
+                var editorNode=window.__kineEditor.getDomNode();
+                if(editorNode)editorNode.style.fontStyle=font.style==="Italic"?"italic":"normal";
+                if(document.fonts&&document.fonts.load){
+                    document.fonts.load(weight+' 14px "KineEditorFont"').then(function(){
+                        if(window.__kineEditor)window.__kineEditor.layout();
+                    });
+                }
+            }
+        }
+        return true;
+    };
+    window.__kineSetTheme({base:"vs-dark",colors:{},font:{url:"fonts/JetBrainsMono-Regular.ttf"}});
+    var savedFontSize=14;
+    try{
+        var storedFontSize=parseInt(window.localStorage.getItem("kineEditorFontSize"),10);
+        if(storedFontSize>=8&&storedFontSize<=40)savedFontSize=storedFontSize;
+    }catch(err){}
+    const editor=monaco.editor.create(document.getElementById("editor"),{
+        value:window.__kinePendingText || "",
+        language: monaco.languages.getLanguages().some(function(l){return l.id==="kinemium";}) ? "kinemium" : "lua",
+        theme:"kine-engine",
+        automaticLayout:true,
+        minimap:{enabled:true},
+        fontSize:savedFontSize,
+        tabSize:4,
+        insertSpaces:true,
+        scrollBeyondLastLine:false,
+        glyphMargin:true,
+        folding:true,
+        showFoldingControls:"never",
+        renderWhitespace:"selection",
+        smoothScrolling:true,
+        cursorBlinking:"blink",
+        bracketPairColorization:{enabled:true}
+    });
+    window.__kineEditor=editor;
+    window.__kineSetLanguage=function(language){
+        if(typeof language!=="string"||!/^[A-Za-z0-9_-]+$/.test(language))return false;
+        monaco.editor.setModelLanguage(editor.getModel(),language);
+        return true;
+    };
+    window.__kineEditorReady=true;
+    window.__kineGetText=function(){return editor.getValue();};
+    (function(){
+        var mark=String.fromCharCode(1);
+        function post(key,value){console.debug(mark+"kine:"+key+mark+value);}
+        var textQueued=false,selectionQueued=false;
+        function pushSelection(){
+            selectionQueued=false;
+            var model=editor.getModel(),selection=editor.getSelection(),position=editor.getPosition();
+            if(!model||!selection||!position)return;
+            post("selection",model.getOffsetAt(position)+","+model.getOffsetAt(selection.getStartPosition())+","+model.getOffsetAt(selection.getEndPosition()));
+        }
+        function pushText(){
+            textQueued=false;
+            post("text",editor.getValue());
+            pushSelection();
+        }
+        editor.onDidChangeModelContent(function(){
+            if(textQueued)return;
+            textQueued=true;
+            setTimeout(pushText,0);
+        });
+        editor.onDidChangeCursorSelection(function(){
+            if(selectionQueued||textQueued)return;
+            selectionQueued=true;
+            setTimeout(pushSelection,0);
+        });
+        pushText();
+        post("ready","1");
+    })();
+    window.__kineSetText=function(value){
+        var previous=editor.getValue();
+        if(typeof value!=="string"||previous===value)return;
+        var oldModel=editor.getModel(),pos=editor.getPosition(),sel=editor.getSelection();
+        var anchorPosition=sel?{lineNumber:sel.selectionStartLineNumber,column:sel.selectionStartColumn}:null;
+        var activePosition=sel?{lineNumber:sel.positionLineNumber,column:sel.positionColumn}:pos;
+        var anchorOffset=oldModel&&anchorPosition?oldModel.getOffsetAt(anchorPosition):null;
+        var activeOffset=oldModel&&activePosition&&sel?oldModel.getOffsetAt(activePosition):null;
+        var cursorOffset=oldModel&&pos?oldModel.getOffsetAt(pos):null;
+        var prefix=0,prefixLimit=Math.min(previous.length,value.length);
+        while(prefix<prefixLimit&&previous.charCodeAt(prefix)===value.charCodeAt(prefix))prefix++;
+        function splitsSurrogatePair(text,offset){
+            if(offset<=0||offset>=text.length)return false;
+            var before=text.charCodeAt(offset-1),after=text.charCodeAt(offset);
+            return before>=0xD800&&before<=0xDBFF&&after>=0xDC00&&after<=0xDFFF;
+        }
+        if(splitsSurrogatePair(previous,prefix)||splitsSurrogatePair(value,prefix))prefix--;
+        var suffix=0;
+        while(suffix<previous.length-prefix&&suffix<value.length-prefix&&previous.charCodeAt(previous.length-suffix-1)===value.charCodeAt(value.length-suffix-1))suffix++;
+        while(suffix>0&&(splitsSurrogatePair(previous,previous.length-suffix)||splitsSurrogatePair(value,value.length-suffix)))suffix--;
+        var previousChangedEnd=previous.length-suffix,nextChangedEnd=value.length-suffix;
+        function mapOffset(offset){
+            if(typeof offset!=="number")return null;
+            offset=Math.min(Math.max(offset,0),previous.length);
+            if(offset<=prefix)return offset;
+            if(offset>=previousChangedEnd)return Math.min(value.length,Math.max(0,offset+value.length-previous.length));
+            return prefix+Math.min(offset-prefix,nextChangedEnd-prefix);
+        }
+        function countLineBreaks(text,start,end){
+            var count=0;
+            for(var i=start;i<end;i++)if(text.charCodeAt(i)===10)count++;
+            return count;
+        }
+        var lineDelta=countLineBreaks(value,prefix,nextChangedEnd)-countLineBreaks(previous,prefix,previousChangedEnd);
+        function mapPosition(offset,original,model){
+            if(typeof offset!=="number")return null;
+            if(lineDelta===0&&offset>prefix&&offset<previousChangedEnd&&original){
+                var line=Math.min(Math.max(original.lineNumber,1),model.getLineCount());
+                return {lineNumber:line,column:Math.min(Math.max(original.column,1),model.getLineMaxColumn(line))};
+            }
+            return model.getPositionAt(mapOffset(offset));
+        }
+        editor.setValue(value);
+        var model=editor.getModel();
+        if(model){
+            if(anchorOffset!==null&&activeOffset!==null){
+                var anchor=mapPosition(anchorOffset,anchorPosition,model),active=mapPosition(activeOffset,activePosition,model);
+                editor.setSelection({selectionStartLineNumber:anchor.lineNumber,selectionStartColumn:anchor.column,positionLineNumber:active.lineNumber,positionColumn:active.column});
+            }else if(cursorOffset!==null){
+                editor.setPosition(mapPosition(cursorOffset,pos,model));
+            }
+        }
+    };
+    window.addEventListener("resize",function(){editor.layout();});
+});
+</script>
+</body>
+</html>`
+
+text_box_html_editor_ensure :: proc(box: ^TextBox, rect: guilib.Rect) -> bool {
+	if box == nil || !box.code_editor || !kineffi.Kine_Html_Ensure_Embedded() {
+		return false
+	}
+
+	width := u32(max(i32(rect.width), 1))
+	height := u32(max(i32(rect.height), 1))
+
+	if box.html_view_handle == 0 {
+		handle := kineffi.Kine_Html_Create_View(width, height)
+		if handle == 0 {return false}
+
+		html := strings.clone_to_cstring(TEXTBOX_MONACO_HTML)
+		loaded := kineffi.Kine_Html_Load_HTML(
+			handle,
+			html,
+			cstring("file:///__kine_monaco.html"),
+		)
+		delete(html)
+		if !loaded {
+			kineffi.Kine_Html_Destroy_View(handle)
+			return false
+		}
+
+		box.html_view_handle = handle
+		box.html_view_width = i32(width)
+		box.html_view_height = i32(height)
+		box.html_view_has_text = false
+		box.html_view_has_frame = false
+		box.html_render_timer = 0
+		box.html_view_text_revision = 0
+		box.html_view_symbols_revision = 0
+		box.html_view_theme_revision = 0
+	} else if box.html_view_width != i32(width) || box.html_view_height != i32(height) {
+		if !kineffi.Kine_Html_Resize_View(box.html_view_handle, width, height) {
+			return false
+		}
+		box.html_view_width = i32(width)
+		box.html_view_height = i32(height)
+		box.html_view_has_frame = false
+		box.html_render_timer = 0
+	}
+
+	if !box.html_view_has_text || box.html_view_text_revision != u64(box.text_revision) {
+		value := strings.clone_to_cstring(box.text)
+		if kineffi.Kine_Html_Set_Text(box.html_view_handle, value) {
+			box.html_view_has_text = true
+			box.html_view_text_revision = u64(box.text_revision)
+		}
+		delete(value)
+	}
+
+	return true
+}
+
+
+text_box_html_parse_decimal :: proc(value: string) -> (result: int, ok: bool) {
+	if len(value) == 0 {return 0, false}
+	for c in transmute([]u8)value {
+		if c < '0' || c > '9' {return 0, false}
+		result = result * 10 + int(c - '0')
+	}
+	return result, true
+}
+
+text_box_html_parse_offsets :: proc(value: string) -> (cursor, anchor, active: int, ok: bool) {
+	values: [3]int
+	start := 0
+	for i in 0 ..< 3 {
+		finish := start
+		for finish < len(value) && value[finish] != ',' {finish += 1}
+		parsed, valid := text_box_html_parse_decimal(value[start:finish])
+		if !valid {return 0, 0, 0, false}
+		values[i] = parsed
+		if i < 2 {
+			if finish >= len(value) || value[finish] != ',' {return 0, 0, 0, false}
+			start = finish + 1
+		}
+	}
+	return values[0], values[1], values[2], true
+}
+
+text_box_html_utf16_to_byte :: proc(text: string, utf16_offset: int) -> int {
+	wanted := max(utf16_offset, 0)
+	index := 0
+	units := 0
+	for index < len(text) && units < wanted {
+		next := text_box_utf8_next_boundary(text, index)
+		units += 1
+		if next - index == 4 {units += 1}
+		index = next
+	}
+	return index
+}
+
+text_box_html_mouse_point :: proc(
+	registry: ^Registry,
+	box: ^TextBox,
+	screen_x, screen_y: f32,
+) -> (
+	x, y: f32,
+) {
+	if box == nil {return}
+	point_x, point_y, _ := GuiObject_pointer_point(registry, &box.gui_object, screen_x, screen_y)
+
+
+	return point_x - box.absolute_position.X, point_y - box.absolute_position.Y
+}
+
+
+text_box_html_editor_sync :: proc(box: ^TextBox) {
+	if box == nil || box.html_view_handle == 0 {return}
+
+	ready_buffer: [8]u8
+	if !kineffi.Kine_Html_Get_State(
+		box.html_view_handle,
+		"ready",
+		&ready_buffer[0],
+		u64(len(ready_buffer)),
+	) {
+		return
+	}
+
+	language := box.html_editor_language
+	if len(language) == 0 {language = "kinemium"}
+	if language != box.html_view_language {
+		builder := strings.builder_make()
+		strings.write_string(&builder, "window.__kineSetLanguage&&window.__kineSetLanguage('")
+		strings.write_string(&builder, language)
+		strings.write_string(&builder, "')")
+		script := strings.clone_to_cstring(strings.to_string(builder))
+		strings.builder_destroy(&builder)
+		if kineffi.Kine_Html_Evaluate(box.html_view_handle, script, nil, 0) {
+			if len(box.html_view_language) > 0 {delete(box.html_view_language)}
+			box.html_view_language = strings.clone(language)
+		}
+		delete(script)
+	}
+
+	if len(box.html_editor_theme) > 0 &&
+	   box.html_editor_theme_revision != box.html_view_theme_revision {
+		builder := strings.builder_make()
+		strings.write_string(&builder, "window.__kineSetTheme&&window.__kineSetTheme(")
+		strings.write_string(&builder, box.html_editor_theme)
+		strings.write_byte(&builder, ')')
+		script := strings.clone_to_cstring(strings.to_string(builder))
+		strings.builder_destroy(&builder)
+		if kineffi.Kine_Html_Evaluate(box.html_view_handle, script, nil, 0) {
+			box.html_view_theme_revision = box.html_editor_theme_revision
+		}
+		delete(script)
+	}
+
+	if len(box.html_editor_symbols) > 0 &&
+	   box.html_editor_symbols_revision != box.html_view_symbols_revision {
+		builder := strings.builder_make()
+		strings.write_string(&builder, "window.__kineSetSymbols&&window.__kineSetSymbols(")
+		strings.write_string(&builder, box.html_editor_symbols)
+		strings.write_byte(&builder, ')')
+		script := strings.clone_to_cstring(strings.to_string(builder))
+		strings.builder_destroy(&builder)
+		if kineffi.Kine_Html_Evaluate(box.html_view_handle, script, nil, 0) {
+			box.html_view_symbols_revision = box.html_editor_symbols_revision
+		}
+		delete(script)
+	}
+
+	required := kineffi.Kine_Html_Get_Text(box.html_view_handle, nil, 0)
+	if required > 8 * 1024 * 1024 {return}
+
+	capacity := int(required) + 1
+	buffer := make([]u8, capacity)
+	defer delete(buffer)
+	actual := kineffi.Kine_Html_Get_Text(box.html_view_handle, &buffer[0], u64(len(buffer)))
+	actual = min(actual, required)
+	value := string(buffer[:int(actual)])
+
+	if value != box.text {
+		text_box_buffer_set(box, value)
+		box.caret_needs_scroll = true
+		text_box_fire_text_changed(box)
+		gui_invalidate_draw(&box.object)
+	}
+
+	selection_buffer: [96]u8
+	if kineffi.Kine_Html_Get_State(
+		box.html_view_handle,
+		"selection",
+		&selection_buffer[0],
+		u64(len(selection_buffer)),
+	) {
+		selection_end := strings.index_byte(string(selection_buffer[:]), 0)
+		if selection_end < 0 {selection_end = len(selection_buffer)}
+		active, start_offset, end_offset, valid := text_box_html_parse_offsets(
+			string(selection_buffer[:selection_end]),
+		)
+		if valid {
+			box.cursor_byte = text_box_html_utf16_to_byte(box.text, active)
+			start_byte := text_box_html_utf16_to_byte(box.text, start_offset)
+			end_byte := text_box_html_utf16_to_byte(box.text, end_offset)
+			box.selection_anchor = start_byte
+			if active == start_offset {box.selection_anchor = end_byte}
+		}
+	}
+
+	box.html_view_text_revision = u64(box.text_revision)
+	box.html_view_has_text = true
+
+	if box.diagnostics_revision != box.html_diagnostics_revision {
+		script := text_box_html_diagnostics_script(box)
+		if len(script) > 0 {
+			kineffi.Kine_Html_Evaluate(box.html_view_handle, script, nil, 0)
+			delete(script)
+		}
+		box.html_diagnostics_revision = box.diagnostics_revision
+	}
+}
+
+text_box_html_diagnostics_script :: proc(box: ^TextBox) -> cstring {
+	builder := strings.builder_make()
+	defer strings.builder_destroy(&builder)
+	strings.write_string(&builder, "window.__kineSetDiagnostics&&window.__kineSetDiagnostics([")
+	for diagnostic, index in box.diagnostics {
+		if index > 0 {strings.write_string(&builder, ",")}
+		strings.write_string(&builder, "{\"line\":")
+		strings.write_int(&builder, diagnostic.line)
+		strings.write_string(&builder, ",\"column\":")
+		strings.write_int(&builder, diagnostic.start_column)
+		strings.write_string(&builder, ",\"endColumn\":")
+		strings.write_int(&builder, max(diagnostic.end_column, diagnostic.start_column + 1))
+		strings.write_string(&builder, ",\"warning\":")
+		if diagnostic.warning {
+			strings.write_string(&builder, "true")
+		} else {
+			strings.write_string(&builder, "false")
+		}
+		strings.write_string(&builder, ",\"message\":\"")
+		for character in transmute([]u8)diagnostic.message {
+			switch character {
+			case '\\':
+				strings.write_string(&builder, "\\\\")
+			case '"':
+				strings.write_string(&builder, "\\\"")
+			case '\n':
+				strings.write_string(&builder, "\\n")
+			case '\r':
+				strings.write_string(&builder, "\\r")
+			case '\t':
+				strings.write_string(&builder, "\\t")
+			case:
+				strings.write_byte(&builder, character)
+			}
+		}
+		strings.write_string(&builder, "\"}")
+	}
+	strings.write_string(&builder, "]);")
+	return strings.clone_to_cstring(strings.to_string(builder))
+}
+
+text_box_html_shared_release :: proc(box: ^TextBox) {
+	if box.html_shared_count == 0 {return}
+	if box.html_view_handle != 0 {
+		kineffi.Kine_Html_Detach_Shared_Images(box.html_view_handle)
+	}
+	for i in 0 ..< int(box.html_shared_count) {
+		kineffi.Kine_VulkanCompositor_DestroySharedImage(
+			box.html_shared_compositor,
+			&box.html_shared_images[i],
+		)
+	}
+	box.html_shared_count = 0
+	box.html_shared_compositor = nil
+	box.html_shared_width = 0
+	box.html_shared_height = 0
+}
+
+text_box_html_shared_ensure :: proc(box: ^TextBox, ctx: ^Class_Step_Context) -> bool {
+	if box.html_shared_failed || ctx == nil || ctx.renderer == nil {return false}
+	compositor := ctx.renderer.Compositor
+	handle := box.html_view_handle
+	if compositor == nil || handle == 0 || !kineffi.Kine_Html_Is_GPU(handle) {return false}
+	width, height: u32
+	if !kineffi.Kine_Html_Get_Raster_Size(handle, &width, &height) || width == 0 || height == 0 {
+		return false
+	}
+	if box.html_shared_count == len(box.html_shared_images) &&
+	   box.html_shared_compositor == compositor &&
+	   box.html_shared_width == width &&
+	   box.html_shared_height == height {
+		return true
+	}
+	text_box_html_shared_release(box)
+	box.html_shared_compositor = compositor
+	box.html_shared_width = width
+	box.html_shared_height = height
+	for i in 0 ..< len(box.html_shared_images) {
+		image := &box.html_shared_images[i]
+		if kineffi.Kine_VulkanCompositor_CreateSharedImage(compositor, width, height, image) == 0 {
+			break
+		}
+		box.html_shared_count += 1
+		attached := kineffi.Kine_Html_Attach_Shared_Image(
+			handle,
+			width,
+			height,
+			image.memoryFd,
+			image.allocationSize,
+			image.semaphoreFd,
+			raw_data(image.deviceUUID[:]),
+			raw_data(image.driverUUID[:]),
+		)
+		image.memoryFd = -1
+		image.semaphoreFd = -1
+		if !attached {break}
+	}
+	if box.html_shared_count != len(box.html_shared_images) ||
+	   kineffi.Kine_Html_Is_GPU(handle) == false {
+		text_box_html_shared_release(box)
+		box.html_shared_failed = true
+		return false
+	}
+	box.html_view_has_frame = false
+	return true
+}
+
+text_box_html_draw_shared :: proc(box: ^TextBox, rect: guilib.Rect, ctx: ^Class_Step_Context) -> bool {
+	slot: i32
+	needs_wait: bool
+	if !kineffi.Kine_Html_Get_Shared_Frame(box.html_view_handle, &slot, &needs_wait) {
+		return false
+	}
+	if slot < 0 || slot >= box.html_shared_count {return false}
+	image := &box.html_shared_images[slot]
+	info := kineffi.KineSkiaVulkanImageInfo {
+		image              = image.image,
+		format             = image.format,
+		imageLayout        = image.layout,
+		imageTiling        = 0,
+		imageUsageFlags    = image.usage,
+		sampleCount        = 1,
+		levelCount         = 1,
+		currentQueueFamily = max(u32),
+	}
+	guilib.save(ctx.renderer.SkiaSurface)
+	defer guilib.restore(ctx.renderer.SkiaSurface)
+	guilib.clipRect(ctx.renderer.SkiaSurface, rect)
+	drawn := kineffi.Kine_Skia_Surface_DrawVulkanImage(
+		ctx.renderer.SkiaSurface,
+		&info,
+		i32(image.width),
+		i32(image.height),
+		rect.x,
+		rect.y,
+		rect.width,
+		rect.height,
+		1,
+		255,
+		needs_wait ? image.semaphore : nil,
+	)
+	if drawn == 0 {
+		text_box_html_shared_release(box)
+		box.html_shared_failed = true
+		box.html_view_has_frame = false
+		return false
+	}
+	return true
+}
+
+text_box_render_html_editor :: proc(
+	box: ^TextBox,
+	rect: guilib.Rect,
+	ctx: ^Class_Step_Context,
+	dt: f32,
+) -> bool {
+	if !text_box_html_editor_ensure(box, rect) {
+		return false
+	}
+
+	handle := box.html_view_handle
+	shared := text_box_html_shared_ensure(box, ctx)
+
+	box.html_render_timer += max(dt, f32(0))
+	if !box.html_view_has_frame || box.html_render_timer >= 1.0 / 120.0 {
+		if !kineffi.Kine_Html_Render_View(handle) {
+			return false
+		}
+		box.html_view_has_frame = true
+		box.html_render_timer = 0
+	}
+
+	if shared && text_box_html_draw_shared(box, rect, ctx) {
+		box.html_sync_timer += dt
+		if box.html_sync_timer >= 0.12 {
+			box.html_sync_timer = 0
+			text_box_html_editor_sync(box)
+		}
+		ctx.gui_dynamic = true
+		return true
+	}
+
+	width: i32
+	height: i32
+	row_bytes: u32
+	pixels := kineffi.Kine_Html_Get_Pixels(handle, &width, &height, &row_bytes)
+	if pixels == nil || width <= 0 || height <= 0 {
+		return false
+	}
+
+	guilib.save(ctx.renderer.SkiaSurface)
+	defer guilib.restore(ctx.renderer.SkiaSurface)
+	guilib.clipRect(ctx.renderer.SkiaSurface, rect)
+	kineffi.Kine_Skia_Surface_DrawPixels(
+		ctx.renderer.SkiaSurface,
+		rawptr(pixels),
+		width,
+		height,
+		row_bytes,
+		rect.x,
+		rect.y,
+		rect.width,
+		rect.height,
+		0,
+		255,
+	)
+
+	box.html_sync_timer += dt
+	if box.html_sync_timer >= 0.12 {
+		box.html_sync_timer = 0
+		text_box_html_editor_sync(box)
+	}
+	ctx.gui_dynamic = true
+	return true
+}
+
+
 TextBox_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	rect, visible := GuiObject_get_rect(object, ctx)
 
@@ -5294,6 +6193,11 @@ TextBox_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	}
 
 	ctx.gui_dynamic = ctx.gui_dynamic || box.focused || box.focus_animation > 0.001
+	if box.code_editor {
+		if text_box_render_html_editor(box, rect, ctx, dt) {
+			return
+		}
+	}
 	if box.code_editor || box.multi_line {
 		text_box_render_code_editor(box, rect, ctx, dt)
 		return
@@ -5753,6 +6657,25 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 
 	case .MOUSE_BUTTON_DOWN:
 		if event.button.button != sdl3.BUTTON_LEFT {
+			box := text_box_focused
+			if box != nil && box.focused && box.code_editor && box.html_view_handle != 0 {
+				point_x, point_y := text_box_html_mouse_point(
+					registry,
+					box,
+					f32(event.button.x),
+					f32(event.button.y),
+				)
+				button: i32 = 0
+				if event.button.button == sdl3.BUTTON_RIGHT {button = 1}
+				if event.button.button == sdl3.BUTTON_MIDDLE {button = 2}
+				kineffi.Kine_Html_Mouse(
+					box.html_view_handle,
+					1,
+					i32(math.round(point_x)),
+					i32(math.round(point_y)),
+					button,
+				)
+			}
 			return
 		}
 
@@ -5775,6 +6698,22 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		   !clicked.destroyed {text_box_fire_focused(clicked)}
 
 		if !clicked.focused {
+			return
+		}
+		if clicked.code_editor && clicked.html_view_handle != 0 {
+			html_x, html_y := text_box_html_mouse_point(
+				registry,
+				clicked,
+				f32(event.button.x),
+				f32(event.button.y),
+			)
+			kineffi.Kine_Html_Mouse(
+				clicked.html_view_handle,
+				1,
+				i32(math.round(html_x)),
+				i32(math.round(html_y)),
+				0,
+			)
 			return
 		}
 
@@ -5908,6 +6847,22 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		box := text_box_focused
 
 		if box == nil || !box.focused {return}
+		if box.code_editor && box.html_view_handle != 0 {
+			motion_x, motion_y := text_box_html_mouse_point(
+				registry,
+				box,
+				f32(event.motion.x),
+				f32(event.motion.y),
+			)
+			kineffi.Kine_Html_Mouse(
+				box.html_view_handle,
+				0,
+				i32(math.round(motion_x)),
+				i32(math.round(motion_y)),
+				0,
+			)
+			return
+		}
 		if box.scrollbar_dragging {
 			text_box_editor_scrollbar_to_mouse(box, f32(event.motion.y))
 			return
@@ -5944,6 +6899,28 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 
 
 	case .MOUSE_BUTTON_UP:
+		if text_box_focused != nil &&
+		   text_box_focused.code_editor &&
+		   text_box_focused.html_view_handle != 0 {
+			up_box := text_box_focused
+			up_x, up_y := text_box_html_mouse_point(
+				registry,
+				up_box,
+				f32(event.button.x),
+				f32(event.button.y),
+			)
+			button: i32 = 0
+			if event.button.button == sdl3.BUTTON_RIGHT {button = 1}
+			if event.button.button == sdl3.BUTTON_MIDDLE {button = 2}
+			kineffi.Kine_Html_Mouse(
+				up_box.html_view_handle,
+				2,
+				i32(math.round(up_x)),
+				i32(math.round(up_y)),
+				button,
+			)
+			return
+		}
 		if event.button.button != sdl3.BUTTON_LEFT {
 			return
 		}
@@ -5959,6 +6936,21 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		box := text_box_focused
 
 		if box == nil || !box.focused || (!box.code_editor && !box.multi_line) {
+			return
+		}
+		if box.code_editor && box.html_view_handle != 0 {
+
+
+			scroll_scale := clamp(
+				text_box_line_height(box) * box.mouse_wheel_scroll_lines * 0.04,
+				f32(0.5),
+				f32(2.5),
+			)
+			kineffi.Kine_Html_Scroll(
+				box.html_view_handle,
+				event.wheel.x * scroll_scale,
+				event.wheel.y * scroll_scale,
+			)
 			return
 		}
 
@@ -6010,6 +7002,14 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		box := text_box_focused
 
 		if box == nil || !box.focused || event.text.text == nil {return}
+		if box.code_editor && box.html_view_handle != 0 {
+			input := string(event.text.text)
+
+
+			if input == "\r" || input == "\n" || input == "\r\n" {return}
+			kineffi.Kine_Html_Text(box.html_view_handle, event.text.text)
+			return
+		}
 		if box.code_editor && box.find_input_active && box.find_visible {
 			input := string(event.text.text)
 			if len(box.find_query) + len(input) < 512 {
@@ -6027,13 +7027,36 @@ TextBox_Handle_Event :: proc(registry: ^Registry, L: ^vm.State, event: sdl3.Even
 		text_box_for_each_cursor(box, text_box_text_op, &input)
 
 
+	case .KEY_UP:
+		box := text_box_focused
+		if box == nil || !box.focused || box.html_view_handle == 0 {return}
+		mods: u32 = 0
+		if .LALT in event.key.mod || .RALT in event.key.mod {mods |= 1}
+		if .LCTRL in event.key.mod || .RCTRL in event.key.mod {mods |= 2}
+		if .LSHIFT in event.key.mod || .RSHIFT in event.key.mod {mods |= 4}
+		if .LGUI in event.key.mod || .RGUI in event.key.mod {mods |= 8}
+		kineffi.Kine_Html_Key(box.html_view_handle, 1, i32(event.key.scancode), mods)
+		return
+
+
 	case .KEY_DOWN:
 		box := text_box_focused
 
 		if box == nil || !box.focused {
 			return
 		}
-
+		if box.code_editor && box.html_view_handle != 0 {
+			box.key_handled = false
+			text_box_fire_key_down(box, registry, event.key.scancode)
+			if box.destroyed || text_box_focused != box || !box.focused || box.key_handled {return}
+			mods: u32 = 0
+			if .LALT in event.key.mod || .RALT in event.key.mod {mods |= 1}
+			if .LCTRL in event.key.mod || .RCTRL in event.key.mod {mods |= 2}
+			if .LSHIFT in event.key.mod || .RSHIFT in event.key.mod {mods |= 4}
+			if .LGUI in event.key.mod || .RGUI in event.key.mod {mods |= 8}
+			kineffi.Kine_Html_Key(box.html_view_handle, 0, i32(event.key.scancode), mods)
+			return
+		}
 
 		box.key_handled = false
 
@@ -6508,6 +7531,10 @@ Register_TextBox :: proc(registry: ^Registry) {
 			"GetLineAtCursor",
 			"SetDiagnostics",
 			"ClearDiagnostics",
+			"SetEditorLanguage",
+			"SetEditorSymbols",
+			"SetEditorTheme",
+			"SetEditorFont",
 			"DiagnosticAtCursor",
 			"PositionAtPoint",
 			"DiagnosticAtPoint",

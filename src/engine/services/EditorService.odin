@@ -2,7 +2,7 @@
 
 package services
 
-// wire:service global="EditorService"
+// wire:service
 
 import "core:fmt"
 import "core:os"
@@ -393,8 +393,7 @@ EditorService_Get_Editor :: proc(
 		cached_version,
 	)
 
-	// A warm launch must never wait for GitHub. Refresh after the archive
-	// has been read into memory; the new editor is used on the next launch.
+
 	if prefer_cache_enabled && valid_cache {
 		result.path = archive_path
 		result.refresh_pending = check_remote_enabled
@@ -462,8 +461,7 @@ EditorService_Get_Editor :: proc(
 	return result
 }
 
-// Independent worker: no VM, service registry, or renderer pointers cross
-// threads. The local HTTP service is used only for its synchronous HTTP helper.
+
 EditorService_Refresh_Cache_Background :: proc() {
 	if EditorService_Updates_Disabled() {return}
 	thread.run(proc() {

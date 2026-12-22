@@ -1,7 +1,7 @@
 #+build !js
 
 package services
-// wire:service global="ExporterService"
+// wire:service
 
 import kineffi "../bindings"
 import classes "../classes"
@@ -23,21 +23,22 @@ ExporterService_Class := classes.Class_Info {
 }
 
 Export_Bake_Job :: struct {
-	folder:      string,
-	address:     string,
-	port:        u16,
-	game_name:   string,
-	game_file:   string,
-	compression: Exporter_Compression,
-	map_bytes:   []u8,
-	preloaded:   bool,
-	kind:        Exporter_Kind,
-	platform:    Target_Platform,
-	options:     Exporter_Options,
-	message:     string,
-	progress:    f32,
-	ok:          bool,
-	done:        bool,
+	folder:           string,
+	address:          string,
+	port:             u16,
+	game_name:        string,
+	game_file:        string,
+	compression:      Exporter_Compression,
+	map_bytes:        []u8,
+	client_map_bytes: []u8,
+	preloaded:        bool,
+	kind:             Exporter_Kind,
+	platform:         Target_Platform,
+	options:          Exporter_Options,
+	message:          string,
+	progress:         f32,
+	ok:               bool,
+	done:             bool,
 }
 
 ExporterService :: struct {
@@ -85,6 +86,19 @@ exporter_job_load_game :: proc(job: ^Export_Bake_Job) -> (ok: bool, message: str
 		return false, "Could not apply export compression"
 	}
 	job.map_bytes = repacked
+	if job.client_map_bytes != nil {
+		client_repacked, client_repack_err := serializer.Repack_File_Data(
+			job.client_map_bytes,
+			19 if job.compression == .Best else 0,
+		)
+		delete(job.client_map_bytes)
+		defer serializer.Error_Delete(&client_repack_err)
+		if !serializer.Error_Is_None(client_repack_err) {
+			delete(client_repacked)
+			return false, "Could not apply export compression to the client payload"
+		}
+		job.client_map_bytes = client_repacked
+	}
 	return true, ""
 }
 
@@ -106,6 +120,7 @@ exporter_job_execute :: proc(job: ^Export_Bake_Job) {
 		job.platform,
 		job.options,
 		&job.progress,
+		job.client_map_bytes,
 	)
 	job.ok = ok
 	job.message = strings.clone(message)
@@ -125,6 +140,7 @@ exporter_job_destroy :: proc(job: ^Export_Bake_Job) {
 	delete(job.game_name)
 	delete(job.game_file)
 	delete(job.map_bytes)
+	delete(job.client_map_bytes)
 	delete(job.options.output_name)
 	delete(job.options.icon_path)
 	delete(job.options.android_package)
@@ -685,6 +701,7 @@ Exporter_Bake :: proc(
 	p: Target_Platform,
 	options: Exporter_Options = {},
 	progress: ^f32 = nil,
+	client_map_bytes: []u8 = nil,
 ) -> (
 	ok: bool,
 	message: string,
@@ -738,7 +755,7 @@ Exporter_Bake :: proc(
 			address,
 			port,
 			game_name,
-			map_bytes,
+			client_map_bytes if candidate == .Client && client_map_bytes != nil else map_bytes,
 			options.console,
 			options.icon_path,
 			native_payload_extensions[:],
@@ -977,8 +994,8 @@ exporter_service_namecall :: proc(
 			}
 			vm.Pop(L, 1)
 		}
-		// Bake the active project's render defaults into the payload;
-		// explicit vsync/maxFPS options win over the project values.
+
+
 		if registry := service.data_model.registry; registry != nil {
 			if render, render_ok := Project_Render_Settings(registry); render_ok {
 				options.render = render
@@ -1122,12 +1139,14 @@ exporter_service_namecall :: proc(
 			return vm.RaiseError(L, "ExporterService:ExportExecutable is already running"), true
 		}
 		optimized_data: []u8
-		if optimized {
+		client_data: []u8
+		needs_client_filter := kind == .Client || kind == .Both
+		if optimized || needs_client_filter {
 			model := service.data_model
 			if model == nil || model.registry == nil || model.registry.classes == nil {
 				return vm.RaiseError(
 						L,
-						"ExporterService:ExportExecutable could not optimize the game without a DataModel registry",
+						"ExporterService:ExportExecutable requires a DataModel registry to prepare this export",
 					),
 					true
 			}
@@ -1139,23 +1158,71 @@ exporter_service_namecall :: proc(
 					),
 					true
 			}
-			converted_game, convert_err := serializer.Convert_To_Exported(
-				model.registry.classes,
-				L,
-				raw_game,
-			)
-			delete(raw_game)
-			if !serializer.Error_Is_None(convert_err) {
-				detail := serializer.Error_String(convert_err)
-				serializer.Error_Delete(&convert_err)
-				message := fmt.tprintf(
-					"ExporterService:ExportExecutable could not optimize the game: %s",
-					detail,
+
+			if optimized {
+				converted_game, convert_err := serializer.Convert_To_Exported(
+					model.registry.classes,
+					L,
+					raw_game,
 				)
-				delete(detail)
-				return vm.RaiseError(L, message), true
+				if !serializer.Error_Is_None(convert_err) {
+					delete(raw_game)
+					detail := serializer.Error_String(convert_err)
+					serializer.Error_Delete(&convert_err)
+					message := fmt.tprintf(
+						"ExporterService:ExportExecutable could not optimize the game: %s",
+						detail,
+					)
+					delete(detail)
+					return vm.RaiseError(L, message), true
+				}
+				optimized_data = converted_game
 			}
-			optimized_data = converted_game
+
+			if needs_client_filter {
+				filtered_client, filter_err := serializer.Filter_Data(
+					model.registry.classes,
+					L,
+					raw_game,
+					serializer.Client_Export_Exclude_Child,
+				)
+				if !serializer.Error_Is_None(filter_err) {
+					delete(raw_game)
+					delete(optimized_data)
+					detail := serializer.Error_String(filter_err)
+					serializer.Error_Delete(&filter_err)
+					message := fmt.tprintf(
+						"ExporterService:ExportExecutable could not isolate the client payload: %s",
+						detail,
+					)
+					delete(detail)
+					return vm.RaiseError(L, message), true
+				}
+				if optimized {
+					converted_client, client_convert_err := serializer.Convert_To_Exported(
+						model.registry.classes,
+						L,
+						filtered_client,
+					)
+					delete(filtered_client)
+					if !serializer.Error_Is_None(client_convert_err) {
+						delete(raw_game)
+						delete(optimized_data)
+						detail := serializer.Error_String(client_convert_err)
+						serializer.Error_Delete(&client_convert_err)
+						message := fmt.tprintf(
+							"ExporterService:ExportExecutable could not optimize the client payload: %s",
+							detail,
+						)
+						delete(detail)
+						return vm.RaiseError(L, message), true
+					}
+					client_data = converted_client
+				} else {
+					client_data = filtered_client
+				}
+			}
+			delete(raw_game)
 		}
 		job := new(Export_Bake_Job)
 		job.folder = strings.clone(folder)
@@ -1165,6 +1232,7 @@ exporter_service_namecall :: proc(
 		job.game_file = strings.clone(game_file)
 		job.compression = compression
 		job.map_bytes = optimized_data
+		job.client_map_bytes = client_data
 		job.preloaded = optimized_data != nil
 		job.kind = kind
 		job.platform = platform
