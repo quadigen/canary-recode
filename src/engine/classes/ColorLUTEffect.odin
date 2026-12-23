@@ -75,7 +75,8 @@ Color_LUT_Parse_Cube :: proc(text: string, out: ^[dynamic]f32) -> (size: int, pr
 		}
 	}
 	if size == 0 {return 0, "LUT_3D_SIZE is missing"}
-	if len(out) != size * size * size * 3 {return 0, "the number of colours does not match LUT_3D_SIZE"}
+	if len(out) !=
+	   size * size * size * 3 {return 0, "the number of colours does not match LUT_3D_SIZE"}
 	if low != {0, 0, 0} || high != {1, 1, 1} {return 0, "only a 0 to 1 DOMAIN is supported"}
 	return size, ""
 }

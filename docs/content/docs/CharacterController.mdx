@@ -48,6 +48,19 @@ In multiplayer, set shared tuning on the server. The configuration is replicated
 
 `Jump(): boolean` queues a jump request. Applications should not interpret its return value as confirmation that a jump occurred.
 
+## Riding moving platforms
+
+A character standing on a [physics assembly](/docs/guides/physics) moves with it: ships, vehicles, lifts, and any other parts joined by welds or motors. This is automatic.
+
+- **Position:** the character keeps its place on the assembly, and walking is relative to it.
+- **Rotation:** the character turns with the assembly and tilts to match it. Past about 80 degrees it falls off. On `Ball` and `Cylinder` assemblies it turns but stays upright.
+- **Collision:** the assembly's own walls stop the character, and the character doesn't push or weigh down the assembly it stands on. Fixed obstacles outside the assembly can knock it off.
+- **Leaving:** a jump keeps the assembly's speed until the character lands or hits a wall. The character then turns upright again.
+
+An anchored platform moved by a script also carries and turns the character, but doesn't tilt it. If a platform jumps more than 500 studs per second, such as when a script teleports it, the character is left behind.
+
+With `FaceMovement` off, the character keeps facing `TargetYaw`, which is a world angle, instead of turning with the assembly.
+
 ## MovementController
 
 | Property | Default | Description |

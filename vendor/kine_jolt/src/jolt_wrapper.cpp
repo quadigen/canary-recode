@@ -1536,9 +1536,10 @@ extern "C" JPH_ShapeRef JPH_CapsuleShape_Create(float halfHeight, float radius, 
 	return shape;
 }
 
-int32_t JPH_PhysicsSystem_CastShapeDetailed(
+int32_t JPH_PhysicsSystem_CastShapeRotated(
 	JPH_PhysicsSystemRef system,
 	const JPH_RVec3 *origin,
+	const JPH_Quat *rotation,
 	const JPH_Vec3 *displacement,
 	JPH_ShapeRef shape,
 	const JPH_BodyID *bodyIDs,
@@ -1546,13 +1547,13 @@ int32_t JPH_PhysicsSystem_CastShapeDetailed(
 	int32_t filterMode,
 	float maxDistance,
 	JPH_RayCastResult *outResult, float *outPenetrationDepth) {
-	if (system == nullptr || origin == nullptr || displacement == nullptr || shape == nullptr || outResult == nullptr)
+	if (system == nullptr || origin == nullptr || rotation == nullptr || displacement == nullptr || shape == nullptr || outResult == nullptr)
 		return 0;
 
 	JPH::PhysicsSystem *physicsSystem = ToPhysicsSystem(system);
 	const BodyIDFilter bodyFilter(bodyIDs, bodyIDCount, filterMode);
 	JPH::Shape *shapePtr = static_cast<JPH::Shape *>(shape);
-	JPH::RShapeCast shapeCast(shapePtr, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(ToJPH(*origin)), ToJPH(*displacement));
+	JPH::RShapeCast shapeCast(shapePtr, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sRotationTranslation(ToJPH(*rotation), ToJPH(*origin)), ToJPH(*displacement));
 	JPH::ShapeCastSettings settings;
 	if (outPenetrationDepth != nullptr) {
 		settings.mReturnDeepestPoint = true;
@@ -1584,6 +1585,22 @@ int32_t JPH_PhysicsSystem_CastShapeDetailed(
 	if (outPenetrationDepth != nullptr)
 		*outPenetrationDepth = hit.mFraction <= 0.0f ? hit.mPenetrationDepth : 0.0f;
 	return 1;
+}
+
+int32_t JPH_PhysicsSystem_CastShapeDetailed(
+	JPH_PhysicsSystemRef system,
+	const JPH_RVec3 *origin,
+	const JPH_Vec3 *displacement,
+	JPH_ShapeRef shape,
+	const JPH_BodyID *bodyIDs,
+	uint32_t bodyIDCount,
+	int32_t filterMode,
+	float maxDistance,
+	JPH_RayCastResult *outResult, float *outPenetrationDepth) {
+	const JPH_Quat identity = {0.0f, 0.0f, 0.0f, 1.0f};
+	return JPH_PhysicsSystem_CastShapeRotated(
+		system, origin, &identity, displacement, shape, bodyIDs, bodyIDCount,
+		filterMode, maxDistance, outResult, outPenetrationDepth);
 }
 
 int32_t JPH_PhysicsSystem_CastShape(

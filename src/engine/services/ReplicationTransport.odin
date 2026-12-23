@@ -148,6 +148,7 @@ Replication_Kind_Click_Detector :: u8(46)
 Replication_Kind_Proximity_Prompt :: u8(47)
 Replication_Kind_Log_Forward :: u8(48)
 Replication_Kind_Character_Assignment :: u8(49)
+Replication_Kind_Character_Ride :: u8(50)
 REPLICATION_DIAG_KINDS :: 49
 
 Replication_Deformable_Cloth :: u8(0)
@@ -2128,6 +2129,8 @@ replication_receive :: proc(
 		if len(reader.data) != 1 || reader.data[0] > 1 {reader.valid = false; break}
 		service.remote_allow_client_ownership_requests = reader.data[0] != 0
 		reader.offset = 1
+	case Replication_Kind_Character_Ride:
+		character_receive_ride(service, peer, &reader)
 	case Replication_Kind_Character_Assignment:
 		character_receive_assignment(service, L, peer, &reader)
 	case Replication_Kind_Log_Forward:
@@ -2777,7 +2780,8 @@ replication_receive :: proc(
 		delta_y := frame.y - entity.last_accepted_position.y
 		delta_z := frame.z - entity.last_accepted_position.z
 		max_displacement := f64(service.owned_max_speed) * elapsed + 2.0
-		if delta_x * delta_x + delta_y * delta_y + delta_z * delta_z >
+		if !character_rides(part) &&
+		   delta_x * delta_x + delta_y * delta_y + delta_z * delta_z >
 		   max_displacement * max_displacement {
 			service.owned_states_rejected += 1
 			replication_send_owned_correction(service, connection, id, part.cframe)
@@ -2815,7 +2819,7 @@ replication_receive :: proc(
 		entity.last_upload_tick = upload_tick
 		entity.last_accepted_ms = accepted_ms
 		entity.last_accepted_position = {frame.x, frame.y, frame.z}
-		character_set_root_frame(part, frame)
+		if !character_keeps_ride(part) {character_set_root_frame(part, frame)}
 		entity.owned_linear_velocity = linear
 		entity.owned_angular_velocity = angular
 		service.owned_states_accepted += 1

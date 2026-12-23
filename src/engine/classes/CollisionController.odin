@@ -25,6 +25,7 @@ CollisionController :: struct {
 	body_created:     bool,
 	deformable_only:  bool,
 	ragdoll:          bool,
+	tilt:             kineffi.JPH_Quat,
 	touching_prev:    map[kineffi.JPH_BodyID]bool,
 	touching_now:     map[kineffi.JPH_BodyID]bool,
 }
@@ -36,6 +37,7 @@ collision_controller_construct :: proc(renderer: ^Renderer_Object, data_model: r
 	coll.step_height = COLLISION_STEP_HEIGHT
 	coll.skin_width = COLLISION_SKIN
 	coll.sweep_iterations = 4
+	coll.tilt = {0, 0, 0, 1}
 	coll.touching_prev = make(map[kineffi.JPH_BodyID]bool)
 	coll.touching_now = make(map[kineffi.JPH_BodyID]bool)
 	return &coll.object

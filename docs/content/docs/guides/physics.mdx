@@ -65,6 +65,8 @@ crate.AssemblyLinearVelocity = Vector3.new(0, 20, 0)
 
 `AssemblyLinearVelocity` and `AssemblyAngularVelocity` apply to the whole assembly, not just the one part. An assembly is every part joined by `WeldConstraint`, `Weld`, or `Motor6D`; parts joined by other constraints, including `RigidConstraint`, are separate assemblies. Setting `CFrame` teleports the part and overrides the simulation for that step, which is fine for respawns and bad for movement you want physics to resolve.
 
+Characters standing on an assembly move, turn, and tilt with it. See [CharacterController](/docs/CharacterController).
+
 ## Per-frame forces
 
 Apply continuous forces in a step callback and scale by `deltaTime`:

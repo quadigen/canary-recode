@@ -158,6 +158,7 @@ CharacterService_Begin_Ragdoll :: proc(data_model: ^DataModel, model: ^classes.C
 	controller.ragdoll = true
 	controller.knockback = datatypes.Vector3{}
 	controller.vertical_speed = 0
+	character_ride_release(controller, false)
 	collision := cast(^classes.CollisionController)classes.CharacterController_Find(
 		controller,
 		"CollisionController",

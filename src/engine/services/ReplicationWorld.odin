@@ -938,6 +938,7 @@ replication_send_owned_state :: proc(
 		entity.owned_rest_upload_tick = service.tick
 		entity.owned_rest_upload_hash = hash
 	}
+	character_send_ride(service, entity, part)
 	return true
 }
 

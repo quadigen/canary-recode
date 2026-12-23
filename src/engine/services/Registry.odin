@@ -747,6 +747,7 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 			physics := Find_Service(registry, "Physics")
 			if physics != nil && physics.object != nil {
 				Physics_Step(cast(^Physics)physics.object, delta_time)
+				Character_Rides_Step(registry, delta_time)
 			}
 		}
 		if registry.classes.renderer != nil {

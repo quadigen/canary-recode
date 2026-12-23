@@ -314,6 +314,8 @@ CharacterController_Sweep :: proc(
 	displacement: datatypes.Vector3,
 	max_slope_angle: f32,
 	blocked_body: ^kineffi.JPH_BodyID,
+	filter := Character_Sweep_Filter.Solid,
+	ride := kineffi.JPH_BODY_ID_INVALID,
 ) -> datatypes.Vector3 {
 	position := origin
 	remaining := displacement
@@ -327,7 +329,8 @@ CharacterController_Sweep :: proc(
 			coll,
 			position,
 			remaining,
-			true,
+			filter,
+			ride,
 		)
 		if !hit {
 			position = datatypes.Vec3_Add(position, remaining)
@@ -481,6 +484,9 @@ CharacterController_Tick :: proc(
 					frame := seat.cframe
 					frame.y += seat.size.y * 0.5 + 1.0
 					character_set_root_frame(root, frame)
+					character_ride_attach(cc, physics, physics_part_body_id(physics, seat), true)
+					character_set_up(cc, collision, datatypes.CFrame_UpVector(frame))
+					cc.air_velocity = {}
 					return
 				}
 			}
@@ -491,6 +497,7 @@ CharacterController_Tick :: proc(
 	if collision != nil {
 		Physics_Ensure_Character_Capsule(physics, collision, root, position)
 	}
+	position = character_ride_settle_up(cc, physics, collision, position, dt)
 	tracking_contacts := collision != nil && collision.body_created && collision.shape != nil
 	if tracking_contacts {
 		Physics_Character_Touch_Begin(collision)
@@ -563,6 +570,8 @@ CharacterController_Tick :: proc(
 
 		move.x += cc.knockback.x * f64(dt)
 		move.z += cc.knockback.z * f64(dt)
+		move.x += cc.air_velocity.x * f64(dt)
+		move.z += cc.air_velocity.z * f64(dt)
 		if grounded && ground_normal.y > 0.0001 {
 			move.y = -(move.x * ground_normal.x + move.z * ground_normal.z) / ground_normal.y
 		}
@@ -582,6 +591,7 @@ CharacterController_Tick :: proc(
 			move,
 			cc.max_slope_angle,
 			&blocked,
+			ride = cc.ride.body,
 		)
 		if grounded && !jumped && collision.step_height > 0 {
 			wanted := math.abs(move.x) + math.abs(move.z)
@@ -601,6 +611,7 @@ CharacterController_Tick :: proc(
 					move,
 					cc.max_slope_angle,
 					&step_blocked,
+					ride = cc.ride.body,
 				)
 				if math.abs(step.x) + math.abs(step.z) > gained + 0.001 {
 					applied = step
@@ -610,7 +621,13 @@ CharacterController_Tick :: proc(
 			}
 		}
 		position = datatypes.Vec3_Add(position, applied)
-
+		if blocked != kineffi.JPH_BODY_ID_INVALID {cc.air_velocity = {}}
+		if wet > 0 {
+			cc.air_velocity = datatypes.Vec3_Multiply(
+				cc.air_velocity,
+				math.exp(-CHARACTER_AIR_SPEED_WATER_DAMPING * f64(dt)),
+			)
+		}
 
 		if cc.vertical_speed != 0 {
 			vertical := datatypes.Vector3{0, f64(cc.vertical_speed * dt), 0}
@@ -622,7 +639,9 @@ CharacterController_Tick :: proc(
 				vertical,
 				cc.max_slope_angle,
 				nil,
+				ride = cc.ride.body,
 			)
+			if grounded && !jumped {applied_vertical.x, applied_vertical.z = 0, 0}
 			position = datatypes.Vec3_Add(position, applied_vertical)
 			if (cc.vertical_speed < 0 && applied_vertical.y > vertical.y + 0.0001) ||
 			   (cc.vertical_speed > 0 && applied_vertical.y < vertical.y - 0.0001) {
@@ -638,6 +657,7 @@ CharacterController_Tick :: proc(
 			position,
 		)
 		if ground != nil {ground.grounded = false}
+		settled := false
 		if settle_hit {
 			if tracking_contacts {
 				Physics_Character_Report_Contact(physics, collision, root, settle_body)
@@ -646,6 +666,7 @@ CharacterController_Tick :: proc(
 			   cc.vertical_speed <= 0 {
 				position.y = f64(settle_y)
 				cc.vertical_speed = 0
+				settled = true
 				if ground != nil {
 					ground.grounded = true
 					ground.rest_y = settle_y
@@ -654,6 +675,12 @@ CharacterController_Tick :: proc(
 					)
 				}
 			}
+		}
+		if settled {
+			character_ride_attach(cc, physics, settle_body)
+			cc.air_velocity = {}
+		} else {
+			character_ride_release(cc, true)
 		}
 	} else {
 		position.x += move_dir.x * f64(dt)
@@ -671,11 +698,7 @@ CharacterController_Tick :: proc(
 		}
 		yaw = classes.RotationController_Step(rotation, dt)
 	}
-	cf := datatypes.CFrame_FromEulerAnglesYXZ(0, f64(math.to_radians(yaw)), 0)
-	cf.x = position.x
-	cf.y = position.y
-	cf.z = position.z
-	character_set_root_frame(root, cf)
+	character_set_root_frame(root, character_frame(position, f64(math.to_radians(yaw)), cc.up))
 
 
 	if collision == nil || !collision.ragdoll {
@@ -757,6 +780,9 @@ CharacterMotor_Advance :: proc(
 
 	frame_start: datatypes.Vector3
 	if root := classes.CharacterController_Root(cc); root != nil {
+		if frame_dt > 0 && physics != nil {
+			character_ride_begin_frame(cc, physics, root, frame_dt)
+		}
 		frame_start = datatypes.Vector3{root.cframe.x, root.cframe.y, root.cframe.z}
 	}
 	motor.accumulator += frame_dt
@@ -768,13 +794,19 @@ CharacterMotor_Advance :: proc(
 	root := classes.CharacterController_Root(cc)
 	if collision == nil || root == nil {return}
 	frame_end := datatypes.Vector3{root.cframe.x, root.cframe.y, root.cframe.z}
-	_, yaw, _ := datatypes.CFrame_ToEulerAnglesYXZ(root.cframe)
+	cc.last_position, cc.last_position_valid = frame_end, true
+	if character_riding(cc) {
+		frame_end = datatypes.Vec3_Add(
+			frame_end,
+			datatypes.Vec3_Multiply(cc.ride.velocity, f64(frame_dt)),
+		)
+	}
 	Physics_Advance_Character_Capsule(
 		physics,
 		collision,
 		frame_start,
 		frame_end,
-		f32(math.to_degrees(yaw)),
+		root.cframe,
 		frame_dt,
 	)
 }
@@ -818,7 +850,7 @@ CharacterService_Server_Touch :: proc(
 		)
 		from := position
 		if has_capsule {from = datatypes.CFrame_Position(previous)}
-		Physics_Advance_Character_Capsule(physics, collision, from, position, 0, dt)
+		Physics_Advance_Character_Capsule(physics, collision, from, position, root.cframe, dt)
 	} else {
 		if collision.deformable_only {Physics_Destroy_Character_Capsule(physics, collision)}
 		Physics_Ensure_Character_Shape(physics, collision, root)

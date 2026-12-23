@@ -2,6 +2,7 @@ package classes
 
 import datatypes "../datatypes"
 import enums "../enum"
+import kineffi "../bindings"
 import vm "../vm"
 import "core:math"
 
@@ -13,6 +14,18 @@ CHARACTER_KNOCKBACK_DAMPING :: 6.0
 CharacterController_Class := Class_Info {
 	name   = "CharacterController",
 	parent = &Instance_Class,
+}
+
+Character_Ride :: struct {
+	body:        kineffi.JPH_BodyID,
+	frame:       datatypes.CFrame,
+	up:          datatypes.Vector3,
+	moved:       datatypes.Vector3,
+	velocity:    datatypes.Vector3,
+	tilts:       bool,
+	seated:      bool,
+	unconfirmed: bool,
+	accepted_ms: u32,
 }
 
 CharacterController :: struct {
@@ -34,6 +47,11 @@ CharacterController :: struct {
 	ragdoll:                      bool,
 	water_submersion:             f32,
 	water_submersion_initialized: bool,
+	ride:                         Character_Ride,
+	up:                           datatypes.Vector3,
+	air_velocity:                 datatypes.Vector3,
+	last_position:                datatypes.Vector3,
+	last_position_valid:          bool,
 }
 
 character_controller_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -49,6 +67,8 @@ character_controller_construct :: proc(renderer: ^Renderer_Object, data_model: r
 	cc.knockback_damping = 6
 	cc.max_fall_speed = 0
 	cc.jump_enabled = true
+	cc.ride.body = kineffi.JPH_BODY_ID_INVALID
+	cc.up = {0, 1, 0}
 	return &cc.object
 }
 

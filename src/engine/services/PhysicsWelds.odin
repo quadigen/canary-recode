@@ -468,7 +468,7 @@ physics_sync_excluded_pairs :: proc(service: ^Physics, workspace: ^classes.Objec
 		}
 	}
 
-
+	physics_append_ride_pairs(service, &pairs)
 	previous := service.applied_excluded_pairs
 	changed := len(previous) != len(pairs)
 	if !changed {

@@ -481,6 +481,19 @@ JPH_API int32_t JPH_PhysicsSystem_CastShapeDetailed(
 	JPH_RayCastResult *outResult,
 	float *outPenetrationDepth);
 
+JPH_API int32_t JPH_PhysicsSystem_CastShapeRotated(
+	JPH_PhysicsSystemRef system,
+	const JPH_RVec3 *origin,
+	const JPH_Quat *rotation,
+	const JPH_Vec3 *displacement,
+	JPH_ShapeRef shape,
+	const JPH_BodyID *bodyIDs,
+	uint32_t bodyIDCount,
+	JPH_RayFilterMode filterMode,
+	float maxDistance,
+	JPH_RayCastResult *outResult,
+	float *outPenetrationDepth);
+
 JPH_API void JPH_PhysicsSystem_AddConstraint(JPH_PhysicsSystemRef system, JPH_ConstraintRef constraint);
 JPH_API void JPH_PhysicsSystem_RemoveConstraint(JPH_PhysicsSystemRef system, JPH_ConstraintRef constraint);
 

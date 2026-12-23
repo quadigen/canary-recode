@@ -1758,7 +1758,7 @@ Physics_Advance_Character_Capsule :: proc(
 	coll: ^classes.CollisionController,
 	from: datatypes.Vector3,
 	to: datatypes.Vector3,
-	yaw: f32,
+	orientation: datatypes.CFrame,
 	delta_time: f32,
 ) {
 	if service == nil ||
@@ -1791,11 +1791,7 @@ Physics_Advance_Character_Capsule :: proc(
 			Physics_Wake_Character_Neighbors(service, coll, from, to)
 		}
 	}
-	cf := datatypes.CFrame_FromEulerAnglesYXZ(0, f64(math.to_radians(yaw)), 0)
-	cf.x = resting_point.x
-	cf.y = resting_point.y
-	cf.z = resting_point.z
-	rotation := physics_quaternion_from_cframe(cf)
+	rotation := physics_quaternion_from_cframe(orientation)
 	kineffi.JPH_BodyInterface_SetLinearVelocity(body_interface, coll.body_id, &velocity)
 
 
@@ -1927,10 +1923,17 @@ Physics_Fill_Candidate_Bodies :: proc(
 	service: ^Physics,
 	exclude: kineffi.JPH_BodyID,
 	out: ^[dynamic]kineffi.JPH_BodyID,
-	static_only := false,
+	filter := Character_Sweep_Filter.All,
+	ride := kineffi.JPH_BODY_ID_INVALID,
 ) {
 	physics_reset_scratch_ids(out)
 	if service == nil {return}
+	ride_group, ride_welded := service.weld_groups[ride]
+	ride_assembly := 0
+	if ground := physics_part_for_body(service, ride);
+	   ground != nil && ground.part_index >= 0 && ground.part_index < len(service.bodies) {
+		ride_assembly = service.bodies[ground.part_index].assembly
+	}
 
 
 	for _, terrain_body in service.terrain_bodies {
@@ -1944,7 +1947,19 @@ Physics_Fill_Candidate_Bodies :: proc(
 		if part == nil || !part.can_collide {continue}
 
 
-		if static_only && !body.anchored && !body.assembly_anchored && !body.remote {continue}
+		if filter != .All {
+			solid := body.anchored || body.assembly_anchored || body.remote
+			if filter == .Solid && !solid {
+				if body.body_id != ride &&
+				   (ride_assembly == 0 || body.assembly != ride_assembly) {continue}
+			} else if filter == .Carry {
+				if !solid || body.body_id == ride {continue}
+				if ride_welded {
+					group, found := service.weld_groups[body.body_id]
+					if found && group == ride_group {continue}
+				}
+			}
+		}
 		append(out, body.body_id)
 	}
 	if softbodies := classes.Find_Class(service.signal_registry, "SoftBody"); softbodies != nil {
@@ -1959,7 +1974,7 @@ Physics_Fill_Candidate_Bodies :: proc(
 		}
 	}
 	if ropes := classes.Find_Class(service.signal_registry, "RopeConstraint");
-	   !static_only && ropes != nil {
+	   filter == .All && ropes != nil {
 		for object in ropes.instances {
 			rope := cast(^classes.RopeConstraint)object
 			if rope == nil ||
@@ -2181,7 +2196,8 @@ physics_character_sweep :: proc(
 	coll: ^classes.CollisionController,
 	origin: datatypes.Vector3,
 	displacement: datatypes.Vector3,
-	static_only := false,
+	filter := Character_Sweep_Filter.All,
+	ride := kineffi.JPH_BODY_ID_INVALID,
 ) -> (
 	position: datatypes.Vector3,
 	normal: datatypes.Vector3,
@@ -2194,7 +2210,7 @@ physics_character_sweep :: proc(
 
 
 	candidates := &service.scratch_sweep_candidates
-	Physics_Fill_Candidate_Bodies(service, coll.body_id, candidates, static_only)
+	Physics_Fill_Candidate_Bodies(service, coll.body_id, candidates, filter, ride)
 	if len(candidates^) == 0 {return}
 	native, did_hit := jolt.System_Cast_Shape(
 		&service.system,
@@ -2203,6 +2219,7 @@ physics_character_sweep :: proc(
 		coll.shape,
 		candidates[:],
 		.Include,
+		rotation = coll.tilt,
 	)
 	if !did_hit {return}
 	position = datatypes.Vector3{native.position.x, native.position.y, native.position.z}

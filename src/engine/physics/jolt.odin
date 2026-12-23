@@ -302,6 +302,7 @@ System_Cast_Shape :: proc(
 	filter_mode: kineffi.JPH_RayFilterMode = .None,
 	max_distance: f32 = 1000,
 	penetration_depth: ^f32 = nil,
+	rotation: kineffi.JPH_Quat = {0, 0, 0, 1},
 ) -> (
 	result: kineffi.JPH_RayCastResult,
 	hit: bool,
@@ -309,12 +310,14 @@ System_Cast_Shape :: proc(
 	if system == nil || system.handle == nil || shape == nil {return}
 	native_origin := origin
 	native_displacement := displacement
+	native_rotation := rotation
 	ids: ^kineffi.JPH_BodyID
 	if len(candidate_bodies) > 0 {ids = raw_data(candidate_bodies)}
 	hit =
-		kineffi.JPH_PhysicsSystem_CastShapeDetailed(
+		kineffi.JPH_PhysicsSystem_CastShapeRotated(
 			system.handle,
 			&native_origin,
+			&native_rotation,
 			&native_displacement,
 			shape,
 			ids,
