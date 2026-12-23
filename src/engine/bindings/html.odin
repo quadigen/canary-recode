@@ -3,7 +3,7 @@ package kineffi
 when ODIN_OS == .JS {
 } else when ODIN_OS == .Windows {
 	foreign import kine_html {
-		"../../../vendor/build/lib/KinemiumLibs.lib",
+		"../../../vendor/build/lib/kine_html.lib",
 		"system:ws2_32.lib",
 		"system:userenv.lib",
 		"system:ntdll.lib",
@@ -25,6 +25,9 @@ when ODIN_OS == .JS {
 		"system:dwrite.lib",
 		"system:winmm.lib",
 		"system:synchronization.lib",
+		"system:mincore.lib",
+		"system:psapi.lib",
+		"system:rpcrt4.lib",
 	}
 } else when ODIN_OS == .Darwin {
 	foreign import kine_html {

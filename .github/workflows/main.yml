@@ -789,7 +789,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names -Wl,-no_fixup_chains"
           cp -a vendor/build/_deps/sdl3-build/libSDL3*.dylib "dist/${{ matrix.folder }}/"
           cp -a vendor/build/lib/libGameNetworkingSockets*.dylib "dist/${{ matrix.folder }}/"
           cp -a "${VULKAN_SDK}"/lib/libvulkan*.dylib "dist/${{ matrix.folder }}/"
@@ -804,7 +804,7 @@ jobs:
               -define:RUNTIME_GIT_ENABLED=true \
               -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
               -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
+              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names -Wl,-no_fixup_chains"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
           mkdir -p "symbols/${{ matrix.folder }}"
@@ -854,7 +854,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,@loader_path -Wl,-headerpad_max_install_names -Wl,-no_fixup_chains"
           cp -a "dist/${{ matrix.folder }}"/lib*.dylib "dist-debug/${{ matrix.folder }}/"
           chmod +x "dist-debug/${{ matrix.folder }}/${{ matrix.executable }}"
           file "dist-debug/${{ matrix.folder }}/${{ matrix.executable }}"

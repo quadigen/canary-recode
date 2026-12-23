@@ -219,8 +219,6 @@ foreign lib {
 	Kine_VulkanCompositor_GetLastError :: proc(compositor: ^KineVulkanCompositor) -> cstring ---
 	Kine_VulkanCompositor_WaitForQueueIdle :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
 	Kine_VulkanCompositor_GetInfo :: proc(compositor: ^KineVulkanCompositor, outInfo: ^KineVulkanCompositorInfo) -> i32 ---
-	Kine_VulkanCompositor_CreateSharedImage :: proc(compositor: ^KineVulkanCompositor, width: u32, height: u32, outImage: ^KineVulkanSharedImage) -> i32 ---
-	Kine_VulkanCompositor_DestroySharedImage :: proc(compositor: ^KineVulkanCompositor, image: ^KineVulkanSharedImage) ---
 
 
 	Kine_VulkanCompositor_MeshTerrainChunk :: proc(compositor: ^KineVulkanCompositor, occ: [^]f32, mat: [^]u32, originX, originY, originZ: i32, voxelSize, isoLevel: f32, outVertices: [^]f32, outWeights: [^]f32, outIndices: [^]u32, vertexCapacity, indexCapacity: u32, outVertexCount, outIndexCount: ^u32) -> i32 ---
@@ -252,4 +250,23 @@ foreign lib {
 	Kine_VulkanCompositor_GetPrefetchStats :: proc(compositor: ^KineVulkanCompositor, hits, misses: ^u64) ---
 	Kine_VulkanCompositor_GetPresentWaitNs :: proc(compositor: ^KineVulkanCompositor) -> u64 ---
 	Kine_VulkanCompositor_EndFrame :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
+}
+
+when #config(KINE_ANDROID, false) {
+	Kine_VulkanCompositor_CreateSharedImage :: proc(
+		compositor: ^KineVulkanCompositor,
+		width: u32,
+		height: u32,
+		outImage: ^KineVulkanSharedImage,
+	) -> i32 {return 0}
+	Kine_VulkanCompositor_DestroySharedImage :: proc(
+		compositor: ^KineVulkanCompositor,
+		image: ^KineVulkanSharedImage,
+	) {}
+} else {
+	@(default_calling_convention = "c")
+	foreign lib {
+		Kine_VulkanCompositor_CreateSharedImage :: proc(compositor: ^KineVulkanCompositor, width: u32, height: u32, outImage: ^KineVulkanSharedImage) -> i32 ---
+		Kine_VulkanCompositor_DestroySharedImage :: proc(compositor: ^KineVulkanCompositor, image: ^KineVulkanSharedImage) ---
+	}
 }
