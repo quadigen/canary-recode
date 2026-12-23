@@ -1,0 +1,30 @@
+---
+title: CausticsEffect
+description: Moving light patterns on surfaces below water.
+---
+
+`CausticsEffect` draws the moving web of light that sunlight makes on the floor of a pool or the sea. It affects surfaces below `WaterLevel` and fades with depth.
+
+## Example
+
+```lua
+local caustics = Instance.new("CausticsEffect")
+caustics.WaterLevel = 12
+caustics.MaxDepth = 30
+caustics.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. |
+| `Intensity` | number | 0.6 | 0–4 | Strength of the pattern. |
+| `Scale` | number | 6 | 0.25–200 | Size of the pattern in studs. |
+| `Speed` | number | 1 | 0–8 | How fast the pattern moves. |
+| `WaterLevel` | number | 0 | -100000–100000 | Height of the water surface. Set it to the top of your water. |
+| `MaxDepth` | number | 40 | 0–1000 | Depth in studs at which the pattern has faded out. |
+
+`WaterLevel` isn't read from `Water` objects, and there is one level for the whole scene: a dry cave below it also gets the pattern.
+
+The fast editor viewport omits this effect.

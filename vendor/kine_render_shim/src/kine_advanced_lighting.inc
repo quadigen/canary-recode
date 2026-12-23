@@ -26,8 +26,9 @@ struct KineSsgiState {
     View *view=nullptr;
     Entity entity,cameraEntity;
     Camera *camera=nullptr;
-    Material *material=nullptr;
+    Material *material=nullptr,*slimMaterial=nullptr;
     MaterialInstance *mi=nullptr;
+    bool everyEffect=true;
     int width=0,height=0;
     View* sunView = nullptr;
     Camera* sunCamera = nullptr;
@@ -36,6 +37,9 @@ struct KineSsgiState {
     Texture* sunColorTarget = nullptr;
     RenderTarget* sunTarget = nullptr;
     Texture* volumeFallback = nullptr;
+    KineEpipolarState* epipolar = nullptr;
+    struct KineScreenLightingState* lighting = nullptr;
+    uint32_t sunDepthSize = 0;
 
     math::mat4 previousProjection, previousModel;
     bool hasPrevious = false;
@@ -96,7 +100,7 @@ static void kine_capture_reflection_probe(KineFilamentContext *ctx) {
         p->view=ctx->engine->createView();p->view->setScene(ctx->scene);p->view->setCamera(p->camera);
         p->view->setViewport({0,0,uint32_t(resolution),uint32_t(resolution)});
         p->view->setPostProcessingEnabled(false);
-        p->view->setVisibleLayers(0xff,1|KINE_REFRACTIVE_LAYER);
+        p->view->setVisibleLayers(0xff,1|KINE_REFRACTIVE_LAYER|KINE_HIDDEN_LAYER|KINE_HIDDEN_REFRACTIVE_LAYER);
         p->capture=Texture::Builder().width(resolution).height(resolution).levels(0xff)
             .sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::RGBA16F)
             .usage(Texture::Usage::COLOR_ATTACHMENT|Texture::Usage::SAMPLEABLE|Texture::Usage::GEN_MIPMAPPABLE).build(*ctx->engine);
@@ -178,12 +182,15 @@ static bool kine_prepare_sun_rays(KineFilamentContext* ctx, KineSsgiState* state
     const bool raysOn = rays.enabled && rays.values[0] > 0;
 
     const bool fogOn = fog.enabled && fog.values[0] > 0;
-    if ((!raysOn && !fogOn) || ctx->sunIntensity <= 0) {
+    const bool epipolarOn = kine_epipolar_active(ctx);
+    if ((!raysOn && !fogOn && !epipolarOn) || ctx->sunIntensity <= 0) {
         if (state->sunView) kine_destroy_sun_rays(ctx, state);
         return false;
     }
+    const uint32_t size = epipolarOn ? 1024 : 512;
+    if (state->sunView && state->sunDepthSize != size) kine_destroy_sun_rays(ctx, state);
     if (!state->sunView) {
-        constexpr uint32_t size = 512;
+        state->sunDepthSize = size;
         state->sunDepth = Texture::Builder().width(size).height(size).levels(1)
             .format(Texture::InternalFormat::DEPTH32F)
             .usage(Texture::Usage::DEPTH_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
@@ -215,16 +222,22 @@ static bool kine_prepare_sun_rays(KineFilamentContext* ctx, KineSsgiState* state
     const math::double3 up = std::abs(sun.y) > 0.95 ? math::double3{0, 0, 1} : math::double3{0, 1, 0};
     const float reach = std::max(raysOn ? std::min(rays.values[3], 128.0f) : 0.0f,
             fogOn ? std::min(fog.values[3], 256.0f) : 0.0f);
-    const float half = std::clamp(reach, 4.0f, 256.0f) * 1.05f;
+    const float wanted = std::max(reach, epipolarOn ? ctx->advancedEffects[KINE_EFFECT_EPIPOLAR].values[3] : 0.0f);
+    const float half = std::clamp(wanted, 4.0f, 512.0f) * 1.05f;
     const float offset = half + 48;
     constexpr float near = 0.1f;
     const float far = offset + half + 1;
     state->sunCamera->lookAt(eye + sun * double(offset), eye, up);
     state->sunCamera->setProjection(Camera::Projection::ORTHO, -half, half, -half, half, near, far);
     const auto lightModel = state->sunCamera->getModelMatrix();
-    state->mi->setParameter("sunRight", math::float3(lightModel[0].xyz) / (2 * half));
-    state->mi->setParameter("sunUp", math::float3(lightModel[1].xyz) / (2 * half));
-    state->mi->setParameter("sunDepthRange", math::float2{(far - offset) / (far - near), 1 / (far - near)});
+    const math::float3 right = math::float3(lightModel[0].xyz) / (2 * half), lightUp = math::float3(lightModel[1].xyz) / (2 * half);
+    const math::float2 depthRange{(far - offset) / (far - near), 1 / (far - near)};
+    for (MaterialInstance* mi : {state->mi, state->epipolar ? state->epipolar->mi : nullptr}) {
+        if (!mi) continue;
+        mi->setParameter("sunRight", right);
+        mi->setParameter("sunUp", lightUp);
+        mi->setParameter("sunDepthRange", depthRange);
+    }
     return true;
 }
 
@@ -356,6 +369,7 @@ static void kine_prepare_luminance_pass(KineFilamentContext* ctx, KineSsgiState*
     s->luminanceMi->setParameter("inputTexture", s->color, linear);
     s->luminanceMi->setParameter("depthTexture", s->depth, nearest);
     s->luminanceMi->setParameter("sunOcclusion", s->depth, nearest);
+    s->luminanceMi->setParameter("epipolarTexture", s->depth, nearest);
     s->luminanceMi->setParameter("cloudShadowNoise", s->volumeFallback, linear);
     s->luminanceMi->setParameter("luminancePass", true);
     s->luminanceScene = ctx->engine->createScene();
@@ -423,6 +437,8 @@ static void kine_destroy_ssgi(KineFilamentContext *ctx) {
     if(!s->entity.isNull()){ctx->engine->destroy(s->entity);EntityManager::get().destroy(s->entity);}
     if(!s->cameraEntity.isNull()){ctx->engine->destroyCameraComponent(s->cameraEntity);EntityManager::get().destroy(s->cameraEntity);}
     kine_destroy_sun_rays(ctx, s);
+    kine_destroy_epipolar(ctx, s->epipolar);
+    kine_destroy_screen_lighting(ctx, s->lighting);
     if(s->luminanceScene && !s->luminanceEntity.isNull())s->luminanceScene->remove(s->luminanceEntity);
     if(!s->luminanceEntity.isNull()){ctx->engine->destroy(s->luminanceEntity);EntityManager::get().destroy(s->luminanceEntity);}
     if(!s->luminanceCameraEntity.isNull()){ctx->engine->destroyCameraComponent(s->luminanceCameraEntity);EntityManager::get().destroy(s->luminanceCameraEntity);}
@@ -436,6 +452,7 @@ static void kine_destroy_ssgi(KineFilamentContext *ctx) {
     if(s->scene)ctx->engine->destroy(s->scene);
     if(s->mi)ctx->engine->destroy(s->mi);
     if(s->material)ctx->engine->destroy(s->material);
+    if(s->slimMaterial)ctx->engine->destroy(s->slimMaterial);
     if(s->target)ctx->engine->destroy(s->target);
     if(s->depthTarget)ctx->engine->destroy(s->depthTarget);
     if(s->depthColor)ctx->engine->destroy(s->depthColor);
@@ -454,11 +471,10 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             ctx->cloudCover > 0.0f && ctx->cloudDensity > 0.0f &&
             ctx->sunDirection.y > 0.08f;
     kine_update_auto_exposure(ctx);
-    if (!active(1) && !active(7) && !active(8) && !active(9) && !active(15) &&
-            !active(16) && !active(17) && !active(18) &&
-            !active(20) && !active(22) && !kine_weather_active(ctx) &&
-            !ctx->advancedEffects[21].enabled &&
-            !cloudShadowActive && !ctx->underwater) {
+    const bool everyEffect = active(7) || active(8) || active(9) || active(16) || active(17) || active(18) ||
+            active(20) || active(22) || kine_weather_active(ctx) || active(26) || kine_epipolar_active(ctx) ||
+            cloudShadowActive || ctx->underwater;
+    if (!everyEffect && !active(1) && !active(15) && !ctx->advancedEffects[21].enabled) {
         if (ctx->ssgi) kine_destroy_ssgi(ctx);
         return;
     }
@@ -499,6 +515,8 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             }
         }
         s->material=Material::Builder().package(KINE_SSGI_PACKAGE_KINE_SSGI_DATA,KINE_SSGI_PACKAGE_KINE_SSGI_SIZE).build(*ctx->engine);
+        s->slimMaterial=Material::Builder().package(KINE_SSGI_PACKAGE_KINE_SSGI_DATA,KINE_SSGI_PACKAGE_KINE_SSGI_SIZE)
+            .constant("everyEffect",false).build(*ctx->engine);
         s->mi=s->material->createInstance();s->scene=ctx->engine->createScene();s->view=ctx->engine->createView();
         s->cameraEntity=EntityManager::get().create();s->camera=ctx->engine->createCamera(s->cameraEntity);
         s->entity=EntityManager::get().create();
@@ -508,6 +526,14 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
         s->scene->addEntity(s->entity);s->view->setScene(s->scene);s->view->setCamera(s->camera);s->view->setPostProcessingEnabled(false);
     }
     auto *s=ctx->ssgi;const float *v=ctx->advancedEffects[1].values;
+    if (s->everyEffect != everyEffect && s->slimMaterial) {
+        auto* next = (everyEffect ? s->material : s->slimMaterial)->createInstance();
+        auto& renderables = ctx->engine->getRenderableManager();
+        renderables.setMaterialInstanceAt(renderables.getInstance(s->entity), 0, next);
+        ctx->engine->destroy(s->mi);
+        s->mi = next;
+        s->everyEffect = everyEffect;
+    }
     TextureSampler linear(TextureSampler::MinFilter::LINEAR,TextureSampler::MagFilter::LINEAR,TextureSampler::WrapMode::CLAMP_TO_EDGE);
     TextureSampler nearest(TextureSampler::MinFilter::NEAREST,TextureSampler::MagFilter::NEAREST,TextureSampler::WrapMode::CLAMP_TO_EDGE);
     s->mi->setParameter("inputTexture",s->color,linear);s->mi->setParameter("depthTexture",s->depth,nearest);
@@ -528,7 +554,14 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     s->mi->setParameter("cameraForward",-math::float3(model[2].xyz));
     s->mi->setParameter("sunDirection",ctx->sunDirection);
     s->mi->setParameter("sunStrength",std::clamp(ctx->sunIntensity/100000.0f,0.0f,2.0f));
+    const bool epipolarReady = kine_epipolar_active(ctx);
+    if (epipolarReady && ctx->advancedEffects[KINE_EFFECT_EPIPOLAR].values[5] >= 1.0f) {
+        const float* e = ctx->advancedEffects[KINE_EFFECT_EPIPOLAR].values;
+        kine_create_epipolar(ctx, s->epipolar, std::clamp(int(e[6]), 16, 1024), std::clamp(int(e[5]), 32, 2048));
+    }
     const bool sunRays = kine_prepare_sun_rays(ctx, s, model);
+    kine_bind_epipolar(ctx, s->epipolar, s->mi, s->depth, s->sunDepth, sunRays, model,
+            {projection[0].x, projection[1].y});
     const float* r = ctx->advancedEffects[15].values;
     const auto& lights = ctx->engine->getLightManager();
     const auto sunLight = lights.getInstance(ctx->sunLight);
@@ -542,6 +575,7 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
     s->mi->setParameter("rayDistance", r[3]);
     s->mi->setParameter("raySteps", std::clamp(int(r[4]), 8, 48));
 
+    kine_bind_screen_lighting(ctx, s->lighting, s->mi, s->color, s->depth, s->sunDepth, sunRays, width, height);
     s->mi->setParameter("fogDensity",fog.enabled?f[0]:0.0f);
     s->mi->setParameter("fogHeight",f[1]);s->mi->setParameter("fogFalloff",f[2]);
     s->mi->setParameter("fogDistance",std::max(1.0f,f[3]));s->mi->setParameter("fogAnisotropy",f[4]);
@@ -604,6 +638,8 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
             const math::mat4 reprojection = s->previousProjection * inverse(s->previousModel) * currentModel;
             s->mi->setParameter("prevClipFromView", math::mat4f(reprojection));
         }
+        kine_bind_object_motion(ctx, s->mi, blurOn, projection, currentModel,
+                s->previousProjection, s->previousModel);
         s->mi->setParameter("mbIntensity", blurOn ? std::clamp(blur.values[0], 0.0f, 4.0f) : 0.0f);
         s->mi->setParameter("mbSamples", std::clamp(int(blur.values[1]), 4, 32));
         s->mi->setParameter("mbMaxBlur", std::clamp(blur.values[2], 1.0f, 128.0f));
@@ -617,9 +653,11 @@ static void kine_prepare_ssgi(KineFilamentContext *ctx) {
         s->mi->setParameter("wetness", on ? std::clamp(weather.values[0], 0.0f, 1.0f) : 0.0f);
         s->mi->setParameter("puddles", on ? std::clamp(weather.values[1], 0.0f, 1.0f) : 0.0f);
         s->mi->setParameter("rain", on ? std::clamp(weather.values[2], 0.0f, 1.0f) : 0.0f);
+        s->mi->setParameter("snowSurface", ctx->snow != nullptr);
         s->mi->setParameter("snow", on ? std::clamp(weather.values[3], 0.0f, 1.0f) : 0.0f);
         s->mi->setParameter("skyReflection", math::float3(ctx->skyColor.rgb) * 0.85f);
     }
+    kine_bind_caustics(ctx, s->mi);
     s->mi->setParameter("luminancePass", false);
     if (ctx->advancedEffects[21].enabled) kine_prepare_luminance_pass(ctx, s);
     const bool custom=ctx->postProcessShader && ctx->postSceneTarget;
@@ -701,7 +739,7 @@ static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
     const int viewportWidth = ctx->viewportWidth > 0 ? ctx->viewportWidth : ctx->width;
     const int viewportHeight = ctx->viewportHeight > 0 ? ctx->viewportHeight : ctx->height;
 
-    const int width = std::max(16, viewportWidth / 2), height = std::max(16, viewportHeight / 2);
+    const int width = std::max(16, viewportWidth * 5 / 8), height = std::max(16, viewportHeight * 5 / 8);
     if (ctx->planarView && (ctx->planarWidth != width || ctx->planarHeightPixels != height))
         kine_destroy_planar_reflection(ctx);
     if (!ctx->planarView) {
@@ -725,7 +763,7 @@ static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
         ctx->planarView->setPostProcessingEnabled(false);
         ctx->planarView->setShadowingEnabled(false);
 
-        ctx->planarView->setVisibleLayers(0xff, 1);
+        ctx->planarView->setVisibleLayers(0xff, 1 | KINE_HIDDEN_LAYER);
         ctx->planarWidth = width;
         ctx->planarHeightPixels = height;
     }
@@ -737,7 +775,7 @@ static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
     const math::double3 mirroredForward{forward.x, -forward.y, forward.z};
     const math::double3 mirroredUp{up.x, -up.y, up.z};
     ctx->planarCamera->lookAt(mirroredEye, mirroredEye + mirroredForward, mirroredUp);
-    const math::mat4 standard = ctx->camera->getProjectionMatrix();
+    const math::mat4 standard = math::mat4::scaling(math::double3{0.8, 0.8, 1.0}) * ctx->camera->getProjectionMatrix();
     const math::mat4 planarModel = ctx->planarCamera->getModelMatrix();
 
 
@@ -757,7 +795,7 @@ static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
         oblique[2][2] = scaled.z - oblique[2][3];
         oblique[3][2] = scaled.w - oblique[3][3];
     }
-    ctx->planarCamera->setCustomProjection(oblique, ctx->camera->getCullingProjectionMatrix(),
+    ctx->planarCamera->setCustomProjection(oblique, math::mat4::scaling(math::double3{0.8, 0.8, 1.0}) * ctx->camera->getCullingProjectionMatrix(),
             ctx->camera->getNear(), ctx->camera->getCullingFar());
     ctx->planarCamera->setExposure(ctx->camera->getAperture(), ctx->camera->getShutterSpeed(),
             ctx->camera->getSensitivity());
@@ -796,14 +834,15 @@ static void kine_update_environment_irradiance(KineFilamentContext* ctx,
     light = replacement;
 }
 
-static constexpr int kine_advanced_effect_counts[] = {9, 7, 8, 7, 4, 4, 4, 12, 1, 2, 1, 8, 9, 5, 9, 5, 4, 4, 6, 9,
-        4, 4, 3, 4};
+static constexpr int kine_advanced_effect_counts[] = {9, 7, 8, 7, 5, 4, 4, 12, 1, 2, 1, 8, 9, 5, 9, 5, 4, 4, 6, 9,
+        4, 4, 3, 5, 10, 9, 5, 7};
 
 KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effect,bool enabled,const float *values,int count) {
     if(!ctx || !ctx->engine || !ctx->view || effect<0 ||
             effect>=int(std::size(kine_advanced_effect_counts)) || !values)return;
     const bool legacySsgi = effect == 1 && count == 5;
-    if (count != kine_advanced_effect_counts[effect] && !legacySsgi) return;
+    const bool legacyTaa = effect == 4 && count == 4;
+    if (count != kine_advanced_effect_counts[effect] && !legacySsgi && !legacyTaa) return;
     float previousSsgi[7]{};
     if (legacySsgi) {
         std::copy_n(values, 5, previousSsgi);
@@ -812,6 +851,13 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
         previousSsgi[6] = configured.values[6] > 0.0f ? configured.values[6] : 3.0f;
         values = previousSsgi;
         count = 7;
+    }
+    float previousTaa[5]{};
+    if (legacyTaa) {
+        std::copy_n(values, 4, previousTaa);
+        previousTaa[4] = 1.0f;
+        values = previousTaa;
+        count = 5;
     }
     const float previousSkylight = kine_skylight_multiplier(ctx);
     auto &state=ctx->advancedEffects[effect];
@@ -824,7 +870,14 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
         else if(changed && ctx->reflectionProbe) {ctx->reflectionProbe->nextCapture=0;ctx->reflectionProbe->nextFace=-1;}
         break;
     case 1: case 7: case 8: case 9: case 15: case 16: case 17: case 18: case 19:
-    case 20: case 21: case 22: case 23: break;
+    case 20: case 21: case 22: case 23: case 26: case 27: break;
+    case 25:
+        if (wasEnabled != enabled) ctx->atmosphereDirty = true;
+        break;
+    case 24:
+        if (changed || !ctx->atmosphereConfigured) ctx->atmosphereDirty = true;
+        ctx->atmosphereConfigured = true;
+        break;
     case 2: if(enabled){auto o=ctx->view->getFogOptions();o.enabled=true;o.density=std::max(values[0],0.0f);o.distance=std::max(values[1],0.0f);
         o.height=values[2];o.heightFalloff=std::max(values[3],0.0f);o.maximumOpacity=std::clamp(values[4],0.0f,1.0f);o.color={values[5],values[6],values[7]};ctx->view->setFogOptions(o);}
         else if(wasEnabled){auto o=ctx->view->getFogOptions();o.enabled=false;ctx->view->setFogOptions(o);}break;
@@ -832,7 +885,7 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
         if(enabled){o.enabled=true;o.ssct.intensity=values[0];o.ssct.shadowDistance=values[1];o.ssct.contactDistanceMax=values[2];o.ssct.lightConeRad=values[3];
             o.ssct.sampleCount=uint8_t(std::clamp(int(values[4]),1,255));o.ssct.rayCount=uint8_t(std::clamp(int(values[5]),1,32));
             o.ssct.depthBias=values[6];o.ssct.depthSlopeBias=values[6];o.ssct.lightDirection=-ctx->sunDirection;}ctx->view->setAmbientOcclusionOptions(o);break;}
-    case 4: if(enabled){auto o=ctx->view->getTemporalAntiAliasingOptions();o.enabled=true;o.feedback=values[0];o.filterWidth=values[1];o.sharpness=values[2];o.lodBias=values[3];ctx->view->setTemporalAntiAliasingOptions(o);kine_sync_motion_vectors(ctx);}break;
+    case 4: if(enabled){auto o=ctx->view->getTemporalAntiAliasingOptions();o.enabled=true;o.feedback=values[0];o.filterWidth=values[1];o.sharpness=values[2];o.lodBias=values[3];o.upscaling=std::clamp(values[4],1.0f,3.0f);ctx->view->setTemporalAntiAliasingOptions(o);kine_sync_motion_vectors(ctx);}break;
     case 5: if(enabled){auto o=ctx->view->getDynamicResolutionOptions();o.enabled=true;o.minScale={values[0],values[0]};o.maxScale={std::max(values[1],values[0]),std::max(values[1],values[0])};
         o.sharpness=values[2];o.quality=kine_quality_from_int(int(values[3]));ctx->view->setDynamicResolutionOptions(o);}break;
     case 6: {
@@ -916,7 +969,7 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
 
 KINE_API bool Kine_Filament_GetAdvancedEffect(KineFilamentContext *ctx,int effect,bool *enabled,float *values,int capacity) {
     if(!ctx || effect<0 || effect>=int(std::size(kine_advanced_effect_counts)) ||
-            !enabled || !values || capacity < (effect == 1 ? 5 : kine_advanced_effect_counts[effect]))return false;
+            !enabled || !values || capacity < (effect == 1 ? 5 : effect == 4 ? 4 : kine_advanced_effect_counts[effect]))return false;
     *enabled=ctx->advancedEffects[effect].enabled;
     std::copy_n(ctx->advancedEffects[effect].values,
             std::min(capacity,kine_advanced_effect_counts[effect]),values);

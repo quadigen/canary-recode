@@ -1,14 +1,14 @@
 ---
 title: WeatherEffect
-description: Wet surfaces, puddles with rain ripples, falling rain, and snow cover.
+description: Wet surfaces, puddles with rain ripples, falling rain, and snow that characters and moving parts push aside.
 ---
 
 `WeatherEffect` adds weather to the whole visible scene without changing any materials:
 
 - **Wetness** darkens surfaces and gives them a glossy sky sheen, strongest on upward-facing ground.
 - **Puddles** collect on flat ground in noise-shaped patches. They mirror the scene using screen-space reflections, fall back to the visible sky, and ripple where raindrops land.
-- **Rain** draws falling streaks in several depth layers. A layer hides behind geometry that is closer than it.
-- **Snow** covers upward-facing surfaces, keeping their lighting, and adds falling flakes.
+- **Rain** falls through the scene in 3D: drops pass in front of and behind objects, stay out from under roofs, and splash where they land.
+- **Snow** falls in 3D and lies on the ground as a real layer. Characters with a `CharacterController` and moving parts plough through it: they leave a trail in their own shape, and the snow they push piles up ahead of them and to the sides. A part that comes to rest slowly gathers snow again. Snowfall slowly fills trails in again. Roofs keep the ground below them clear.
 
 ## Example
 
@@ -28,9 +28,21 @@ weather.Parent = game:GetService("Lighting")
 | `Enabled` | boolean | true | Not applicable | Toggles the effect. |
 | `Wetness` | number | 0.7 | 0–1 | How wet surfaces look. |
 | `Puddles` | number | 0.45 | 0–1 | Fraction of flat ground covered by puddles. |
-| `Rain` | number | 0.6 | 0–1 | Rainfall: streak density and puddle ripples. |
-| `Snow` | number | 0 | 0–1 | Snow cover on upward-facing surfaces and falling flakes. |
+| `Rain` | number | 0.6 | 0–1 | Rainfall: number of drops and splashes, and puddle ripples. |
+| `Snow` | number | 0 | 0–1 | Number of falling flakes, and how much of `SnowDepth` lies on the ground. |
+| `SnowDepth` | number | 0.8 | 0–4 | Depth of the snow in studs when `Snow` is 1. `0` colors surfaces white without adding a layer. |
 
-**Current limitations:** this is a screen-space effect, so it works from the depth and color of what is on screen. Rain is not blocked by roofs, so it also falls indoors. Puddle reflections can only show objects that are on screen; anything else reflects as sky.
+**Current limitations:**
+
+- Rain, flakes and the snow layer are drawn up to about 50 studs around the camera. Farther surfaces are only colored white. Parts more than about 80 studs from the camera do not block rain or snow unless they are in view.
+- Glass and water also stop rain and snow, as boxes: the 64 closest pieces at least one stud square count. Snow does not settle on water.
+- Rain and snow stop falling while the camera is underwater.
+- The snow layer is visual. It does not slow characters or parts down, and scripts cannot read it.
+- Any visible part that moves pushes snow, whether physics or a script moves it. Balls and cylinders leave rounded grooves; other shapes, meshes included, push as their bounding box. Fully transparent parts and parts more than about 64 studs from the camera do not push.
+- At most 64 characters and parts push snow at once: characters first, then the parts closest to the camera.
+- While a part moves, no snow lies on it and falling flakes pass through it.
+- Each client computes its own trails, and trails farther than about 64 studs from the camera are forgotten.
+- Rain falls straight down while it also snows.
+- Wetness and puddles are screen-space effects. Puddle reflections can only show what is on screen; toward the edges they fade to the plain sky color.
 
 The fast editor viewport omits this effect.

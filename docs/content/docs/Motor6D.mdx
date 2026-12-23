@@ -1,0 +1,67 @@
+---
+title: Motor6D
+description: Join two parts with a rigid joint that scripts can animate.
+---
+
+`Motor6D` holds `Part1` at a fixed offset from `Part0`, like a weld, and lets a script move that offset while the game runs. Use it for the limbs of a character, a turret, a door, or any part that should follow a pose instead of being pushed by physics.
+
+## Getting started
+
+```lua
+local RunService = game:GetService("RunService")
+
+local shoulder = Instance.new("Motor6D")
+shoulder.Part0 = torso
+shoulder.Part1 = arm
+shoulder.C0 = CFrame.new(1.5, 0.5, 0)
+shoulder.C1 = CFrame.new(0, 0.5, 0)
+shoulder.Parent = torso
+
+RunService.Heartbeat:Connect(function()
+    shoulder.Transform = CFrame.Angles(math.sin(os.clock() * 4), 0, 0)
+end)
+```
+
+`Part1` is placed at `Part0.CFrame * C0 * CFrame.Angles(0, 0, CurrentAngle) * Transform * C1:Inverse()`. `C0` is the joint seen from `Part0`, and `C1` is the joint seen from `Part1`.
+
+## Properties
+
+| Property | Type | Access | Default | Description |
+| --- | --- | --- | --- | --- |
+| `Part0` | `Part?` | Read/write | `nil` | The part that leads. |
+| `Part1` | `Part?` | Read/write | `nil` | The part that follows. |
+| `C0` | `CFrame` | Read/write | identity | Joint position relative to `Part0`. |
+| `C1` | `CFrame` | Read/write | identity | Joint position relative to `Part1`. |
+| `Transform` | `CFrame` | Read/write | identity | The pose, applied at the joint. |
+| `DesiredAngle` | `number` | Read/write | `0` | Angle the motor turns to around the joint's Z axis, in radians. |
+| `CurrentAngle` | `number` | Read/write | `0` | The angle right now, in radians. |
+| `MaxVelocity` | `number` | Read/write | `0` | How far `CurrentAngle` may turn per 1/60 of a second, in radians. `0` doesn't turn. |
+| `Enabled` | `boolean` | Read/write | `true` | Whether the motor holds the parts. |
+| `Active` | `boolean` | Read-only | `false` | Whether the motor is currently simulating. |
+
+## Methods
+
+| Method | Description |
+| --- | --- |
+| `SetDesiredAngle(angle: number)` | Sets `DesiredAngle`. |
+
+## How it behaves
+
+Parts joined by motors belong to one [assembly](/docs/guides/physics), together with parts joined by `Weld` and `WeldConstraint`. The assembly moves as a single rigid object, and changing a pose doesn't push it. Outside a character, at least one part must be unanchored for the motor to move it, and an anchored part keeps the assembly in place.
+
+Inside a character, motors start from `HumanoidRootPart` and place every part they reach. Parts welded to a limb, such as a held tool, follow that limb. These parts have no physics body of their own.
+
+## Multiplayer
+
+The server's motors replicate to every client, and each client places the parts itself. `Transform` is sent at the network update rate without smoothing, so for fluid motion animate it in a `LocalScript` on each client, or use `DesiredAngle` and `MaxVelocity`, which turn smoothly on every machine.
+
+## Notes
+
+- `KeyframeSequence` animations play on skinned meshes. They don't drive `Motor6D`.
+- `MaxVelocity` can't be negative, and angles must be finite numbers.
+
+## See also
+
+- `WeldConstraint` for a joint that never moves.
+- `HingeConstraint` for a joint moved by physics.
+- [Custom starter characters](/docs/guides/custom-characters) for building a character from parts.

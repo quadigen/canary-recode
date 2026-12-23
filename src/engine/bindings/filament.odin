@@ -45,6 +45,14 @@ KineFilamentBatchStats :: struct {
 	unchangedBatches, transformUploads, colorUploads, uvUploads, boundsUpdates:  u32,
 }
 
+KineFilamentCullingStats :: struct {
+	chunks, outsideView, occluded, tooSmall: u32,
+	reducedChunks, occluders:                u32,
+	triangles, trianglesSkipped:             u64,
+	milliseconds:                            f32,
+	pendingLods:                             u32,
+}
+
 KineXRControllerState :: struct {
 	trigger, grip, stick_x, stick_y: f32,
 	active_mask:                     u32,
@@ -156,6 +164,7 @@ KINE_FILAMENT_DRAW_CULLING :: (1 << 2)
 
 
 KINE_FILAMENT_DRAW_WORLD_POSITION :: (1 << 3)
+KINE_FILAMENT_DRAW_SNOW_MOVER :: (1 << 4)
 
 KineFilamentDrawItem :: struct {
 	mesh:          ^KineFilamentMesh,
@@ -230,6 +239,18 @@ KineFilamentWaterSplash :: struct {
 	x, z:     f32,
 	age:      f32,
 	strength: f32,
+}
+
+KINE_MAX_SNOW_PUSHERS :: 64
+KINE_SNOW_PUSHER_BOX :: 0
+KINE_SNOW_PUSHER_BALL :: 1
+KINE_SNOW_PUSHER_CYLINDER :: 2
+KineFilamentSnowPusher :: struct {
+	position: [3]f64,
+	id:       u64,
+	axes:     [3][3]f32,
+	ground:   f32,
+	shape:    i32,
 }
 
 KineFilamentWaterCompartment :: struct {
@@ -427,6 +448,15 @@ foreign kine_filament {
 
 	when ODIN_OS != .JS {
 
+		Kine_Filament_SetColorLut :: proc(ctx: ^KineFilamentContext, rgb: ^f32, size: i32, intensity: f32) -> bool ---
+		Kine_Filament_SetLightCookie :: proc(ctx: ^KineFilamentContext, light: i32, values: ^f32, width, height: i32, polar: bool, upX, upY, upZ: f32) -> bool ---
+		Kine_Filament_SetCullingOptions :: proc(ctx: ^KineFilamentContext, occlusion, automaticLod: bool, minimumPixels, lodPixelError: f32) ---
+		Kine_Filament_GetCullingStats :: proc(ctx: ^KineFilamentContext, out: ^KineFilamentCullingStats) ---
+	}
+
+
+	when ODIN_OS != .JS {
+
 		Kine_Filament_GetWaterGrid :: proc(ctx: ^KineFilamentContext, width, depth: f32) -> ^KineFilamentMesh ---
 
 	}
@@ -440,6 +470,7 @@ foreign kine_filament {
 
 	Kine_Filament_SetOceanField :: proc(ctx: ^KineFilamentContext, texels: [^]u16, size: i32, revision: u64) ---
 
+	Kine_Filament_SetSnowPushers :: proc(ctx: ^KineFilamentContext, pushers: [^]KineFilamentSnowPusher, count: i32) ---
 	Kine_Filament_SetWaterSplashes :: proc(ctx: ^KineFilamentContext, splashes: ^KineFilamentWaterSplash, count: i32) ---
 
 	Kine_Filament_SetUnderwater :: proc(ctx: ^KineFilamentContext, underwater: bool) ---
@@ -639,6 +670,7 @@ foreign kine_filament {
 	Kine_Filament_GetReflectionProbeCaptureCount :: proc(ctx: ^KineFilamentContext) -> u64 ---
 
 
+	Kine_Filament_SetHalfResolutionLighting :: proc(ctx: ^KineFilamentContext, enabled: bool) ---
 	Kine_Filament_SetCloudResolutionScale :: proc(ctx: ^KineFilamentContext, scale: f32) ---
 	Kine_Filament_SetCloudShadowOptions :: proc(ctx: ^KineFilamentContext, cast_shadows: bool, intensity: f32, scale: f32, speed: f32, softness: f32, max_distance: f32) ---
 	Kine_Filament_SetClouds :: proc(ctx: ^KineFilamentContext, enabled: bool, cover: f32, density: f32, height: f32, thickness: f32, r: f32, g: f32, b: f32) ---

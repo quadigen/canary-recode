@@ -50,6 +50,17 @@ typedef struct KineFilamentWaterSplash {
 	float age;
 	float strength;
 } KineFilamentWaterSplash;
+#define KINE_MAX_SNOW_PUSHERS 64
+#define KINE_SNOW_PUSHER_BOX 0
+#define KINE_SNOW_PUSHER_BALL 1
+#define KINE_SNOW_PUSHER_CYLINDER 2
+typedef struct KineFilamentSnowPusher {
+	double position[3];
+	uint64_t id;
+	float axes[3][3];
+	float ground;
+	int32_t shape;
+} KineFilamentSnowPusher;
 typedef struct KineFilamentWaterCompartment {
 	float rows[3][4];
 	const uint8_t *voxels;
@@ -65,6 +76,8 @@ KINE_API void Kine_Filament_SetOceanField(
 	KineFilamentContext *ctx, const uint16_t *texels, int size, uint64_t revision);
 KINE_API void Kine_Filament_SetWaterSplashes(
 	KineFilamentContext *ctx, const KineFilamentWaterSplash *splashes, int count);
+KINE_API void Kine_Filament_SetSnowPushers(
+	KineFilamentContext *ctx, const KineFilamentSnowPusher *pushers, int count);
 KINE_API void Kine_Filament_SetUnderwater(KineFilamentContext *ctx, bool underwater);
 KINE_API bool Kine_Filament_GetWaterParams(KineFilamentContext *ctx, KineFilamentWaterParams *out);
 
@@ -98,6 +111,7 @@ KINE_API void Kine_Filament_ComputeTextureStats(uint64_t *out);
 #define KINE_FILAMENT_DRAW_RECEIVE_SHADOWS (1u << 1)
 #define KINE_FILAMENT_DRAW_CULLING (1u << 2)
 #define KINE_FILAMENT_DRAW_WORLD_POSITION (1u << 3)
+#define KINE_FILAMENT_DRAW_SNOW_MOVER (1u << 4)
 
 typedef struct KineFilamentDrawItem {
 	KineFilamentMesh *mesh;
@@ -280,6 +294,17 @@ typedef struct KineFilamentBatchStats {
 } KineFilamentBatchStats;
 KINE_API void Kine_Filament_GetBatchStats(KineFilamentContext *ctx, KineFilamentBatchStats *out);
 
+typedef struct KineFilamentCullingStats {
+	uint32_t chunks, outsideView, occluded, tooSmall;
+	uint32_t reducedChunks, occluders;
+	uint64_t triangles, trianglesSkipped;
+	float milliseconds;
+	uint32_t pendingLods;
+} KineFilamentCullingStats;
+KINE_API void Kine_Filament_SetCullingOptions(KineFilamentContext *ctx, bool occlusion, bool automaticLod,
+											  float minimumPixels, float lodPixelError);
+KINE_API void Kine_Filament_GetCullingStats(KineFilamentContext *ctx, KineFilamentCullingStats *out);
+
 KINE_API uint64_t Kine_Filament_Viewport_PersistentReuses(KineFilamentContext *ctx);
 KINE_API uint64_t Kine_Filament_Viewport_ReusedRenders(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_Viewport_Stats(KineFilamentContext *ctx,
@@ -354,6 +379,7 @@ KINE_API void Kine_Filament_SetColorGrading(
 	float temperature,
 	float tint);
 KINE_API void Kine_Filament_ClearColorGrading(KineFilamentContext *ctx);
+KINE_API bool Kine_Filament_SetColorLut(KineFilamentContext *ctx, const float *rgb, int size, float intensity);
 KINE_API void Kine_Filament_SetRenderQuality(KineFilamentContext *ctx, int hdrQuality);
 KINE_API void Kine_Filament_SetDithering(KineFilamentContext *ctx, bool enabled);
 KINE_API void Kine_Filament_SetShadowOptions(KineFilamentContext *ctx, bool enabled, int shadowType);
@@ -431,6 +457,8 @@ typedef struct KineAreaLightDesc {
 	float outerCone;
 	bool enabled;
 } KineAreaLightDesc;
+KINE_API bool Kine_Filament_SetLightCookie(KineFilamentContext *ctx, int light, const float *values, int width,
+										   int height, bool polar, float upX, float upY, float upZ);
 KINE_API int Kine_Filament_SetAreaLight(KineFilamentContext *ctx, int id, const KineAreaLightDesc *desc);
 KINE_API void Kine_Filament_RemoveAreaLight(KineFilamentContext *ctx, int id);
 KINE_API int Kine_Filament_GetActiveAreaLightCount(KineFilamentContext *ctx);
@@ -440,6 +468,7 @@ KINE_API bool Kine_Filament_GetDDGIStats(KineFilamentContext *ctx,
 										 uint32_t *total, uint32_t *initialized, uint64_t *updated);
 KINE_API bool Kine_Filament_GetReflectionProbeRegion(KineFilamentContext *ctx, float *center, float *radius);
 KINE_API uint64_t Kine_Filament_GetReflectionProbeCaptureCount(KineFilamentContext *ctx);
+KINE_API void Kine_Filament_SetHalfResolutionLighting(KineFilamentContext *ctx, bool enabled);
 KINE_API void Kine_Filament_SetCloudResolutionScale(KineFilamentContext *ctx, float scale);
 KINE_API void Kine_Filament_SetCloudShadowOptions(
 	KineFilamentContext *ctx, bool castShadows, float intensity,

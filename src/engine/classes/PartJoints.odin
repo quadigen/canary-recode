@@ -30,7 +30,8 @@ part_joint_namecall :: proc(L: ^vm.State, object: ^Object, method: string) -> (i
 			is_no_collision := descriptor.info == &NoCollisionConstraint_Class
 			if method == "GetNoCollisionConstraints" {
 				if !is_no_collision {continue}
-			} else if !Is_Class_A(descriptor.info, &Constraint_Class) {continue}
+			} else if !Is_Class_A(descriptor.info, &Constraint_Class) &&
+			   !Is_Class_A(descriptor.info, &JointInstance_Class) {continue}
 			for joint in descriptor.instances {
 				if !part_joint_live(joint, world) ||
 				   joint.lua_ref <= 0 ||
@@ -44,6 +45,10 @@ part_joint_namecall :: proc(L: ^vm.State, object: ^Object, method: string) -> (i
 					weld := cast(^WeldConstraint)joint
 					if !weld.enabled {continue}
 					a, b = weld.part0, weld.part1
+				} else if Is_A_Class(joint, &JointInstance_Class) {
+					rigid := cast(^JointInstance)joint
+					if !rigid.enabled {continue}
+					a, b = rigid.part0, rigid.part1
 				} else {
 					c := cast(^Constraint)joint
 					if !c.enabled {continue}
@@ -70,29 +75,39 @@ part_joint_namecall :: proc(L: ^vm.State, object: ^Object, method: string) -> (i
 	world := part_joint_world(object)
 	if !grounded {vm.NewTable(L, 0)}
 	if registry != nil && world != nil {
-		if descriptor := Find_Class(registry, "WeldConstraint"); descriptor != nil {
-
+		{
 			adjacency: map[^Object][dynamic]^Object
 			defer {
 				for _, neighbors in adjacency {delete(neighbors)}
 				delete(adjacency)
 			}
-			for joint in descriptor.instances {
-				if !part_joint_live(joint, world) || !Object_Is_Accessible(L, joint) {continue}
-				weld := cast(^WeldConstraint)joint
-				a, b := weld.part0, weld.part1
-				if !weld.enabled ||
-				   a == b ||
-				   !part_joint_live(a, world) ||
-				   !part_joint_live(b, world) {continue}
-				if !Is_A_Class(a, &Part_Class) || !Is_A_Class(b, &Part_Class) {continue}
-				if !Object_Is_Accessible(L, a) || !Object_Is_Accessible(L, b) {continue}
-				first := adjacency[a]
-				append(&first, b)
-				adjacency[a] = first
-				second := adjacency[b]
-				append(&second, a)
-				adjacency[b] = second
+			for name in ([?]string{"WeldConstraint", "Weld", "Motor6D"}) {
+				descriptor := Find_Class(registry, name)
+				if descriptor == nil {continue}
+				for joint in descriptor.instances {
+					if !part_joint_live(joint, world) || !Object_Is_Accessible(L, joint) {continue}
+					a, b: ^Object
+					enabled: bool
+					if joint.class == &WeldConstraint_Class {
+						weld := cast(^WeldConstraint)joint
+						a, b, enabled = weld.part0, weld.part1, weld.enabled
+					} else {
+						rigid := cast(^JointInstance)joint
+						a, b, enabled = rigid.part0, rigid.part1, rigid.enabled
+					}
+					if !enabled ||
+					   a == b ||
+					   !part_joint_live(a, world) ||
+					   !part_joint_live(b, world) {continue}
+					if !Is_A_Class(a, &Part_Class) || !Is_A_Class(b, &Part_Class) {continue}
+					if !Object_Is_Accessible(L, a) || !Object_Is_Accessible(L, b) {continue}
+					first := adjacency[a]
+					append(&first, b)
+					adjacency[a] = first
+					second := adjacency[b]
+					append(&second, a)
+					adjacency[b] = second
+				}
 			}
 			seen: map[^Object]bool
 			defer delete(seen)

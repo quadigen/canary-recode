@@ -137,6 +137,7 @@ TemporalAntiAliasingEffect :: struct {
 	filter_width: f64,
 	sharpness:    f64,
 	lod_bias:     f64,
+	upscaling:    f64,
 }
 TemporalAntiAliasingEffect_Init :: proc(
 ) -> TemporalAntiAliasingEffect {return TemporalAntiAliasingEffect {
@@ -148,6 +149,7 @@ TemporalAntiAliasingEffect_Init :: proc(
 		filter_width = 1,
 		sharpness = 0.2,
 		lod_bias = -1,
+		upscaling = 1,
 	}}
 TemporalAntiAliasingEffect_construct :: proc(
 	renderer: ^Renderer_Object,
@@ -304,6 +306,8 @@ advanced_lighting_get :: proc(
 			vm.PushNumber(L, value.sharpness)
 		case "LodBias":
 			vm.PushNumber(L, value.lod_bias)
+		case "Upscaling":
+			vm.PushNumber(L, value.upscaling)
 		case:
 			return false
 		}
@@ -440,6 +444,8 @@ advanced_lighting_set :: proc(
 			value.sharpness = clamp(vm.ArgNumber(L, index), 0, 1)
 		case "LodBias":
 			value.lod_bias = clamp(vm.ArgNumber(L, index), -4, 0)
+		case "Upscaling":
+			value.upscaling = clamp(vm.ArgNumber(L, index), 1, 3)
 		case:
 			return false
 		}
@@ -598,7 +604,14 @@ Register_Advanced_Lighting_Effects :: proc(registry: ^Registry) {
 		get = advanced_lighting_get,
 		set = advanced_lighting_set,
 		clone = advanced_lighting_clone,
-		properties = []string{"Enabled", "Feedback", "FilterWidth", "Sharpness", "LodBias"},
+		properties = []string {
+			"Enabled",
+			"Feedback",
+			"FilterWidth",
+			"Sharpness",
+			"LodBias",
+			"Upscaling",
+		},
 	)
 	Register_Class(
 		registry,

@@ -25,6 +25,7 @@ Enum_Item :: struct {
 
 Registry :: struct {
 	types:        [dynamic]^Enum_Type,
+	by_name:      map[string]^Enum_Type,
 	enum_binding: vm.Userdata_Binding,
 	item_binding: vm.Userdata_Binding,
 }
@@ -33,12 +34,7 @@ find_type :: proc(registry: ^Registry, name: string) -> ^Enum_Type {
 	if registry == nil {
 		return nil
 	}
-	for enum_type in registry.types {
-		if enum_type.name == name {
-			return enum_type
-		}
-	}
-	return nil
+	return registry.by_name[name]
 }
 
 find_item_by_name :: proc(enum_type: ^Enum_Type, name: string) -> ^Enum_Item {
@@ -56,6 +52,9 @@ find_item_by_name :: proc(enum_type: ^Enum_Type, name: string) -> ^Enum_Item {
 find_item_by_value :: proc(enum_type: ^Enum_Type, value: i64) -> ^Enum_Item {
 	if enum_type == nil {
 		return nil
+	}
+	if value >= 0 && value < i64(len(enum_type.items)) && enum_type.items[value].value == value {
+		return enum_type.items[value]
 	}
 	for item in enum_type.items {
 		if item.value == value {
@@ -237,6 +236,7 @@ Register_Named_Enum :: proc(registry: ^Registry, name: string, items: []Enum_Ite
 		append(&enum_type.items, item)
 	}
 	append(&registry.types, enum_type)
+	registry.by_name[enum_type.name] = enum_type
 	return true
 }
 
@@ -258,6 +258,7 @@ Register_Reflected_Enum :: proc(registry: ^Registry, name: string, Enum_Type_Id:
 		append(&enum_type.items, item)
 	}
 	append(&registry.types, enum_type)
+	registry.by_name[enum_type.name] = enum_type
 }
 
 Registry_Init :: proc(registry: ^Registry) {
@@ -402,5 +403,7 @@ Registry_Destroy :: proc(registry: ^Registry) {
 		free(enum_type)
 	}
 	delete(registry.types)
+	delete(registry.by_name)
 	registry.types = nil
+	registry.by_name = nil
 }

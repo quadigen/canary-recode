@@ -140,8 +140,9 @@ static void kine_update_aerial_perspective(KineFilamentContext *ctx,
                 default: dx = -u; dy = v; dz = -1.0f; break;
                 }
                 const float l = 1.0f / std::sqrt(dx * dx + dy * dy + dz * dz);
-                const auto c = kine_aerial_color(dx * l, dy * l, dz * l, sx, sy, sz, sunIntensity,
+                auto c = kine_aerial_color(dx * l, dy * l, dz * l, sx, sy, sz, sunIntensity,
                     skyR, skyG, skyB, horizonR, horizonG, horizonB, groundR, groundG, groundB);
+                kine_atmosphere_apply(ctx, c, dx * l, dy * l, dz * l, sx, sy, sz);
                 uint8_t *p = pixels + f * faceBytes + (size_t(y) * face + x) * 4;
                 p[0] = toSrgb(c[0]);
                 p[1] = toSrgb(c[1]);
@@ -176,6 +177,7 @@ static void kine_update_aerial_perspective(KineFilamentContext *ctx,
     fog.color = {1.0f, 1.0f, 1.0f};
     fog.fogColorFromIbl = true;
     fog.skyColor = ctx->aerialTexture;
+    kine_atmosphere_fog(ctx, fog);
     ctx->view->setFogOptions(fog);
 }
 

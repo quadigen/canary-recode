@@ -713,6 +713,9 @@ test-web-crash-reporter:
 test-web-export:
     {{python}} tests/web_export_smoke.py
 
+test-web-export-2d:
+    {{python}} tests/web_export_2d_smoke.py
+
                                                                        
                                                                            
                                                                               

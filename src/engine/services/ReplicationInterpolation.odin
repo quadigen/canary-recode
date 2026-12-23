@@ -48,7 +48,8 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 			) {changed = true}
 			continue
 		}
-		if !classes.Is_A(entity.object, "Part") {continue}
+		if !classes.Is_A_Class(entity.object, &classes.Part_Class) ||
+		   (cast(^classes.Part)entity.object).joint_driven {continue}
 
 
 		if players != nil && players.local_player != nil {

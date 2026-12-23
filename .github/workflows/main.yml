@@ -454,6 +454,7 @@ jobs:
             'vendor/build/lib/kine_jolt_core.lib',
             'vendor/build/lib/kine_luau.lib',
             'vendor/build/lib/kine_html.lib',
+            'vendor/build/lib/kine_servo.dll',
             'vendor/build/vendor/luau/Luau.Compiler.lib',
             'vendor/build/vendor/luau/Luau.VM.lib',
             'vendor/build/_deps/tracy-build/TracyClient.lib'
@@ -463,8 +464,8 @@ jobs:
               throw "Missing native library: $library"
             }
           }
-          $html = (Get-Item -LiteralPath 'vendor/build/lib/kine_html.lib').Length
-          if ($html -lt 50MB) { throw "kine_html.lib is $html bytes; the Servo HTML backend was replaced by the stub" }
+          $html = (Get-Item -LiteralPath 'vendor/build/lib/kine_servo.dll').Length
+          if ($html -lt 20MB) { throw "kine_servo.dll is $html bytes; the Servo HTML backend is incomplete" }
       - name: Isolate Skia Vulkan allocator (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -637,6 +638,7 @@ jobs:
           }
           Copy-Item -LiteralPath $sdl3Dll -Destination "dist/${{ matrix.folder }}/SDL3.dll"
           Copy-Item -Path (Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin/*.dll') -Destination "dist/${{ matrix.folder }}/" -Force
+          Copy-Item -LiteralPath 'vendor/build/lib/kine_servo.dll' -Destination "dist/${{ matrix.folder }}/kine_servo.dll" -ErrorAction Stop
           $icuData = 'vendor/build/vendor/kine_skia/skia-src/third_party/externals/icu/common/icudtl.dat'
           if (Test-Path -LiteralPath $icuData) {
             Copy-Item -LiteralPath $icuData -Destination "dist/${{ matrix.folder }}/icudtl.dat"
@@ -960,6 +962,9 @@ jobs:
           }
           if (!(Test-Path -LiteralPath "dist/${{ matrix.folder }}/SDL3.dll")) {
             throw 'SDL3.dll was not copied next to the executable'
+          }
+          if (!(Test-Path -LiteralPath "dist/${{ matrix.folder }}/kine_servo.dll")) {
+            throw 'kine_servo.dll was not copied next to the executable'
           }
           $dependencyRoot = Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin'
           $dependencyDlls = @(Get-ChildItem -LiteralPath $dependencyRoot -Filter '*.dll' -File)

@@ -548,6 +548,9 @@ workspace_part_flags :: proc(part: ^classes.Part) -> u32 {
 
 
 	flags |= u32(kineffi.KINE_FILAMENT_DRAW_RECEIVE_SHADOWS)
+	if part.snow_moving || snow_character(part) != nil {
+		flags |= u32(kineffi.KINE_FILAMENT_DRAW_SNOW_MOVER)
+	}
 
 	return flags
 }
@@ -640,6 +643,7 @@ Workspace_Draw_Params :: struct {
 	reflection_radius: f32,
 	sun_caster_center: datatypes.Vector3,
 	sun_caster_radius: f32,
+	rain_reach:        f32,
 	frustum:           ^Workspace_Frustum,
 	eye:               datatypes.Vector3,
 	max_distance:      f32,
@@ -1254,6 +1258,10 @@ workspace_entry_visible :: proc(
 			f64(workspace_distance_squared(center, params.sun_caster_center)) <=
 			caster_radius * caster_radius
 	}
+	if !visible && within_draw_distance && params.rain_reach > 0 {
+		rain_reach := f64(params.rain_reach) + radius
+		visible = f64(distance_sq) <= rain_reach * rain_reach
+	}
 	return
 }
 
@@ -1679,6 +1687,7 @@ workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 					math.sqrt(2 * half * half + (half + 25) * (half + 25)),
 				)
 			}
+			if lighting != nil {params.rain_reach = lighting.rain_reach}
 			if camera.CameraType == .FirstPerson {
 				players := cast(^Players)Service_Get_Service(&workspace.service, "Players")
 				if players != nil && players.local_player != nil {

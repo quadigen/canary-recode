@@ -28,6 +28,21 @@ light.Parent = fixturePart
 | `Angle` | `number` | Read/write | `90` | Cone width in degrees, clamped to `0` through `180`. |
 | `Face` | `Enum.NormalId` | Read/write | `Front` | Face of the part the light points along. |
 | `Range` | `number` | Read/write | `16` | Falloff distance in studs, clamped to `0` or above. |
+| `Cookie` | `string` | Read/write | `""` | Image that masks the light. |
+| `IESProfile` | `string` | Read/write | `""` | `.ies` file that shapes the light by angle. |
+| `LastError` | `string` | Read-only | `""` | Why the image or profile could not be used. |
+
+## Shaping the light
+
+`Cookie` is an image that masks the light, like a slide in a projector: white lets light through and black blocks it. The image fills the cone, with its top towards the top of the part.
+
+`IESProfile` is the path of an `.ies` file, the measurement that lamp makers publish for their fixtures. It shapes the light by angle. The brightest direction gets the full `Brightness`, so the file changes the shape and not the strength. When both are set, `IESProfile` is used.
+
+```lua
+light.IESProfile = "assets/wall-washer.ies"
+```
+
+Up to 16 different images and profiles can be in use at once. Only the brightness of the image is used, not its colors. `LastError` says why a file could not be used. Web builds don't support either property.
 
 ## Notes
 

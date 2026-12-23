@@ -316,6 +316,9 @@ replication_schema :: proc(
 		}
 		if class_name == "RopeConstraint" && property == "Active" {continue}
 		if descriptor != nil &&
+		   classes.Is_Class_A(descriptor.info, &classes.JointInstance_Class) &&
+		   (property == "Active" || property == "CurrentAngle") {continue}
+		if descriptor != nil &&
 		   classes.Is_Attachment_Joint(descriptor.info) &&
 		   (property == "Active" || property == "CurrentPosition") {
 			continue
@@ -459,10 +462,14 @@ character_subtree_class :: proc(class_name: string) -> bool {
 	return false
 }
 
+REPLICATION_WELD_POSE :: "WeldPose"
+
 replication_builtin_property :: proc(object: ^classes.Object, property: string) -> bool {
 	return(
 		object != nil &&
 		((classes.Is_A_Class(object, &classes.Attachment_Class) && property == "CFrame") ||
+				(object.class == &classes.WeldConstraint_Class &&
+						property == REPLICATION_WELD_POSE) ||
 				(object.class == &classes.BoneAttachment_Class && property == "BoneName") ||
 				(classes.Is_A_Class(object, &classes.Part_Class) &&
 						(property == "CanTouch" ||
@@ -483,8 +490,7 @@ replication_builtin_property :: proc(object: ^classes.Object, property: string) 
 								property == "TextureId" ||
 								property == "CollisionFidelity")) ||
 				(classes.Is_A_Class(object, &classes.Model_Class) &&
-						property == "PrimaryPart" &&
-						object.class != &classes.CharacterModel_Class)) \
+						property == "PrimaryPart")) \
 	)
 }
 
@@ -859,6 +865,7 @@ replication_send_owned_state :: proc(
 	   entity.object.destroyed ||
 	   !classes.Is_A(entity.object, "Part") {return false}
 	part := cast(^classes.Part)entity.object
+	if part.joint_driven {return false}
 	if part.parent != nil && classes.Is_A(part.parent, "CharacterModel") {
 		model := cast(^classes.CharacterModel)part.parent
 		players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
@@ -1214,7 +1221,15 @@ replication_encode_pushed_property :: proc(
 	bytes: ^[dynamic]u8,
 	connection: ^Replication_Peer = nil,
 ) -> bool {
-	_ = vm.GetField(L, -1, property)
+	if object.class == &classes.WeldConstraint_Class && property == REPLICATION_WELD_POSE {
+		datatypes.Push_CFrame(
+			L,
+			object.signal_registry.datatypes,
+			(cast(^classes.WeldConstraint)object).pose,
+		)
+	} else {
+		_ = vm.GetField(L, -1, property)
+	}
 	defer vm.Pop(L)
 	if object.class == &classes.ParticleEmitter_Class {
 		if binding := vm.UserdataBindingOf(L, -1);
@@ -1256,6 +1271,23 @@ replication_remaining_budget :: proc(
 }
 
 
+replication_property_token_settled :: proc(
+	connection: ^Replication_Peer,
+	item: ^Replication_Entity,
+	stream: u8,
+	confirmed, token: u32,
+) -> bool {
+	if token == confirmed {return true}
+	join_token, queued := connection.reliable_join_properties[(u64(item.id) << 1) | u64(stream)]
+	return queued && confirmed != join_token && token == join_token
+}
+
+replication_part_property_source :: proc(
+	part: ^classes.Part,
+) -> Replication_Part_Property_Source {
+	return {gravity = part.gravity, surfaces = part.surfaces, can_touch = part.can_touch}
+}
+
 replication_send_property_batch :: proc(
 	service: ^ReplicatorService,
 	connection: ^Replication_Peer,
@@ -1265,6 +1297,7 @@ replication_send_property_batch :: proc(
 	reliable: bool,
 	skip_if_confirmed: bool,
 	confirmed: u32,
+	shared: bool = false,
 ) -> (
 	bool,
 	u32,
@@ -1272,6 +1305,13 @@ replication_send_property_batch :: proc(
 	if service == nil || connection == nil || item == nil {return false, 0}
 	if item.object == nil || item.object.destroyed {return false, 0}
 	if len(names) == 0 {return true, confirmed}
+	if cached := item.property_tokens[stream];
+	   shared &&
+	   skip_if_confirmed &&
+	   cached.serial == service.property_serial &&
+	   replication_property_token_settled(connection, item, stream, confirmed, cached.token) {
+		return true, cached.token
+	}
 	L := service.data_model.registry.vm_state.L
 	if L == nil {return false, 0}
 
@@ -1313,6 +1353,7 @@ replication_send_property_batch :: proc(
 	}
 	if len(ends) == 0 {return true, confirmed}
 	batch_token := u32(hash & 0xFFFFFFFF)
+	if shared {item.property_tokens[stream] = {service.property_serial, batch_token}}
 	key := (u64(item.id) << 1) | u64(stream)
 	join_token, queued := connection.reliable_join_properties[key]
 	if queued && confirmed == join_token {delete_key(&connection.reliable_join_properties, key)}
@@ -1780,6 +1821,7 @@ replication_sync :: proc(service: ^ReplicatorService) {
 	tracy.ZoneN("Replication Snapshot")
 
 	service.terrain_sync_tick += 1
+	service.property_serial += 1
 	service.terrain_sync_due = service.terrain_sync_tick % 2 == 0
 	if service.mode != .Server || service.data_model == nil {return}
 
@@ -2153,6 +2195,7 @@ replication_sync :: proc(service: ^ReplicatorService) {
 					false,
 					true,
 					confirmed,
+					true,
 				)
 				if property_token == confirmed && property_sent {
 					service.unchanged_states_skipped += 1
@@ -2249,6 +2292,25 @@ replication_send_extra_properties :: proc(
 	if item.object.class == &classes.WaterCompartment_Class &&
 	   !replication_send_instance_mesh(service, connection, item.object) {return false}
 
+	confirmed := connection.acked_extra[item.id]
+	part_source: Replication_Part_Property_Source
+	plain_part := item.object.class == &classes.Part_Class && !classes.custom_hooks_enabled
+	if plain_part {
+		part_source = replication_part_property_source(cast(^classes.Part)item.object)
+		if item.part_source_valid &&
+		   item.part_source == part_source &&
+		   replication_property_token_settled(
+			   connection,
+			   item,
+			   replication_property_stream_extra,
+			   confirmed,
+			   item.part_source_token,
+		   ) {
+			connection.extra_hashes[item.id] = item.part_source_token
+			return true
+		}
+	}
+
 	sendable: [dynamic]string
 	script := replication_peer_script(service, connection, item.object)
 	defer delete(sendable)
@@ -2276,6 +2338,12 @@ replication_send_extra_properties :: proc(
 	if classes.Is_A_Class(item.object, &classes.PartOperation_Class) {
 		append(&sendable, "UsePartColor", "CanQuery", "CastShadow")
 	}
+	if item.object.class == &classes.WeldConstraint_Class {
+		weld := cast(^classes.WeldConstraint)item.object
+		if weld.part0 != nil && weld.pose_parts == {weld.part0, weld.part1} {
+			append(&sendable, REPLICATION_WELD_POSE)
+		}
+	}
 	if classes.Get_Class_Name(item.object) == "Model" {
 		append(&sendable, "PrimaryPart")
 	}
@@ -2290,7 +2358,6 @@ replication_send_extra_properties :: proc(
 	}
 	if len(sendable) == 0 {return true}
 
-	confirmed := connection.acked_extra[item.id]
 	sent, token := replication_send_property_batch(
 		service,
 		connection,
@@ -2300,7 +2367,14 @@ replication_send_extra_properties :: proc(
 		reliable,
 		true,
 		confirmed,
+		script == nil && !classes.Is_A_Class(item.object, &classes.Model_Class),
 	)
+	if plain_part {
+		cached := item.property_tokens[replication_property_stream_extra]
+		item.part_source_valid = cached.serial == service.property_serial
+		item.part_source = part_source
+		item.part_source_token = cached.token
+	}
 
 
 	if sent {connection.extra_hashes[item.id] = token} else if connection.extra_hashes[item.id] == confirmed {

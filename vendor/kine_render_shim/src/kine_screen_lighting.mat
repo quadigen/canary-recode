@@ -1,0 +1,47 @@
+material {
+    name : "KineScreenLighting",
+    shadingModel : unlit,
+    culling : none,
+    depthCulling : false,
+    depthWrite : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : inputTexture },
+        { type : sampler2d, name : depthTexture },
+        { type : sampler2d, name : sunOcclusion },
+        { type : float2, name : texel },
+        { type : float2, name : focal },
+        { type : float, name : nearPlane },
+        { type : float, name : intensity },
+        { type : float, name : radius },
+        { type : float, name : bias },
+        { type : int, name : sampleCount },
+        { type : float, name : maxDistance },
+        { type : float, name : giColorBleeding },
+        { type : int, name : giVisibilitySteps },
+        { type : float3, name : cameraPosition },
+        { type : float3, name : cameraRight },
+        { type : float3, name : cameraUp },
+        { type : float3, name : cameraForward },
+        { type : float3, name : sunDirection },
+        { type : float3, name : sunRight },
+        { type : float3, name : sunUp },
+        { type : float2, name : sunDepthRange },
+        { type : float, name : rayIntensity },
+        { type : float, name : dustAmount },
+        { type : float, name : rayDistance },
+        { type : int, name : raySteps },
+        { type : float, name : effectTime }
+    ]
+}
+fragment {
+    #include "kine_sun_occlusion.glsl"
+    #include "kine_screen_lighting.glsl"
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 size = vec2((ivec2(1.0 / materialParams.texel + 0.5) + 1) / 2);
+        vec2 uv = (floor(getUV0() * size) * 2.0 + 0.5) * materialParams.texel;
+        material.baseColor = screenLighting(uv, viewPosition(uv));
+    }
+}

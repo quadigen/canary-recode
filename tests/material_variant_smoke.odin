@@ -18,13 +18,11 @@ main :: proc() {
 	env: engine_runtime.Environment
 	engine_runtime.Environment_Init(&env, &script_vm)
 	defer {vm.Close(&script_vm); engine_runtime.Environment_Destroy(&env)}
-	all_features :=
-		classes.MATERIAL_VARIANT_FEATURE_CLEAR_COAT |
-		classes.MATERIAL_VARIANT_FEATURE_SHEEN |
-		classes.MATERIAL_VARIANT_FEATURE_ANISOTROPY
-	featured, featured_ok := classes.MaterialVariant_Feature_Source(
+	all_features := classes.Material_Look_Features_Set{.Clear_Coat, .Sheen, .Anisotropy}
+	featured, featured_ok := classes.Material_Look_Source(
 		classes.MATERIAL_VARIANT_SOURCE,
 		all_features,
+		classes.MATERIAL_VARIANT_FRAGMENT_HOOK,
 	)
 	assert(featured_ok)
 	defer delete(featured)
@@ -35,9 +33,17 @@ main :: proc() {
 		strings.index(featured, "material.clearCoat = ") <
 		strings.index(featured, classes.MATERIAL_VARIANT_FRAGMENT_HOOK),
 	)
-	_, plain_ok := classes.MaterialVariant_Feature_Source(classes.MATERIAL_VARIANT_SOURCE, 0)
+	_, plain_ok := classes.Material_Look_Source(
+		classes.MATERIAL_VARIANT_SOURCE,
+		{},
+		classes.MATERIAL_VARIANT_FRAGMENT_HOOK,
+	)
 	assert(!plain_ok)
-	_, custom_ok := classes.MaterialVariant_Feature_Source("material {}", all_features)
+	_, custom_ok := classes.Material_Look_Source(
+		"material {}",
+		all_features,
+		classes.MATERIAL_VARIANT_FRAGMENT_HOOK,
+	)
 	assert(!custom_ok)
 	run(
 		&script_vm,

@@ -3031,3 +3031,5 @@ uint32_t JPH_PhysicsSystem_OverlapShapeEx(
 		outBodyIDs[i] = ids[i];
 	return count;
 }
+
+#include "assembly.inc"

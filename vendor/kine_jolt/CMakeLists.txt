@@ -124,6 +124,9 @@ add_library(JoltWrapper ${KINE_JOLT_WRAPPER_LIBRARY_TYPE}
     src/jolt_wrapper.cpp
     src/vhacd_wrapper.cpp
 )
+set_source_files_properties(src/jolt_wrapper.cpp PROPERTIES COMPILE_OPTIONS
+    "$<IF:$<BOOL:${MSVC}>,/GR-,-fno-rtti>"
+)
 
 target_include_directories(JoltWrapper
     PUBLIC

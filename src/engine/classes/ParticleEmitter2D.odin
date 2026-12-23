@@ -130,6 +130,12 @@ particle_emitter2d_release_texture :: proc(emitter: ^ParticleEmitter2D) {
 	emitter.texture_height = 0
 }
 
+particle_emitter2d_measure_texture :: proc(emitter: ^ParticleEmitter2D) {
+	if emitter.texture_image == nil {return}
+	emitter.texture_width = int(kineffi.Kine_Skia_Image_GetWidth(emitter.texture_image))
+	emitter.texture_height = int(kineffi.Kine_Skia_Image_GetHeight(emitter.texture_image))
+}
+
 particle_emitter2d_load_texture :: proc(emitter: ^ParticleEmitter2D) {
 	if emitter == nil {return}
 	particle_emitter2d_release_texture(emitter)
@@ -146,10 +152,7 @@ particle_emitter2d_load_texture :: proc(emitter: ^ParticleEmitter2D) {
 	}
 	emitter.texture_image = temporary.stored_image
 	emitter.texture_owned = temporary.owned_image
-	if emitter.texture_image != nil {
-		emitter.texture_width = int(kineffi.Kine_Skia_Image_GetWidth(emitter.texture_image))
-		emitter.texture_height = int(kineffi.Kine_Skia_Image_GetHeight(emitter.texture_image))
-	}
+	particle_emitter2d_measure_texture(emitter)
 	temporary.stored_image = nil
 	temporary.owned_image = ""
 }
@@ -878,6 +881,7 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 			continue
 		}
 		ctx.gui_dynamic = true
+		if emitter.texture_width <= 0 {particle_emitter2d_measure_texture(emitter)}
 		clear(&emitter.draw_commands)
 		grid := particle_emitter2d_grid(emitter)
 		grid_x := int(grid.X)

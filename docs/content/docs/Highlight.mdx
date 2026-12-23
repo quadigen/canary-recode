@@ -52,6 +52,7 @@ highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 
 - Highlights are visual only; they don't affect collision, raycasts, or input.
 - A highlight on a model follows its parts as they move.
+- Parts inside a `ViewportFrame` are never highlighted, including when the highlight's target contains the frame.
 - Very large models cost more to outline than small ones, because the silhouette has to be built from the target's geometry.
 - Destroying the target leaves the highlight with nothing to draw; clean up the highlight as well.
 - There's no per-part color control. One highlight uses one fill and one outline color for the whole target.

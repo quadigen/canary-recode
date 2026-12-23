@@ -868,6 +868,17 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		if property == "AnimationId" {
 			return .Animation, true
 		}
+	case "PointLight", "SpotLight":
+		switch property {
+		case "Cookie":
+			return .Texture, true
+		case "IESProfile":
+			return .Data, true
+		}
+	case "ColorLUTEffect":
+		if property == "LUT" {
+			return .Data, true
+		}
 	case "MaterialVariant":
 		switch property {
 		case "ColorMap",

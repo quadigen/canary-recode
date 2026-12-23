@@ -1150,8 +1150,9 @@ physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_i
 				}
 			}
 		}
-		if descriptor := classes.Find_Class(service.signal_registry, "Weld");
-		   descriptor != nil {
+		for name in classes.JOINT_CLASS_NAMES {
+			descriptor := classes.Find_Class(service.signal_registry, name)
+			if descriptor == nil {continue}
 			for object in descriptor.instances {
 				if object == nil {continue}
 				joint := cast(^classes.JointInstance)object
@@ -1361,7 +1362,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 		!service.has_synced ||
 		service.synced_structure_epoch != structure_epoch ||
 		service.scratch_parts_workspace != workspace
-	service.weld_groups_dirty = true
+	if structure_changed {service.weld_groups_dirty = true}
 
 
 	tracy.ZoneNC("Physics Ownership", 0xE06C75)
@@ -1562,6 +1563,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 	tracy.ZoneNC("Jolt Reindex", 0xE06C75)
 
 	if topology_changed {
+		service.weld_groups_dirty = true
 		Physics_Reindex_Bodies(service)
 	}
 
@@ -1723,7 +1725,7 @@ Physics_Wake_Character_Neighbors :: proc(
 	travel := f32(math.sqrt(f64(travel_x * travel_x + travel_y * travel_y + travel_z * travel_z)))
 	for &body in service.bodies {
 		if body.body_id == coll.body_id || body.body_id == kineffi.JPH_BODY_ID_INVALID {continue}
-		if body.anchored || body.remote {continue}
+		if body.anchored || body.assembly_anchored || body.remote {continue}
 		part := cast(^classes.Part)body.object
 		if part == nil || !part.can_collide {continue}
 		half := max(max(part.size.x, part.size.y), part.size.z) * 0.5
@@ -1942,7 +1944,7 @@ Physics_Fill_Candidate_Bodies :: proc(
 		if part == nil || !part.can_collide {continue}
 
 
-		if static_only && !body.anchored && !body.remote {continue}
+		if static_only && !body.anchored && !body.assembly_anchored && !body.remote {continue}
 		append(out, body.body_id)
 	}
 	if softbodies := classes.Find_Class(service.signal_registry, "SoftBody"); softbodies != nil {

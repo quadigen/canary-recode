@@ -1,6 +1,7 @@
 package services
 
 import "core:math"
+import "core:mem"
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -191,8 +192,10 @@ replication_send_quantized_part_state :: proc(
 		abs(frame.y) >= REPLICATION_QUANT_NARROW_LIMIT ||
 		abs(frame.z) >= REPLICATION_QUANT_NARROW_LIMIT
 
-	bytes: [dynamic]u8
-	defer delete(bytes)
+	storage: [512]u8
+	arena: mem.Arena
+	mem.arena_init(&arena, storage[:])
+	bytes := make([dynamic]u8, 0, 384, mem.arena_allocator(&arena))
 	append(&bytes, REPLICATION_QUANT_SUBTYPE)
 	replication_put_u32(&bytes, id)
 	replication_put_u32(&bytes, tick)

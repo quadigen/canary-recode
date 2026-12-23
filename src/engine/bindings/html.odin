@@ -2,33 +2,7 @@ package kineffi
 
 when ODIN_OS == .JS {
 } else when ODIN_OS == .Windows {
-	foreign import kine_html {
-		"../../../vendor/build/lib/kine_html.lib",
-		"system:ws2_32.lib",
-		"system:userenv.lib",
-		"system:ntdll.lib",
-		"system:bcrypt.lib",
-		"system:advapi32.lib",
-		"system:crypt32.lib",
-		"system:secur32.lib",
-		"system:ncrypt.lib",
-		"system:iphlpapi.lib",
-		"system:dbghelp.lib",
-		"system:ole32.lib",
-		"system:oleaut32.lib",
-		"system:propsys.lib",
-		"system:runtimeobject.lib",
-		"system:shell32.lib",
-		"system:user32.lib",
-		"system:gdi32.lib",
-		"system:opengl32.lib",
-		"system:dwrite.lib",
-		"system:winmm.lib",
-		"system:synchronization.lib",
-		"system:mincore.lib",
-		"system:psapi.lib",
-		"system:rpcrt4.lib",
-	}
+	foreign import kine_html "../../../vendor/build/lib/kine_html.lib"
 } else when ODIN_OS == .Darwin {
 	foreign import kine_html {
 		"../../../vendor/build/lib/KinemiumLibs.a",

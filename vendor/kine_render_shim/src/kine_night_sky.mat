@@ -1,0 +1,133 @@
+material {
+    name : kine_night_sky,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    culling : none,
+    vertexDomain : device,
+    apiLevel : 2,
+    variables : [ eyeDirection ],
+    parameters : [
+        { type : float3, name : moonDirection },
+        { type : float, name : night },
+        { type : float, name : time },
+        { type : float, name : starBrightness },
+        { type : float, name : starDensity },
+        { type : float, name : twinkle },
+        { type : float, name : moonRadius },
+        { type : float, name : moonPhase },
+        { type : float, name : moonBrightness },
+        { type : float, name : aurora },
+        { type : float, name : auroraSpeed },
+        { type : float, name : auroraHue }
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        material.clipSpaceTransform = mat4(
+            2.0, 0.0, 0.0, 0.0,
+            0.0, 2.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 1.0);
+        material.eyeDirection.xyz = getWorldRayFromClip(getPosition().xy * 2.0);
+    }
+}
+
+fragment {
+    float nightHash(highp vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.zyx + 31.32);
+        return fract((p.x + p.y) * p.z);
+    }
+    float nightNoise(highp vec2 p) {
+        vec2 cell = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = nightHash(vec3(cell, 3.0)), b = nightHash(vec3(cell + vec2(1.0, 0.0), 3.0));
+        float c = nightHash(vec3(cell + vec2(0.0, 1.0), 3.0)), d = nightHash(vec3(cell + vec2(1.0), 3.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    vec3 starLayer(highp vec3 direction, float pixelAngle, float cells, float chance, float brightness) {
+        highp vec3 magnitude = abs(direction);
+        highp vec3 face = magnitude.x > magnitude.y && magnitude.x > magnitude.z
+            ? vec3(direction.zy / magnitude.x, direction.x > 0.0 ? 1.0 : 2.0)
+            : (magnitude.y > magnitude.z
+                ? vec3(direction.xz / magnitude.y, direction.y > 0.0 ? 3.0 : 4.0)
+                : vec3(direction.xy / magnitude.z, direction.z > 0.0 ? 5.0 : 6.0));
+        highp vec2 grid = (face.xy * 0.5 + 0.5) * cells;
+        highp vec2 cell = floor(grid);
+        float present = nightHash(vec3(cell, face.z * 17.0 + cells));
+        if (present > chance) return vec3(0.0);
+        vec2 offset = vec2(nightHash(vec3(cell + 7.1, face.z)), nightHash(vec3(cell + 19.7, face.z)));
+        float separation = length(fract(grid) - 0.25 - offset * 0.5);
+        float pixel = pixelAngle * cells * 0.5;
+        float size = max(pixel * 0.85, 0.035);
+        float energy = min(1.0, 0.035 * 0.035 * 60.0 / (size * size));
+        float magnitudeRoll = nightHash(vec3(cell + 41.3, face.z));
+        float glow = exp(-separation * separation / (size * size)) * energy;
+        float shimmer = 1.0 - materialParams.twinkle *
+            (0.5 + 0.5 * sin(materialParams.time * (2.0 + 5.0 * offset.x) + magnitudeRoll * 40.0)) * 0.7;
+        vec3 tint = mix(vec3(1.0, 0.82, 0.66), vec3(0.72, 0.83, 1.0), offset.y);
+        return tint * glow * shimmer * brightness * mix(0.12, 1.8, pow(magnitudeRoll, 5.0));
+    }
+    vec4 moon(highp vec3 direction, float pixelAngle) {
+        if (materialParams.moonRadius <= 0.0) return vec4(0.0);
+        highp vec3 toMoon = materialParams.moonDirection;
+        if (dot(direction, toMoon) < 0.3) return vec4(0.0);
+        vec3 right = normalize(cross(abs(toMoon.y) > 0.98 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), toMoon));
+        vec3 up = cross(toMoon, right);
+        vec2 disc = vec2(dot(direction, right), dot(direction, up)) / sin(materialParams.moonRadius);
+        float distance = length(disc);
+        float edge = pixelAngle / materialParams.moonRadius;
+        float coverage = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, distance);
+        float phase = materialParams.moonPhase * 6.28318531;
+        vec3 light = vec3(sin(phase), 0.0, -cos(phase));
+        float lit = 0.0;
+        if (coverage > 0.0) {
+            vec3 normal = vec3(disc, sqrt(max(1.0 - distance * distance, 0.0)));
+            float maria = nightNoise(disc * 2.3 + 11.0) * 0.6 + nightNoise(disc * 6.1 + 3.0) * 0.4;
+            lit = smoothstep(-0.02, 0.14, dot(normal, light)) * mix(0.55, 1.0, smoothstep(0.3, 0.65, maria));
+        }
+        float illuminated = 0.5 - 0.5 * cos(phase);
+        float halo = exp(-max(distance - 1.0, 0.0) * 1.6) * 0.07 * illuminated * illuminated * (1.0 - coverage);
+        vec3 color = vec3(1.0, 0.96, 0.88) * (lit * coverage + halo) * materialParams.moonBrightness;
+        return vec4(color, coverage);
+    }
+    vec3 auroraCurtains(highp vec3 direction, vec2 pixel) {
+        if (materialParams.aurora <= 0.0 || direction.y < 0.03) return vec3(0.0);
+        float jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+        float drift = materialParams.time * materialParams.auroraSpeed * 0.05;
+        vec3 low = 0.5 + 0.5 * cos(6.28318531 * (materialParams.auroraHue + vec3(0.0, 0.67, 0.33)));
+        vec3 high = 0.5 + 0.5 * cos(6.28318531 * (materialParams.auroraHue + 0.38 + vec3(0.0, 0.67, 0.33)));
+        vec3 sum = vec3(0.0);
+        const int steps = 28;
+        for (int i = 0; i < steps; ++i) {
+            float level = (float(i) + jitter) / float(steps);
+            highp vec2 p = direction.xz / (direction.y + 0.12) * (0.9 + level * 0.75);
+            float bend = nightNoise(p * 0.55 + drift) * 3.2 + nightNoise(p * 1.7 - drift * 1.6) * 0.8;
+            float ribbon = 1.0 - abs(fract(p.y * 0.35 + bend * 0.45) * 2.0 - 1.0);
+            ribbon = smoothstep(0.55, 1.0, ribbon);
+            ribbon *= ribbon;
+            float rays = 0.45 + 0.55 * nightNoise(vec2(p.x * 7.0 + bend * 4.0, drift * 3.0));
+            float body = smoothstep(0.0, 0.08, level) * exp(-level * 3.2);
+            sum += mix(low, high, smoothstep(0.1, 0.8, level)) * ribbon * rays * body;
+        }
+        float patchy = smoothstep(0.25, 0.7, nightNoise(direction.xz / (direction.y + 0.35) * 0.9 + drift * 0.5));
+        return sum * (materialParams.aurora * 3.2 / float(steps)) * patchy * smoothstep(0.03, 0.3, direction.y);
+    }
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec3 direction = normalize(variable_eyeDirection.xyz);
+        float pixelAngle = max(length(dFdx(direction)), length(dFdy(direction)));
+        vec4 moonColor = moon(direction, pixelAngle);
+        float horizon = smoothstep(-0.02, 0.12, direction.y);
+        vec3 color = vec3(0.0);
+        if (materialParams.starBrightness > 0.0 && direction.y > -0.02) {
+            color += starLayer(direction, pixelAngle, 34.0, 0.10 * materialParams.starDensity, 1.5);
+            color += starLayer(direction, pixelAngle, 85.0, 0.11 * materialParams.starDensity, 0.6);
+            color *= materialParams.starBrightness * (1.0 - moonColor.a);
+        }
+        color += auroraCurtains(direction, gl_FragCoord.xy) * (1.0 - moonColor.a);
+        color = (color + moonColor.rgb) * horizon * materialParams.night;
+        material.baseColor = vec4(color, 0.0);
+    }
+}

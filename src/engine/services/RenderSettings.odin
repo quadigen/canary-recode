@@ -1,6 +1,7 @@
 package services
 // wire:service
 
+import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
@@ -38,7 +39,14 @@ RenderSettings :: struct {
 	ambient_occlusion_set:  bool,
 	screen_reflections:     Render_Toggle,
 	screen_reflections_set: bool,
+	occlusion_culling:      Render_Toggle,
+	automatic_lod:          Render_Toggle,
+	lod_pixel_error:        f32,
+	small_object_pixels:    f32,
 }
+
+RENDER_LOD_PIXEL_ERROR :: f32(0.75)
+RENDER_SMALL_OBJECT_PIXELS :: f32(0.5)
 
 render_settings_construct :: proc(
 	renderer: ^classes.Renderer_Object,
@@ -46,7 +54,31 @@ render_settings_construct :: proc(
 ) -> ^classes.Object {
 	service := new(RenderSettings)
 	service.service = Service_Init(&RenderSettings_Class, "RenderSettings", data_model)
+	service.lod_pixel_error = RENDER_LOD_PIXEL_ERROR
+	service.small_object_pixels = RENDER_SMALL_OBJECT_PIXELS
 	return &service.object
+}
+
+render_settings_apply_culling :: proc(
+	service: ^RenderSettings,
+	filament: ^kineffi.KineFilamentContext,
+	potato: bool,
+) {
+	when ODIN_OS != .JS {
+		occlusion, lod := true, true
+		pixel_error, small := RENDER_LOD_PIXEL_ERROR, RENDER_SMALL_OBJECT_PIXELS
+		if service != nil {
+			occlusion = service.occlusion_culling != .Off
+			lod = service.automatic_lod != .Off
+			pixel_error = service.lod_pixel_error
+			small = service.small_object_pixels
+		}
+		if potato {
+			pixel_error = max(pixel_error, 2)
+			small = max(small, 1.5)
+		}
+		kineffi.Kine_Filament_SetCullingOptions(filament, occlusion, lod, small, pixel_error)
+	}
 }
 
 render_settings_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
@@ -203,6 +235,14 @@ render_settings_get :: proc(
 				service.screen_reflections_set ? service.screen_reflections : .Default,
 			),
 		)
+	case "OcclusionCulling":
+		vm.PushString(L, Render_Toggle_Name(service.occlusion_culling))
+	case "AutomaticLOD":
+		vm.PushString(L, Render_Toggle_Name(service.automatic_lod))
+	case "LODPixelError":
+		vm.PushNumber(L, f64(service.lod_pixel_error))
+	case "SmallObjectPixels":
+		vm.PushNumber(L, f64(service.small_object_pixels))
 	case:
 		return false
 	}
@@ -288,6 +328,24 @@ render_settings_set :: proc(
 		if !mode_ok {return false}
 		service.screen_reflections = mode
 		service.screen_reflections_set = true
+	case "OcclusionCulling", "AutomaticLOD":
+		if vm.TypeOf(L, value_index) != .String {return false}
+		mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, value_index))
+		if !mode_ok {return false}
+		if key == "OcclusionCulling" {
+			service.occlusion_culling = mode
+		} else {
+			service.automatic_lod = mode
+		}
+	case "LODPixelError", "SmallObjectPixels":
+		if vm.TypeOf(L, value_index) != .Number {return false}
+		value := f32(vm.ArgNumber(L, value_index))
+		if !(value >= 0 && value <= 16) {return false}
+		if key == "LODPixelError" {
+			service.lod_pixel_error = value
+		} else {
+			service.small_object_pixels = value
+		}
 	case:
 		return false
 	}
@@ -316,6 +374,10 @@ Register_RenderSettings_Class :: proc(registry: ^classes.Registry) {
 			"Bloom",
 			"AmbientOcclusion",
 			"ScreenReflections",
+			"OcclusionCulling",
+			"AutomaticLOD",
+			"LODPixelError",
+			"SmallObjectPixels",
 		},
 	)
 }

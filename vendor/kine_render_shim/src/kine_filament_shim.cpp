@@ -25,6 +25,12 @@
 #endif
 
 #include "kine_ssgi_package.h"
+#include "kine_night_sky_package.h"
+#include "kine_rain_package.h"
+#include "kine_snow_package.h"
+#include "kine_rain_cover_package.h"
+#include "kine_epipolar_package.h"
+#include "kine_screen_lighting_package.h"
 #include <filamat/MaterialBuilder.h>
 #include <filamat/Package.h>
 #include <filament-iblprefilter/IBLPrefilterContext.h>
@@ -32,6 +38,7 @@
 #include <filament/Color.h>
 #include <filament/ColorGrading.h>
 #include <filament/Engine.h>
+#include <filament/Frustum.h>
 #include <filament/Fence.h>
 #include <filament/IndexBuffer.h>
 #include <filament/Exposure.h>
@@ -152,6 +159,7 @@ struct VkQueue_T;
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <queue>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -555,6 +563,8 @@ struct KineTerrainField {
 	float voxelSize, isoLevel;
 };
 
+#include "kine_mesh_lod.inc"
+
 struct KineMesh {
 	KineFilamentAnimator *animator = nullptr;
 	VertexBuffer *vb = nullptr;
@@ -581,6 +591,9 @@ struct KineMesh {
 
 	bool doubleSided = false;
 	bool waterGrid = false;
+	bool solidBox = false;
+	bool changesShape = false;
+	KineMeshLods lods;
 
 	KineImage baseColorImage;
 	KineTexHandle *ownedTex = nullptr;
@@ -644,6 +657,7 @@ struct KineBatchKey {
 	bool castShadow = false;
 	bool receiveShadow = false;
 	bool culling = true;
+	bool snowMover = false;
 
 	KineTexHandle *texture = nullptr;
 
@@ -654,7 +668,8 @@ struct KineBatchKey {
 			   transmission == o.transmission && particleUvOffsetY == o.particleUvOffsetY &&
 			   particleEffects == o.particleEffects && detailTexture == o.detailTexture &&
 			   warpTexture == o.warpTexture && castShadow == o.castShadow &&
-			   receiveShadow == o.receiveShadow && culling == o.culling && texture == o.texture;
+			   receiveShadow == o.receiveShadow && culling == o.culling && snowMover == o.snowMover &&
+			   texture == o.texture;
 	}
 };
 
@@ -679,6 +694,7 @@ struct KineBatchKeyHash {
 		mix(std::hash<bool>()(k.castShadow));
 		mix(std::hash<bool>()(k.receiveShadow));
 		mix(std::hash<bool>()(k.culling));
+		mix(std::hash<bool>()(k.snowMover));
 		mix(std::hash<void *>()(k.texture));
 		return h;
 	}
@@ -719,6 +735,9 @@ struct KineBuiltBatch {
 	std::vector<math::float4> cachedParticleFxDetailMotion;
 	std::vector<math::float4> cachedParticleFxWarp;
 	std::vector<math::float4> cachedParticleFxWarpMotion;
+	float largestScale = 1.0f;
+	int lod = 0;
+	bool hidden = false;
 };
 
 struct KinePersistentBatch {
@@ -729,6 +748,9 @@ struct KinePersistentBatch {
 	uint64_t uvHash = 0;
 	uint64_t particleFxHash = 0;
 	uint64_t boundsRevision = 0;
+	std::vector<uint32_t> order;
+	std::vector<math::mat4f> occluders;
+	std::vector<math::mat4f> rainCovers;
 
 	bool detached = false;
 };
@@ -786,6 +808,8 @@ struct KineReflectionProbeState;
 struct KineLocalProbe;
 struct KineAreaLight;
 struct KineSsgiState;
+struct KineRainState;
+struct KineSnowState;
 struct KineDdgiState;
 struct KineWaterContactDepth {
 	View *view = nullptr;
@@ -808,6 +832,35 @@ static void kine_viewport_destroy_shader_batches(KineFilamentContext *ctx, KineF
 static void kine_viewport_update_shader_uniforms(KineFilamentContext *ctx, KineFilamentShader *shader);
 static void kine_viewport_invalidate_batches(KineFilamentContext *ctx, const KineMesh *mesh, const KineTexHandle *texture);
 
+struct KineOccluderPlane {
+    math::double3 normal;
+    double offset;
+};
+
+struct KineOccluderVolume {
+    std::array<KineOccluderPlane, 9> planes;
+    size_t planeCount = 0;
+    double score = 0;
+    math::mat4 transform;
+};
+
+struct KineLightCookie {
+	int map = 0;
+	bool polar = false;
+	math::float3 up{0.0f, 1.0f, 0.0f};
+};
+
+struct KineCookieMap {
+	std::vector<float> values;
+	int users = 0;
+};
+
+struct KineMovingInstance {
+	math::mat4 current, previous;
+	Box bounds;
+};
+static constexpr int KINE_MOTION_OBJECTS = 16;
+
 struct KineXR;
 struct KineFilamentContext {
 	KineXR *xr = nullptr;
@@ -815,7 +868,19 @@ struct KineFilamentContext {
 	std::vector<KineFilamentAnimator *> animationAnimators;
 	bool animationAutoStep = true;
 	math::float3 authoredSunColor{1.0f, 0.98f, 0.95f};
-	KineAdvancedEffectState advancedEffects[24];
+	KineAdvancedEffectState advancedEffects[28];
+	bool atmosphereConfigured = false, atmosphereDirty = false;
+	Material *nightSkyMaterial = nullptr;
+	MaterialInstance *nightSkyMI = nullptr;
+	Entity nightSkyEntity;
+	bool nightSkyInScene = false;
+	KineRainState *rain = nullptr;
+	KineSnowState *snow = nullptr;
+	std::vector<KineFilamentSnowPusher> snowPushers;
+	std::vector<math::float3> colorLut;
+	int colorLutSize = 0;
+	std::vector<KineMovingInstance> movingInstances;
+	uint32_t movingInstanceTotal = 0;
 
 	float autoExposureEv = 0.0f;
 	float autoExposureMeasured = -1.0f;
@@ -832,6 +897,10 @@ struct KineFilamentContext {
 	int activeLocalProbe = 0;
 	int nextLocalProbeId = 1;
 	std::vector<KineAreaLight *> areaLights;
+	std::unordered_map<int, KineLightCookie> lightCookies;
+	std::array<KineCookieMap, 16> cookieMaps;
+	std::vector<float> cookieRows;
+	std::vector<float> cookieRowsUploaded;
 	Texture *areaLightTexture = nullptr;
 	std::vector<float> areaLightData;
 	std::vector<float> areaLightUploaded;
@@ -944,6 +1013,7 @@ struct KineFilamentContext {
 	Entity cloudEntity;
 	MaterialInstance *cloudMI = nullptr;
 	float cloudResolutionScale = 0.5f;
+	bool halfResolutionLighting = true;
 	Material *cloudCompositeMaterial = nullptr;
 	Texture *cloudVolumeTextures[3]{};
 	int cloudNoiseSource = 0;
@@ -1093,6 +1163,17 @@ struct KineFilamentContext {
 	std::unordered_map<uint64_t, KineRetainedListState> retainedLists;
 	uint64_t batchFrame = 1;
 	KineFilamentBatchStats batchStats{};
+	KineFilamentCullingStats cullingStats{};
+	bool cullingOcclusion = true;
+	bool automaticLod = true;
+	float minimumPixels = 0.5f;
+	float lodPixelError = 0.75f;
+	std::vector<KineOccluderVolume> occluderScratch;
+	std::unique_ptr<KineLodWorker> lodWorker;
+	std::vector<math::mat4f> orderedTransforms;
+	std::vector<math::float4> orderedColors;
+	std::vector<float> orderedUvs;
+	std::vector<uint64_t> orderedHashes;
 
 	std::vector<std::pair<KineBatchKey, uint64_t>> inactiveBatchScratch;
 	uint32_t batchCreatesByKind[16]{}, batchDestroysByKind[16]{};
@@ -3824,6 +3905,67 @@ static std::vector<KineMesh *> loadMeshBundleWithAssimpMemory(
 }
 #endif
 
+static bool kine_mesh_is_solid_box(const KineMesh *mesh, const math::float3 &low, const math::float3 &high) {
+	if (mesh->indexCount != 36 || mesh->indices.size() != 36 || !mesh->bones.empty())
+		return false;
+	for (const auto &material : mesh->materials)
+		if (material.alphaCutoff > 0.0f)
+			return false;
+	const math::float3 size = high - low;
+	const float tolerance = std::max({size.x, size.y, size.z}) * 1e-5f;
+	if (std::min({size.x, size.y, size.z}) <= tolerance)
+		return false;
+	uint32_t covered[6][2]{};
+	for (size_t t = 0; t < 12; ++t) {
+		uint32_t corners[3];
+		for (size_t v = 0; v < 3; ++v) {
+			const uint32_t index = mesh->indices[t * 3 + v];
+			if (index >= mesh->vertices.size())
+				return false;
+			const KineVertex &vertex = mesh->vertices[index];
+			const float position[3]{vertex.px, vertex.py, vertex.pz};
+			corners[v] = 0;
+			for (int axis = 0; axis < 3; ++axis) {
+				if (std::abs(position[axis] - high[axis]) <= tolerance)
+					corners[v] |= 1u << axis;
+				else if (std::abs(position[axis] - low[axis]) > tolerance)
+					return false;
+			}
+		}
+		if (corners[0] == corners[1] || corners[1] == corners[2] || corners[0] == corners[2])
+			return false;
+		const uint32_t high3 = corners[0] & corners[1] & corners[2];
+		const uint32_t low3 = ~(corners[0] | corners[1] | corners[2]) & 7u;
+		const uint32_t shared = high3 | low3;
+		if (shared != 1 && shared != 2 && shared != 4)
+			return false;
+		const size_t face = size_t(shared >> 1) * 2 + (high3 ? 1 : 0);
+		const uint32_t used = (1u << corners[0]) | (1u << corners[1]) | (1u << corners[2]);
+		if (covered[face][1])
+			return false;
+		covered[face][covered[face][0] ? 1 : 0] = used;
+	}
+	for (const auto &face : covered) {
+		if (!face[1])
+			return false;
+		const uint32_t shared = face[0] & face[1], all = face[0] | face[1];
+		uint32_t diagonal = 0;
+		int count = 0;
+		for (uint32_t corner = 0; corner < 8; ++corner) {
+			if (shared & (1u << corner)) {
+				diagonal ^= corner;
+				++count;
+			}
+		}
+		int faceCorners = 0;
+		for (uint32_t corner = 0; corner < 8; ++corner)
+			faceCorners += (all >> corner) & 1u;
+		if (count != 2 || faceCorners != 4 || (diagonal & (diagonal - 1)) == 0)
+			return false;
+	}
+	return true;
+}
+
 static void uploadMesh(KineMesh *m, Engine *engine) {
 	if (!m || m->vertices.empty())
 		return;
@@ -3845,6 +3987,7 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 		boundsMax.z = std::max(boundsMax.z, vertex.pz);
 	}
 	m->localBounds.set(boundsMin, boundsMax);
+	m->solidBox = !m->changesShape && kine_mesh_is_solid_box(m, boundsMin, boundsMax);
 
 	size_t vsize = m->vertices.size() * sizeof(KineVertex);
 	size_t isize = m->indices.size() * sizeof(uint32_t);
@@ -4019,14 +4162,19 @@ bool rebuildRenderTarget(KineFilamentContext *ctx, unsigned int textureId, int w
 
 static constexpr uint32_t KINE_AREA_LIGHT_CAPACITY = 32;
 static constexpr uint32_t KINE_AREA_LIGHT_TEXELS = 4;
+static constexpr uint32_t KINE_LIGHT_TABLE_WIDTH = 64;
+static constexpr uint32_t KINE_COOKIE_CAPACITY = 32;
+static constexpr uint32_t KINE_COOKIE_SIZE = 64;
+static constexpr uint32_t KINE_COOKIE_ROWS = KINE_COOKIE_SIZE * KINE_COOKIE_SIZE / 4 / KINE_LIGHT_TABLE_WIDTH;
 
 static Texture *kine_area_light_texture(KineFilamentContext *ctx) {
 	if (!ctx || !ctx->engine)
 		return nullptr;
 	if (!ctx->areaLightTexture) {
 		ctx->areaLightTexture = Texture::Builder()
-										.width(KINE_AREA_LIGHT_TEXELS)
-										.height(KINE_AREA_LIGHT_CAPACITY)
+										.width(KINE_LIGHT_TABLE_WIDTH)
+										.height(KINE_AREA_LIGHT_CAPACITY + KINE_COOKIE_CAPACITY +
+												KINE_COOKIE_ROWS * uint32_t(ctx->cookieMaps.size()))
 										.levels(1)
 										.sampler(Texture::Sampler::SAMPLER_2D)
 										.format(Texture::InternalFormat::RGBA32F)
@@ -4034,6 +4182,7 @@ static Texture *kine_area_light_texture(KineFilamentContext *ctx) {
 										.build(*ctx->engine);
 		ctx->areaLightData.assign(KINE_AREA_LIGHT_TEXELS * KINE_AREA_LIGHT_CAPACITY * 4, 0.0f);
 		ctx->areaLightUploaded.clear();
+		ctx->cookieRowsUploaded.clear();
 	}
 	return ctx->areaLightTexture;
 }
@@ -4487,6 +4636,7 @@ static KineBatchKey kine_draw_item_key(const KineFilamentDrawItem &item, uint64_
 	key.transmission = item.transmission;
 	key.castShadow = (item.flags & KINE_FILAMENT_DRAW_CAST_SHADOWS) != 0;
 	key.receiveShadow = (item.flags & KINE_FILAMENT_DRAW_RECEIVE_SHADOWS) != 0;
+	key.snowMover = (item.flags & KINE_FILAMENT_DRAW_SNOW_MOVER) != 0;
 
 	const KineMesh *cullMesh = (const KineMesh *)item.mesh;
 	key.culling = (item.flags & KINE_FILAMENT_DRAW_CULLING) != 0 && !(cullMesh && cullMesh->doubleSided);
@@ -5264,8 +5414,12 @@ static void kine_destroy_persistent_batch(
 	kine_destroy_batch_chunks(ctx, key, batch);
 }
 
+#include "kine_object_motion.inc"
+#include "kine_visibility.inc"
+
 static void kine_update_batches(KineFilamentContext *ctx) {
 	ctx->batchStats = {};
+	ctx->movingInstances.clear();
 	std::fill_n(ctx->batchCreatesByKind, 16, 0u);
 	std::fill_n(ctx->batchDestroysByKind, 16, 0u);
 	size_t maxInstances = kine_max_chunk_instances(ctx);
@@ -5312,9 +5466,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 		KinePersistentBatch &batch = ctx->builtBatches[key];
 		batch.lastUsedFrame = ctx->batchFrame;
 
-		std::vector<math::mat4f> &transforms = pending->transforms;
-		std::vector<math::float4> &colors = pending->colors;
-		std::vector<float> &uvScales = pending->uvScales;
+		const std::vector<math::mat4f> &transforms = pending->transforms;
 		const size_t requiredChunks = (transforms.size() + maxInstances - 1) / maxInstances;
 
 		const size_t previousChunks = batch.chunks.size();
@@ -5348,15 +5500,42 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 			continue;
 		}
 
+		const math::mat4f *sourceTransforms = transforms.data();
+		const math::float4 *sourceColors = pending->colors.data();
+		const float *sourceUvs = pending->uvScales.size() == transforms.size() ? pending->uvScales.data() : nullptr;
+		const uint64_t *sourceHashes = pending->instanceTransformHashes.data();
+		if (transforms.size() > maxInstances && kine_chunks_can_be_reordered(key)) {
+			if (batch.order.size() != transforms.size())
+				kine_order_instances(transforms, batch.order);
+			ctx->orderedTransforms.resize(transforms.size());
+			ctx->orderedColors.resize(transforms.size());
+			ctx->orderedUvs.resize(sourceUvs ? transforms.size() : 0);
+			ctx->orderedHashes.resize(transforms.size());
+			for (size_t i = 0; i < transforms.size(); ++i) {
+				const size_t from = batch.order[i];
+				ctx->orderedTransforms[i] = sourceTransforms[from];
+				ctx->orderedColors[i] = sourceColors[from];
+				if (sourceUvs)
+					ctx->orderedUvs[i] = sourceUvs[from];
+				ctx->orderedHashes[i] = sourceHashes[from];
+			}
+			sourceTransforms = ctx->orderedTransforms.data();
+			sourceColors = ctx->orderedColors.data();
+			sourceUvs = sourceUvs ? ctx->orderedUvs.data() : nullptr;
+			sourceHashes = ctx->orderedHashes.data();
+		} else {
+			batch.order.clear();
+		}
+		kine_collect_occluders(ctx, key, transforms, batch);
+
 		size_t offset = 0;
 		size_t chunkIndex = 0;
 		while (offset < transforms.size()) {
 			const size_t count = std::min(maxInstances, transforms.size() - offset);
-			const math::mat4f *chunkTransforms = transforms.data() + offset;
-			const math::float4 *chunkColors = colors.data() + offset;
-			const float *chunkUvs = uvScales.size() == transforms.size()
-										? uvScales.data() + offset
-										: nullptr;
+			const math::mat4f *chunkTransforms = sourceTransforms + offset;
+			const math::float4 *chunkColors = sourceColors + offset;
+			const float *chunkUvs = sourceUvs ? sourceUvs + offset : nullptr;
+			const uint64_t *chunkHashes = sourceHashes + offset;
 			if (chunkIndex >= batch.chunks.size()) {
 				const Box bounds = kine_compute_batch_bounds(kine_render_geometry(ctx, m, base),
 															 chunkTransforms, count, key.shader,
@@ -5424,8 +5603,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 				if (chunkUvs && !imported)
 					++ctx->batchStats.uvUploads;
 				batch.chunks.back().instanceTransformHashes.assign(
-					pending->instanceTransformHashes.begin() + offset,
-					pending->instanceTransformHashes.begin() + offset + count);
+					chunkHashes, chunkHashes + count);
 			} else {
 				KineBuiltBatch &chunk = batch.chunks[chunkIndex];
 				const bool countChanged = chunk.instanceCount != count;
@@ -5439,13 +5617,16 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 				bool boundsUpdated = false;
 				if (transformsChanged || countChanged) {
 
+					if (!countChanged)
+						kine_record_instance_motion(ctx, key, m->localBounds, chunk, chunkTransforms,
+													chunkHashes, count);
 					const bool hashSizeMismatch = chunk.instanceTransformHashes.size() != count;
 					size_t firstDirty = count;
 					size_t lastDirty = 0;
 					for (size_t i = 0; i < count; ++i) {
 						if (hashSizeMismatch ||
 							chunk.instanceTransformHashes[i] !=
-								pending->instanceTransformHashes[offset + i]) {
+								chunkHashes[i]) {
 							if (firstDirty == count)
 								firstDirty = i;
 							lastDirty = i;
@@ -5466,8 +5647,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 						}
 					}
 					chunk.instanceTransformHashes.assign(
-						pending->instanceTransformHashes.begin() + offset,
-						pending->instanceTransformHashes.begin() + offset + count);
+						chunkHashes, chunkHashes + count);
 				}
 				if (boundsChanged && !boundsUpdated) {
 					auto &rm = ctx->engine->getRenderableManager();
@@ -5517,6 +5697,11 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 					chunk.cachedParticleFxWarpMotion.assign(fxWarpMotion, fxWarpMotion + count);
 				}
 			}
+
+			float largestScale = 0.0f;
+			for (size_t i = 0; i < count; ++i)
+				largestScale = std::max(largestScale, kine_largest_scale(chunkTransforms[i]));
+			batch.chunks[chunkIndex].largestScale = largestScale;
 
 			offset += count;
 			chunkIndex++;
@@ -6108,6 +6293,10 @@ static bool kine_prepare_cloud_low_pass(KineFilamentContext *ctx) {
 
 KINE_API int Kine_Filament_GetCloudNoiseSource(KineFilamentContext *ctx) {
 	return ctx ? ctx->cloudNoiseSource : 0;
+}
+
+KINE_API void Kine_Filament_SetHalfResolutionLighting(KineFilamentContext *ctx, bool enabled) {
+	if (ctx) ctx->halfResolutionLighting = enabled;
 }
 
 KINE_API void Kine_Filament_SetCloudResolutionScale(KineFilamentContext *ctx, float scale) {
@@ -6786,7 +6975,7 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 	ctx->camera->setProjection(60.0, double(width) / double(height), ctx->nearPlane, ctx->farPlane);
 
 	ctx->view->setScene(ctx->scene);
-	ctx->view->setVisibleLayers(0xff, 0xff);
+	ctx->view->setVisibleLayers(0xff, KINE_MAIN_VIEW_LAYERS);
 	ctx->view->setCamera(ctx->camera);
 	ctx->view->setGridSize(1024.0);
 	ctx->view->setPostProcessingEnabled(true);
@@ -7313,6 +7502,12 @@ KINE_API void Kine_Filament_SetColorGrading(
 			{rgb[0], rgb[1], rgb[2], 0}, {rgb[3], rgb[4], rgb[5], 0},
 			{rgb[6], rgb[7], rgb[8], 0}, {0, 0.333f, 0.55f, 1});
 	}
+	if (ctx->colorLutSize > 0) {
+		auto lut = utils::FixedCapacityVector<math::float3>::with_capacity(ctx->colorLut.size());
+		for (const auto &entry : ctx->colorLut)
+			lut.push_back(entry);
+		builder.customLut(std::move(lut), uint8_t(ctx->colorLutSize));
+	}
 	ColorGrading *grading = builder.build(*ctx->engine);
 
 	if (!grading)
@@ -7331,7 +7526,7 @@ KINE_API void Kine_Filament_ClearColorGrading(KineFilamentContext *ctx) {
 		return;
 	const float neutral[] = {0, 1, 1, 1, 0, 0};
 	std::copy(std::begin(neutral), std::end(neutral), ctx->gradingInputs);
-	if (ctx->toneMappingMode != 4 || ctx->advancedExposure != 0 || ctx->advancedTemperature != 0 || ctx->advancedTint != 0 || ctx->advancedEffects[12].enabled) {
+	if (ctx->toneMappingMode != 4 || ctx->advancedExposure != 0 || ctx->advancedTemperature != 0 || ctx->advancedTint != 0 || ctx->advancedEffects[12].enabled || ctx->colorLutSize > 0) {
 		Kine_Filament_SetColorGrading(ctx, 0, 1, 1, 1, 0, 0);
 		return;
 	}
@@ -7659,6 +7854,7 @@ static void kine_destroy_sky_resources(KineFilamentContext *ctx) {
 }
 
 #include "kine_sky_wicked.inc"
+#include "kine_visual_effects.inc"
 #include "kine_aerial_perspective.inc"
 
 KINE_API void Kine_Filament_SetSkyAtmosphere(
@@ -7671,8 +7867,10 @@ KINE_API void Kine_Filament_SetSkyAtmosphere(
 	if (!ctx || !ctx->engine)
 		return;
 	const float inputs[] = {sunDirX, sunDirY, sunDirZ, skyR, skyG, skyB, horizonR, horizonG, horizonB, groundR, groundG, groundB, sunIntensity};
-	if (ctx->skyInputsValid && ctx->skyTexture && std::equal(std::begin(inputs), std::end(inputs), ctx->skyInputs))
+	if (ctx->skyInputsValid && ctx->skyTexture && !ctx->atmosphereDirty &&
+		std::equal(std::begin(inputs), std::end(inputs), ctx->skyInputs))
 		return;
+	ctx->atmosphereDirty = false;
 	const bool reuseCubemap = ctx->skyInputsValid && ctx->skyTexture;
 
 	float len = sqrtf(sunDirX * sunDirX + sunDirY * sunDirY + sunDirZ * sunDirZ);
@@ -7786,10 +7984,13 @@ KINE_API void Kine_Filament_SetSkyAtmosphere(
 				dy /= dlen;
 				dz /= dlen;
 
-				auto [pr, pg, pb] = kine_sky_wicked_color(dx, dy, dz,
-														  sunDirX, sunDirY, sunDirZ, sunIntensity,
-														  skyR, skyG, skyB, horizonR, horizonG, horizonB,
-														  groundR, groundG, groundB);
+				auto skyPixel = kine_sky_wicked_color(dx, dy, dz,
+													  sunDirX, sunDirY, sunDirZ, sunIntensity,
+													  skyR, skyG, skyB, horizonR, horizonG, horizonB,
+													  groundR, groundG, groundB,
+													  !ctx->advancedEffects[KINE_EFFECT_NIGHT_SKY].enabled);
+				kine_atmosphere_apply(ctx, skyPixel, dx, dy, dz, sunDirX, sunDirY, sunDirZ);
+				const auto [pr, pg, pb] = skyPixel;
 
 				size_t idx = (y * faceSize + x) * 4;
 				facePixels[idx + 0] = (uint8_t)(pr * 255.0f);
@@ -8010,9 +8211,13 @@ KINE_API void Kine_Filament_SetSunColor(KineFilamentContext *ctx, float r, float
 }
 
 #include "kine_ddgi.inc"
+#include "kine_epipolar.inc"
+#include "kine_screen_lighting.inc"
+#include "kine_rain.inc"
 #include "kine_advanced_lighting.inc"
 #include "kine_local_probes.inc"
 #include "kine_area_lights.inc"
+#include "kine_light_cookies.inc"
 #include "kine_openxr.inc"
 
 KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
@@ -8174,6 +8379,9 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 			ctx->engine->destroy(ctx->oceanTexture);
 		if (ctx->forceFieldMaterial)
 			ctx->engine->destroy(ctx->forceFieldMaterial);
+		kine_destroy_night_sky(ctx);
+		kine_destroy_rain(ctx);
+		kine_destroy_snow(ctx);
 		if (!ctx->cloudEntity.isNull()) {
 			if (ctx->cloudInScene)
 				ctx->scene->remove(ctx->cloudEntity);
@@ -8306,6 +8514,21 @@ KINE_API void Kine_Filament_SetFrameProfileCallback(
 		return;
 	ctx->frameProfile = callback;
 	ctx->frameProfileUser = user;
+}
+
+KINE_API void Kine_Filament_SetCullingOptions(KineFilamentContext *ctx, bool occlusion, bool automaticLod,
+											  float minimumPixels, float lodPixelError) {
+	if (!ctx || !std::isfinite(minimumPixels) || !std::isfinite(lodPixelError))
+		return;
+	ctx->cullingOcclusion = occlusion;
+	ctx->automaticLod = automaticLod;
+	ctx->minimumPixels = std::clamp(minimumPixels, 0.0f, 64.0f);
+	ctx->lodPixelError = std::clamp(lodPixelError, 0.0f, 64.0f);
+}
+
+KINE_API void Kine_Filament_GetCullingStats(KineFilamentContext *ctx, KineFilamentCullingStats *out) {
+	if (out)
+		*out = ctx ? ctx->cullingStats : KineFilamentCullingStats{};
 }
 
 KINE_API void Kine_Filament_GetBatchStats(KineFilamentContext *ctx, KineFilamentBatchStats *out) {
@@ -8452,8 +8675,11 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 			if (chunk.materialInstance)
 				chunk.materialInstance->setParameter("time", ctx->time);
 	}
-	if (ctx->renderWorld)
+	if (ctx->renderWorld) {
+		kine_update_night_sky(ctx);
 		kine_update_cloud_layer(ctx);
+	}
+	kine_update_rain(ctx, deltaTime);
 
 	if (ctx->glEngine) {
 		glEnable(GL_DEPTH_TEST);
@@ -8479,12 +8705,14 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	{
 		KineFrameProfileScope profile(ctx, "Filament Update Batches");
 		kine_update_batches(ctx);
+		kine_update_visibility(ctx);
 	}
 	{
 		KineFrameProfileScope profile(ctx, "Filament Reflection Probe");
 		if (!kine_update_local_probes(ctx))
 			kine_capture_reflection_probe(ctx);
 		kine_update_area_lights(ctx);
+		kine_update_light_cookies(ctx);
 	}
 	{
 		KineFrameProfileScope profile(ctx, "Filament Update DDGI Probes");
@@ -8517,6 +8745,7 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 							  (ctx->advancedEffects[19].enabled && ctx->advancedEffects[19].values[0] > 0.0f) ||
 							  (ctx->advancedEffects[20].enabled && ctx->advancedEffects[20].values[0] > 0.0f) ||
 							  (ctx->advancedEffects[22].enabled && ctx->advancedEffects[22].values[0] > 0.0f) ||
+							  (ctx->advancedEffects[26].enabled && ctx->advancedEffects[26].values[0] > 0.0f) ||
 							  kine_weather_active(ctx) ||
 							  cloudShadowActive ||
 							  (hasPostProcess && ctx->postDepthView));
@@ -8597,6 +8826,14 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 			}
 		}
 
+		if (ctx->rain) {
+			KineFrameProfileScope profile(ctx, "Filament Rain Cover CPU");
+			clearOptions.clearColor = {0, 0, 0, 0};
+			clearOptions.clear = true;
+			clearOptions.discard = true;
+			ctx->renderer->setClearOptions(clearOptions);
+			kine_render_rain_cover(ctx);
+		}
 		if (ctx->planarActive) {
 			KineFrameProfileScope profile(ctx, "Filament Planar Reflection CPU");
 			kine_render_planar_reflection(ctx);
@@ -8619,6 +8856,10 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 				ctx->renderer->render(ctx->ssgi->depthView);
 			}
 		}
+		if (sharedDepth && ctx->ssgi->epipolar) {
+			KineFrameProfileScope profile(ctx, "Filament Epipolar Scattering CPU");
+			ctx->renderer->render(ctx->ssgi->epipolar->view);
+		}
 		if (hasPostProcess && ctx->postDepthView && !sharedDepth) {
 			ctx->postDepthView->setCamera(ctx->camera);
 			{
@@ -8638,6 +8879,10 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 			clearOptions.clear = false;
 			clearOptions.discard = false;
 			ctx->renderer->setClearOptions(clearOptions);
+			if (sharedDepth && ctx->ssgi->lighting) {
+				KineFrameProfileScope profile(ctx, "Filament Screen Lighting CPU");
+				ctx->renderer->render(ctx->ssgi->lighting->view);
+			}
 			{
 				KineFrameProfileScope profile(ctx, "Filament SSGI Composite CPU");
 				++ctx->passStats.screenEffects;
@@ -9437,6 +9682,7 @@ KINE_API void Kine_Filament_RemoveLight(KineFilamentContext *ctx, int light) {
 		return;
 	if (ctx->scene->hasEntity(entity))
 		ctx->scene->remove(entity);
+	kine_remove_light_cookie(ctx, light);
 	ctx->engine->destroy(entity);
 	EntityManager::get().destroy(entity);
 	ctx->lights.erase(it);
@@ -9987,6 +10233,12 @@ bool Kine_Filament_UpdateCustomMesh(
 	}
 
 	kine_grass_release(ctx, m);
+	if (!m->changesShape) {
+		m->changesShape = true;
+		m->solidBox = false;
+		kine_invalidate_batches(ctx, m, nullptr);
+		kine_release_mesh_lods(ctx, m);
+	}
 	memcpy(m->vertices.data(), vertexData, m->vertices.size() * sizeof(KineVertex));
 	if (!kine_upload_updated_vertices(ctx, m))
 		return false;
@@ -10799,6 +11051,7 @@ KINE_API void Kine_Filament_DestroyMesh(KineFilamentContext *ctx, KineFilamentMe
 		delete field->proxy;
 		delete field;
 	}
+	kine_release_mesh_lods(ctx, m);
 	if (m->vb)
 		ctx->engine->destroy(m->vb);
 	if (m->ib)
@@ -10888,7 +11141,8 @@ static void kine_queue_mesh(
 	bool *firstInList = nullptr,
 	KineFilamentTex *detailTexture = nullptr,
 	KineFilamentTex *warpTexture = nullptr,
-	const float *particleFx = nullptr) {
+	const float *particleFx = nullptr,
+	bool snowMover = false) {
 	if (!ctx || !mesh || !mat4)
 		return;
 	if (materialKind == KINE_MAT_FOLIAGE) {
@@ -10925,6 +11179,7 @@ static void kine_queue_mesh(
 	const float localX = float(worldX - key.originX);
 	const float localY = float(worldY - key.originY);
 	const float localZ = float(worldZ - key.originZ);
+	key.snowMover = snowMover;
 	key.materialKind = materialKind;
 	const bool perInstanceBias = kine_instance_highlight_bias(ctx, key);
 	key.param1 = perInstanceBias ? 0.0f : param1;
@@ -11263,7 +11518,8 @@ KINE_API void Kine_Filament_DrawMeshListVersioned(
 			0.0f,
 			&key, kine_draw_opacity(item.reserved),
 			(item.flags & KINE_FILAMENT_DRAW_WORLD_POSITION) ? item.worldPosition : nullptr,
-			listSerial, &firstInList);
+			listSerial, &firstInList, nullptr, nullptr, nullptr,
+			(item.flags & KINE_FILAMENT_DRAW_SNOW_MOVER) != 0);
 
 		if (!key.mesh)
 			continue;

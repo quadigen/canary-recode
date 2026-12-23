@@ -29,6 +29,10 @@ weld.Parent = hull
 
 The weld keeps the relative transform the parts had when the joint was created. Moving a welded part moves the assembly unless the other part is anchored.
 
+Parts joined by `WeldConstraint`, `Weld`, or `Motor6D` form one assembly, however many welds are between them. The engine simulates a free assembly as a single rigid object: a hit on one part pushes and spins all of it, supported parts carry the rest, and the assembly falls asleep as a unit.
+
+If any part of the assembly is anchored, the whole assembly stays still and holds any load. Moving the anchored part moves the parts welded to it.
+
 Changing `Part0`, `Part1`, or `Enabled` releases the existing joint and rebuilds it on the next step. Both parts must belong to the same physics world; a constraint with parts in different places stays inactive.
 
 ## Notes
@@ -40,6 +44,7 @@ Changing `Part0`, `Part1`, or `Enabled` releases the existing joint and rebuilds
 
 ## See also
 
+- `Motor6D` for a joint that scripts can animate.
 - `Constraint` for the shared attachment properties.
 - `Attachment` and `RopeConstraint` for flexible links.
 - `Part` for the objects being welded.

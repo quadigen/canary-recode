@@ -739,6 +739,11 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 			if Native_Physics_Backend_Active(registry) {
 				_ = Ensure_Service(registry, "Physics")
 			}
+			if workspace != nil &&
+			   workspace.object != nil &&
+			   (cast(^Workspace)workspace.object).simulate_physics {
+				Motor6D_Step(registry, delta_time)
+			}
 			physics := Find_Service(registry, "Physics")
 			if physics != nil && physics.object != nil {
 				Physics_Step(cast(^Physics)physics.object, delta_time)
@@ -791,6 +796,10 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 		if run_service != nil && run_service.object != nil {
 			Run_Service_Render_Step(cast(^RunService)run_service.object, L, delta_time)
 		}
+	}
+	if characters := Find_Service(registry, "CharacterService");
+	   characters != nil && characters.object != nil {
+		Character_Joints_Step(cast(^CharacterService)characters.object)
 	}
 	when ODIN_OS != .JS {
 		matrix_service := Find_Service(registry, "MatrixService")
@@ -856,6 +865,7 @@ Render_3D :: proc(
 	{
 		tracy.ZoneNC("Water Prepare 3D", 0xC678DD)
 		Water_Prepare_Render(registry, ws, renderer)
+		Snow_Prepare_Render(registry, ws, renderer)
 	}
 	ctx := classes.Class_Step_Context {
 		L          = L,
@@ -1060,7 +1070,9 @@ services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 				classes.WeldConstraint_release(weld)
 			}
 		}
-		if descriptor := classes.Find_Class(registry.classes, "Weld"); descriptor != nil {
+		for name in classes.JOINT_CLASS_NAMES {
+			descriptor := classes.Find_Class(registry.classes, name)
+			if descriptor == nil {continue}
 			for instance in descriptor.instances {
 				if instance == nil {continue}
 				joint := cast(^classes.JointInstance)instance

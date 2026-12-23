@@ -85,6 +85,13 @@ lighting_advanced_fingerprint :: proc(service: ^Lighting) -> u64 {hash := u64(14
 			hash = lighting_hash_f64(hash, f64(value.filter_width))
 			hash = lighting_hash_f64(hash, f64(value.sharpness))
 			hash = lighting_hash_f64(hash, f64(value.lod_bias))
+			hash = lighting_hash_f64(hash, f64(value.upscaling))
+		case "ColorLUTEffect":
+			value := cast(^classes.ColorLUTEffect)object
+			hash = lighting_hash_ptr(hash, rawptr(value))
+			hash = lighting_hash_bool(hash, value.enabled)
+			hash = lighting_hash_f64(hash, value.intensity)
+			hash = lighting_hash_mix(hash, value.revision)
 		case "DynamicResolutionEffect":
 			value := cast(^classes.DynamicResolutionEffect)object
 			hash = lighting_hash_ptr(hash, rawptr(value))
@@ -124,6 +131,67 @@ lighting_scene_effect :: proc(
 	}
 	return result
 }
+lighting_apply_sky_effects :: proc(
+	service: ^Lighting,
+	ctx: ^k.KineFilamentContext,
+	atmosphere: ^classes.Atmosphere,
+	fast_viewport: bool,
+) {
+	values := [10]f32 {
+		f32(atmosphere.density),
+		f32(atmosphere.offset),
+		f32(atmosphere.haze),
+		f32(atmosphere.glare),
+		atmosphere.color.R,
+		atmosphere.color.G,
+		atmosphere.color.B,
+		atmosphere.decay.R,
+		atmosphere.decay.G,
+		atmosphere.decay.B,
+	}
+	k.Kine_Filament_SetAdvancedEffect(
+		ctx,
+		24,
+		atmosphere.enabled,
+		&values[0],
+		i32(len(values)),
+	)
+	night := lighting_scene_effect(service, &classes.NightSkyEffect_Class)
+	defaults: [9]f32
+	k.Kine_Filament_SetAdvancedEffect(
+		ctx,
+		25,
+		night != nil && night.enabled && !fast_viewport,
+		night != nil ? &night.values[0] : &defaults[0],
+		9,
+	)
+}
+
+lighting_apply_color_lut :: proc(
+	service: ^Lighting,
+	ctx: ^k.KineFilamentContext,
+	fast_viewport: bool,
+) {
+	when ODIN_OS != .JS {
+		lut: ^classes.ColorLUTEffect
+		for object in service.children {
+			if object != nil && !object.destroyed && object.class == &classes.ColorLUTEffect_Class {
+				lut = cast(^classes.ColorLUTEffect)object
+			}
+		}
+		if lut != nil && lut.enabled && lut.size > 0 && lut.intensity > 0 && !fast_viewport {
+			_ = k.Kine_Filament_SetColorLut(
+				ctx,
+				raw_data(lut.values),
+				i32(lut.size),
+				f32(lut.intensity),
+			)
+		} else {
+			_ = k.Kine_Filament_SetColorLut(ctx, nil, 0, 0)
+		}
+	}
+}
+
 lighting_apply_advanced :: proc(
 	service: ^Lighting,
 	ctx: ^k.KineFilamentContext,
@@ -225,11 +293,12 @@ lighting_apply_advanced :: proc(
 		fallback := classes.TemporalAntiAliasingEffect_Init()
 		fallback.enabled = false
 		if value == nil {value = &fallback}
-		values := [4]f32 {
+		values := [5]f32 {
 			f32(value.feedback),
 			f32(value.filter_width),
 			f32(value.sharpness),
 			f32(value.lod_bias),
+			f32(value.upscaling),
 		}
 		k.Kine_Filament_SetAdvancedEffect(
 			ctx,

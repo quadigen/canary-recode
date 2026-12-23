@@ -118,8 +118,11 @@ physics_hook_set_linear_velocity :: proc(
 	physics_update_body_speed_limit(physics, body)
 	if requested > 0 {
 		physics_raise_weld_neighbor_speed_limits(physics, object, requested)
+		physics_raise_assembly_speed_limits(physics, body, requested)
 	}
 	velocity := kineffi.JPH_Vec3{f32(value.x), f32(value.y), f32(value.z)}
+	body.velocity_requests += {.Linear}
+	if physics_set_assembly_velocity(physics, body, body.body_id, &velocity, nil) {return}
 	kineffi.JPH_BodyInterface_SetLinearVelocity(
 		physics.system.body_interface,
 		body.body_id,
@@ -128,6 +131,49 @@ physics_hook_set_linear_velocity :: proc(
 
 
 	kineffi.JPH_BodyInterface_ActivateBody(physics.system.body_interface, body.body_id)
+}
+
+physics_hook_get_assembly_velocity :: proc(
+	ctx: rawptr,
+	object: ^classes.Object,
+) -> (
+	datatypes.Vector3,
+	bool,
+) {
+	if physics_native_backend(ctx) != nil {return {}, false}
+	physics, body := physics_hook_body(ctx, object)
+	if physics == nil {return {}, false}
+	members := physics_assembly_members(physics, body)
+	linear, angular: kineffi.JPH_Vec3
+	if len(members) == 0 ||
+	   kineffi.JPH_PhysicsSystem_GetAssemblyVelocity(
+		   physics.system.handle,
+		   raw_data(members),
+		   u32(len(members)),
+		   &linear,
+		   &angular,
+	   ) ==
+		   0 {return {}, false}
+	return {f64(linear.x), f64(linear.y), f64(linear.z)}, true
+}
+
+physics_hook_set_assembly_velocity :: proc(
+	ctx: rawptr,
+	object: ^classes.Object,
+	value: datatypes.Vector3,
+) -> bool {
+	if physics_native_backend(ctx) != nil {return false}
+	physics, body := physics_hook_body(ctx, object)
+	if physics == nil || len(physics_assembly_members(physics, body)) == 0 {return false}
+	physics_hook_set_linear_velocity(ctx, object, value)
+	velocity := kineffi.JPH_Vec3{f32(value.x), f32(value.y), f32(value.z)}
+	return physics_set_assembly_velocity(
+		physics,
+		body,
+		kineffi.JPH_BODY_ID_INVALID,
+		&velocity,
+		nil,
+	)
 }
 
 physics_hook_get_angular_velocity :: proc(
@@ -183,6 +229,8 @@ physics_hook_set_angular_velocity :: proc(
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {return}
 	velocity := kineffi.JPH_Vec3{f32(value.x), f32(value.y), f32(value.z)}
+	body.velocity_requests += {.Angular}
+	if physics_set_assembly_velocity(physics, body, kineffi.JPH_BODY_ID_INVALID, nil, &velocity) {return}
 	kineffi.JPH_BodyInterface_SetAngularVelocity(
 		physics.system.body_interface,
 		body.body_id,
@@ -412,6 +460,8 @@ Install_Part_Body_Access :: proc(registry: ^Registry) {
 			get_angular_velocity = physics_hook_get_angular_velocity,
 			set_angular_velocity = physics_hook_set_angular_velocity,
 			apply_impulse = physics_hook_apply_impulse,
+			get_assembly_velocity = physics_hook_get_assembly_velocity,
+			set_assembly_velocity = physics_hook_set_assembly_velocity,
 			get_mass = physics_hook_get_mass,
 			can_collide_with = physics_hook_can_collide_with,
 			apply_angular_impulse = physics_hook_apply_angular_impulse,

@@ -22,6 +22,8 @@ SURFACE_APPEARANCE_BLEND_OPAQUE :: "blending : opaque,"
 SURFACE_APPEARANCE_BLEND_MASKED :: "blending : masked,\n    maskThreshold : 0.5,"
 SURFACE_APPEARANCE_BLEND_TRANSPARENT :: "blending : transparent,"
 
+SURFACE_APPEARANCE_FRAGMENT_HOOK :: "// SURFACE_APPEARANCE_FRAGMENT_HOOK"
+
 SurfaceAppearance_Blend :: enum u8 {
 	Opaque,
 	Masked,
@@ -43,6 +45,8 @@ SurfaceAppearance :: struct {
 	maps_loaded:              [5]bool,
 	texture_pack:             datatypes.Content,
 	blend:                    SurfaceAppearance_Blend,
+	using look:               Material_Look,
+	features:                 Material_Look_Features_Set,
 	cached_part_opacity:      f32,
 	cached_premultiply:       f32,
 	cached_roughness:         f32,
@@ -78,6 +82,7 @@ SurfaceAppearance_construct :: proc(renderer: ^Renderer_Object, data_model: rawp
 	appearance.emissive_tint = {1, 1, 1}
 	appearance.emissive_strength = 1
 	appearance.resample_mode = .Default
+	appearance.look = Material_Look_Default()
 	appearance.source = strings.clone(SURFACE_APPEARANCE_SOURCE)
 	appearance.dirty = true
 	appearance.maps_dirty = {true, true, true, true, true}
@@ -245,6 +250,9 @@ SurfaceAppearance_get :: proc(
 			)
 			return true
 		}
+		if Material_Look_Get(L, &appearance.look, datatype_registry, enum_registry, key) {
+			return true
+		}
 		return Runtime_Shader_Get(L, &appearance.shader_state, key)
 	}
 	return true
@@ -318,6 +326,17 @@ SurfaceAppearance_set :: proc(
 			)
 			return true
 		}
+		if handled, changed := Material_Look_Set(
+			L,
+			&appearance.look,
+			datatype_registry,
+			enum_registry,
+			key,
+			index,
+		); handled {
+			if changed {appearance.uniforms_dirty = true}
+			return true
+		}
 		return Runtime_Shader_Set(L, &appearance.shader_state, key, index)
 	}
 	return true
@@ -343,6 +362,7 @@ SurfaceAppearance_clone :: proc(source: ^Object, destination: ^Object) {
 	delete(dst.texture_pack.uri)
 	dst.texture_pack = datatypes.Content_Clone(src.texture_pack)
 	dst.blend = src.blend
+	dst.look = src.look
 	dst.uniforms_dirty = true
 	dst.cached_scalars_valid = false
 }
@@ -393,9 +413,24 @@ SurfaceAppearance_Prepare :: proc(
 		appearance.blend = blend
 		appearance.dirty = true
 	}
+	features := Material_Look_Features(&appearance.look)
+	if features != appearance.features {
+		appearance.features = features
+		appearance.dirty = true
+		appearance.source_failed = false
+	}
 	override: string
 	if appearance.dirty && len(appearance.source) > 0 {
-		generated, ok := SurfaceAppearance_Source(appearance.source, blend)
+		featured, has_features := Material_Look_Source(
+			appearance.source,
+			features,
+			SURFACE_APPEARANCE_FRAGMENT_HOOK,
+		)
+		defer if has_features {delete(featured)}
+		generated, ok := SurfaceAppearance_Source(
+			has_features ? featured : appearance.source,
+			blend,
+		)
 		if ok {override = generated}
 	}
 	defer delete(override)
@@ -543,6 +578,7 @@ SurfaceAppearance_Prepare :: proc(
 		appearance.cached_emissive_tint = appearance.emissive_tint
 		appearance.cached_emissive_strength = appearance.emissive_strength
 		appearance.cached_alpha_mode = appearance.alpha_mode
+		Material_Look_Push(appearance.filament_shader, &appearance.look)
 		kineffi.Kine_Filament_Shader_SetUniform(
 			appearance.filament_shader,
 			"partOpacity",
@@ -656,6 +692,18 @@ Register_SurfaceAppearance :: proc(registry: ^Registry) {
 			"RoughnessMap",
 			"RoughnessMapContent",
 			"TexturePackContent",
+			"ClearCoat",
+			"ClearCoatRoughness",
+			"SheenColor",
+			"SheenRoughness",
+			"Anisotropy",
+			"Iridescence",
+			"IridescenceThickness",
+			"Subsurface",
+			"SubsurfaceColor",
+			"Shading",
+			"IrisRadius",
+			"IrisDepth",
 		},
 	)
 }

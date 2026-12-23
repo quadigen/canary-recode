@@ -307,7 +307,13 @@ if(KINE_WITH_FILAMENT)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cloud_volume.glsl" "${MAT_GEN_DIR}/kine_cloud_volume.glsl" COPYONLY)
     kine_add_material(kine_cloud "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cloud_phase.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cloud_volume.glsl")
     kine_add_material(kine_cloud_composite)
-    kine_add_material(kine_ssgi)
+    kine_add_material(kine_ssgi "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_screen_lighting.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_sun_occlusion.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_epipolar.glsl")
+    kine_add_material(kine_screen_lighting "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_screen_lighting.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_sun_occlusion.glsl")
+    kine_add_material(kine_epipolar "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_sun_occlusion.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_epipolar.glsl")
+    kine_add_material(kine_night_sky)
+    kine_add_material(kine_rain "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cover.glsl")
+    kine_add_material(kine_snow "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cover.glsl")
+    kine_add_material(kine_rain_cover)
     kine_add_material(kine_decal)
     kine_add_material(kine_outline)
     kine_add_material(kine_gizmo)
@@ -405,6 +411,12 @@ if(KINE_WITH_FILAMENT)
         ${kine_cloud_GEN_CPP}
         ${kine_cloud_composite_GEN_CPP}
         ${kine_ssgi_GEN_CPP}
+        ${kine_night_sky_GEN_CPP}
+        ${kine_rain_GEN_CPP}
+        ${kine_snow_GEN_CPP}
+        ${kine_rain_cover_GEN_CPP}
+        ${kine_epipolar_GEN_CPP}
+        ${kine_screen_lighting_GEN_CPP}
         ${kine_decal_GEN_CPP}
         ${kine_outline_GEN_CPP}
         ${kine_gizmo_GEN_CPP}
@@ -599,6 +611,10 @@ if(KINE_WITH_FILAMENT AND KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
     add_executable(kine_wicked_renderer_smoke EXCLUDE_FROM_ALL test/wicked_renderer_smoke.cpp)
     target_include_directories(kine_wicked_renderer_smoke PRIVATE ${FILAMENT_DIR}/include)
     target_link_libraries(kine_wicked_renderer_smoke PRIVATE kine_filament_shim ${KINE_SDL3_TARGET})
+    add_executable(kine_visual_effects_smoke EXCLUDE_FROM_ALL test/visual_effects_smoke.cpp)
+    target_include_directories(kine_visual_effects_smoke PRIVATE ${FILAMENT_DIR}/include)
+    target_link_libraries(kine_visual_effects_smoke PRIVATE kine_filament_shim ${KINE_SDL3_TARGET})
+    target_compile_features(kine_visual_effects_smoke PRIVATE cxx_std_20)
     target_include_directories(kine_viewport_smoke PRIVATE ${FILAMENT_DIR}/include ../kine_vulkan_compositor/include ../kine_skia/include)
     target_link_libraries(kine_viewport_smoke PRIVATE kine_filament_shim ${KINE_SDL3_TARGET})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -612,6 +628,9 @@ if(KINE_WITH_FILAMENT AND KINE_FILAMENT_BACKEND_UPPER STREQUAL "VULKAN")
                 "-Wl,--no-as-needed" "${KINE_VIEWPORT_LIBCXX}"
                 "${KINE_VIEWPORT_LIBCXXABI}" "${KINE_VIEWPORT_FONTCONFIG}" "-Wl,--as-needed")
             target_link_libraries(kine_wicked_renderer_smoke PRIVATE
+                "-Wl,--no-as-needed" "${KINE_VIEWPORT_LIBCXX}"
+                "${KINE_VIEWPORT_LIBCXXABI}" "${KINE_VIEWPORT_FONTCONFIG}" "-Wl,--as-needed")
+            target_link_libraries(kine_visual_effects_smoke PRIVATE
                 "-Wl,--no-as-needed" "${KINE_VIEWPORT_LIBCXX}"
                 "${KINE_VIEWPORT_LIBCXXABI}" "${KINE_VIEWPORT_FONTCONFIG}" "-Wl,--as-needed")
         endif()

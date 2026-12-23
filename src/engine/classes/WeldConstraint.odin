@@ -20,6 +20,9 @@ WeldConstraint :: struct {
 	jolt_body0:       kineffi.JPH_BodyID,
 	jolt_body1:       kineffi.JPH_BodyID,
 	relative:         datatypes.CFrame,
+	pose:             datatypes.CFrame,
+	pose_parts:       [2]^Object,
+	pose_received:    bool,
 }
 
 WeldConstraint_Init :: proc() -> WeldConstraint {
@@ -69,8 +72,12 @@ get_body_id :: proc(
 	return id, id != kineffi.JPH_BODY_ID_INVALID
 }
 
+Weld_Revision: u64
+Joint_Revision: u64
+
 WeldConstraint_release :: proc(object: ^WeldConstraint) {
 	if object.jolt_constraint != nil {
+		Weld_Revision += 1
 		if object.jolt_system != nil {
 			kineffi.JPH_PhysicsSystem_RemoveConstraint(object.jolt_system, object.jolt_constraint)
 		}
@@ -132,6 +139,7 @@ WeldConstraint_step :: proc(
 	kineffi.JPH_Constraint_AddRef(constraint)
 	kineffi.JPH_PhysicsSystem_AddConstraint(system, constraint)
 
+	Weld_Revision += 1
 	weld.jolt_system = system
 	weld.jolt_constraint = constraint
 	weld.jolt_body0 = id0
@@ -186,6 +194,7 @@ WeldConstraint_set :: proc(
 		} else {
 			weld.part1 = value
 		}
+		Joint_Revision += 1
 
 		WeldConstraint_release(weld)
 		Hierarchy_Touched()
@@ -193,6 +202,7 @@ WeldConstraint_set :: proc(
 		enabled := vm.ArgBoolean(L, value_index)
 		if weld.enabled != enabled {
 			weld.enabled = enabled
+			Joint_Revision += 1
 			WeldConstraint_release(weld)
 			Hierarchy_Touched()
 		}

@@ -360,12 +360,17 @@ highlight_append_part_items :: proc(
 	transform := highlight_transform(part)
 
 
-	if highlight.outline_transparency < 1.0 {
+	if highlight.outline_transparency < 1.0 &&
+	   Is_A_Class(&highlight.object, &SelectionBox_Class) {
+		selection_box_append_edges(
+			highlight,
+			part,
+			highlight_shape_mesh(highlight, ctx.renderer.Filament, .Block),
+			highlight_depth_bias(world_per_pixel),
+			items,
+		)
+	} else if highlight.outline_transparency < 1.0 {
 		outline_width := HIGHLIGHT_OUTLINE_PIXELS * world_per_pixel
-		if Is_A_Class(
-			&highlight.object,
-			&SelectionBox_Class,
-		) {outline_width = highlight.line_thickness}
 		outline_kind := i32(kineffi.KINE_MAT_HIGHLIGHT_OUTLINE)
 		if highlight.depth_mode == .AlwaysOnTop {
 			outline_kind = kineffi.KINE_MAT_HIGHLIGHT_OUTLINE_TOP
@@ -441,7 +446,7 @@ highlight_append_part :: proc(
 	}
 
 	for child in root.children {
-		if child == nil || child.destroyed {
+		if child == nil || child.destroyed || Is_A_Class(child, &ViewportFrame_Class) {
 			continue
 		}
 		highlight_append_part(highlight, child, ctx, camera_position, have_camera, items)
@@ -449,11 +454,11 @@ highlight_append_part :: proc(
 }
 
 
-highlight_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
-	highlight := cast(^Highlight)object
-	if highlight == nil || ctx == nil || ctx.renderer == nil || ctx.renderer.Filament == nil {
-		return
-	}
+highlight_collect :: proc(
+	highlight: ^Highlight,
+	ctx: ^Class_Step_Context,
+	items: ^[dynamic]kineffi.KineFilamentDrawItem,
+) {
 	if !highlight.enabled {
 		return
 	}
@@ -465,20 +470,27 @@ highlight_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	if adornee == nil {
 		adornee = highlight.object.parent
 	}
-	if adornee == nil || adornee.destroyed {
+	if adornee == nil || adornee.destroyed || render_3d_viewport_ancestor(adornee) {
 		return
 	}
 
 	tracy.ZoneNC("Render Highlight", 0xB48EAD)
 	camera_position, have_camera := highlight_camera_position(ctx)
+	highlight_append_part(highlight, adornee, ctx, camera_position, have_camera, items)
+}
 
+highlight_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
+	highlight := cast(^Highlight)object
+	if highlight == nil || ctx == nil || ctx.renderer == nil || ctx.renderer.Filament == nil {
+		return
+	}
 
 	items: [dynamic]kineffi.KineFilamentDrawItem
-	highlight_append_part(highlight, adornee, ctx, camera_position, have_camera, &items)
+	defer delete(items)
+	highlight_collect(highlight, ctx, &items)
 	if len(items) > 0 {
 		kineffi.Kine_Filament_DrawMeshList(ctx.renderer.Filament, raw_data(items), u32(len(items)))
 	}
-	delete(items)
 }
 
 Register_Highlight :: proc(registry: ^Registry) {

@@ -29,6 +29,10 @@ print(RenderSettings.VSync, RenderSettings.MaxFPS) -- true, 0
 | `Bloom` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces bloom off even when a Bloom effect is enabled. |
 | `AmbientOcclusion` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces ambient occlusion off. |
 | `ScreenReflections` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces screen-space reflections off. |
+| `OcclusionCulling` | `string` | `"Default"`, `"On"`, or `"Off"`. Skips groups of parts that are completely hidden behind large opaque blocks. On by default. |
+| `AutomaticLOD` | `string` | `"Default"`, `"On"`, or `"Off"`. Draws distant detailed meshes with fewer triangles. On by default. |
+| `LODPixelError` | `number` | How far, in pixels, a reduced mesh may differ from the original, between `0` and `16`. Higher values reduce sooner. Default `0.75`. Potato Mode uses at least `2`. |
+| `SmallObjectPixels` | `number` | Objects smaller than this many pixels are skipped, between `0` and `16`. `0` draws everything. Default `0.5`. Potato Mode uses at least `1.5`. |
 
 ```lua
 local RenderSettings = game:GetService("RenderSettings")
@@ -37,6 +41,14 @@ local RenderSettings = game:GetService("RenderSettings")
 RenderSettings.VSync = true
 RenderSettings.MaxFPS = 60
 ```
+
+## Drawing less
+
+`OcclusionCulling`, `AutomaticLOD`, and `SmallObjectPixels` leave out work that would not be visible. Hidden objects still cast their shadows into view. They help most in scenes with detailed meshes or with walls and buildings that hide large areas; a scene that is limited by resolution or post-processing gains little.
+
+Reduced meshes are made in the background the first time a mesh with at least 512 triangles is drawn. Animated meshes, terrain, and meshes that are edited at runtime always keep every triangle.
+
+The `Culling` table in [`ProfilerService:GetFrameStats`](/docs/services/ProfilerService) shows what was skipped. These settings do nothing in web builds.
 
 ## Where the starting values come from
 

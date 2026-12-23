@@ -90,7 +90,7 @@ static void kine_local_probe_allocate(KineFilamentContext *ctx, KineLocalProbe *
     probe->view->setCamera(probe->camera);
     probe->view->setViewport({0, 0, uint32_t(resolution), uint32_t(resolution)});
     probe->view->setPostProcessingEnabled(false);
-    probe->view->setVisibleLayers(0xff, 1 | KINE_REFRACTIVE_LAYER);
+    probe->view->setVisibleLayers(0xff, 1 | KINE_REFRACTIVE_LAYER | KINE_HIDDEN_LAYER | KINE_HIDDEN_REFRACTIVE_LAYER);
     probe->capture = Texture::Builder()
             .width(resolution).height(resolution).levels(0xff)
             .sampler(Texture::Sampler::SAMPLER_CUBEMAP)

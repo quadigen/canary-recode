@@ -3,7 +3,7 @@ static std::array<float, 3> kine_sky_wicked_color(float dx, float dy, float dz,
         float sx, float sy, float sz, float intensity,
         float skyR, float skyG, float skyB,
         float horizonR, float horizonG, float horizonB,
-        float groundR, float groundG, float groundB) {
+        float groundR, float groundG, float groundB, bool stars = true) {
     constexpr float pi = 3.14159265358979323846f;
     constexpr float bottom = 6360.0f;
     constexpr float top = 6460.0f;
@@ -73,7 +73,7 @@ static std::array<float, 3> kine_sky_wicked_color(float dx, float dy, float dz,
                 physicallyScattered * 0.85f + background *
                 (0.15f + night * 0.25f), 0.0f, 1.0f);
     }
-    if (sy < -0.14f && dy > 0.02f) {
+    if (stars && sy < -0.14f && dy > 0.02f) {
         const float starVisibility = std::clamp((-sy - 0.14f) * 4.0f, 0.0f, 1.0f);
         const uint32_t ix = uint32_t(std::floor((dx + 1.0f) * 8192.0f));
         const uint32_t iy = uint32_t(std::floor((dy + 1.0f) * 8192.0f));

@@ -30,3 +30,5 @@ rays.SampleCount = 32
 | `SampleCount` | `24` | Number of samples along each view ray, from `8` to `48`. Higher values make narrow shafts smoother and cost more GPU time. |
 
 The last `SunRaysEffect` child of `Lighting` supplies the settings. Use the normal editor viewport or playtest to preview the effect. Keep `MaxDistance` sized to the space you want to light, since the sun occlusion map covers a local volume around the camera.
+
+For shafts over longer distances, use [`EpipolarScatteringEffect`](/docs/EpipolarScatteringEffect).

@@ -505,6 +505,7 @@ Object_Destroy :: proc(self: ^Object) {
 	}
 	for tag in self.tags {delete(tag)}
 	delete(self.tags)
+	self.tags = nil
 	if state := self.server_metadata; state != nil {
 		for name in state.attributes {delete(name)}
 		delete(state.attributes)
@@ -620,7 +621,10 @@ Is_A :: proc(self: ^Object, class_name: string) -> bool {
 
 class_has_name :: proc(class: ^Class_Info, class_name: string) -> bool {
 	for current := class; current != nil; current = current.parent {
-		if current.name == class_name {return true}
+		if len(current.name) == len(class_name) &&
+		   (raw_data(current.name) == raw_data(class_name) || current.name == class_name) {
+			return true
+		}
 	}
 	return false
 }

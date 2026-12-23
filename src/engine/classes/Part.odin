@@ -43,6 +43,12 @@ Part :: struct {
 	render_queued:                  u64,
 	render_slot:                    i32,
 	render_cell:                    rawptr,
+	snow_cframe:                    datatypes.CFrame,
+	snow_frame:                     u64,
+	snow_moved_at:                  f32,
+	snow_moving:                    bool,
+	assembly_anchored:              bool,
+	joint_driven:                   bool,
 }
 
 Part_Init :: proc() -> Part {
@@ -239,7 +245,9 @@ part_get :: proc(
 		vm.PushBoolean(L, part.castshadow)
 	case "Position":
 		datatypes.push_vector3(L, part.position)
-	case "AssemblyLinearVelocity", "Velocity":
+	case "AssemblyLinearVelocity":
+		datatypes.push_vector3(L, Part_Assembly_Velocity(part.object.signal_registry, object))
+	case "Velocity":
 		datatypes.push_vector3(L, Part_Linear_Velocity(part.object.signal_registry, object))
 	case "AssemblyAngularVelocity", "RotVelocity":
 		datatypes.push_vector3(L, Part_Angular_Velocity(part.object.signal_registry, object))
@@ -383,7 +391,13 @@ part_set :: proc(
 		part.cframe.x = v.x
 		part.cframe.y = v.y
 		part.cframe.z = v.z
-	case "AssemblyLinearVelocity", "Velocity":
+	case "AssemblyLinearVelocity":
+		Part_Set_Assembly_Velocity(
+			part.object.signal_registry,
+			object,
+			datatypes.Arg_Vector3(L, value_index),
+		)
+	case "Velocity":
 		Part_Set_Linear_Velocity(
 			part.object.signal_registry,
 			object,

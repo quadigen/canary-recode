@@ -287,7 +287,127 @@ test_handle_adornment_adornee_cleanup :: proc() {
 	assert(cylinder.adornee == nil, "CylinderHandleAdornment must forget a destroyed Adornee")
 }
 
+preview_mesh: k.KineFilamentMesh
+
+test_highlight_skips_viewport_scenes :: proc() {
+	script_vm := vm.New()
+	env: runtime.Environment
+	view: renderer.RendererObject
+	runtime.Environment_Init(&env, &script_vm, &view)
+	previous_provider := classes.Highlight_Part_Mesh_Provider
+	defer {
+		classes.Highlight_Part_Mesh_Provider = previous_provider
+		vm.Close(&script_vm)
+		runtime.Environment_Destroy(&env)
+	}
+	classes.Highlight_Part_Mesh_Provider = proc(
+		data_model: rawptr,
+		ctx: ^k.KineFilamentContext,
+		shape: enums.PartType,
+	) -> ^k.KineFilamentMesh {return &preview_mesh}
+
+	ok, err := vm.RunInternal(
+		&script_vm,
+		`
+local function part(parent)
+	local value = Instance.new("Part")
+	value.Anchored = true
+	value.Parent = parent
+	return value
+end
+
+local screen = Instance.new("ScreenGui", game.CoreGui)
+local preview = Instance.new("ViewportFrame", screen)
+local ghost = part(preview)
+local screenHighlight = Instance.new("Highlight", screen)
+screenHighlight.Name = "screenHighlight"
+local previewHighlight = Instance.new("Highlight", preview)
+previewHighlight.Name = "previewHighlight"
+local adorneeHighlight = Instance.new("Highlight", workspace)
+adorneeHighlight.Name = "adorneeHighlight"
+adorneeHighlight.Adornee = ghost
+
+local worldPart = part(workspace)
+local surface = Instance.new("SurfaceGui", worldPart)
+part(Instance.new("ViewportFrame", surface))
+local worldHighlight = Instance.new("Highlight", worldPart)
+worldHighlight.Name = "worldHighlight"
+`,
+		"highlight_viewport_scenes",
+	)
+	assert(ok, err)
+
+	ctx := classes.Class_Step_Context {
+		renderer        = &view,
+		viewport_height = 720,
+	}
+	seen := 0
+	for object in classes.Find_Class(&env.classes, "Highlight").instances {
+		expected := 0
+		if object.name == "worldHighlight" {expected = 2}
+		items: [dynamic]k.KineFilamentDrawItem
+		defer delete(items)
+		classes.highlight_collect(cast(^classes.Highlight)object, &ctx, &items)
+		fmt.assertf(
+			len(items) == expected,
+			"%s queued %d world draws, expected %d",
+			object.name,
+			len(items),
+			expected,
+		)
+		seen += 1
+	}
+	assert(seen == 4, "every Highlight in the scene must be checked")
+}
+
+test_selection_box_draws_edges :: proc() {
+	filament: k.KineFilamentContext
+	view := renderer.RendererObject {
+		Filament = &filament,
+	}
+	ctx := classes.Class_Step_Context {
+		renderer        = &view,
+		viewport_height = 720,
+	}
+	mesh, cube: k.KineFilamentMesh
+	box := classes.Highlight_Init()
+	box.object.class = &classes.SelectionBox_Class
+	box.fill_transparency = 1
+	box.outline_transparency = 0.9
+	box.line_thickness = 0.5
+	box.mesh_context = &filament
+	box.meshes[int(enums.PartType.Block)] = &cube
+	part := classes.Part {
+		cframe = datatypes.CFrame_Identity,
+		size   = {604, 2048, 604},
+	}
+	part.cframe.x = 40
+	items: [dynamic]k.KineFilamentDrawItem
+	defer delete(items)
+	classes.highlight_append_part_items(&box, &part, &mesh, &ctx, {40, 20, 0}, true, &items)
+
+	assert(len(items) == 12, "a SelectionBox outline must be the twelve edges of its box")
+	half := [3]f64{302, 1024, 302}
+	for item in items {
+		assert(item.mesh == &cube, "edges must be boxes even when the target is a mesh")
+		assert(item.materialKind == k.KINE_MAT_HIGHLIGHT_FILL_TOP)
+		expect_close(item.transmission, 0.1, "edge alpha")
+		center := [3]f64{item.worldPosition[0] - 40, item.worldPosition[1], item.worldPosition[2]}
+		extent := [3]f32{item.transform[0], item.transform[5], item.transform[10]}
+		on_boundary := 0
+		for axis in 0 ..< 3 {
+			if abs(abs(center[axis]) - half[axis]) < 0.001 {
+				on_boundary += 1
+				expect_close(extent[axis], 0.25, "edge half thickness")
+			}
+		}
+		assert(on_boundary == 2, "every edge must run along two faces of the box")
+	}
+}
+
 main :: proc() {
+	test_highlight_skips_viewport_scenes()
+	test_selection_box_draws_edges()
 	test_outline_draw_path()
 	test_box_meshpart_outline()
 	test_box_cloth_outline()

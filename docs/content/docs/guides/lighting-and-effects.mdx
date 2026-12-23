@@ -38,7 +38,7 @@ Lighting.ShadowMapSize = 2048
 
 Two objects decide what you see above the horizon: `Atmosphere` and `Clouds`.
 
-`Atmosphere` currently changes the sky through four properties: `SkyColor`, `HorizonColor`, `GroundColor`, and `SunIntensity`. Other atmosphere properties are stored but don't change the image, so don't spend time tuning `Density` or `Haze` yet.
+`Atmosphere` sets the sky through `SkyColor`, `HorizonColor`, `GroundColor`, and `SunIntensity`. `Haze` and `Glare` add a hazy horizon and a glow around the sun, and `Density` scales the distance fog. For the night, add a [`NightSkyEffect`](/docs/NightSkyEffect).
 
 ```lua
 local atmosphere = Lighting:FindFirstChild("Atmosphere")
@@ -209,6 +209,8 @@ In game, the expensive settings are:
 | `DynamicResolution` | Trades sharpness for frame rate by lowering resolution under load. |
 | `ResolutionScale` | Sets the floor for that drop, between `0.1` and `1`. |
 
+`SunRaysEffect` and `SSGIEffect` are calculated at half resolution and rebuilt along object edges, which looks the same and costs much less. The `Ultra` quality preset calculates them for every pixel.
+
 If you need a consistent image for screenshots or a stylized game, turn off `DynamicResolution` so the resolution doesn't change under load.
 
 ## A note on defaults
@@ -260,6 +262,10 @@ flare.Parent = lighting
 | `SkyLightEffect` | `Intensity` multiplies diffuse sky fill, including when a reflection probe is active. The default is `1`, and the range is `0` to `4`. The visible sky, specular reflections, and direct sun use their existing settings. |
 | `ColorGradingEffect` | `Shadows`, `Midtones`, and `Highlights` are linear RGB multipliers. Each defaults to white and combines with `ColorCorrectionEffect` and `ToneMappingEffect`. |
 | `LensFlareEffect` | Uses the renderer's screen-space bloom pass. Enable `BloomEffect` and place a bright source in view. Set `Starburst`, `ChromaticAberration`, `GhostCount`, `GhostSpacing`, `GhostThreshold`, `HaloThickness`, `HaloRadius`, and `HaloThreshold` to shape the flare. |
+| [`ColorLUTEffect`](/docs/ColorLUTEffect) | Recolors the picture with a `.cube` table. |
+| [`EpipolarScatteringEffect`](/docs/EpipolarScatteringEffect) | Long sun shafts through the air. |
+| [`CausticsEffect`](/docs/CausticsEffect) | Moving light patterns under water. |
+| `TemporalAntiAliasingEffect` | `Upscaling`, from `1` to `3`, renders the 3D view at a lower resolution and rebuilds the full one over several frames. `1.5` renders two thirds of the width and height. |
 
 The fast editor viewport skips these effects. Check the look in a normal viewport or playtest.
 

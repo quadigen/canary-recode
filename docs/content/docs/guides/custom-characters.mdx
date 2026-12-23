@@ -124,6 +124,10 @@ You can also put scripts directly inside the `StarterCharacter` model. They are 
 
 When a child from `StarterCharacterScripts` has the same name as a direct child already in the custom character, the existing character child is kept and the starter-script copy is skipped. Give your scripts unique names unless you're deliberately supplying your own version of a template child.
 
+## Animate limbs made of parts
+
+Join separate limb parts to the root with [`Motor6D`](/docs/Motor6D) and move them by setting `Transform`. To swap a player's character while the game runs, set `player.Character` from a server script; see [Players](/docs/services/Players).
+
 ## Test a spawn
 
 Add a `SpawnLocation` to `Workspace`, or add a `Part` named `Spawn` directly under `Workspace`. The character service uses a spawn location when one is available; otherwise, it falls back to its default spawn position.

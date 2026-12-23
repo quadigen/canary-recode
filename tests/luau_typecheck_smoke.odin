@@ -33,9 +33,46 @@ local function resolve(context, operation, name)
 	end
 end
 
+local longestStep = 0
+local function step(callback)
+	local started = os.clock()
+	local a, b = callback()
+	longestStep = math.max(longestStep, os.clock() - started)
+	return a, b
+end
+
+local function finish(id)
+	local deadline = os.clock() + 20
+	while os.clock() < deadline do
+		local status, result = step(function()
+			return service:PollTypeCheck(id, resolve)
+		end)
+		if status ~= "Pending" then
+			assert(status == "Done", status)
+			return result
+		end
+	end
+	error("The background check did not finish")
+end
+
+local function background(source)
+	return finish(step(function()
+		return service:BeginTypeCheck(source)
+	end))
+end
+
+local function describe(diagnostics)
+	local lines = {}
+	for _, d in ipairs(diagnostics) do
+		table.insert(lines, table.concat({ d.Kind, d.Line, d.Column, d.EndLine, d.EndColumn, d.Message, d.Rule or "" }, "|"))
+	end
+	return table.concat(lines, "\n")
+end
+
 local function check(source, count)
 	local result = service:TypeCheck(source, resolve)
 	assert(type(result) == "table")
+	assert(describe(background(source)) == describe(result), "The background check differs for " .. source)
 	local diagnostics = {}
 	for _, diagnostic in ipairs(result) do
 		if diagnostic.Kind ~= "Lint warning" then
@@ -122,6 +159,26 @@ assert(hasLint("--!optimize 9\nreturn 1", "CommentDirective"))
 assert(hasLint("local x = 1\n--!native\nreturn x", "CommentDirective"))
 assert(not hasLint("--!strict\n--!optimize 2\n--!native\nreturn 1", "CommentDirective"))
 check("--!nolint\nlocal a: number = false", 1)
+
+local large = {}
+for i = 1, 3000 do
+	table.insert(large, ("local function f%d(a, b) local t = { x = a, y = b } return t.x + t.y * %d end"):format(i, i))
+end
+large = table.concat(large, "\n")
+longestStep = 0
+assert(type(background(large)) == "table")
+assert(longestStep < 0.05, ("A background check held the caller for %.0f ms"):format(longestStep * 1000))
+
+local replaced = service:BeginTypeCheck(large)
+local latest = service:BeginTypeCheck("local a: number = true")
+assert(latest ~= replaced)
+local replacedStatus, replacedResult = service:PollTypeCheck(replaced, resolve)
+assert(replacedStatus == "Replaced" and replacedResult == nil)
+assert(#finish(latest) == 2)
+assert(service:BeginTypeCheck(string.rep(" ", 512 * 1024 + 1)) == nil)
+
+local unanswered = service:BeginTypeCheck(import .. "print(m)")
+assert(unanswered)
 `,
 		"luau_typecheck_smoke",
 	)

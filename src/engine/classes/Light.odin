@@ -1,6 +1,7 @@
 package classes
 
 import "core:math"
+import "core:strings"
 
 import kineffi "../bindings"
 import datatypes "../datatypes"
@@ -44,6 +45,13 @@ Light :: struct {
 	shadows:        bool,
 	native_id:      i32,
 	native_context: ^kineffi.KineFilamentContext,
+	cookie:         string,
+	ies_profile:    string,
+	mask_error:     string,
+	mask_dirty:     bool,
+	mask_applied:   bool,
+	mask_native_id: i32,
+	mask_up:        [3]f32,
 }
 
 
@@ -78,6 +86,7 @@ Light_Init :: proc(class: ^Class_Info, name: string) -> Light {
 		enabled = true,
 		shadows = false,
 		native_id = -1,
+		mask_native_id = -1,
 	}
 }
 
@@ -321,6 +330,13 @@ sync_point_light :: proc(light: ^PointLight, ctx: ^Class_Step_Context) {
 	kineffi.Kine_Filament_SetShadowLight(filament, light.native_id, light.shadows)
 
 	kineffi.Kine_Filament_SetEnabledLight(filament, light.native_id, true)
+
+	light_sync_mask(
+		&light.light,
+		filament,
+		datatypes.CFrame_VectorToWorldSpace(part.cframe, {0, 0, -1}),
+		false,
+	)
 }
 
 
@@ -407,6 +423,16 @@ sync_spot_light :: proc(light: ^SpotLight, ctx: ^Class_Step_Context) {
 	kineffi.Kine_Filament_SetShadowLight(filament, light.native_id, light.shadows)
 
 	kineffi.Kine_Filament_SetEnabledLight(filament, light.native_id, true)
+
+	light_sync_mask(
+		&light.light,
+		filament,
+		datatypes.CFrame_VectorToWorldSpace(
+			part.cframe,
+			light.face == .Top || light.face == .Bottom ? {0, 0, -1} : {0, 1, 0},
+		),
+		true,
+	)
 }
 
 
@@ -597,6 +623,15 @@ light_get :: proc(
 	case "Shadows":
 		vm.PushBoolean(L, light.shadows)
 
+	case "Cookie":
+		vm.PushString(L, light.cookie)
+
+	case "IESProfile":
+		vm.PushString(L, light.ies_profile)
+
+	case "LastError":
+		vm.PushString(L, light.mask_error)
+
 	case:
 		return false
 	}
@@ -632,6 +667,13 @@ light_set :: proc(
 	case "Shadows":
 		light.shadows = vm.ArgBoolean(L, value_index)
 
+	case "Cookie", "IESProfile":
+		field := key == "Cookie" ? &light.cookie : &light.ies_profile
+		path := strings.clone(vm.ArgString(L, value_index))
+		delete(field^)
+		field^ = path
+		light.mask_dirty = true
+
 	case:
 		return false
 	}
@@ -651,6 +693,7 @@ point_light_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	light := cast(^PointLight)object
 
 	light_remove_native(&light.light, renderer)
+	light_free_mask(&light.light)
 
 	Object_Destroy(object)
 	free(light)
@@ -724,6 +767,7 @@ spot_light_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	light := cast(^SpotLight)object
 
 	light_remove_native(&light.light, renderer)
+	light_free_mask(&light.light)
 
 	Object_Destroy(object)
 	free(light)
@@ -821,6 +865,7 @@ surface_light_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 
 	light_remove_native(&light.light, renderer)
 	surface_light_remove_area(light, renderer)
+	light_free_mask(&light.light)
 
 	Object_Destroy(object)
 	free(light)
@@ -918,9 +963,17 @@ light_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	light := cast(^Light)object
 
 	light_remove_native(light, renderer)
+	light_free_mask(light)
 
 	Object_Destroy(object)
 	free(light)
+}
+
+
+light_free_mask :: proc(light: ^Light) {
+	delete(light.cookie)
+	delete(light.ies_profile)
+	delete(light.mask_error)
 }
 
 
@@ -932,6 +985,11 @@ light_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.color = src.color
 	dst.enabled = src.enabled
 	dst.shadows = src.shadows
+	delete(dst.cookie)
+	delete(dst.ies_profile)
+	dst.cookie = strings.clone(src.cookie)
+	dst.ies_profile = strings.clone(src.ies_profile)
+	dst.mask_dirty = true
 
 	dst.native_id = -1
 	dst.native_context = nil
@@ -963,7 +1021,16 @@ Register_PointLight :: proc(registry: ^Registry) {
 		_step = point_light_step,
 		_step_phase = .Render_3D,
 		clone = point_light_clone,
-		properties = []string{"Brightness", "Color", "Enabled", "Range", "Shadows"},
+		properties = []string {
+			"Brightness",
+			"Color",
+			"Enabled",
+			"Range",
+			"Shadows",
+			"Cookie",
+			"IESProfile",
+			"LastError",
+		},
 	)
 }
 
@@ -987,6 +1054,9 @@ Register_SpotLight :: proc(registry: ^Registry) {
 			"Face",
 			"Range",
 			"Shadows",
+			"Cookie",
+			"IESProfile",
+			"LastError",
 		},
 	)
 }

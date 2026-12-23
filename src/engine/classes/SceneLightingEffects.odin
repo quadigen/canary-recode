@@ -63,6 +63,20 @@ WeatherEffect_Class := Class_Info {
 	parent = &LightingEffect_Class,
 }
 
+NightSkyEffect_Class := Class_Info {
+	name   = "NightSkyEffect",
+	parent = &LightingEffect_Class,
+}
+
+EpipolarScatteringEffect_Class := Class_Info {
+	name   = "EpipolarScatteringEffect",
+	parent = &LightingEffect_Class,
+}
+
+CausticsEffect_Class := Class_Info {
+	name   = "CausticsEffect",
+	parent = &LightingEffect_Class,
+}
 
 Scene_Lighting_Effect :: struct {
 	using effect: LightingEffect,
@@ -106,10 +120,52 @@ Scene_Lighting_Effects := [?]Scene_Lighting_Effect_Definition {
 	{
 		&WeatherEffect_Class,
 		23,
-		4,
-		{"Wetness", "Puddles", "Rain", "Snow"},
-		{0.7, 0.45, 0.6, 0, 0, 0, 0, 0, 0},
-		{1, 1, 1, 1},
+		5,
+		{"Wetness", "Puddles", "Rain", "Snow", "SnowDepth"},
+		{0.7, 0.45, 0.6, 0, 0.8, 0, 0, 0, 0},
+		{1, 1, 1, 1, 4},
+	},
+	{
+		&NightSkyEffect_Class,
+		25,
+		9,
+		{
+			"StarBrightness",
+			"StarDensity",
+			"Twinkle",
+			"MoonSize",
+			"MoonPhase",
+			"MoonBrightness",
+			"Aurora",
+			"AuroraSpeed",
+			"AuroraHue",
+		},
+		{1, 0.5, 0.5, 3, 0.35, 1, 0, 1, 0.35},
+		{8, 1, 1, 30, 1, 8, 4, 8, 1},
+	},
+	{
+		&EpipolarScatteringEffect_Class,
+		27,
+		7,
+		{
+			"Intensity",
+			"Density",
+			"Anisotropy",
+			"MaxDistance",
+			"StepCount",
+			"LineCount",
+			"SampleCount",
+		},
+		{1, 0.01, 0.6, 160, 64, 512, 256, 0, 0},
+		{10, 1, 0.95, 512, 128, 2048, 1024},
+	},
+	{
+		&CausticsEffect_Class,
+		26,
+		5,
+		{"Intensity", "Scale", "Speed", "WaterLevel", "MaxDepth"},
+		{0.6, 6, 1, 0, 40, 0, 0, 0, 0},
+		{4, 200, 8, 100000, 1000},
 	},
 	{
 		&DDGIEffect_Class,
@@ -304,11 +360,20 @@ scene_lighting_set :: proc(
 				if number < 0 {number += 360}
 			case "Elevation":
 				number = clamp(number, -90, 90)
+			case "WaterLevel":
+				number = clamp(number, -100000, 100000)
+			case "Scale":
+				number = clamp(number, 0.25, f64(definition.numeric_max[index]))
+			case "LineCount":
+				number = math.floor(clamp(number, 0, f64(definition.numeric_max[index])))
+				if number > 0 {number = max(number, 32)}
+			case "StepCount":
+				number = math.floor(clamp(number, 4, f64(definition.numeric_max[index])))
 			case "MinExposure", "MaxExposure":
 				number = clamp(number, -8, 8)
 			case:
 				minimum :=
-					key == "BilateralThreshold" ? 0.001 : ((key == "ProbeCountX" || key == "ProbeCountY" || key == "ProbeCountZ") ? 2 : ((key == "ProbesPerFrame" || key == "ProbeSpacing" || key == "MaxDistance" || key == "SliceCount" || key == "StepsPerSlice") ? 1 : ((key == "SampleCount" || key == "RaysPerProbe") ? 4 : 0)))
+					object.class == &EpipolarScatteringEffect_Class && key == "SampleCount" ? 16 : key == "BilateralThreshold" ? 0.001 : ((key == "ProbeCountX" || key == "ProbeCountY" || key == "ProbeCountZ") ? 2 : ((key == "ProbesPerFrame" || key == "ProbeSpacing" || key == "MaxDistance" || key == "SliceCount" || key == "StepsPerSlice") ? 1 : ((key == "SampleCount" || key == "RaysPerProbe") ? 4 : 0)))
 				number = clamp(number, minimum, f64(definition.numeric_max[index]))
 				if key == "ProbeCountX" ||
 				   key == "ProbeCountY" ||
@@ -401,7 +466,72 @@ WeatherEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) 
 	return scene_lighting_construct(&WeatherEffect_Class)
 }
 
+NightSkyEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+	return scene_lighting_construct(&NightSkyEffect_Class)
+}
+
+EpipolarScatteringEffect_construct :: proc(
+	renderer: ^Renderer_Object,
+	data_model: rawptr,
+) -> ^Object {
+	return scene_lighting_construct(&EpipolarScatteringEffect_Class)
+}
+
+CausticsEffect_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+	return scene_lighting_construct(&CausticsEffect_Class)
+}
+
 Register_Scene_Lighting_Effects :: proc(registry: ^Registry) {
+	Register_Class(
+		registry,
+		&NightSkyEffect_Class,
+		NightSkyEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {
+			"Enabled",
+			"StarBrightness",
+			"StarDensity",
+			"Twinkle",
+			"MoonSize",
+			"MoonPhase",
+			"MoonBrightness",
+			"Aurora",
+			"AuroraSpeed",
+			"AuroraHue",
+		},
+	)
+	Register_Class(
+		registry,
+		&EpipolarScatteringEffect_Class,
+		EpipolarScatteringEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {
+			"Enabled",
+			"Intensity",
+			"Density",
+			"Anisotropy",
+			"MaxDistance",
+			"StepCount",
+			"LineCount",
+			"SampleCount",
+		},
+	)
+	Register_Class(
+		registry,
+		&CausticsEffect_Class,
+		CausticsEffect_construct,
+		lighting_effect_destroy,
+		get = scene_lighting_get,
+		set = scene_lighting_set,
+		clone = scene_lighting_clone,
+		properties = {"Enabled", "Intensity", "Scale", "Speed", "WaterLevel", "MaxDepth"},
+	)
 	Register_Class(
 		registry,
 		&VolumetricLightEffect_Class,
@@ -440,7 +570,7 @@ Register_Scene_Lighting_Effects :: proc(registry: ^Registry) {
 		get = scene_lighting_get,
 		set = scene_lighting_set,
 		clone = scene_lighting_clone,
-		properties = {"Enabled", "Wetness", "Puddles", "Rain", "Snow"},
+		properties = {"Enabled", "Wetness", "Puddles", "Rain", "Snow", "SnowDepth"},
 	)
 	Register_Class(
 		registry,

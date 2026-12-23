@@ -1,0 +1,22 @@
+material {
+    name : kine_rain_cover,
+    shadingModel : unlit,
+    blending : opaque,
+    culling : none,
+    instanced : true,
+    variables : [ coverKind ],
+    parameters : [ { type : int, name : waterCount } ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        material.coverKind = vec4(getInstanceIndex() < materialParams.waterCount ? 0.0 : 1.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(1.0, 1.0, 1.0, variable_coverKind.x > 0.5 ? 1.0 : 0.0);
+    }
+}

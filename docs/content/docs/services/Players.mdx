@@ -71,7 +71,7 @@ A `Player` is an `Instance` and a child of the `Players` service. You don't crea
 | --- | --- | --- | --- | --- |
 | `UserId` | `number` | Read-only | Assigned on creation | The player's user ID. |
 | `DisplayName` | `string` | Read-only | The player's `Name` | Currently returns `Name`, not a separate display name. |
-| `Character` | `Model?` | Read-only | `nil` | The player's current character, or `nil` when none is loaded. |
+| `Character` | `Model?` | Read/write on the server | `nil` | The player's current character, or `nil` when none is loaded. Clients can read it but not set it. |
 | `CurrentScene` | `string` | Read-only | `"main"` | The scene this player is currently in. |
 | `WalkSpeed` | `number` | Read/write | `16` | Movement speed. Must be between `0` and `100`. |
 | `JumpPower` | `number` | Read/write | `22` | Jump strength. Must be between `0` and `100`. |
@@ -140,6 +140,33 @@ end)
 ```
 
 `CharacterRemoving` fires with the outgoing character before the new one is assigned. If the player may already have a character by the time your code runs, check `player.Character` in addition to connecting `CharacterAdded`, or you'll miss the first spawn.
+
+## Changing a character
+
+A server script can give a player a different character at any time. The player keeps the same `Player` object, and every client sees the change.
+
+```lua
+local ServerStorage = game:GetService("ServerStorage")
+
+local function becomeRobot(player)
+    local old = player.Character
+    local robot = ServerStorage.Robot:Clone()
+    if old then
+        robot:PivotTo(old:GetPivot())
+    end
+
+    player.Character = robot
+    if old then
+        old:Destroy()
+    end
+end
+```
+
+The model needs a `Part` named `HumanoidRootPart` directly inside it. It gets a `CharacterController`, a `Humanoid`, and the `StarterCharacterScripts` if it doesn't have them, becomes a `CharacterModel`, and is placed in `Workspace` when it has no parent.
+
+The old character isn't destroyed. It stays in the world as an ordinary `Model` until you remove it. Setting `Character` to `nil` leaves the player without one.
+
+Setting `Character` raises an error when a client does it, when the model has no `HumanoidRootPart`, when it already belongs to another player, or when it's stored outside `Workspace`. Clone a stored model first.
 
 ## Server and client differences
 

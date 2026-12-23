@@ -63,7 +63,7 @@ The part must be unanchored. The impulse is in mass units, so a heavier part mov
 crate.AssemblyLinearVelocity = Vector3.new(0, 20, 0)
 ```
 
-`AssemblyLinearVelocity` and `AssemblyAngularVelocity` apply to the whole assembly, not just the one part. Setting `CFrame` teleports the part and overrides the simulation for that step, which is fine for respawns and bad for movement you want physics to resolve.
+`AssemblyLinearVelocity` and `AssemblyAngularVelocity` apply to the whole assembly, not just the one part. An assembly is every part joined by `WeldConstraint`, `Weld`, or `Motor6D`; parts joined by other constraints, including `RigidConstraint`, are separate assemblies. Setting `CFrame` teleports the part and overrides the simulation for that step, which is fine for respawns and bad for movement you want physics to resolve.
 
 ## Per-frame forces
 
@@ -114,6 +114,7 @@ Constraints connect two `Attachment` objects and let the solver handle the relat
 | `RopeConstraint` | Maximum separation distance with an optional rendered rope. |
 | `SpringConstraint` | Spring force with stiffness, damping, and optional limits. |
 | `WeldConstraint` | Rigid connection between two parts. |
+| `Motor6D` | Rigid connection that scripts can animate. |
 | `VectorForce` | Constant force applied through an attachment. |
 
 A simple hinged door:

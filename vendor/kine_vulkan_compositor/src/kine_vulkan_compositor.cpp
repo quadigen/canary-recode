@@ -2706,6 +2706,24 @@ struct KineFrameFlow {
 
 static int32_t kine_vk_end_step(KineFrameFlow& flow, uint32_t step);
 
+static bool kine_vk_limit_queued_frames(KineVulkanCompositor* c)
+{
+    if (c->offscreen || c->timingSerial < 2) return true;
+    for (auto& frame : c->frames) {
+        for (auto& slot : frame.slots) {
+            if (!slot.inFlight || slot.timingSerial != c->timingSerial - 1) continue;
+            const auto status = kine_vk_profile_call(c, "Vulkan Fence Wait", [&] {
+                return kine_vk_retire_fence(c, slot.finished, true);
+            });
+            if (status == VK_SUCCESS) return true;
+            if (status == VK_ERROR_DEVICE_LOST) c->device_lost = true;
+            kine_vk_set_error(c, "waiting for an earlier frame failed");
+            return false;
+        }
+    }
+    return true;
+}
+
 static int32_t kine_vk_begin_acquire(KineFrameFlow& flow)
 {
     auto* compositor = flow.compositor;
@@ -2714,6 +2732,7 @@ static int32_t kine_vk_begin_acquire(KineFrameFlow& flow)
     compositor->presentWaitNs = 0;
     if ((!compositor->offscreen && !compositor->overlapPresent && !kine_vk_drain_present(compositor)) ||
         compositor->needsResize) return 0;
+    if (!kine_vk_limit_queued_frames(compositor)) return 0;
 
     auto vkAcquireNextImageKHR = compositor->wsiBackend.acquire ? nullptr :
         kine_vk_device_proc<PFN_vkAcquireNextImageKHR>(compositor, "vkAcquireNextImageKHR");

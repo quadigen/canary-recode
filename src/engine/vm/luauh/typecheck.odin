@@ -12,6 +12,10 @@ when TYPECHECK_AVAILABLE {
 	foreign analysis {
 		@(link_name = "kine_luau_typecheck")
 		luau_typecheck :: proc "c" (L: ^lua_State, source: cstring, size: uintptr, resolver: i32) -> i32 ---
+		@(link_name = "kine_luau_typecheck_begin")
+		luau_typecheck_begin :: proc "c" (source: cstring, size: uintptr) -> u32 ---
+		@(link_name = "kine_luau_typecheck_poll")
+		luau_typecheck_poll :: proc "c" (L: ^lua_State, id: u32, resolver: i32) -> i32 ---
 		@(link_name = "kine_luau_api_definitions")
 		luau_api_definitions :: proc "c" (L: ^lua_State) -> i32 ---
 		@(link_name = "kine_luau_exported_types")

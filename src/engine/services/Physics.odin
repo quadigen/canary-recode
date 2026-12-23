@@ -26,6 +26,9 @@ Physics_Body :: struct {
 	can_collide:                    bool,
 	remote:                         bool,
 	script_moved:                   bool,
+	assembly_anchored:              bool,
+	assembly:                       int,
+	velocity_requests:              bit_set[Physics_Velocity_Request],
 	gravity:                        datatypes.Vector3,
 	gravity_factor:                 f32,
 	motion_properties:              kineffi.JPH_MotionPropertiesRef,
@@ -68,6 +71,11 @@ Physics :: struct {
 	max_linear_speed:             f32,
 	step_clamp:                   f32,
 	weld_groups_dirty:            bool,
+	weld_revision:                u64,
+	assemblies:                   [dynamic]Physics_Assembly,
+	assembly_members:             [dynamic]kineffi.JPH_AssemblyMember,
+	assembly_solvers:             [dynamic]kineffi.JPH_AssemblyRef,
+	assembly_links:               [dynamic]Physics_Assembly_Link,
 	weld_groups:                  map[kineffi.JPH_BodyID]kineffi.JPH_BodyID,
 	scratch_parts:                [dynamic]^classes.Part,
 	scratch_parts_workspace:      ^classes.Object,
@@ -196,6 +204,9 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	delete(service.cloth_candidates)
 	delete(service.cloth_jobs)
 
+	physics_release_assembly_solvers(service)
+	delete(service.assembly_solvers)
+	delete(service.assembly_links)
 	for body in service.bodies {physics_destroy_body(service, body, false)}
 
 	physics_destroy_terrain_body(service)
@@ -204,6 +215,8 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	delete(service.terrain_body_ids)
 	delete(service.body_to_part)
 	delete(service.weld_groups)
+	delete(service.assemblies)
+	delete(service.assembly_members)
 	delete(service.character_capsules)
 	delete(service.deformable_contacts)
 	delete(service.previous_deformable_contacts)

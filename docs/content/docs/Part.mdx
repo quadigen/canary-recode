@@ -46,7 +46,7 @@ Parts default to anchored, so they stay where you put them until you turn `Ancho
 | `CanTouch` | `boolean` | Read/write | `true` | Whether the part reports contact through `Touched`, `TouchEnded`, `CollisionBegan` and `CollisionEnded`. |
 | `CastShadow` | `boolean` | Read/write | `true` | Whether the part casts a shadow. |
 | `CollisionGroup` | `string` | Read/write | `"Default"` | Name of the collision group the part belongs to. |
-| `AssemblyLinearVelocity` | `Vector3` | Read/write | Zero | Linear velocity of the part's assembly. `Velocity` is an alias. |
+| `AssemblyLinearVelocity` | `Vector3` | Read/write | Zero | Linear velocity of the assembly's center of mass. Setting it moves every welded part. `Velocity` is the velocity of this part alone when read, and also moves the whole assembly when set. |
 | `AssemblyAngularVelocity` | `Vector3` | Read/write | Zero | Angular velocity of the assembly. `RotVelocity` is an alias. |
 
 `Size` rejects non-positive components with an error. Set `Transparency` rather than scaling to zero when you want to hide a part, because a zero-sized part isn't valid.

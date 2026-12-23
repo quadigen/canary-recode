@@ -33,6 +33,9 @@ LIGHTING_WICKED_SATURATION :: 0.94
 Lighting :: struct {
 	using service:                  Service,
 	sun_rays_distance:              f32,
+	rain_reach:                     f32,
+	snow_depth:                     f32,
+	snow_frame:                     u64,
 	sun_rays_animated:              bool,
 	call_count:                     i64,
 	applied_context:                ^kineffi.KineFilamentContext,
@@ -359,6 +362,12 @@ lighting_effects_fingerprint :: proc(service: ^Lighting, effects: Lighting_Effec
 		hash = lighting_hash_color3(hash, atmosphere.horizon_color)
 		hash = lighting_hash_color3(hash, atmosphere.ground_color)
 		hash = lighting_hash_f64(hash, atmosphere.sun_intensity)
+		hash = lighting_hash_color3(hash, atmosphere.color)
+		hash = lighting_hash_color3(hash, atmosphere.decay)
+		hash = lighting_hash_f64(hash, atmosphere.density)
+		hash = lighting_hash_f64(hash, atmosphere.offset)
+		hash = lighting_hash_f64(hash, atmosphere.haze)
+		hash = lighting_hash_f64(hash, atmosphere.glare)
 	}
 	if bloom := effects.bloom; bloom != nil {
 		hash = lighting_hash_bool(hash, bloom.enabled)
@@ -766,6 +775,7 @@ Lighting_Apply :: proc(
 	}
 
 
+	render_settings_apply_culling(rs, filament, potato)
 	fingerprint := lighting_effects_fingerprint(service, effects)
 	fingerprint = lighting_hash_mix(fingerprint, lighting_advanced_fingerprint(service))
 	fingerprint = lighting_hash_bool(fingerprint, effects_fast)
@@ -833,6 +843,8 @@ Lighting_Apply :: proc(
 	vignette := effects.vignette
 
 	profile := lighting_sun_profile(service, atmosphere)
+
+	lighting_apply_sky_effects(service, filament, atmosphere, effects_fast)
 
 	if service.sky_hash != sky_hash || service.applied_context != filament {
 		service.sky_uploaded = classes.Sky_Upload(sky, filament)
@@ -919,7 +931,10 @@ Lighting_Apply :: proc(
 	)
 
 
-	when ODIN_OS != .JS {kineffi.Kine_Filament_SetAdaptiveShadowResolution(filament, preset.adaptive_shadows)}
+	when ODIN_OS != .JS {
+		kineffi.Kine_Filament_SetAdaptiveShadowResolution(filament, preset.adaptive_shadows)
+		kineffi.Kine_Filament_SetHalfResolutionLighting(filament, service.quality_preset != .Ultra)
+	}
 	kineffi.Kine_Filament_SetDynamicResolution(
 		filament,
 		preset.dynamic_resolution,
@@ -987,6 +1002,7 @@ Lighting_Apply :: proc(
 	}
 
 
+	lighting_apply_color_lut(service, filament, effects_fast)
 	night_lift := (1.0 - f64(profile.daylight)) * 0.15
 	if color != nil && color.enabled && !effects_fast {
 		kineffi.Kine_Filament_SetColorGrading(
@@ -1025,6 +1041,13 @@ Lighting_Apply :: proc(
 		!effects_fast &&
 		service.quality_preset != .Low
 	service.sun_rays_distance = 0
+	service.rain_reach = 0
+	service.snow_depth = 0
+	if weather := lighting_scene_effect(service, &classes.WeatherEffect_Class);
+	   weather != nil && weather.enabled && !effects_fast {
+		if weather.values[2] > 0 || weather.values[3] > 0 {service.rain_reach = 80}
+		service.snow_depth = weather.values[3] * weather.values[4]
+	}
 	service.sun_rays_animated = false
 	if rays_enabled {
 		ray_values = {
@@ -1036,6 +1059,10 @@ Lighting_Apply :: proc(
 		}
 		service.sun_rays_distance = ray_values[3]
 		service.sun_rays_animated = ray_values[2] > 0
+	}
+	if epipolar := lighting_scene_effect(service, &classes.EpipolarScatteringEffect_Class);
+	   epipolar != nil && epipolar.enabled && !fast_viewport && profile.intensity > 0 {
+		service.sun_rays_distance = max(service.sun_rays_distance, epipolar.values[3])
 	}
 	kineffi.Kine_Filament_SetAdvancedEffect(
 		filament,

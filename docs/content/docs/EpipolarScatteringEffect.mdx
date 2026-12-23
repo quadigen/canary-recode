@@ -1,0 +1,38 @@
+---
+title: EpipolarScatteringEffect
+description: Long, smooth sun shafts through the air using epipolar sampling.
+---
+
+`EpipolarScatteringEffect` lights the air with sunlight and lets buildings, trees, and window frames cut shafts into it. It follows the sun from `ClockTime` or a `SunLightEffect`, and it reaches much further than `SunRaysEffect`.
+
+Sun shafts change quickly across the beams and slowly along them. The effect samples the air along lines that spread out from the sun on the screen, then rebuilds the full picture from those samples. That gives many steps per ray for the cost of a small image. Pixels at the edges of objects, where the samples don't fit, are computed directly.
+
+## Example
+
+```lua
+local scattering = Instance.new("EpipolarScatteringEffect")
+scattering.Density = 0.015
+scattering.MaxDistance = 200
+scattering.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. |
+| `Intensity` | number | 1 | 0–10 | Brightness of the lit air. |
+| `Density` | number | 0.01 | 0–1 | How much light the air scatters per stud. |
+| `Anisotropy` | number | 0.6 | 0–0.95 | How strongly the light gathers around the sun. `0` is even in every direction. |
+| `MaxDistance` | number | 160 | 1–512 | Distance in studs that is lit and shadowed. |
+| `StepCount` | number | 64 | 4–128 | Steps along each ray. |
+| `LineCount` | number | 512 | 0, or 32–2048 | Lines around the sun. More lines keep narrow shafts sharp. `0` computes every pixel directly, which is slow and meant for comparison. |
+| `SampleCount` | number | 256 | 16–1024 | Samples along each line. |
+
+## Notes
+
+- Shadows come from one map that covers `MaxDistance` in every direction. A larger distance makes the edges of the shafts softer.
+- Only opaque parts that cast shadows block the light. Clouds don't.
+- Use either this effect or `SunRaysEffect`. With both enabled, the light adds up. `SunRaysEffect` has floating dust; this effect doesn't.
+- The effect fades out when the sun sets, and the fast editor viewport omits it.
+- Web builds haven't been verified.

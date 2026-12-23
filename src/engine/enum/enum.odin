@@ -300,6 +300,12 @@ AlphaMode :: enum {
 	Opaque       = 3,
 }
 
+MaterialShading :: enum {
+	Standard = 0,
+	Hair     = 1,
+	Eye      = 2,
+}
+
 AnalyticsCustomFieldKeys :: enum {
 	CustomField01 = 0,
 	CustomField02 = 1,

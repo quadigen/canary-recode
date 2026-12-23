@@ -207,7 +207,7 @@ static bool kine_xr_eye(KineFilamentContext *ctx, KineXR &x, KineXREye &e, const
     e.view->setCamera(e.camera);e.view->setScene(ctx->scene);e.view->setRenderTarget(e.target);
     e.view->setViewport({0,0,e.width,e.height});
     e.view->setPostProcessingEnabled(false); // no desktop post-process in the eyes
-    e.view->setVisibleLayers(0xff,0xff);
+    e.view->setVisibleLayers(0xff,uint8_t(~KINE_RAIN_COVER_LAYER));
     return true;
 }
 static bool kine_xr_panel_init(KineXR &x) {

@@ -31,7 +31,7 @@ physics_collect_constraint_steps :: proc(
 					break
 				}
 			}
-		} else if classes.Is_A_Class(child, &classes.Weld_Class) {
+		} else if classes.Is_A_Class(child, &classes.JointInstance_Class) {
 			append(steps, Physics_Cached_Constraint{child, classes.Weld_step})
 		} else if classes.Is_A_Class(child, &classes.BodyGyro_Class) {
 			append(steps, Physics_Cached_Constraint{child, classes.BodyGyro_step})
@@ -131,7 +131,7 @@ Physics_Apply_Aerodynamics :: proc(
 	options := Aerodynamics_Options(aerodynamics)
 
 	for &body in service.bodies {
-		if body.body_id == kineffi.JPH_BODY_ID_INVALID || body.anchored || body.remote {
+		if body.body_id == kineffi.JPH_BODY_ID_INVALID || body.anchored || body.assembly_anchored || body.remote {
 			continue
 		}
 
@@ -184,6 +184,7 @@ physics_apply_part_gravity :: proc(service: ^Physics) {
 		if body.object == nil ||
 		   body.object.destroyed ||
 		   body.anchored ||
+		   body.assembly_anchored ||
 		   body.remote ||
 		   body.body_id == kineffi.JPH_BODY_ID_INVALID {continue}
 		velocity: kineffi.JPH_Vec3
@@ -333,7 +334,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 		}
 	}
 	Physics_StepConstraints(workspace, service, clamp(delta_time, 0, 0.1))
-	physics_sync_weld_groups(service, &workspace.object)
+	physics_sync_assemblies(service, &workspace.object)
 	physics_sync_excluded_pairs(service, &workspace.object)
 	aerodynamics := cast(^Aerodynamics)Service_Get_Service(&service.service, "Aerodynamics")
 	Physics_Apply_Water(service, step_time, aerodynamics)
@@ -350,9 +351,10 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 		needed := int(math.ceil(f64(service.max_linear_speed * step_time) / 2.0))
 		steps = clamp(max(steps, needed), 1, MAX_COLLISION_SUBSTEPS)
 	}
+	physics_begin_assemblies(service, step_time / f32(max(steps, 1)))
 	jolt.System_Step(&service.system, step_time, i32(steps))
+	physics_end_assemblies(service)
 	physics_read_softbodies(service)
-	physics_project_weld_assemblies(service, &workspace.object)
 
 	tracy.ZoneNC("Jolt Drain", 0xE06C75)
 	Physics_Drain_Contacts(service)

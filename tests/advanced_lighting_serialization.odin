@@ -4,8 +4,12 @@ import engine_runtime "../src/engine/runtime"
 import serializer "../src/engine/serializer"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:os"
 
 main :: proc() {
+	cube :: "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+	assert(os.write_entire_file("build/ve-serialize.cube", transmute([]u8)string(cube)) == nil)
+	assert(os.write_entire_file("build/ve-serialize.ies", transmute([]u8)string("TILT=NONE\n")) == nil)
 	source_vm := vm.New(); source: engine_runtime.Environment
 	engine_runtime.Environment_Init(&source, &source_vm)
 	defer {vm.Close(&source_vm); engine_runtime.Environment_Destroy(&source)}
@@ -18,7 +22,7 @@ lighting.DynamicResolution = true
 lighting.ResolutionScale = 0.625
 lighting.ShadowMapSize = 1024
 local root=Instance.new("Folder",workspace);root.Name="AdvancedEffectRoundTrip"
-for _,name in {"ReflectionProbeEffect","SSGIEffect","FogEffect","ScreenSpaceConeTracingEffect","TemporalAntiAliasingEffect","DynamicResolutionEffect","ToneMappingEffect","SkyLightEffect","LensFlareEffect","ColorGradingEffect","SunLightEffect","AmbientOcclusionDetailEffect","SunRaysEffect"} do
+for _,name in {"ReflectionProbeEffect","SSGIEffect","FogEffect","ScreenSpaceConeTracingEffect","TemporalAntiAliasingEffect","DynamicResolutionEffect","ToneMappingEffect","SkyLightEffect","LensFlareEffect","ColorGradingEffect","SunLightEffect","AmbientOcclusionDetailEffect","SunRaysEffect","NightSkyEffect","CausticsEffect","EpipolarScatteringEffect","ColorLUTEffect"} do
     local effect=Instance.new(name,root)
     assert(effect.Enabled and effect.CanReplicate)
 end
@@ -46,6 +50,20 @@ root.AmbientOcclusionDetailEffect.BentNormals = false
 root.AmbientOcclusionDetailEffect.FilterQuality = 2.75
 assert(root.SunLightEffect.Azimuth == 90)
 assert(root.AmbientOcclusionDetailEffect.FilterQuality == 2)
+root.TemporalAntiAliasingEffect.Upscaling = 1.5
+root.NightSkyEffect.MoonPhase = 0.75
+root.CausticsEffect.WaterLevel = -12
+root.EpipolarScatteringEffect.LineCount = 768
+root.EpipolarScatteringEffect.MaxDistance = 300
+root.ColorLUTEffect.LUT = "build/ve-serialize.cube"
+root.ColorLUTEffect.Intensity = 0.5
+local look = Instance.new("MeshPart", workspace)
+look.Name = "LookRoundTrip"
+local surface = Instance.new("SurfaceAppearance", look)
+surface.Subsurface = 0.5
+surface.Shading = Enum.MaterialShading.Eye
+local lamp = Instance.new("SpotLight", look)
+lamp.IESProfile = "build/ve-serialize.ies"
 local rays = root.SunRaysEffect
 rays.DustAmount = 0.75
 rays.MaxDistance = 36
@@ -65,6 +83,8 @@ assert(not pcall(function() rays.MaxDistance = math.huge end))
 		serializer.Error_Is_None(failure),
 		serializer.Error_String(failure),
 	); serializer.Error_Delete(&failure)
+	os.remove("build/ve-serialize.cube")
+	os.remove("build/ve-serialize.ies")
 	client_vm := vm.New(); client: engine_runtime.Environment
 	engine_runtime.Environment_Init(&client, &client_vm)
 	defer {vm.Close(&client_vm); engine_runtime.Environment_Destroy(&client)}
@@ -77,7 +97,7 @@ assert(lighting.QualityPreset == Enum.QualityPreset.Ultra)
 lighting.QualityPreset = Enum.QualityPreset.Custom
 assert(lighting.DynamicResolution and lighting.ResolutionScale == 0.625 and lighting.ShadowMapSize == 1024)
 local root=workspace.AdvancedEffectRoundTrip
-assert(root and #root:GetChildren()==13)
+assert(root and #root:GetChildren()==17)
 for _,effect in root:GetChildren() do assert(effect:IsA("LightingEffect") and effect.Enabled) end
 assert(root.ReflectionProbeEffect.Position==Vector3.new(4,5,6))
 assert(root.ReflectionProbeEffect.AutoPosition==false and root.ReflectionProbeEffect.Resolution==256)
@@ -87,6 +107,14 @@ assert(root.ScreenSpaceConeTracingEffect.ShadowDistance==7)
 assert(math.abs(root.TemporalAntiAliasingEffect.Feedback-0.3)<0.0001)
 assert(math.abs(root.DynamicResolutionEffect.MinScale-0.8)<0.0001)
 assert(root.ToneMappingEffect.Mode==2 and root.ToneMappingEffect.ExposureCompensation==0.5)
+assert(root.TemporalAntiAliasingEffect.Upscaling == 1.5 and root.NightSkyEffect.MoonPhase == 0.75)
+assert(root.CausticsEffect.WaterLevel == -12)
+assert(root.EpipolarScatteringEffect.LineCount == 768 and root.EpipolarScatteringEffect.MaxDistance == 300)
+assert(root.ColorLUTEffect.LastError == "" and root.ColorLUTEffect.Intensity == 0.5, root.ColorLUTEffect.LastError)
+assert(root.ColorLUTEffect.LUT ~= "build/ve-serialize.cube" and root.ColorLUTEffect.LUT ~= "")
+local look = workspace.LookRoundTrip
+assert(look.SurfaceAppearance.Subsurface == 0.5 and look.SurfaceAppearance.Shading == Enum.MaterialShading.Eye)
+assert(look.SpotLight.IESProfile ~= "build/ve-serialize.ies" and look.SpotLight.IESProfile ~= "")
 assert(root.SkyLightEffect.Intensity == 0.5)
 assert(not root.LensFlareEffect.Starburst and root.LensFlareEffect.GhostCount == 3)
 assert(root.ColorGradingEffect.Shadows == Color3.new(0.5, 0.75, 1))

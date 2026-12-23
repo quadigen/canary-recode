@@ -37,22 +37,36 @@ else()
     set(_kine_servo_profile_dir "release")
 endif()
 if(WIN32)
-    set(_kine_servo_built "${_kine_servo_target_dir}/${_kine_servo_profile_dir}/kine_servo.lib")
+    set(_kine_servo_crate_type cdylib)
+    set(_kine_servo_built "${_kine_servo_target_dir}/${_kine_servo_profile_dir}/kine_servo.dll.lib")
     set(_kine_servo_archive "${CMAKE_BINARY_DIR}/lib/kine_html.lib")
+    set(_kine_servo_runtime "${CMAKE_BINARY_DIR}/lib/kine_servo.dll")
+    set(_kine_servo_copy_runtime
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_kine_servo_target_dir}/${_kine_servo_profile_dir}/kine_servo.dll"
+            "${_kine_servo_runtime}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_kine_servo_runtime}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../build/kine_servo.dll")
 else()
+    set(_kine_servo_crate_type staticlib)
+    set(_kine_servo_runtime)
+    set(_kine_servo_copy_runtime)
     set(_kine_servo_built "${_kine_servo_target_dir}/${_kine_servo_profile_dir}/libkine_servo.a")
     set(_kine_servo_archive "${CMAKE_BINARY_DIR}/lib/libkine_html.a")
 endif()
 file(GLOB _kine_servo_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.rs")
 
 add_custom_command(
-    OUTPUT "${_kine_servo_archive}"
+    OUTPUT "${_kine_servo_archive}" ${_kine_servo_runtime}
     COMMAND ${CMAKE_COMMAND} -E env AWS_LC_SYS_USE_SYSTEM=0
-        "${KINE_CARGO_EXECUTABLE}" build --profile ${KINE_SERVO_PROFILE} --lib --locked
+        "${KINE_CARGO_EXECUTABLE}" rustc --profile ${KINE_SERVO_PROFILE} --lib --locked
+        --crate-type ${_kine_servo_crate_type}
         --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
         --target-dir "${_kine_servo_target_dir}"
         -j ${KINE_SERVO_JOBS}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kine_servo_built}" "${_kine_servo_archive}"
+    ${_kine_servo_copy_runtime}
     DEPENDS ${_kine_servo_sources}
         "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
         "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.lock"
@@ -73,4 +87,4 @@ if(UNIX AND NOT APPLE)
     set_property(TARGET kine_html PROPERTY INTERFACE_LINK_LIBRARIES "fontconfig;freetype;z;util;rt;dl;pthread;m;gcc_s")
     set(KINE_HTML_NATIVE_LIBS "-lfontconfig -lfreetype -lz -lutil -lrt -lgcc_s" PARENT_SCOPE)
 endif()
-message(STATUS "Kinemium: Servo HTML backend statically linked from ${_kine_servo_archive}")
+message(STATUS "Kinemium: Servo HTML backend (${_kine_servo_crate_type}) linked from ${_kine_servo_archive}")

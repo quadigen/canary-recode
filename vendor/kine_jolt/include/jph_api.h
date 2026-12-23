@@ -753,6 +753,38 @@ JPH_API void JPH_BodyInterface_SetPositionRotationAndVelocity(
 	const JPH_Vec3 *linearVelocity,
 	const JPH_Vec3 *angularVelocity);
 
+typedef struct JPH_AssemblyMember {
+	JPH_BodyID body;
+	JPH_Vec3 position;
+	JPH_Quat rotation;
+} JPH_AssemblyMember;
+typedef struct JPH_Assembly_T *JPH_AssemblyRef;
+
+JPH_API JPH_AssemblyRef JPH_Assembly_Create(
+	JPH_PhysicsSystemRef system, const JPH_AssemblyMember *members, uint32_t count);
+JPH_API void JPH_Assembly_SetMembers(
+	JPH_AssemblyRef assembly, const JPH_AssemblyMember *members, uint32_t count);
+JPH_API void JPH_Assembly_Destroy(JPH_AssemblyRef assembly);
+JPH_API void JPH_Assemblies_Begin(
+	JPH_PhysicsSystemRef system, const JPH_AssemblyRef *assemblies, uint32_t count, float deltaTime);
+JPH_API void JPH_Assemblies_End(const JPH_AssemblyRef *assemblies, uint32_t count);
+
+JPH_API void JPH_PhysicsSystem_PlaceAssembly(
+	JPH_PhysicsSystemRef system, const JPH_AssemblyMember *members, uint32_t count, uint32_t lead);
+JPH_API int32_t JPH_PhysicsSystem_GetAssemblyVelocity(
+	JPH_PhysicsSystemRef system,
+	const JPH_AssemblyMember *members,
+	uint32_t count,
+	JPH_Vec3 *linear,
+	JPH_Vec3 *angular);
+JPH_API int32_t JPH_PhysicsSystem_SetAssemblyVelocity(
+	JPH_PhysicsSystemRef system,
+	const JPH_AssemblyMember *members,
+	uint32_t count,
+	JPH_BodyID reference,
+	const JPH_Vec3 *linear,
+	const JPH_Vec3 *angular);
+
 JPH_API void JPH_BodyInterface_MoveKinematic(
 	JPH_BodyInterfaceRef bodyInterface,
 	JPH_BodyID bodyID,

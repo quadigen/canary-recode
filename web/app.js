@@ -5,7 +5,6 @@
   const overlayEl = document.getElementById("skia-overlay");
   const worldEl = document.getElementById("world-canvas");
   const statusEl = document.getElementById("startup-status");
-  const runtimeEl = document.getElementById("runtime-value");
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const events = [];
@@ -42,6 +41,12 @@
   const bootStart = performance.now();
   stats.startup = {};
   const report = text => { statusEl.textContent = text; };
+  const showFailure = error => {
+    report(error.message);
+    statusEl.style.color = "#ff7088";
+    delete document.documentElement.dataset.engineReady;
+    document.documentElement.dataset.engineError = "true";
+  };
   const phase = async text => {
     stats.startup[text] = Math.round(performance.now() - bootStart);
     document.documentElement.dataset.enginePhase = text;
@@ -1001,9 +1006,34 @@
   const getPaint = (r, g, b, a, stroke) => { const k = r + "|" + g + "|" + b + "|" + a + "|" + stroke; let p = paintCache.get(k); if (!p) { p = paint(r, g, b, a, stroke); paintCache.set(k, p); } return p; };
   const withPaint = (rgba, stroke, fn) => fn(getPaint(rgba[0], rgba[1], rgba[2], rgba[3], stroke));
   const surf = id => surfaces.get(id);
-  const color = (r, g, b, a) => [r, g, b, a / 255];
+  const color = (r, g, b, a) => [r & 255, g & 255, b & 255, (a & 255) / 255];
   const rect = (x, y, w, h) => CanvasKit.XYWHRect(x, y, w, h);
   const roundRect = (x, y, w, h, rx, ry) => CanvasKit.RRectXY(rect(x, y, w, h), rx, ry);
+  const polygonPath = (points, closed) => new CanvasKit.PathBuilder().addPolygon(points, closed).detachAndDelete();
+  const squircleCornersPath = (x, y, width, height, radiusTL, radiusTR, radiusBR, radiusBL, exponent) => {
+    const w = Math.max(0, width), h = Math.max(0, height), cap = Math.min(w, h) / 2;
+    const [tl, tr, br, bl] = [radiusTL, radiusTR, radiusBR, radiusBL].map(radius => Math.min(Math.max(radius, 0), cap));
+    const power = 2 / (exponent > 0 ? Math.max(2, exponent) : 4), segments = 24, points = [];
+    const corner = (cx, cy, radius, start) => {
+      if (radius <= 0) { points.push(cx, cy); return; }
+      for (let i = 0; i <= segments; i++) {
+        const angle = start + Math.PI / 2 * i / segments, cos = Math.cos(angle), sin = Math.sin(angle);
+        points.push(cx + Math.sign(cos) * Math.abs(cos) ** power * radius, cy + Math.sign(sin) * Math.abs(sin) ** power * radius);
+      }
+    };
+    corner(x + w - tr, y + tr, tr, -Math.PI / 2);
+    corner(x + w - br, y + h - br, br, 0);
+    corner(x + bl, y + h - bl, bl, Math.PI / 2);
+    corner(x + tl, y + tl, tl, Math.PI);
+    return polygonPath(points, true);
+  };
+  const tintFilter = (r, g, b, brightness) => {
+    const gain = Number.isFinite(brightness) ? brightness : 1, scales = [r * gain, g * gain, b * gain];
+    if (scales.every(scale => Math.abs(scale - 1) <= .0001)) return null;
+    return CanvasKit.ColorFilter.MakeMatrix([scales[0], 0, 0, 0, 0, 0, scales[1], 0, 0, 0, 0, 0, scales[2], 0, 0, 0, 0, 0, 1, 0]);
+  };
+  const blendModeNames = ["Clear", "Src", "Dst", "SrcOver", "DstOver", "SrcIn", "DstIn", "SrcOut", "DstOut", "SrcATop", "DstATop", "Xor", "Plus", "Modulate", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Multiply", "Hue", "Saturation", "Color", "Luminosity"];
+  const setBlendMode = (p, mode) => { const value = CanvasKit.BlendMode[blendModeNames[mode]]; if (value) p.setBlendMode(value); };
 
                                                                                  
                                                                               
@@ -1229,13 +1259,39 @@
     Kine_Skia_Surface_DrawOval: (id, x, y, w, h, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawOval(rect(x, y, w, h), p)),
     Kine_Skia_Surface_DrawLine: (id, x0, y0, x1, y1, sw, r, g, b, a) => withPaint(color(r, g, b, a), Math.max(sw, .01), p => surf(id)?.canvas.drawLine(x0, y0, x1, y1, p)),
     Kine_Skia_Surface_DrawArc: (id, x, y, w, h, start, sweep, useCenter, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawArc(rect(x, y, w, h), start, sweep, !!useCenter, p)),
-    Kine_Skia_Surface_DrawPolygon: (id, ptr, count, closed, r, g, b, a, sw) => { const c = surf(id)?.canvas; if (!c || count < 2) return; const v = new Float32Array(memory.buffer, ptr, count * 2), path = new CanvasKit.Path(); path.moveTo(v[0], v[1]); for (let i = 1; i < count; i++)path.lineTo(v[i * 2], v[i * 2 + 1]); if (closed) path.close(); withPaint(color(r, g, b, a), sw, p => c.drawPath(path, p)); path.delete(); },
+    Kine_Skia_Surface_DrawPolygon: (id, ptr, count, closed, r, g, b, a, sw) => {
+      const c = surf(id)?.canvas;
+      if (!c || count < 2) return;
+      const path = polygonPath(new Float32Array(memory.buffer, ptr, count * 2), !!closed);
+      withPaint(color(r, g, b, a), sw, p => c.drawPath(path, p));
+      path.delete();
+    },
     Kine_Skia_Surface_Save: id => surf(id)?.canvas.save(), Kine_Skia_Surface_Restore: id => surf(id)?.canvas.restore(),
+    Kine_Skia_Surface_SaveLayerAlpha: (id, alpha) => {
+      const c = surf(id)?.canvas;
+      if (!c) return;
+      const p = new CanvasKit.Paint();
+      p.setAlphaf(alpha); c.saveLayer(p); p.delete();
+    },
     Kine_Skia_Surface_Translate: (id, x, y) => surf(id)?.canvas.translate(x, y), Kine_Skia_Surface_Rotate: (id, d) => surf(id)?.canvas.rotate(d, 0, 0), Kine_Skia_Surface_Scale: (id, x, y) => surf(id)?.canvas.scale(x, y),
     Kine_Skia_Surface_ClipRect: (id, x, y, w, h) => surf(id)?.canvas.clipRect(rect(x, y, w, h), CanvasKit.ClipOp.Intersect, true),
     Kine_Skia_Surface_ClipRoundRect: (id, x, y, w, h, rx, ry) => surf(id)?.canvas.clipRRect(roundRect(x, y, w, h, rx, ry), CanvasKit.ClipOp.Intersect, true),
     Kine_Skia_Surface_ClipSquircle: (id, x, y, w, h, rad) => surf(id)?.canvas.clipRRect(roundRect(x, y, w, h, rad, rad), CanvasKit.ClipOp.Intersect, true),
     Kine_Skia_Surface_DrawSquircle: (id, x, y, w, h, rad, exp, r, g, b, a, sw) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rad, rad, r, g, b, a, sw),
+    Kine_Skia_Surface_DrawSquircleCorners: (id, x, y, w, h, tl, tr, br, bl, exp, r, g, b, a, sw) => {
+      const c = surf(id)?.canvas;
+      if (!c || w <= 0 || h <= 0) return;
+      const path = squircleCornersPath(x, y, w, h, tl, tr, br, bl, exp);
+      withPaint(color(r, g, b, a), sw, p => c.drawPath(path, p));
+      path.delete();
+    },
+    Kine_Skia_Surface_ClipSquircleCorners: (id, x, y, w, h, tl, tr, br, bl, exp) => {
+      const c = surf(id)?.canvas;
+      if (!c || w <= 0 || h <= 0) return;
+      const path = squircleCornersPath(x, y, w, h, tl, tr, br, bl, exp);
+      c.clipPath(path, CanvasKit.ClipOp.Intersect, true);
+      path.delete();
+    },
     Kine_Skia_Surface_DrawUIShadow: (id, x, y, w, h, rad, exp, ox, oy, blur, spread, r, g, b, a) => { const p = paint(r, g, b, a / 255); p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); surf(id)?.canvas.drawRRect(roundRect(x + ox - spread, y + oy - spread, w + spread * 2, h + spread * 2, rad, rad), p); p.delete(); },
     Kine_Skia_Surface_DrawBackdropBlurRect: (id, x, y, w, h, rx, ry, blur, alpha, r, g, b, a) => {
       const s = surf(id), c = s?.canvas;
@@ -1362,12 +1418,11 @@
       const sw = srcWidth > 0 ? srcWidth : i.width(), sh = srcHeight > 0 ? srcHeight : i.height();
       const filter = resample === 2 ? CanvasKit.FilterMode.Nearest : CanvasKit.FilterMode.Linear, mip = CanvasKit.MipmapMode.None;
       const p = new CanvasKit.Paint();
-      if (alpha != null && alpha < 255) p.setAlphaf(alpha / 255);
-      if (colorA > 0) p.setColorFilter(CanvasKit.ColorFilter.MakeBlend(CanvasKit.Color(r, g, b, colorA), CanvasKit.BlendMode.SrcIn));
-      if (blendMode !== 3 && CanvasKit.BlendMode) {
-        const modes = [CanvasKit.BlendMode.Clear, CanvasKit.BlendMode.Src, CanvasKit.BlendMode.Dst, CanvasKit.BlendMode.SrcOver, CanvasKit.BlendMode.DstOver, CanvasKit.BlendMode.SrcIn, CanvasKit.BlendMode.DstIn, CanvasKit.BlendMode.SrcOut, CanvasKit.BlendMode.DstOut, CanvasKit.BlendMode.SrcATop, CanvasKit.BlendMode.DstATop, CanvasKit.BlendMode.Xor, CanvasKit.BlendMode.Plus, CanvasKit.BlendMode.Modulate, CanvasKit.BlendMode.Screen, CanvasKit.BlendMode.Overlay, CanvasKit.BlendMode.Darken, CanvasKit.BlendMode.Lighten, CanvasKit.BlendMode.ColorDodge, CanvasKit.BlendMode.ColorBurn, CanvasKit.BlendMode.HardLight, CanvasKit.BlendMode.SoftLight, CanvasKit.BlendMode.Difference, CanvasKit.BlendMode.Exclusion, CanvasKit.BlendMode.Multiply, CanvasKit.BlendMode.Hue, CanvasKit.BlendMode.Saturation, CanvasKit.BlendMode.Color, CanvasKit.BlendMode.Luminosity];
-        if (modes[blendMode] != null) p.setBlendMode(modes[blendMode]);
-      }
+      if ((alpha & 255) < 255) p.setAlphaf((alpha & 255) / 255);
+      const tint = (colorA & 255) > 0 ? [r & 255, g & 255, b & 255] : [255, 255, 255];
+      const filterColor = tintFilter(tint[0] / 255, tint[1] / 255, tint[2] / 255, brightness);
+      if (filterColor) p.setColorFilter(filterColor);
+      setBlendMode(p, blendMode);
       const blit = (sx, sy, ssw, ssh, dx, dy, ddw, ddh) => c.drawImageRectOptions(i, rect(sx, sy, ssw, ssh), rect(dx, dy, ddw, ddh), filter, mip, p);
       if (scaleType === 1 && (tileSizeX > 0 || tileSizeY > 0)) {
         const bx = Math.min(tileSizeX > 0 ? tileSizeX : sw, sw), by = Math.min(tileSizeY > 0 ? tileSizeY : sh, sh);
@@ -1389,7 +1444,35 @@
       } else {
         blit(srcX, srcY, sw, sh, dstX, dstY, dstWidth, dstHeight);
       }
-      p.delete();
+      p.delete(); filterColor?.delete();
+    },
+    Kine_Skia_Surface_DrawParticleBatch: (id, img, ptr, count) => {
+      const c = surf(id)?.canvas, image = images.get(img);
+      if (!c || !image || !ptr || !count) return;
+      const values = new Float32Array(memory.buffer, ptr, count * 16), modes = new Int32Array(memory.buffer, ptr, count * 16);
+      const unit = value => Math.min(Math.max(value, 0), 1);
+      const p = new CanvasKit.Paint();
+      let filterColor = null, filterKey = "", blendMode = null;
+      p.setAntiAlias(true);
+      for (let at = 0; at < count * 16; at += 16) {
+        const [srcX, srcY, srcWidth, srcHeight, x, y, half, scaleX, scaleY, rotation, r, g, b, opacity] = values.subarray(at, at + 14);
+        const brightness = values[at + 15];
+        if (!(half > 0) || !(opacity > 0)) continue;
+        p.setAlphaf(unit(opacity));
+        if (modes[at + 14] !== blendMode) { blendMode = modes[at + 14]; setBlendMode(p, blendMode); }
+        const key = r + "|" + g + "|" + b + "|" + brightness;
+        if (key !== filterKey) {
+          filterKey = key;
+          filterColor?.delete();
+          filterColor = tintFilter(unit(r), unit(g), unit(b), brightness);
+          p.setColorFilter(filterColor);
+        }
+        c.save(); c.translate(x, y); c.rotate(rotation, 0, 0); c.scale(scaleX, scaleY);
+        c.drawImageRectOptions(image, rect(srcX, srcY, srcWidth, srcHeight), rect(-half, -half, half * 2, half * 2), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+        c.restore();
+      }
+      p.delete(); filterColor?.delete();
+      stats.draws2d++;
     },
     Kine_Skia_Surface_DrawImageScaledEx: (...args) => skia.Kine_Skia_Surface_DrawImageScaled(...args),
     Kine_Skia_Surface_DrawImageOutlineSized: (id, img, x, y, w, h, t, r, g, b, a) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, 0, 0, r, g, b, a, t),
@@ -1713,10 +1796,10 @@
     await new Promise(resolve => requestAnimationFrame(resolve));
     if (!wasm.initialize_renderer(context)) throw Error("Renderer initialization failed");
     await phase("engine-ready");
-    runtimeEl.textContent = stats.renderer || "Running in browser"; document.documentElement.dataset.engineReady = "true";
+    document.documentElement.dataset.engineReady = "true";
     let then = performance.now();
-    const frame = now => { try { stats.frameCalls = (stats.frameCalls || 0) + 1; const t0 = performance.now(); for(const id of pendingFontNotifications){wasm.web_font_ready?.(id,context);} pendingFontNotifications.clear(); const keep = wasm.step(Math.min((now - then) / 1000, .1), context); stats.stepMs = performance.now() - t0; if (now - then > 0) stats.fps = Math.round(1000 / (now - then)); then = now; if (keep) requestAnimationFrame(frame); else wasm._end(); } catch (error) { console.error("Kinemium frame trap", error?.stack || error); globalThis.KinemiumCrash?.report(error, "frame"); document.documentElement.dataset.engineError = "true"; runtimeEl.textContent = "Frame failed"; statusEl.textContent = error.message; } };
+    const frame = now => { try { stats.frameCalls = (stats.frameCalls || 0) + 1; const t0 = performance.now(); for(const id of pendingFontNotifications){wasm.web_font_ready?.(id,context);} pendingFontNotifications.clear(); const keep = wasm.step(Math.min((now - then) / 1000, .1), context); stats.stepMs = performance.now() - t0; if (now - then > 0) stats.fps = Math.round(1000 / (now - then)); then = now; if (keep) requestAnimationFrame(frame); else wasm._end(); } catch (error) { console.error("Kinemium frame trap", error?.stack || error); globalThis.KinemiumCrash?.report(error, "frame"); showFailure(error); } };
     requestAnimationFrame(frame);
   }
-  start().catch(error => { console.error(error); globalThis.KinemiumCrash?.report(error, "startup"); runtimeEl.textContent = "Startup failed"; statusEl.textContent = error.message; statusEl.style.color = "#ff7088"; document.documentElement.dataset.engineError = "true"; });
+  start().catch(error => { console.error(error); globalThis.KinemiumCrash?.report(error, "startup"); showFailure(error); });
 })();

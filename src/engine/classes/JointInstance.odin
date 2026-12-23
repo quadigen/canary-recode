@@ -16,6 +16,8 @@ Weld_Class := Class_Info {
 	parent = &JointInstance_Class,
 }
 
+JOINT_CLASS_NAMES :: [2]string{"Weld", "Motor6D"}
+
 JointInstance :: struct {
 	using object:    Object,
 	c0:              datatypes.CFrame,
@@ -28,9 +30,8 @@ JointInstance :: struct {
 	jolt_constraint: kineffi.JPH_ConstraintRef,
 	jolt_body0:      kineffi.JPH_BodyID,
 	jolt_body1:      kineffi.JPH_BodyID,
-	last_c0:         datatypes.CFrame,
-	last_c1:         datatypes.CFrame,
 	relative:        datatypes.CFrame,
+	in_assembly:     bool,
 }
 
 Weld :: struct {
@@ -46,10 +47,25 @@ JointInstance_Init :: proc(class: ^Class_Info, name: string) -> JointInstance {
 		active = false,
 		jolt_body0 = kineffi.JPH_BODY_ID_INVALID,
 		jolt_body1 = kineffi.JPH_BODY_ID_INVALID,
-		last_c0 = datatypes.CFrame_Identity,
-		last_c1 = datatypes.CFrame_Identity,
 		relative = datatypes.CFrame_Identity,
 	}
+}
+
+JointInstance_Relative :: proc(joint: ^JointInstance) -> datatypes.CFrame {
+	frame := joint.c0
+	if joint.class == &Motor6D_Class {
+		motor := cast(^Motor6D)joint
+		if motor.current_angle != 0 {
+			frame = datatypes.CFrame_Mul_CFrame(
+				frame,
+				datatypes.CFrame_Angles(0, 0, motor.current_angle),
+			)
+		}
+		if motor.transform != datatypes.CFrame_Identity {
+			frame = datatypes.CFrame_Mul_CFrame(frame, motor.transform)
+		}
+	}
+	return datatypes.CFrame_Mul_CFrame(frame, datatypes.CFrame_Inverse(joint.c1))
 }
 
 joint_valid_cframe :: proc(cf: datatypes.CFrame) -> bool {
@@ -102,6 +118,7 @@ joint_quat_from_cframe :: proc(cf: datatypes.CFrame) -> kineffi.JPH_Quat {
 Weld_release :: proc(joint: ^JointInstance) {
 	if joint == nil {return}
 	if joint.jolt_constraint != nil {
+		Weld_Revision += 1
 		if joint.jolt_system != nil {
 			kineffi.JPH_PhysicsSystem_RemoveConstraint(joint.jolt_system, joint.jolt_constraint)
 		}
@@ -109,6 +126,7 @@ Weld_release :: proc(joint: ^JointInstance) {
 	}
 	joint.jolt_constraint = nil
 	joint.jolt_system = nil
+	joint.in_assembly = false
 	joint.jolt_body0 = kineffi.JPH_BODY_ID_INVALID
 	joint.jolt_body1 = kineffi.JPH_BODY_ID_INVALID
 	joint.active = false
@@ -182,14 +200,13 @@ JointInstance_set :: proc(
 		return false
 	case "C0":
 		joint.c0 = datatypes.Arg_CFrame(L, value_index, datatype_registry)
-		joint.relative = datatypes.CFrame_Mul_CFrame(joint.c0, datatypes.CFrame_Inverse(joint.c1))
 	case "C1":
 		joint.c1 = datatypes.Arg_CFrame(L, value_index, datatype_registry)
-		joint.relative = datatypes.CFrame_Mul_CFrame(joint.c0, datatypes.CFrame_Inverse(joint.c1))
 	case "Enabled":
 		enabled := vm.ArgBoolean(L, value_index)
 		if joint.enabled != enabled {
 			joint.enabled = enabled
+			Joint_Revision += 1
 			Weld_release(joint)
 			Hierarchy_Touched()
 		}
@@ -204,6 +221,7 @@ JointInstance_set :: proc(
 		} else {
 			joint.part1 = value
 		}
+		Joint_Revision += 1
 		Weld_release(joint)
 		Hierarchy_Touched()
 	case:
@@ -221,9 +239,18 @@ JointInstance_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.active = false
 	dst.part0 = src.part0
 	dst.part1 = src.part1
-	dst.last_c0 = src.c0
-	dst.last_c1 = src.c1
 	dst.relative = src.relative
+}
+
+weld_part_movable :: proc(
+	interface: kineffi.JPH_BodyInterfaceRef,
+	part: ^Object,
+	id: kineffi.JPH_BodyID,
+) -> bool {
+	return(
+		(cast(^Part)part).assembly_anchored ||
+		kineffi.JPH_BodyInterface_GetMotionType(interface, id) == .Dynamic \
+	)
 }
 
 Weld_step :: proc(
@@ -250,12 +277,13 @@ Weld_step :: proc(
 		return
 	}
 
+	relative := JointInstance_Relative(joint)
 	if joint.jolt_constraint != nil &&
 	   joint.jolt_system == system &&
 	   joint.jolt_body0 == id0 &&
 	   joint.jolt_body1 == id1 &&
-	   joint.last_c0 == joint.c0 &&
-	   joint.last_c1 == joint.c1 {
+	   (joint.in_assembly || joint.relative == relative) {
+		joint.relative = relative
 		joint.active = true
 		return
 	}
@@ -265,14 +293,14 @@ Weld_step :: proc(
 	bi := kineffi.JPH_PhysicsSystem_GetBodyInterface(system)
 	if bi == nil {return}
 
-	dynamic0 := kineffi.JPH_BodyInterface_GetMotionType(bi, id0) == .Dynamic
-	dynamic1 := kineffi.JPH_BodyInterface_GetMotionType(bi, id1) == .Dynamic
+	dynamic0 := weld_part_movable(bi, joint.part0, id0)
+	dynamic1 := weld_part_movable(bi, joint.part1, id1)
 	if !dynamic0 && !dynamic1 {return}
 
 	p0 := cast(^Part)joint.part0
 	p1 := cast(^Part)joint.part1
 	zero: kineffi.JPH_Vec3
-	joint.relative = datatypes.CFrame_Mul_CFrame(joint.c0, datatypes.CFrame_Inverse(joint.c1))
+	joint.relative = relative
 
 	if dynamic1 && !dynamic0 {
 		target := datatypes.CFrame_Mul_CFrame(p0.cframe, joint.relative)
@@ -314,14 +342,7 @@ Weld_step :: proc(
 		if joint_valid_cframe(target) {
 			pos := kineffi.JPH_RVec3{target.x, target.y, target.z}
 			rot := joint_quat_from_cframe(target)
-			kineffi.JPH_BodyInterface_SetPositionRotationAndVelocity(
-				bi,
-				id1,
-				&pos,
-				&rot,
-				&zero,
-				&zero,
-			)
+			kineffi.JPH_BodyInterface_SetPositionAndRotation(bi, id1, &pos, &rot, .Activate)
 			p1.cframe = target
 			p1.position = datatypes.Vector3{target.x, target.y, target.z}
 		}
@@ -341,12 +362,11 @@ Weld_step :: proc(
 	kineffi.JPH_Constraint_AddRef(constraint)
 	kineffi.JPH_PhysicsSystem_AddConstraint(system, constraint)
 
+	Weld_Revision += 1
 	joint.jolt_system = system
 	joint.jolt_constraint = constraint
 	joint.jolt_body0 = id0
 	joint.jolt_body1 = id1
-	joint.last_c0 = joint.c0
-	joint.last_c1 = joint.c1
 	joint.active = true
 	if dynamic0 {kineffi.JPH_BodyInterface_ActivateBody(bi, id0)}
 	if dynamic1 {kineffi.JPH_BodyInterface_ActivateBody(bi, id1)}

@@ -28,6 +28,7 @@ CharacterService :: struct {
 	respawn_time:            f32,
 	predictions:             [dynamic]Character_Prediction,
 	pending_binds:           [dynamic]^classes.CharacterModel,
+	joints:                  Character_Joints,
 }
 
 Character_Prediction :: struct {
@@ -52,6 +53,7 @@ character_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Re
 	service := cast(^CharacterService)object
 	delete(service.predictions)
 	delete(service.pending_binds)
+	delete(service.joints.order)
 	classes.Object_Destroy(object)
 	free(cast(^CharacterService)object)
 }
@@ -425,32 +427,18 @@ CharacterService_Unload :: proc(service: ^CharacterService, player: ^Player) -> 
 	if service == nil || player == nil || player.character == nil {return false}
 	model := player.character
 	when !#config(FORCE_LEGACY_CHARACTERS, false) {
-		controller := classes.CharacterController_From_Model(model)
-		if controller != nil {
-			collision_object := classes.CharacterController_Find(controller, "CollisionController")
-			if collision_object != nil {
-				physics := cast(^Physics)DataModel_Get_Service(service.data_model, "Physics")
-				if physics != nil {
-					Physics_Destroy_Character_Capsule(
-						physics,
-						cast(^classes.CollisionController)collision_object,
-					)
-				}
-			}
-		}
+		character_destroy_capsule(service.data_model, model)
 	}
+	character_send_assignment(
+		cast(^ReplicatorService)DataModel_Get_Service(service.data_model, "ReplicatorService"),
+		player,
+		model.network_id,
+		0,
+		.Unloaded,
+	)
 	Player_Set_Character(player, service.data_model.registry.vm_state.L, nil)
 
-	if players := cast(^Players)DataModel_Get_Service(service.data_model, "Players");
-	   players != nil && player == players.local_player {
-		workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace")
-		if workspace != nil &&
-		   workspace.current_camera != nil &&
-		   workspace.current_camera.CameraSubject == &model.object {
-			classes.Camera_Set_Subject_Pending(workspace.current_camera, true)
-			workspace.current_camera.CameraSubject = nil
-		}
-	}
+	character_detach_camera(service.data_model, player, model)
 
 	if !model.destroyed {classes.Destroy_Hierarchy(&model.object)}
 	return true
@@ -576,15 +564,7 @@ CharacterService_Unbind :: proc(
 		if child == nil || child.destroyed || !classes.Is_A(child, "Player") {continue}
 		player := cast(^Player)child
 		if player.character != model {continue}
-		if player == players.local_player {
-			workspace := cast(^Workspace)DataModel_Get_Service(data_model, "Workspace")
-			if workspace != nil &&
-			   workspace.current_camera != nil &&
-			   workspace.current_camera.CameraSubject == &model.object {
-				classes.Camera_Set_Subject_Pending(workspace.current_camera, true)
-				workspace.current_camera.CameraSubject = nil
-			}
-		}
+		character_detach_camera(data_model, player, model)
 		Player_Set_Character(player, L, nil)
 		if player != players.local_player {Players_Remove(players, L, player)}
 		break

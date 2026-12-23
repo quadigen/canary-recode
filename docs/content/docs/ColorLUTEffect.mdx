@@ -1,0 +1,32 @@
+---
+title: ColorLUTEffect
+description: Color grade the picture with a lookup table.
+---
+
+`ColorLUTEffect` recolors the finished picture with a color lookup table (LUT), the format that photo and video tools export. Use it to match a look made in another program.
+
+## Example
+
+```lua
+local lut = Instance.new("ColorLUTEffect")
+lut.LUT = "assets/teal-and-orange.cube"
+lut.Intensity = 0.8
+lut.Parent = game:GetService("Lighting")
+
+if lut.LastError ~= "" then
+    warn(lut.LastError)
+end
+```
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Enabled` | boolean | true | Toggles the effect. |
+| `LUT` | string | "" | A 3D `.cube` file, or an image strip. |
+| `Intensity` | number | 1 | Mix between the original and the graded picture, 0 to 1. |
+| `LastError` | string | "" | Why the table could not be loaded. Read-only. |
+
+A `.cube` file can have 2 to 64 steps per color and must use the standard 0 to 1 domain. An image strip is a row of square tiles, such as 1024 × 32: red goes right inside a tile, green goes down, and blue goes from tile to tile.
+
+If several are enabled, the last one in `Lighting` is used. The fast editor viewport omits this effect, and web builds don't support it.

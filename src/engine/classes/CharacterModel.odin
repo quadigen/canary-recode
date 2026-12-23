@@ -40,6 +40,53 @@ CharacterModel_Copy_Template :: proc(
 	clone_object_children(L, registry, template, &model.object)
 }
 
+character_model_swap_class :: proc(object: ^Object, from, to: ^Class_Info) -> bool {
+	registry := object.signal_registry
+	if registry == nil || object.class != from {return false}
+	source, target := Find_Class(registry, from.name), Find_Class(registry, to.name)
+	if source == nil || target == nil {return false}
+	for instance, index in source.instances {
+		if instance != object {continue}
+		ordered_remove(&source.instances, index)
+		append(&target.instances, object)
+		object.class = to
+		if registry.vm_state != nil && object.lua_ref > 0 {
+			L := registry.vm_state.L
+			vm.PushRegistryReference(L, object.lua_ref)
+			rebound := vm.RebindUserdata(L, -1, &target.binding)
+			vm.Pop(L)
+			assert(rebound)
+		}
+		Render_Static_Invalidate(registry)
+		Hierarchy_Structure_Touched()
+		Hierarchy_Touched()
+		return true
+	}
+	return false
+}
+
+CharacterModel_From_Model :: proc(object: ^Object) -> ^CharacterModel {
+	if object == nil || object.destroyed {return nil}
+	if object.class != &CharacterModel_Class &&
+	   !character_model_swap_class(object, &Model_Class, &CharacterModel_Class) {return nil}
+	return cast(^CharacterModel)object
+}
+
+CharacterModel_To_Model :: proc(model: ^CharacterModel) {
+	model.owner_user_id = 0
+	model.backpack = nil
+	character_model_clear_joints(&model.object)
+	_ = character_model_swap_class(&model.object, &CharacterModel_Class, &Model_Class)
+}
+
+character_model_clear_joints :: proc(object: ^Object) {
+	for child in object.children {
+		if child == nil {continue}
+		if Is_A_Class(child, &Part_Class) {(cast(^Part)child).joint_driven = false}
+		character_model_clear_joints(child)
+	}
+}
+
 character_model_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	model := new(CharacterModel)
 	model.model = Model_Init()

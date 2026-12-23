@@ -147,6 +147,7 @@ Replication_Kind_Scene_Teleport :: u8(45)
 Replication_Kind_Click_Detector :: u8(46)
 Replication_Kind_Proximity_Prompt :: u8(47)
 Replication_Kind_Log_Forward :: u8(48)
+Replication_Kind_Character_Assignment :: u8(49)
 REPLICATION_DIAG_KINDS :: 49
 
 Replication_Deformable_Cloth :: u8(0)
@@ -930,6 +931,7 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != Replication_Kind_Class_Schema &&
 		kind != Replication_Kind_Class_Undefine &&
 		kind != Replication_Kind_Log_Forward &&
+		kind != Replication_Kind_Character_Assignment &&
 		kind != Replication_Kind_Mod_Unload \
 	)
 }
@@ -1238,6 +1240,15 @@ replication_send_owned_correction :: proc(
 replication_apply_property :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	name := vm.ArgString(L, int(vm.UpvalueIndex(1)))
+	object := classes.object_from_argument(L, 1)
+	if object != nil &&
+	   object.class == &classes.WeldConstraint_Class &&
+	   name == REPLICATION_WELD_POSE {
+		weld := cast(^classes.WeldConstraint)object
+		weld.pose = datatypes.Arg_CFrame(L, 2, object.signal_registry.datatypes)
+		weld.pose_received = true
+		return 0
+	}
 	vm.SetField(L, -2, name)
 	return 0
 }
@@ -2117,6 +2128,8 @@ replication_receive :: proc(
 		if len(reader.data) != 1 || reader.data[0] > 1 {reader.valid = false; break}
 		service.remote_allow_client_ownership_requests = reader.data[0] != 0
 		reader.offset = 1
+	case Replication_Kind_Character_Assignment:
+		character_receive_assignment(service, L, peer, &reader)
 	case Replication_Kind_Log_Forward:
 		replication_receive_log_forward(service, peer, &reader)
 	case Replication_Kind_Character_Settings:

@@ -51,7 +51,7 @@ All are read-only.
 
 The history queries enable frame collection. Record indices default to 1 and out-of-range indices return nil. History counts default to 120 and are clamped to 1–512 frames.
 
-Frame stats include frameMs, fps, gpuFrameValid, gpuFrameMs, displayRefreshHz, renderScale, effectiveShadowMapSize, viewportRenders and worldRenderFrames. Renderer-specific renderPasses and renderBatches tables may be absent. If history is requested, history and zones are present.
+Frame stats include frameMs, fps, gpuFrameValid, gpuFrameMs, displayRefreshHz, renderScale, effectiveShadowMapSize, viewportRenders and worldRenderFrames. Renderer-specific renderPasses, renderBatches and Culling tables may be absent. Culling reports Chunks, OutsideView, Occluded, TooSmall, ReducedChunks, Occluders, Triangles, TrianglesSkipped, Milliseconds and PendingLODs. If history is requested, history and zones are present.
 
 A frame record contains index, frameMs, fps, gcMs, gcMaxStepMs, gcSteps and zones. Each zone includes name, color, ms and startMs. Zone statistics contain name, count, frames, totalMs, lastMs, minMs, maxMs and avgMs. GetObjectStats returns total and classes, an array of name/count records. GetGCStats returns enabled, totalMs, maxStepMs and steps.
 

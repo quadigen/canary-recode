@@ -281,6 +281,28 @@ player_set :: proc(
 	case "Neutral":
 		player.neutral = vm.ArgBoolean(L, value_index)
 		if player.neutral {player.team = nil}
+	case "Character":
+		target: ^classes.Object
+		if !vm.IsNoneOrNil(L, value_index) {
+			target = classes.object_from_argument(L, value_index)
+			if target == nil {
+				_ = vm.RaiseError(L, "Player.Character must be a Model or nil")
+				return true
+			}
+		}
+		data_model := cast(^DataModel)player.signal_registry.data_model
+		service: ^CharacterService
+		if data_model != nil && data_model.registry != nil {
+			service = cast(^CharacterService)Ensure_Service(
+				data_model.registry,
+				"CharacterService",
+			)
+		}
+		if message := character_assignment_error(service, player, target); message != "" {
+			_ = vm.RaiseError(L, message)
+			return true
+		}
+		CharacterService_Assign(service, player, target)
 	case "ReplicationFocus":
 		if vm.IsNoneOrNil(L, value_index) {
 			player.replication_focus = nil
@@ -680,6 +702,15 @@ Players_Remove :: proc(service: ^Players, L: ^vm.State, player: ^Player) {
 		)
 		if character_service != nil &&
 		   player.character != nil {CharacterService_Unload(character_service, player)}
+	}
+	when ODIN_OS != .JS {
+		character_send_assignment(
+			cast(^ReplicatorService)DataModel_Get_Service(service.data_model, "ReplicatorService"),
+			player,
+			0,
+			0,
+			.Left,
+		)
 	}
 	if service.player_removing != nil {
 		classes.Push_Object(L, &player.object)

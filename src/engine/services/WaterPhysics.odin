@@ -193,23 +193,29 @@ water_collect_compartments :: proc(
 	return
 }
 
+physics_render_parts :: proc(
+	physics: ^Physics,
+	workspace: ^Workspace,
+	fresh: ^[dynamic]^classes.Part,
+) -> []^classes.Part {
+	if physics != nil &&
+	   physics.scratch_parts_workspace == &workspace.object &&
+	   physics.synced_structure_epoch == classes.Hierarchy_Structure_Epoch() {
+		return physics.scratch_parts[:]
+	}
+	physics_collect_parts(&workspace.object, fresh)
+	return fresh[:]
+}
+
 Water_Prepare_Render :: proc(
 	registry: ^Registry,
 	workspace: ^Workspace,
 	renderer: ^classes.Renderer_Object,
 ) {
 	physics := cast(^Physics)DataModel_Get_Service(registry.data_model, "Physics")
-	parts: []^classes.Part
 	fresh_parts: [dynamic]^classes.Part
 	defer delete(fresh_parts)
-	if physics != nil &&
-	   physics.scratch_parts_workspace == &workspace.object &&
-	   physics.synced_structure_epoch == classes.Hierarchy_Structure_Epoch() {
-		parts = physics.scratch_parts[:]
-	} else {
-		physics_collect_parts(&workspace.object, &fresh_parts)
-		parts = fresh_parts[:]
-	}
+	parts := physics_render_parts(physics, workspace, &fresh_parts)
 	water := water_context_from_parts(
 		registry.data_model,
 		registry.classes,
@@ -635,6 +641,7 @@ physics_apply_displacement :: proc(
 	dry: []Water_Compartment,
 ) {
 	if body.anchored ||
+	   body.assembly_anchored ||
 	   body.remote ||
 	   body.body_id == k.JPH_BODY_ID_INVALID ||
 	   body.motion_properties == nil ||
@@ -717,6 +724,7 @@ Physics_Apply_Water :: proc(physics: ^Physics, dt: f32, aerodynamics: ^Aerodynam
 			if part == nil ||
 			   part.destroyed ||
 			   body.anchored ||
+			   body.assembly_anchored ||
 			   body.remote ||
 			   body.body_id == k.JPH_BODY_ID_INVALID {continue}
 			frame := part.cframe

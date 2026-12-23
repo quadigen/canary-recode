@@ -200,7 +200,7 @@ luau_service_get :: proc(
 	_ = enum_registry
 
 	switch key {
-	case "Tokenize", "TypeCheck", "GetExportedTypes", "GetLintRules", "GetApiDefinitions":
+	case "Tokenize", "TypeCheck", "BeginTypeCheck", "PollTypeCheck", "GetExportedTypes", "GetLintRules", "GetApiDefinitions":
 		vm.PushUserdataMethod(L, key)
 
 	case:
@@ -239,6 +239,28 @@ luau_service_namecall :: proc(
 		}
 		vm.PushNil(L)
 		return 1, true
+
+	case "BeginTypeCheck":
+		when luauh.TYPECHECK_AVAILABLE {
+			source := vm.ArgString(L, 2)
+			c_source := strings.clone_to_cstring(source)
+			defer delete(c_source)
+			if id := luauh.luau_typecheck_begin(c_source, uintptr(len(source))); id != 0 {
+				vm.PushNumber(L, f64(id))
+				return 1, true
+			}
+		}
+		vm.PushNil(L)
+		return 1, true
+
+	case "PollTypeCheck":
+		when luauh.TYPECHECK_AVAILABLE {
+			return luauh.luau_typecheck_poll(L, u32(clamp(vm.ArgNumber(L, 2), 0, f64(max(u32)))), 3), true
+		} else {
+			vm.PushString(L, "Failed")
+			vm.PushNil(L)
+			return 2, true
+		}
 
 	case "GetApiDefinitions":
 		when luauh.TYPECHECK_AVAILABLE {
@@ -357,6 +379,8 @@ Register_LuauService_Class :: proc(registry: ^classes.Registry) {
 		methods = []string {
 			"Tokenize",
 			"TypeCheck",
+			"BeginTypeCheck",
+			"PollTypeCheck",
 			"GetExportedTypes",
 			"GetLintRules",
 			"GetApiDefinitions",

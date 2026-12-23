@@ -299,6 +299,8 @@ REFERENCE_PROPERTIES = {
     "NoCollisionConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1", "Part0": "Part0", "Part1": "Part1"},
     "WeldConstraint": {"Part0Internal": "Part0", "Part1Internal": "Part1",
                        "Part0": "Part0", "Part1": "Part1"},
+    **{cls: {"Part0Internal": "Part0", "Part1Internal": "Part1", "Part0": "Part0", "Part1": "Part1"}
+       for cls in ("Weld", "Motor6D")},
     "Wire": {"SourceInstance": "SourceInstance", "TargetInstance": "TargetInstance"},
     "Sound": {"SoundGroup": "SoundGroup"},
 }
@@ -458,7 +460,7 @@ ColorCorrectionEffect ColorSequenceValue Configuration Decal DepthOfFieldEffect 
 EditableMesh Folder Frame GroundDetector GuiButton GuiObject Handles Highlight Humanoid
 ImageButton ImageLabel InputObject IntConstrainedValue IntValue Light LocalScript
 MeshPart Model ModuleScript MovementController NumberRangeValue NumberSequenceValue
-UnionOperation NegateOperation IntersectOperation HingeConstraint WeldConstraint NoCollisionConstraint RopeConstraint SpringConstraint
+UnionOperation NegateOperation IntersectOperation HingeConstraint Weld Motor6D WeldConstraint NoCollisionConstraint RopeConstraint SpringConstraint
 BallSocketConstraint PrismaticConstraint RodConstraint PlaneConstraint UniversalConstraint CylindricalConstraint LinearVelocity AlignOrientation
 NumberValue ObjectValue Part PointLight PostProcessShader RayValue RemoteEvent
 RemoteFunction RotationController SSAOEffect ScreenGui Script ScrollingFrame Sound

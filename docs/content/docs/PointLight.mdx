@@ -24,6 +24,21 @@ light.Parent = lampPart
 | `Enabled` | `boolean` | Read/write | `true` | Whether the light is emitted. |
 | `Shadows` | `boolean` | Read/write | `false` | Whether the light casts shadows in every direction. |
 | `Range` | `number` | Read/write | `8` | Falloff distance in studs, clamped to `0` or above. |
+| `Cookie` | `string` | Read/write | `""` | Image that masks the light. |
+| `IESProfile` | `string` | Read/write | `""` | `.ies` file that shapes the light by angle. |
+| `LastError` | `string` | Read-only | `""` | Why the image or profile could not be used. |
+
+## Shaping the light
+
+`Cookie` is an image that masks the light, like a slide in a projector: white lets light through and black blocks it. A point light wraps the image around itself like a map around a globe.
+
+`IESProfile` is the path of an `.ies` file, the measurement that lamp makers publish for their fixtures. It shapes the light by angle. The brightest direction gets the full `Brightness`, so the file changes the shape and not the strength. When both are set, `IESProfile` is used.
+
+```lua
+light.IESProfile = "assets/wall-washer.ies"
+```
+
+Up to 16 different images and profiles can be in use at once. Only the brightness of the image is used, not its colors. `LastError` says why a file could not be used. Web builds don't support either property.
 
 ## Notes
 

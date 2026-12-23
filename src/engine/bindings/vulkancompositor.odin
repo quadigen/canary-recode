@@ -252,7 +252,7 @@ foreign lib {
 	Kine_VulkanCompositor_EndFrame :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
 }
 
-when #config(KINE_ANDROID, false) {
+when ODIN_OS == .JS || #config(KINE_ANDROID, false) {
 	Kine_VulkanCompositor_CreateSharedImage :: proc(
 		compositor: ^KineVulkanCompositor,
 		width: u32,

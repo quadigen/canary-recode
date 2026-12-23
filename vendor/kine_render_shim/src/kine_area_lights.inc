@@ -56,7 +56,7 @@ static void kine_update_area_lights(KineFilamentContext *ctx) {
         void *copy = std::malloc(bytes);
         if (copy) {
             std::memcpy(copy, data.data(), bytes);
-            ctx->areaLightTexture->setImage(*ctx->engine, 0,
+            ctx->areaLightTexture->setImage(*ctx->engine, 0, 0, 0, KINE_AREA_LIGHT_TEXELS, KINE_AREA_LIGHT_CAPACITY,
                     Texture::PixelBufferDescriptor(copy, bytes, Texture::Format::RGBA, Texture::Type::FLOAT,
                             [](void *buffer, size_t, void *) { std::free(buffer); }));
             ctx->areaLightUploaded = data;

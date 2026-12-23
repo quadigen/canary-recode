@@ -248,6 +248,13 @@ JPH_SoftBodyCollider :: struct {
 	closed_surface: u32,
 }
 
+JPH_AssemblyRef :: distinct rawptr
+JPH_AssemblyMember :: struct {
+	body:     JPH_BodyID,
+	position: JPH_Vec3,
+	rotation: JPH_Quat,
+}
+
 JPH_PhysicsSettings :: struct {
 	num_velocity_steps:             u32,
 	num_position_steps:             u32,
@@ -554,6 +561,14 @@ foreign lib {
 	JPH_BodyInterface_SetLinearVelocity :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, velocity: ^JPH_Vec3) ---
 	JPH_BodyInterface_SetAngularVelocity :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, velocity: ^JPH_Vec3) ---
 	JPH_BodyInterface_SetLinearAndAngularVelocity :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, linear: ^JPH_Vec3, angular: ^JPH_Vec3) ---
+	JPH_Assembly_Create :: proc(system: JPH_PhysicsSystemRef, members: [^]JPH_AssemblyMember, count: u32) -> JPH_AssemblyRef ---
+	JPH_Assembly_SetMembers :: proc(assembly: JPH_AssemblyRef, members: [^]JPH_AssemblyMember, count: u32) ---
+	JPH_Assembly_Destroy :: proc(assembly: JPH_AssemblyRef) ---
+	JPH_Assemblies_Begin :: proc(system: JPH_PhysicsSystemRef, assemblies: [^]JPH_AssemblyRef, count: u32, delta_time: f32) ---
+	JPH_Assemblies_End :: proc(assemblies: [^]JPH_AssemblyRef, count: u32) ---
+	JPH_PhysicsSystem_PlaceAssembly :: proc(system: JPH_PhysicsSystemRef, members: [^]JPH_AssemblyMember, count: u32, lead: u32) ---
+	JPH_PhysicsSystem_GetAssemblyVelocity :: proc(system: JPH_PhysicsSystemRef, members: [^]JPH_AssemblyMember, count: u32, linear, angular: ^JPH_Vec3) -> i32 ---
+	JPH_PhysicsSystem_SetAssemblyVelocity :: proc(system: JPH_PhysicsSystemRef, members: [^]JPH_AssemblyMember, count: u32, reference: JPH_BodyID, linear, angular: ^JPH_Vec3) -> i32 ---
 	JPH_BodyInterface_SetPositionRotationAndVelocity :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, position: ^JPH_RVec3, rotation: ^JPH_Quat, linearVelocity: ^JPH_Vec3, angularVelocity: ^JPH_Vec3) ---
 
 	JPH_BodyInterface_MoveKinematic :: proc(bodyInterface: JPH_BodyInterfaceRef, bodyID: JPH_BodyID, targetPosition: ^JPH_RVec3, targetRotation: ^JPH_Quat, deltaTime: f32) ---

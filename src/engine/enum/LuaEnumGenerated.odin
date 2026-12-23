@@ -21,6 +21,7 @@ Register_Default_Enums :: proc(registry: ^Registry) {
 	Register_Reflected_Enum(registry, "AdornShading", AdornShading)
 	Register_Reflected_Enum(registry, "AlignType", AlignType)
 	Register_Reflected_Enum(registry, "AlphaMode", AlphaMode)
+	Register_Reflected_Enum(registry, "MaterialShading", MaterialShading)
 	Register_Reflected_Enum(registry, "AnalyticsCustomFieldKeys", AnalyticsCustomFieldKeys)
 	Register_Reflected_Enum(registry, "AnalyticsEconomyAction", AnalyticsEconomyAction)
 	Register_Reflected_Enum(registry, "AnalyticsEconomyFlowType", AnalyticsEconomyFlowType)

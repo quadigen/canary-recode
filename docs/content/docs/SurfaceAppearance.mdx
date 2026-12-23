@@ -67,6 +67,35 @@ With every mode except `Transparency`, a `MeshPart.Transparency` of `0.02` or ab
 
 `ResampleMode` (`Enum.ResamplerMode`, default `Default`) is stored and round-trips like in Roblox. `Enum.ResampleMode.Nearest` is accepted as an alias for `Enum.ResamplerMode.Pixelated`. Note that the renderer currently samples surface appearance maps with linear filtering in all cases, so `Pixelated` does not yet sharpen pixel art on meshes the way it does in Studio; setting the property is still safe and future-proof.
 
+## Material looks
+
+`SurfaceAppearance` has the same extra looks as [`MaterialVariant`](/docs/MaterialVariant): car paint, cloth, soap film, skin, hair, and eyes. Each one adds shader work only while it is in use.
+
+```lua
+skin.Subsurface = 0.5
+skin.SubsurfaceColor = Color3.fromRGB(255, 110, 70)
+
+eye.Shading = Enum.MaterialShading.Eye
+eye.IrisRadius = 0.18
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `ClearCoat` | `number` | `0` | Strength of a glossy top layer, 0 to 1. |
+| `ClearCoatRoughness` | `number` | `0.1` | How blurred the top layer's reflections are, 0 to 1. |
+| `SheenColor` | `Color3` | Black | Soft rim highlight of fabric; black disables it. |
+| `SheenRoughness` | `number` | `0.5` | How wide the sheen spreads, 0 to 1. |
+| `Anisotropy` | `number` | `0` | Direction and strength of stretched highlights, -1 to 1. |
+| `Iridescence` | `number` | `0` | Strength of the thin-film colors. |
+| `IridescenceThickness` | `number` | `400` | Film thickness in nanometres, 0 to 2000. |
+| `Subsurface` | `number` | `0` | How much light passes through the surface. |
+| `SubsurfaceColor` | `Color3` | `Color3.new(1, 0.35, 0.2)` | Color of the light that passes through. |
+| `Shading` | `Enum.MaterialShading` | `Standard` | `Standard`, `Hair`, or `Eye`. |
+| `IrisRadius` | `number` | `0.18` | Radius of the iris in texture coordinates, 0.01 to 0.5. Used by `Eye`. |
+| `IrisDepth` | `number` | `0.4` | How deep the iris sits behind the cornea, 0 to 1. Used by `Eye`. |
+
+`Eye` expects a color map with the iris in the centre of the texture. The iris shifts behind the cornea as the view changes and gets a dark ring at its edge. `Subsurface` replaces the clear coat, sheen, anisotropy, hair, and eye looks while it is above `0`.
+
 ## Properties
 
 | Property | Type | Default | Description |

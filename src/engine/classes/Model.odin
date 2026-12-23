@@ -57,7 +57,7 @@ Model_Init :: proc() -> Model {
 }
 
 Model_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
-	corner := new(Model)
+	corner := &new(CharacterModel).model
 	corner^ = Model_Init()
 	corner.name = "Model"
 

@@ -702,6 +702,33 @@ profiler_service_namecall :: proc(
 			include_history,
 			pass_stats_ptr,
 		)
+		when ODIN_OS != .JS {
+			if registry := object.signal_registry;
+			   registry != nil && registry.renderer != nil && registry.renderer.Filament != nil {
+				culling: kineffi.KineFilamentCullingStats
+				kineffi.Kine_Filament_GetCullingStats(registry.renderer.Filament, &culling)
+				vm.NewTable(L)
+				for entry in ([?]struct {
+						name:  string,
+						value: f64,
+					} {
+						{"Chunks", f64(culling.chunks)},
+						{"OutsideView", f64(culling.outsideView)},
+						{"Occluded", f64(culling.occluded)},
+						{"TooSmall", f64(culling.tooSmall)},
+						{"ReducedChunks", f64(culling.reducedChunks)},
+						{"Occluders", f64(culling.occluders)},
+						{"Triangles", f64(culling.triangles)},
+						{"TrianglesSkipped", f64(culling.trianglesSkipped)},
+						{"Milliseconds", f64(culling.milliseconds)},
+						{"PendingLODs", f64(culling.pendingLods)},
+					}) {
+					vm.PushNumber(L, entry.value)
+					vm.SetField(L, -2, entry.name)
+				}
+				vm.SetField(L, -2, "Culling")
+			}
+		}
 		return 1, true
 	case "GetFrameTimes":
 		profiling.set_collection_enabled(true)

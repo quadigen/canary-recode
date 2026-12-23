@@ -210,6 +210,12 @@ Part_Body_Access :: struct {
 		part: ^Object,
 		impulse: datatypes.Vector3,
 	) -> bool,
+	get_assembly_velocity:     proc(ctx: rawptr, part: ^Object) -> (datatypes.Vector3, bool),
+	set_assembly_velocity:     proc(
+		ctx: rawptr,
+		part: ^Object,
+		velocity: datatypes.Vector3,
+	) -> bool,
 	get_mass:                  proc(ctx: rawptr, part: ^Object) -> f64,
 	can_collide_with:          proc(ctx: rawptr, part, other: ^Object) -> bool,
 	apply_angular_impulse:     proc(
@@ -230,6 +236,26 @@ Part_Linear_Velocity :: proc(registry: ^Registry, part: ^Object) -> datatypes.Ve
 	}
 	velocity, _ := registry.part_body.get_linear_velocity(registry.part_body_ctx, part)
 	return velocity
+}
+
+Part_Assembly_Velocity :: proc(registry: ^Registry, part: ^Object) -> datatypes.Vector3 {
+	if registry != nil && part != nil && registry.part_body.get_assembly_velocity != nil {
+		velocity, found := registry.part_body.get_assembly_velocity(registry.part_body_ctx, part)
+		if found {return velocity}
+	}
+	return Part_Linear_Velocity(registry, part)
+}
+
+Part_Set_Assembly_Velocity :: proc(
+	registry: ^Registry,
+	part: ^Object,
+	velocity: datatypes.Vector3,
+) {
+	if registry != nil &&
+	   part != nil &&
+	   registry.part_body.set_assembly_velocity != nil &&
+	   registry.part_body.set_assembly_velocity(registry.part_body_ctx, part, velocity) {return}
+	Part_Set_Linear_Velocity(registry, part, velocity)
 }
 
 Part_Set_Linear_Velocity :: proc(registry: ^Registry, part: ^Object, velocity: datatypes.Vector3) {
@@ -1990,6 +2016,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_Cloth(registry)
 	Register_CollisionController(registry)
 	Register_Color3Value(registry)
+	Register_ColorLUTEffect(registry)
 	Register_ColorSequenceValue(registry)
 	Register_CompressorSoundEffect(registry)
 	Register_ConeHandleAdornment(registry)
@@ -2040,6 +2067,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_Model(registry)
 	Register_Model2D(registry)
 	Register_ModuleScript(registry)
+	Register_Motor6D(registry)
 	Register_MovementController(registry)
 	Register_NoCollisionConstraint(registry)
 	Register_NumberRangeValue(registry)

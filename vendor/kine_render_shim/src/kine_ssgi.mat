@@ -5,6 +5,9 @@ material {
     depthCulling : false,
     depthWrite : false,
     requires : [ uv0 ],
+    constants : [
+        { name : everyEffect, type : bool, default : true }
+    ],
     parameters : [
         { type : sampler2d, name : inputTexture },
         { type : sampler2d, name : depthTexture },
@@ -93,10 +96,33 @@ material {
         { type : float, name : wetness },
         { type : float, name : puddles },
         { type : float, name : rain },
+        { type : bool, name : snowSurface },
         { type : float, name : snow },
         { type : float3, name : skyReflection },
                                                                              
-        { type : bool, name : luminancePass }
+        { type : bool, name : luminancePass },
+        { type : int, name : motionCount },
+        { type : float4[48], name : motionLocalFromView, precision : high },
+        { type : mat4[16], name : motionPreviousClip, precision : high },
+        { type : float4[16], name : motionRect },
+        { type : float4[16], name : motionVelocity },
+        { type : float, name : causticIntensity },
+        { type : float, name : causticScale },
+        { type : float, name : causticSpeed },
+        { type : float, name : causticLevel, precision : high },
+        { type : float, name : causticDepth },
+        { type : sampler2d, name : epipolarTexture, precision : high },
+        { type : int2, name : epipolarSize },
+        { type : float3, name : epipolarX },
+        { type : float3, name : epipolarY },
+        { type : float4, name : epipolarRange, precision : high },
+        { type : float, name : epipolarIntensity },
+        { type : float, name : epipolarDensity },
+        { type : float, name : epipolarAnisotropy },
+        { type : float, name : epipolarDistance },
+        { type : int, name : epipolarSteps },
+        { type : sampler2d, name : lightingTexture },
+        { type : int2, name : lightingSize }
     ]
 }
 fragment {
@@ -105,43 +131,9 @@ fragment {
                                                                           
                                                                           
                                                                                 
-    vec2 uvToNdc(vec2 uv) { return uvToRenderTargetUV(uv) * 2.0 - 1.0; }
-    vec2 ndcToUv(vec2 ndc) { return uvToRenderTargetUV(ndc * 0.5 + 0.5); }
-    vec3 viewPosition(vec2 uv) {
-        float z = materialParams.nearPlane / max(texture(materialParams_depthTexture, uv).r, 0.000001);
-        return vec3(uvToNdc(uv) / materialParams.focal, -1.0) * z;
-    }
-    vec3 surfaceNormal(vec2 uv, vec3 p) {
-        vec2 t = materialParams.texel;
-        vec3 a = viewPosition(uv + vec2(t.x,0.0)) - p;
-        vec3 b = p - viewPosition(uv - vec2(t.x,0.0));
-        vec3 c = viewPosition(uv + vec2(0.0,t.y)) - p;
-        vec3 d = p - viewPosition(uv - vec2(0.0,t.y));
-        vec3 n = normalize(cross(dot(a,a) < dot(b,b) ? a : b, dot(c,c) < dot(d,d) ? c : d));
-        return dot(n,-p) < 0.0 ? -n : n;
-    }
-    float fogHash(vec3 p) {
-        p = fract(p * 0.1031);
-        p += dot(p, p.yzx + 33.33);
-        return fract((p.x + p.y) * p.z);
-    }
-    float fogNoiseAt(vec3 p) {
-        vec3 i=floor(p), f=fract(p);
-        f=f*f*(3.0-2.0*f);
-        return mix(mix(mix(fogHash(i),fogHash(i+vec3(1,0,0)),f.x),
-                       mix(fogHash(i+vec3(0,1,0)),fogHash(i+vec3(1,1,0)),f.x),f.y),
-                   mix(mix(fogHash(i+vec3(0,0,1)),fogHash(i+vec3(1,0,1)),f.x),
-                       mix(fogHash(i+vec3(0,1,1)),fogHash(i+vec3(1,1,1)),f.x),f.y),f.z);
-    }
-    float sunVisibility(vec3 offset) {
-        vec2 uv = vec2(dot(offset, materialParams.sunRight), dot(offset, materialParams.sunUp)) + 0.5;
-        float depth = materialParams.sunDepthRange.x
-            + dot(offset, materialParams.sunDirection) * materialParams.sunDepthRange.y;
-        float blocker = texture(materialParams_sunOcclusion, uvToRenderTargetUV(uv)).r;
-                                                                                  
-        float margin = (depth - blocker) / materialParams.sunDepthRange.y;
-        return smoothstep(-0.12, 0.06, margin);
-    }
+    #include "kine_sun_occlusion.glsl"
+    #include "kine_screen_lighting.glsl"
+    #include "kine_epipolar.glsl"
 
     float litDustMotes(vec3 direction, float distance) {
         const float spacing = 1.6;
@@ -188,10 +180,6 @@ fragment {
     }
 
                                                                            
-    vec3 viewToWorldDirection(vec3 d) {
-        return materialParams.cameraRight * d.x + materialParams.cameraUp * d.y
-            - materialParams.cameraForward * d.z;
-    }
     vec3 worldToViewDirection(vec3 d) {
         return vec3(dot(d, materialParams.cameraRight), dot(d, materialParams.cameraUp),
             -dot(d, materialParams.cameraForward));
@@ -213,6 +201,74 @@ fragment {
     }
 
                                                                              
+    bool insideMover(int i, vec3 p) {
+        vec4 point = vec4(p, 1.0);
+        vec3 local = vec3(dot(materialParams.motionLocalFromView[i * 3], point),
+            dot(materialParams.motionLocalFromView[i * 3 + 1], point),
+            dot(materialParams.motionLocalFromView[i * 3 + 2], point));
+        return all(lessThan(abs(local), vec3(1.04)));
+    }
+    vec3 smearMovers(vec2 uv, vec3 viewPoint, vec3 color) {
+        vec2 ndc = uvToNdc(uv);
+        float jitter = pixelDither(uv);
+        for (int i = 0; i < 16; ++i) {
+            if (i >= materialParams.motionCount) break;
+            vec2 travel = materialParams.motionVelocity[i].xy * materialParams.mbIntensity * 0.25;
+            vec4 rect = materialParams.motionRect[i];
+            vec2 reach = abs(travel);
+            if (any(lessThan(ndc, rect.xy - reach)) || any(greaterThan(ndc, rect.zw + reach))) continue;
+            vec2 travelUv = ndcToUv(ndc + travel) - uv;
+            float pixels = length(travelUv / materialParams.texel) * 2.0;
+            if (pixels < 1.0) continue;
+            if (pixels > materialParams.mbMaxBlur) travelUv *= materialParams.mbMaxBlur / pixels;
+            vec3 sum = vec3(0.0);
+            float covered = 0.0, total = 0.0;
+            for (int j = 0; j < 32; ++j) {
+                if (j >= materialParams.mbSamples) break;
+                float t = (float(j) + jitter) / float(materialParams.mbSamples) * 2.0 - 1.0;
+                vec2 q = uv + travelUv * t;
+                total += 1.0;
+                if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) continue;
+                vec3 other = viewPosition(q);
+                if (other.z < viewPoint.z || !insideMover(i, other)) continue;
+                sum += texture(materialParams_inputTexture, q).rgb;
+                covered += 1.0;
+            }
+            color = mix(color, covered > 0.0 ? sum / covered : color, covered / total);
+        }
+        return color;
+    }
+    float causticCells(highp vec2 p, float time) {
+        highp vec2 cell = floor(p);
+        vec2 f = p - cell;
+        float nearest = 8.0;
+        for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) {
+            vec2 neighbour = vec2(float(i), float(j));
+            highp vec3 seed = vec3(mod(cell + neighbour, 512.0), 5.7);
+            vec2 random = vec2(fogHash(seed), fogHash(seed + 13.1));
+            vec2 delta = neighbour + 0.5 + 0.42 * sin(time + 6.2831853 * random) - f;
+            nearest = min(nearest, dot(delta, delta));
+        }
+        return sqrt(nearest);
+    }
+    vec3 caustics(vec2 uv, vec3 p, vec3 color) {
+        highp vec3 world = materialParams.cameraPosition + viewToWorldDirection(p);
+        float depth = materialParams.causticLevel - world.y;
+        if (depth <= 0.0 || depth >= materialParams.causticDepth) return color;
+        vec3 sun = normalize(materialParams.sunDirection);
+        vec3 normal = viewToWorldDirection(surfaceNormal(uv, p));
+        float facing = clamp(dot(normal, sun), 0.0, 1.0);
+        if (facing <= 0.0) return color;
+        highp vec2 q = (world.xz + sun.xz / max(sun.y, 0.15) * depth) / materialParams.causticScale;
+        float time = materialParams.effectTime * materialParams.causticSpeed;
+        q += 0.22 * vec2(sin(q.y * 1.7 + time * 0.6), cos(q.x * 1.9 - time * 0.5));
+        float a = causticCells(q, time);
+        float b = causticCells(q * 1.37 + vec2(3.1, 7.7), -time * 0.83);
+        float web = pow(clamp(min(a, b) * 1.45, 0.0, 1.0), 4.0) * 1.7;
+        float fade = smoothstep(0.0, 0.6, depth) * (1.0 - smoothstep(0.35, 1.0, depth / materialParams.causticDepth));
+        fade *= 1.0 - smoothstep(120.0, 300.0, -p.z);
+        return color * (1.0 + (web - 0.18) * materialParams.causticIntensity * facing * fade);
+    }
     vec3 motionBlur(vec2 uv, vec3 center) {
         float depth = texture(materialParams_depthTexture, uv).r;
                                                                              
@@ -220,6 +276,18 @@ fragment {
         vec4 viewPoint = depth > 0.000001 ? vec4(viewPosition(uv), 1.0)
                 : vec4(uvToNdc(uv) / materialParams.focal, -1.0, 0.0);
         vec4 previous = materialParams.prevClipFromView * viewPoint;
+        bool mover = false;
+        if (depth > 0.000001) {
+            for (int i = 0; i < 16; ++i) {
+                if (i >= materialParams.motionCount) break;
+                if (!insideMover(i, viewPoint.xyz)) continue;
+                previous = materialParams.motionPreviousClip[i] * viewPoint;
+                mover = true;
+                break;
+            }
+        }
+        vec3 nearest = depth > 0.000001 ? viewPoint.xyz : vec3(0.0, 0.0, -1.0e9);
+        if (!mover && materialParams.motionCount > 0) center = smearMovers(uv, nearest, center);
         if (previous.w <= 0.0001) return center;
         vec2 velocity = (uv - ndcToUv(previous.xy / previous.w)) * materialParams.mbIntensity * 0.5;
         float pixels = length(velocity / materialParams.texel);
@@ -312,9 +380,12 @@ fragment {
         }
         return gradient * 0.035 * materialParams.rain;
     }
-    vec3 screenReflection(vec3 p, vec3 normal, out float hit) {
+    float screenEdgeFade(vec2 uv) {
+        vec2 edge = smoothstep(vec2(0.0), vec2(0.3), uv) * smoothstep(vec2(0.0), vec2(0.3), 1.0 - uv);
+        return edge.x * edge.y;
+    }
+    vec3 screenReflection(vec3 p, vec3 normal) {
         vec3 r = reflect(normalize(p), normal);
-        hit = 0.0;
         float t = 0.05 * max(-p.z, 1.0);
         for (int i = 0; i < 28; ++i) {
             vec3 q = p + r * t;
@@ -325,9 +396,8 @@ fragment {
             if (sampleDepth > 0.000001) {
                 float sceneZ = -materialParams.nearPlane / sampleDepth;
                 if (sceneZ > q.z && sceneZ - q.z < max(0.4, t * 0.35)) {
-                    vec2 edge = smoothstep(vec2(0.0), vec2(0.08), quv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - quv);
-                    hit = edge.x * edge.y;
-                    return texture(materialParams_inputTexture, quv).rgb;
+                    return mix(materialParams.skyReflection, texture(materialParams_inputTexture, quv).rgb,
+                            screenEdgeFade(quv));
                 }
             }
             t *= 1.22;
@@ -337,8 +407,8 @@ fragment {
             vec2 skyUV = ndcToUv(r.xy / -r.z * materialParams.focal);
             if (all(greaterThan(skyUV, vec2(0.0))) && all(lessThan(skyUV, vec2(1.0))) &&
                     texture(materialParams_depthTexture, skyUV).r <= 0.000001) {
-                hit = 0.8;
-                return texture(materialParams_inputTexture, skyUV).rgb;
+                return mix(materialParams.skyReflection, texture(materialParams_inputTexture, skyUV).rgb,
+                        screenEdgeFade(skyUV));
             }
         }
         return materialParams.skyReflection;
@@ -366,8 +436,7 @@ fragment {
             if (puddle > 0.0) {
                 vec2 ripple = rainRipples(world.xz, materialParams.effectTime);
                 vec3 flatNormal = worldToViewDirection(normalize(vec3(-ripple.x, 1.0, -ripple.y)));
-                float hit;
-                vec3 reflection = screenReflection(p, flatNormal, hit);
+                vec3 reflection = screenReflection(p, flatNormal);
                 float mirror = 0.02 + 0.98 * pow(1.0 - clamp(dot(viewDir, flatNormal), 0.0, 1.0), 5.0);
                 vec3 surface = color * 0.55 + reflection * mix(0.25, 1.0, mirror);
                 color = mix(color, surface, puddle);
@@ -377,79 +446,98 @@ fragment {
             float noise = weatherNoise(world.xz * 0.35 + world.y * 0.1);
             float cover = materialParams.snow;
             float facing = normal.y + (noise - 0.5) * 0.5;
-            float mask = smoothstep(1.05 - cover * 1.2, 1.2 - cover * 1.2, facing);
+            float mask = smoothstep(1.05 - cover * 1.2, 1.2 - cover * 1.2, facing) * smoothstep(0.1, 0.45, normal.y);
+            if (materialParams.snowSurface)
+                mask *= smoothstep(26.0, 47.0, length(world.xz - materialParams.cameraPosition.xz));
             vec3 snowColor = vec3(0.92, 0.95, 1.0) * lit * mix(0.9, 1.05, noise);
             color = mix(color, snowColor, mask);
         }
         return color;
     }
                                                                            
-    vec3 precipitation(vec2 uv, float sceneDistance, vec3 color) {
-        vec2 screen = uvToRenderTargetUV(uv);
-        float aspect = materialParams.texel.y / materialParams.texel.x;
-        float time = materialParams.effectTime;
-        float lightLevel = 0.35 + 0.65 * clamp(materialParams.sunStrength, 0.0, 1.0);
-        for (int layer = 0; layer < 4; ++layer) {
-            float depth = 2.0 + float(layer) * float(layer) * 4.0;
-            if (sceneDistance < depth) break;
-            float scale = 1.0 / (1.0 + float(layer) * 0.8);
-            if (materialParams.rain > 0.0) {
-                vec2 q = vec2(screen.x * aspect * 90.0 * scale + float(layer) * 31.7,
-                              screen.y * 5.0 * scale + time * (3.2 * scale + 1.0));
-                q.x += q.y * 0.6;
-                vec2 cell = floor(q);
-                vec2 f = fract(q);
-                float present = step(weatherHash(cell + float(layer) * 11.0), materialParams.rain * 0.55);
-                float x = 0.25 + 0.5 * weatherHash(cell + 5.3);
-                float streak = (1.0 - smoothstep(0.0, 0.11, abs(f.x - x)))
-                        * smoothstep(0.0, 0.35, f.y) * (1.0 - smoothstep(0.55, 1.0, f.y));
-                color += vec3(0.62, 0.68, 0.75) * streak * present * 0.22 * lightLevel * scale;
-            }
-            if (materialParams.snow > 0.0) {
-                vec2 q = vec2(screen.x * aspect * 14.0 / scale + float(layer) * 9.1,
-                              screen.y * 14.0 / scale + time * 0.9 * scale);
-                q.x += sin(q.y * 0.7 + float(layer) * 2.0 + time * 0.6) * 0.35;
-                vec2 cell = floor(q);
-                vec2 f = fract(q) - 0.5;
-                vec2 offset = vec2(weatherHash(cell + 1.7), weatherHash(cell + 4.2)) - 0.5;
-                float present = step(weatherHash(cell + float(layer) * 5.0), materialParams.snow * 0.7);
-                float flake = 1.0 - smoothstep(0.03 * scale + 0.02, 0.07 * scale + 0.03, length(f - offset * 0.6));
-                color = mix(color, vec3(0.95, 0.97, 1.0) * lightLevel, flake * present * 0.8);
-            }
+    vec4 halfLighting(vec2 uv, vec3 p) {
+        ivec2 size = materialParams.lightingSize;
+        float limit = max(materialParams.rayDistance, materialParams.maxDistance);
+        float here = min(-p.z, limit);
+        highp vec2 cell = (uv / materialParams.texel - 0.5) * 0.5;
+        ivec2 first = ivec2(floor(cell));
+        vec2 blend = vec2(cell - vec2(first));
+        vec4 sum = vec4(0.0);
+        float total = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            ivec2 step = ivec2(i & 1, i >> 1);
+            ivec2 at = clamp(first + step, ivec2(0), size - 1);
+            float there = min(-viewPosition((vec2(at) * 2.0 + 0.5) * materialParams.texel).z, limit);
+            vec2 near = mix(1.0 - blend, blend, vec2(step));
+            float weight = near.x * near.y * (1.0 - smoothstep(0.02, 0.06, abs(there - here) / here));
+            sum += texture(materialParams_lightingTexture, (vec2(at) + 0.5) / vec2(size)) * weight;
+            total += weight;
         }
-        return color;
+        return total > 0.2 ? sum / total : vec4(0.0, 0.0, 0.0, -1.0);
+    }
+    vec3 sunShafts(vec3 viewPoint, float air) {
+        vec3 ray = viewToWorldDirection(normalize(viewPoint));
+        float distance = min(length(viewPoint), materialParams.rayDistance);
+        float forwardScatter = pow(max(0.0, 0.5 + 0.5 * dot(ray, materialParams.sunDirection)),
+            mix(12.0, 2.0, materialParams.raySpread));
+        float motes = materialParams.dustAmount > 0.0 ? litDustMotes(ray, distance) * 0.5 : 0.0;
+        return (air * mix(0.22, 0.65, forwardScatter) + motes) *
+            materialParams.sunTint * materialParams.rayIntensity * materialParams.sunStrength;
     }
 
-    vec3 sunShafts(vec3 viewPoint) {
-        vec3 d = normalize(viewPoint);
-        vec3 ray = normalize(materialParams.cameraRight*d.x + materialParams.cameraUp*d.y
-            - materialParams.cameraForward*d.z);
-        float distance = min(length(viewPoint), materialParams.rayDistance);
-        float stepLength = distance / float(materialParams.raySteps);
-        float towardSun = dot(ray, materialParams.sunDirection);
-        float forwardScatter = pow(max(0.0, 0.5 + 0.5 * towardSun), mix(12.0, 2.0, materialParams.raySpread));
-        float integrated = 0.0;
-        for (int i=0; i<48; ++i) {
-            if (i >= materialParams.raySteps) break;
-            vec3 offset = ray * (float(i) + 0.5) * stepLength;
-            float visibility = sunVisibility(offset);
-            if (visibility <= 0.0) continue;
-            float density = 1.0;
-            if (materialParams.dustAmount > 0.0) {
-                vec3 world = materialParams.cameraPosition + offset;
-                float noise = fogNoiseAt(world * 0.65 + vec3(0.06, 0.035, 0.02) * materialParams.effectTime);
-                density = mix(1.0, 0.42 + 1.16 * noise, materialParams.dustAmount);
+    vec3 epipolarScattering(vec3 viewPoint, vec3 color) {
+        highp vec3 ray = normalize(viewToWorldDirection(normalize(viewPoint)));
+        highp float distance = min(length(viewPoint), materialParams.epipolarDistance);
+        highp float towardSun = clamp(dot(ray, materialParams.sunDirection), -1.0, 1.0);
+        float extinction = materialParams.epipolarDensity;
+        float here = exp(-extinction * distance);
+        ivec2 size = materialParams.epipolarSize;
+        float average = 0.0, total = 0.0;
+        if (size.y > 0) {
+            highp vec3 side = ray - materialParams.sunDirection * towardSun;
+            highp float plane = atan(dot(side, materialParams.epipolarY), dot(side, materialParams.epipolarX));
+            highp float angle = atan(length(side), towardSun);
+            highp vec2 cell = vec2((angle - materialParams.epipolarRange.x) / materialParams.epipolarRange.y,
+                (plane - materialParams.epipolarRange.z) / materialParams.epipolarRange.w) * vec2(size) - 0.5;
+            bool wraps = materialParams.epipolarRange.w > 6.28;
+            ivec2 first = ivec2(floor(cell));
+            highp vec2 blend = cell - vec2(first);
+            for (int i = 0; i < 4; ++i) {
+                ivec2 step = ivec2(i & 1, i >> 1);
+                ivec2 at = first + step;
+                if (wraps) at.y = (at.y + size.y) % size.y;
+                at = clamp(at, ivec2(0), size - 1);
+                highp vec2 value = texture(materialParams_epipolarTexture, (vec2(at) + 0.5) / vec2(size)).rg;
+                if (value.y < 0.0) continue;
+                vec2 near = mix(1.0 - blend, blend, vec2(step));
+                float weight = (near.x * near.y + 0.0001) *
+                    (1.0 - smoothstep(0.04, 0.12, abs(exp(-extinction * value.y) - here)));
+                average += value.x * weight;
+                total += weight;
             }
-            integrated += visibility * density * stepLength;
         }
-        float air = (1.0 - exp(-integrated * 0.035)) * mix(0.22, 0.65, forwardScatter);
-        float motes = materialParams.dustAmount > 0.0 ? litDustMotes(ray, distance) * 0.5 : 0.0;
-        return (air + motes) * materialParams.sunTint * materialParams.rayIntensity * materialParams.sunStrength;
+        average = total > 0.05 ? average / total : epipolarAverage(ray, distance);
+        float g = materialParams.epipolarAnisotropy;
+        float phase = min((1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * towardSun, 0.01), 1.5), 12.0);
+        vec3 scatter = materialParams.sunTint * (average * (1.0 - here) * phase * 0.25 *
+            materialParams.epipolarIntensity * materialParams.sunStrength);
+        return 1.0 - (1.0 - min(color, vec3(1.0))) * exp(-scatter);
     }
 
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
         vec2 uv = getUV0();
+        if (!materialConstants_everyEffect) {
+            vec3 lit = texture(materialParams_inputTexture, uv).rgb;
+            vec3 surface = viewPosition(uv);
+            vec4 light = vec4(0.0, 0.0, 0.0, -1.0);
+            if (materialParams.lightingSize.x > 0) light = halfLighting(uv, surface);
+            if (light.w < 0.0) light = screenLighting(uv, surface);
+            lit += light.rgb * sqrt(max(lit, vec3(0.0)));
+            if (materialParams.rayIntensity > 0.0) lit += sunShafts(surface, light.w);
+            material.baseColor = vec4(max(lit, vec3(0.0)), 1.0);
+            return;
+        }
         if (materialParams.luminancePass) {
                                                                               
                                                      
@@ -467,57 +555,19 @@ fragment {
         vec3 color = center;
         vec3 p = vec3(0.0);
         if (materialParams.intensity > 0.0 || materialParams.fogDensity > 0.0 ||
+                materialParams.epipolarIntensity > 0.0 ||
                 materialParams.rayIntensity > 0.0 || materialParams.cavityIntensity > 0.0 ||
                 materialParams.outlineIntensity > 0.0 ||
                 materialParams.emissiveGiIntensity > 0.0 ||
                 materialParams.cloudShadowIntensity > 0.0 ||
                 materialParams.vlIntensity > 0.0 || materialParams.wetness > 0.0 ||
                 materialParams.puddles > 0.0 || materialParams.rain > 0.0 ||
+                materialParams.causticIntensity > 0.0 ||
                 materialParams.snow > 0.0) p = viewPosition(uv);
-        vec3 bounce = vec3(0.0);
-        if (materialParams.intensity > 0.0 && -p.z < materialParams.maxDistance &&
-                texture(materialParams_depthTexture, uv).r > 0.00001) {
-            vec3 normal = surfaceNormal(uv,p);
-            vec2 projectedRadius = materialParams.radius * materialParams.focal / max(-p.z,0.1) * 0.5;
-                                                                                 
-            for (int i=0;i<64;i++) {
-                if (i >= materialParams.sampleCount) break;
-                float a = float(i) * 2.39996323;
-                float r = sqrt((float(i)+0.5)/float(materialParams.sampleCount));
-                vec2 qUV = uv + vec2(cos(a),sin(a)) * projectedRadius * r;
-                if (any(lessThan(qUV,materialParams.texel*2.0)) || any(greaterThan(qUV,vec2(1.0)-materialParams.texel*2.0))) continue;
-                vec3 q = viewPosition(qUV), delta = q-p;
-                float distance2 = dot(delta,delta);
-                if (distance2 > materialParams.radius*materialParams.radius || distance2 < materialParams.bias*materialParams.bias) continue;
-                vec3 direction = normalize(delta);
-                float receiver = max(dot(normal,direction),0.0);
-                if (receiver <= 0.0) continue;
-                vec3 sourceNormal = surfaceNormal(qUV,q);
-                float form = receiver * max(dot(sourceNormal,-direction),0.0);
-                if (form < 0.001) continue;
-                                                                               
-                float visibility = 1.0;
-                for (int j=1;j<=6;j++) {
-                    if (j > materialParams.giVisibilitySteps) break;
-                    float t = float(j) / float(materialParams.giVisibilitySteps + 1);
-                    vec3 ray = mix(p,q,t);
-                    vec2 rayUV = ndcToUv(ray.xy / max(-ray.z,0.001) * materialParams.focal);
-                    float sceneZ = -viewPosition(rayUV).z;
-                    if (sceneZ + materialParams.bias < -ray.z) { visibility = 0.0; break; }
-                }
-                if (visibility == 0.0) continue;
-                float falloff = 1.0-sqrt(distance2)/materialParams.radius;
-                vec3 sourceRadiance = texture(materialParams_inputTexture, qUV).rgb;
-                float luminance = dot(sourceRadiance, vec3(0.2126, 0.7152, 0.0722));
-                sourceRadiance = mix(vec3(luminance), sourceRadiance,
-                        materialParams.giColorBleeding);
-                bounce += max(sourceRadiance, vec3(0.0)) * form * falloff * visibility;
-            }
-            bounce *= 6.2831853 * materialParams.intensity / float(materialParams.sampleCount);
-                                                                               
-                                                        
-            color += bounce * sqrt(max(color,vec3(0.0)));
-        }
+        vec4 lighting = vec4(0.0, 0.0, 0.0, -1.0);
+        if (materialParams.lightingSize.x > 0) lighting = halfLighting(uv, p);
+        if (lighting.w < 0.0) lighting = screenLighting(uv, p);
+        color += lighting.rgb * sqrt(max(color, vec3(0.0)));
         if (materialParams.emissiveGiIntensity > 0.0 && -p.z > 0.0 &&
                 -p.z < materialParams.emissiveGiMaxDistance &&
                 texture(materialParams_depthTexture, uv).r > 0.00001) {
@@ -642,6 +692,8 @@ fragment {
             }
         }
         float surfaceDepth = texture(materialParams_depthTexture, uv).r;
+        if (materialParams.causticIntensity > 0.0 && surfaceDepth > 0.0001 && surfaceDepth < 0.99999)
+            color = caustics(uv, p, color);
         if ((materialParams.wetness > 0.0 || materialParams.puddles > 0.0 || materialParams.snow > 0.0) &&
                 surfaceDepth > 0.0001 && surfaceDepth < 0.99999) {
             color = weatherSurface(uv, p, color);
@@ -688,10 +740,9 @@ fragment {
             }
             color = color*transmittance + inscatter;
         }
-        if (materialParams.rayIntensity > 0.0) color += sunShafts(p);
+        if (materialParams.rayIntensity > 0.0) color += sunShafts(p, lighting.w);
+        if (materialParams.epipolarIntensity > 0.0) color = epipolarScattering(p, color);
         if (materialParams.vlIntensity > 0.0 && materialParams.vlCount > 0) color += volumetricLights(uv, p);
-        if (materialParams.rain > 0.0 || materialParams.snow > 0.0)
-            color = precipitation(uv, surfaceDepth > 0.000001 ? length(p) : 1e6, color);
         if (materialParams.chromatic > 0.0) {
             vec2 offset = (uv-0.5)*dot(uv-0.5,uv-0.5)*materialParams.chromatic*0.12;
             color.r += texture(materialParams_inputTexture,clamp(uv+offset,0.0,1.0)).r-center.r;

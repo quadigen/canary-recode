@@ -92,6 +92,21 @@ Replication_Entity :: struct {
 	render_correction:        datatypes.Vector3,
 	server_frame:             datatypes.CFrame,
 	server_frame_valid:       bool,
+	property_tokens:          [2]Replication_Property_Token,
+	part_source:              Replication_Part_Property_Source,
+	part_source_token:        u32,
+	part_source_valid:        bool,
+}
+
+Replication_Part_Property_Source :: struct {
+	gravity:   datatypes.Vector3,
+	surfaces:  [6]enums.SurfaceType,
+	can_touch: bool,
+}
+
+Replication_Property_Token :: struct {
+	serial: u64,
+	token:  u32,
 }
 
 Replication_Part_Send_State :: struct {
@@ -354,6 +369,7 @@ ReplicatorService :: struct {
 	terrain_pending_voxel_size:             f32,
 	terrain_pending_iso_level:              f32,
 	terrain_sync_tick:                      u32,
+	property_serial:                        u64,
 	terrain_sync_due:                       bool,
 	ack_elapsed:                            f32,
 	ack_full_elapsed:                       f32,

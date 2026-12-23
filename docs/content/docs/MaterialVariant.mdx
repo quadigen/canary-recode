@@ -114,13 +114,16 @@ Emission makes a surface look self-lit; it doesn't automatically create a separa
 
 `AOStrength` controls how much the ambient occlusion map affects shading, from `0` to `1`.
 
-## Clear coat, sheen, and anisotropy
+## Clear coat, sheen, skin, hair, and other looks
 
 These controls add extra reflective layers for surfaces that a single roughness value can't describe.
 
 - `ClearCoat` adds a thin glossy layer on top of the base material, like car paint, varnished wood, or lacquered plastic. `ClearCoatRoughness` controls how sharp that top layer's reflections are.
 - `SheenColor` adds the soft rim highlight of fabrics such as velvet, satin, and cloth. Black turns it off. `SheenRoughness` controls how widely the highlight spreads.
 - `Anisotropy` stretches highlights along the surface, like brushed metal or hair. Positive and negative values stretch in perpendicular directions.
+- `Iridescence` adds the shifting rainbow colors of soap bubbles, oil, and beetle shells. `IridescenceThickness` is the thickness of the film in nanometres and selects the colors.
+- `Subsurface` lets light scatter through the surface, for skin, wax, leaves, and marble. `SubsurfaceColor` is the color of the light that comes through. Clear coat, sheen, anisotropy, and `Shading` have no effect while it is above `0`.
+- `Shading` selects `Enum.MaterialShading.Hair` for the stretched double highlight of hair, or `Enum.MaterialShading.Eye` for a wet, glossy cornea.
 
 ```lua
 local function configureCarPaint(variant)
@@ -139,7 +142,7 @@ local function configureVelvet(variant)
 end
 ```
 
-Each control only adds shader work while it is in use: `ClearCoat` above `0`, a non-black `SheenColor`, or a non-zero `Anisotropy`. Turning one on or off recompiles the shader once, while changing its value afterwards is immediate. They need the default `Source`. If you replace the full source, declare and set these material inputs yourself.
+Each control only adds shader work while it is in use: `ClearCoat`, `Iridescence`, or `Subsurface` above `0`, a non-black `SheenColor`, a non-zero `Anisotropy`, or a `Shading` other than `Standard`. Turning one on or off recompiles the shader once, while changing its value afterwards is immediate. They need the default `Source`. If you replace the full source, declare and set these material inputs yourself.
 
 ## Custom shader source
 
@@ -224,6 +227,11 @@ All map properties have type `string` and default to `""`.
 | `SheenColor` | `Color3` | Black | Fabric sheen tint; black disables sheen. |
 | `SheenRoughness` | `number` | `0.5` | Clamped to 0–1. |
 | `Anisotropy` | `number` | `0` | Clamped to -1–1. Direction and strength of stretched highlights. |
+| `Iridescence` | `number` | `0` | Clamped to 0–1. Strength of the thin-film colors. |
+| `IridescenceThickness` | `number` | `400` | Clamped to 0–2000 nanometres. |
+| `Subsurface` | `number` | `0` | Clamped to 0–1. How much light passes through the surface. |
+| `SubsurfaceColor` | `Color3` | `Color3.new(1, 0.35, 0.2)` | Color of the light that passes through. |
+| `Shading` | `Enum.MaterialShading` | `Standard` | `Standard`, `Hair`, or `Eye`. |
 
 These numeric surface controls reject NaN and infinity. The default shader uses these controls; a custom shader can behave differently.
 

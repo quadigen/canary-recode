@@ -1,0 +1,32 @@
+---
+title: NightSkyEffect
+description: Stars, a moon with phases, and aurora in the night sky.
+---
+
+`NightSkyEffect` fills the night sky with stars, a moon, and an optional aurora. It fades in after sunset, following `Lighting.ClockTime`, and costs nothing during the day. The moon sits opposite the sun.
+
+## Example
+
+```lua
+local night = Instance.new("NightSkyEffect")
+night.MoonPhase = 0.5
+night.Aurora = 1
+night.Parent = game:GetService("Lighting")
+```
+
+## Properties
+
+| Property | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `Enabled` | boolean | true | Not applicable | Toggles the effect. |
+| `StarBrightness` | number | 1 | 0–8 | Brightness of the stars. |
+| `StarDensity` | number | 0.5 | 0–1 | How many stars there are. |
+| `Twinkle` | number | 0.5 | 0–1 | How much the stars flicker. |
+| `MoonSize` | number | 3 | 0–30 | Width of the moon in degrees. `0` hides it. |
+| `MoonPhase` | number | 0.35 | 0–1 | `0` is a new moon, `0.5` is a full moon, and `1` is new again. |
+| `MoonBrightness` | number | 1 | 0–8 | Brightness of the moon's face. It doesn't change the light in the scene. |
+| `Aurora` | number | 0 | 0–4 | Strength of the aurora. |
+| `AuroraSpeed` | number | 1 | 0–8 | How fast the aurora moves. |
+| `AuroraHue` | number | 0.35 | 0–1 | Base color of the aurora, as a hue. |
+
+The fast editor viewport omits this effect.

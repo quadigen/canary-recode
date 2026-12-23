@@ -8,9 +8,25 @@
 #include "Luau/TypePack.h"
 #include "Luau/Scope.h"
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <exception>
 #include <span>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+#include <process.h>
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 #include "kinemium_api_generated.h"
 
 #include <string_view>
@@ -23,6 +39,10 @@ constexpr size_t MaxSourceBytes = 512 * 1024;
 constexpr size_t MaxTotalBytes = 2 * 1024 * 1024;
 constexpr size_t MaxModules = 64;
 constexpr size_t MaxResolutions = 512;
+constexpr size_t MaxDiagnostics = 100;
+constexpr size_t CheckStackBytes = 16 * 1024 * 1024;
+constexpr std::chrono::microseconds PollBudget(2000);
+constexpr std::chrono::microseconds NextQuestionWait(300);
 
 const std::string& apiDefinitions()
 {
@@ -194,22 +214,65 @@ bool loadKinemiumApi(Luau::Frontend& frontend)
     return true;
 }
 
+struct ResolveQuestion
+{
+    std::string context;
+    std::string operation;
+    std::string argument;
+};
+
+struct ResolveAnswer
+{
+    std::optional<std::string> name;
+    std::optional<std::string> source;
+};
+
+using ResolveFunction = std::function<ResolveAnswer(const ResolveQuestion&)>;
+
+ResolveAnswer callResolver(lua_State* state, int callback, const ResolveQuestion& question)
+{
+    if (lua_type(state, callback) != LUA_TFUNCTION)
+        return {};
+    const int top = lua_gettop(state);
+    lua_pushvalue(state, callback);
+    lua_pushlstring(state, question.context.data(), question.context.size());
+    lua_pushlstring(state, question.operation.data(), question.operation.size());
+    lua_pushlstring(state, question.argument.data(), question.argument.size());
+    ResolveAnswer answer;
+    if (lua_pcall(state, 3, 2, 0) == 0 && lua_type(state, -2) == LUA_TSTRING)
+    {
+        const int sourceType = lua_type(state, -1);
+        size_t nameSize = 0;
+        const char* name = lua_tolstring(state, -2, &nameSize);
+        if (nameSize > 0 && nameSize <= 256 && (sourceType == LUA_TNIL || sourceType == LUA_TSTRING))
+        {
+            answer.name.emplace(name, nameSize);
+            if (sourceType == LUA_TSTRING)
+            {
+                size_t size = 0;
+                const char* text = lua_tolstring(state, -1, &size);
+                answer.source.emplace(text, size);
+            }
+        }
+    }
+    lua_settop(state, top);
+    return answer;
+}
+
 struct EditorResolver final : Luau::FileResolver
 {
-    lua_State* state;
-    int callback;
+    ResolveFunction resolve;
     std::unordered_map<std::string, Luau::SourceCode> sources;
     size_t totalBytes;
     size_t resolutions = 0;
 
-    EditorResolver() : state(nullptr), callback(0), totalBytes(0)
+    EditorResolver() : totalBytes(0)
     {
     }
 
-    void reset(lua_State* nextState, int nextCallback, std::string_view source)
+    void reset(ResolveFunction nextResolve, std::string_view source)
     {
-        state = nextState;
-        callback = lua_absindex(state, nextCallback);
+        resolve = std::move(nextResolve);
         sources.clear();
         totalBytes = source.size();
         resolutions = 0;
@@ -219,8 +282,7 @@ struct EditorResolver final : Luau::FileResolver
     void clear()
     {
         sources.clear();
-        state = nullptr;
-        callback = 0;
+        resolve = nullptr;
         totalBytes = 0;
         resolutions = 0;
     }
@@ -236,7 +298,7 @@ struct EditorResolver final : Luau::FileResolver
     std::optional<Luau::ModuleInfo> resolveModule(
         const Luau::ModuleInfo* context, Luau::AstExpr* expr, const Luau::TypeCheckLimits&) override
     {
-        if (!context || lua_type(state, callback) != LUA_TFUNCTION || resolutions++ >= MaxResolutions)
+        if (!context || !resolve || resolutions++ >= MaxResolutions)
             return std::nullopt;
 
         std::string_view operation;
@@ -278,36 +340,18 @@ struct EditorResolver final : Luau::FileResolver
         else
             return std::nullopt;
 
-        int top = lua_gettop(state);
-        lua_pushvalue(state, callback);
-        lua_pushlstring(state, context->name.data(), context->name.size());
-        lua_pushlstring(state, operation.data(), operation.size());
-        lua_pushlstring(state, argument.data(), argument.size());
-        std::optional<Luau::ModuleInfo> result;
-        if (lua_pcall(state, 3, 2, 0) == 0 && lua_type(state, -2) == LUA_TSTRING)
-        {
-            size_t nameSize = 0;
-            const char* nameData = lua_tolstring(state, -2, &nameSize);
-            if (nameSize > 0 && nameSize <= 256)
-            {
-                std::string name(nameData, nameSize);
-                if (sources.contains(name) || lua_type(state, -1) == LUA_TNIL)
-                    result = Luau::ModuleInfo{name};
-                else if (sources.size() < MaxModules && lua_type(state, -1) == LUA_TSTRING)
-                {
-                    size_t size = 0;
-                    const char* text = lua_tolstring(state, -1, &size);
-                    if (size <= MaxSourceBytes && totalBytes + size <= MaxTotalBytes)
-                    {
-                        sources.emplace(name, Luau::SourceCode{std::string(text, size), Luau::SourceCode::Module});
-                        totalBytes += size;
-                        result = Luau::ModuleInfo{std::move(name)};
-                    }
-                }
-            }
-        }
-        lua_settop(state, top);
-        return result;
+        ResolveAnswer answer = resolve({context->name, std::string(operation), std::string(argument)});
+        if (!answer.name)
+            return std::nullopt;
+        std::string name = std::move(*answer.name);
+        if (sources.contains(name) || !answer.source)
+            return Luau::ModuleInfo{name};
+        const size_t size = answer.source->size();
+        if (sources.size() >= MaxModules || size > MaxSourceBytes || totalBytes + size > MaxTotalBytes)
+            return std::nullopt;
+        sources.emplace(name, Luau::SourceCode{std::move(*answer.source), Luau::SourceCode::Module});
+        totalBytes += size;
+        return Luau::ModuleInfo{std::move(name)};
     }
 };
 
@@ -381,17 +425,278 @@ void setInteger(lua_State* state, const char* key, unsigned value)
     lua_setfield(state, -2, key);
 }
 
-void pushDiagnostic(lua_State* state, Luau::Location location, const char* kind, std::string_view message)
+struct Diagnostic
 {
-    lua_newtable(state);
-    setInteger(state, "Line", location.begin.line + 1);
-    setInteger(state, "Column", location.begin.column + 1);
-    setInteger(state, "EndLine", location.end.line + 1);
-    setInteger(state, "EndColumn", location.end.column + 1);
-    lua_pushstring(state, kind);
-    lua_setfield(state, -2, "Kind");
-    lua_pushlstring(state, message.data(), message.size());
-    lua_setfield(state, -2, "Message");
+    Luau::Location location;
+    const char* kind;
+    std::string message;
+    const char* rule = nullptr;
+};
+
+std::vector<Diagnostic> collectDiagnostics(const Luau::CheckResult& result)
+{
+    std::vector<Diagnostic> diagnostics;
+    for (const Luau::TypeError& error : result.errors)
+    {
+        if (error.moduleName != RootName || Luau::get<Luau::UnknownRequire>(error) || isDynamicChildLookup(error) || diagnostics.size() >= MaxDiagnostics)
+            continue;
+        diagnostics.push_back({error.location, Luau::get<Luau::SyntaxError>(error) ? "Syntax error" : "Type error", Luau::toString(error)});
+    }
+    for (const Luau::LintWarning& warning : result.lintResult.warnings)
+    {
+        if (diagnostics.size() >= MaxDiagnostics)
+            break;
+        diagnostics.push_back({warning.location, "Lint warning", warning.text, Luau::LintWarning::getName(warning.code)});
+    }
+    return diagnostics;
+}
+
+void pushDiagnostics(lua_State* state, const std::vector<Diagnostic>& diagnostics)
+{
+    lua_createtable(state, int(diagnostics.size()), 0);
+    int index = 0;
+    for (const Diagnostic& diagnostic : diagnostics)
+    {
+        lua_newtable(state);
+        setInteger(state, "Line", diagnostic.location.begin.line + 1);
+        setInteger(state, "Column", diagnostic.location.begin.column + 1);
+        setInteger(state, "EndLine", diagnostic.location.end.line + 1);
+        setInteger(state, "EndColumn", diagnostic.location.end.column + 1);
+        lua_pushstring(state, diagnostic.kind);
+        lua_setfield(state, -2, "Kind");
+        lua_pushlstring(state, diagnostic.message.data(), diagnostic.message.size());
+        lua_setfield(state, -2, "Message");
+        if (diagnostic.rule)
+        {
+            lua_pushstring(state, diagnostic.rule);
+            lua_setfield(state, -2, "Rule");
+        }
+        lua_rawseti(state, -2, ++index);
+    }
+}
+
+std::optional<std::vector<Diagnostic>> runCheck(
+    std::string_view source, ResolveFunction resolve, std::shared_ptr<Luau::FrontendCancellationToken> cancellation = nullptr)
+{
+    auto analysis = std::move(cachedAnalysis);
+    if (!analysis)
+        analysis = std::make_unique<AnalysisSession>();
+    if (!analysis->initialized)
+        return std::nullopt;
+    analysis->resolver.reset(std::move(resolve), source);
+    Luau::FrontendOptions options = analysis->frontend.options;
+    options.cancellationToken = std::move(cancellation);
+    auto diagnostics = collectDiagnostics(analysis->frontend.check(std::string(RootName), options));
+    analysis->clear();
+    cachedAnalysis = std::move(analysis);
+    return diagnostics;
+}
+
+class CheckThread
+{
+public:
+    explicit CheckThread(std::function<void()> body)
+        : body(std::move(body))
+    {
+#ifdef _WIN32
+        handle = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, CheckStackBytes, &CheckThread::run, this, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr));
+        running = handle != nullptr;
+#else
+        pthread_attr_t attributes;
+        if (pthread_attr_init(&attributes) != 0)
+            return;
+        pthread_attr_setstacksize(&attributes, CheckStackBytes);
+        running = pthread_create(&handle, &attributes, &CheckThread::run, this) == 0;
+        pthread_attr_destroy(&attributes);
+#endif
+    }
+
+    void join()
+    {
+        if (!running)
+            return;
+#ifdef _WIN32
+        WaitForSingleObject(handle, INFINITE);
+        CloseHandle(handle);
+#else
+        pthread_join(handle, nullptr);
+#endif
+        running = false;
+    }
+
+    bool started() const
+    {
+        return running;
+    }
+
+private:
+#ifdef _WIN32
+    static unsigned __stdcall run(void* self)
+#else
+    static void* run(void* self)
+#endif
+    {
+        static_cast<CheckThread*>(self)->body();
+        return 0;
+    }
+
+    std::function<void()> body;
+    bool running = false;
+#ifdef _WIN32
+    HANDLE handle = nullptr;
+#else
+    pthread_t handle{};
+#endif
+};
+
+class BackgroundCheck
+{
+public:
+    BackgroundCheck()
+    {
+        apiDefinitions();
+    }
+
+    ~BackgroundCheck()
+    {
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+            cancelCurrent();
+        }
+        changed.notify_all();
+        if (thread)
+            thread->join();
+    }
+
+    uint32_t begin(std::string_view text)
+    {
+        std::lock_guard lock(mutex);
+        if (!thread)
+            thread = std::make_unique<CheckThread>([this] { work(); });
+        if (!thread->started())
+        {
+            thread.reset();
+            return 0;
+        }
+        cancelCurrent();
+        if (++latest == 0)
+            ++latest;
+        source.emplace(text);
+        token = std::make_shared<Luau::FrontendCancellationToken>();
+        result.reset();
+        done = false;
+        changed.notify_all();
+        return latest;
+    }
+
+    const char* poll(lua_State* state, uint32_t id, int callback, std::optional<std::vector<Diagnostic>>& diagnostics)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + PollBudget;
+        std::unique_lock lock(mutex);
+        while (id == latest && !done && question)
+        {
+            const ResolveQuestion asked = *question;
+            const uint64_t serial = questionSerial;
+            lock.unlock();
+            ResolveAnswer reply = callResolver(state, callback, asked);
+            lock.lock();
+            if (question && questionSerial == serial)
+            {
+                question.reset();
+                answer = std::move(reply);
+                changed.notify_all();
+            }
+            const auto limit = std::min(deadline, std::chrono::steady_clock::now() + NextQuestionWait);
+            changed.wait_until(lock, limit, [&] { return id != latest || done || question; });
+            if (std::chrono::steady_clock::now() >= deadline)
+                break;
+        }
+        if (id != latest)
+            return "Replaced";
+        if (!done)
+            return "Pending";
+        diagnostics = std::move(result);
+        result.reset();
+        return diagnostics ? "Done" : "Failed";
+    }
+
+private:
+    void cancelCurrent()
+    {
+        if (token)
+            token->cancel();
+        source.reset();
+        question.reset();
+        answer.reset();
+    }
+
+    ResolveAnswer ask(const ResolveQuestion& next, const std::shared_ptr<Luau::FrontendCancellationToken>& cancellation)
+    {
+        std::unique_lock lock(mutex);
+        if (cancellation->requested())
+            return {};
+        question = next;
+        ++questionSerial;
+        changed.notify_all();
+        changed.wait(lock, [&] { return cancellation->requested() || answer; });
+        if (cancellation->requested())
+            return {};
+        ResolveAnswer reply = std::move(*answer);
+        answer.reset();
+        return reply;
+    }
+
+    void work()
+    {
+        std::unique_lock lock(mutex);
+        while (true)
+        {
+            changed.wait(lock, [&] { return stopping || source; });
+            if (stopping)
+                return;
+            const std::string text = std::move(*source);
+            source.reset();
+            const uint32_t id = latest;
+            const auto cancellation = token;
+            lock.unlock();
+            std::optional<std::vector<Diagnostic>> diagnostics;
+            try
+            {
+                diagnostics = runCheck(text, [&](const ResolveQuestion& next) { return ask(next, cancellation); }, cancellation);
+            }
+            catch (const std::exception& error)
+            {
+                std::fprintf(stderr, "[Luau] type check failed: %s\n", error.what());
+            }
+            lock.lock();
+            if (id == latest)
+            {
+                result = std::move(diagnostics);
+                done = true;
+                changed.notify_all();
+            }
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::unique_ptr<CheckThread> thread;
+    std::shared_ptr<Luau::FrontendCancellationToken> token;
+    std::optional<std::string> source;
+    std::optional<ResolveQuestion> question;
+    std::optional<ResolveAnswer> answer;
+    std::optional<std::vector<Diagnostic>> result;
+    uint64_t questionSerial = 0;
+    uint32_t latest = 0;
+    bool done = false;
+    bool stopping = false;
+};
+
+BackgroundCheck& backgroundCheck()
+{
+    static BackgroundCheck instance;
+    return instance;
 }
 }
 
@@ -401,38 +706,15 @@ extern "C" int kine_luau_typecheck(lua_State* state, const char* text, size_t si
         return 0;
 
     const int top = lua_gettop(state);
+    const int resolver = lua_absindex(state, callback);
     try
     {
-        auto analysis = std::move(cachedAnalysis);
-        if (!analysis)
-            analysis = std::make_unique<AnalysisSession>();
-        if (!analysis->initialized)
+        auto diagnostics = runCheck(std::string_view(text, size), [state, resolver](const ResolveQuestion& question) {
+            return callResolver(state, resolver, question);
+        });
+        if (!diagnostics)
             return 0;
-        analysis->resolver.reset(state, callback, std::string_view(text, size));
-        auto& frontend = analysis->frontend;
-        Luau::CheckResult result = frontend.check(std::string(RootName));
-        lua_newtable(state);
-        int index = 0;
-        for (const Luau::TypeError& error : result.errors)
-        {
-            if (error.moduleName != RootName || Luau::get<Luau::UnknownRequire>(error) || isDynamicChildLookup(error) || index >= 100)
-                continue;
-
-            pushDiagnostic(state, error.location, Luau::get<Luau::SyntaxError>(error) ? "Syntax error" : "Type error",
-                Luau::toString(error));
-            lua_rawseti(state, -2, ++index);
-        }
-        for (const Luau::LintWarning& warning : result.lintResult.warnings)
-        {
-            if (index >= 100)
-                break;
-            pushDiagnostic(state, warning.location, "Lint warning", warning.text);
-            lua_pushstring(state, Luau::LintWarning::getName(warning.code));
-            lua_setfield(state, -2, "Rule");
-            lua_rawseti(state, -2, ++index);
-        }
-        analysis->clear();
-        cachedAnalysis = std::move(analysis);
+        pushDiagnostics(state, *diagnostics);
         return 1;
     }
     catch (...)
@@ -440,6 +722,25 @@ extern "C" int kine_luau_typecheck(lua_State* state, const char* text, size_t si
         lua_settop(state, top);
         return 0;
     }
+}
+
+extern "C" uint32_t kine_luau_typecheck_begin(const char* text, size_t size)
+{
+    if (size > MaxSourceBytes)
+        return 0;
+    return backgroundCheck().begin(std::string_view(text, size));
+}
+
+extern "C" int kine_luau_typecheck_poll(lua_State* state, uint32_t id, int callback)
+{
+    std::optional<std::vector<Diagnostic>> diagnostics;
+    const char* status = backgroundCheck().poll(state, id, lua_absindex(state, callback), diagnostics);
+    lua_pushstring(state, status);
+    if (diagnostics)
+        pushDiagnostics(state, *diagnostics);
+    else
+        lua_pushnil(state);
+    return 2;
 }
 
 extern "C" int kine_luau_api_definitions(lua_State* state)

@@ -51,6 +51,55 @@ vertex {
     }
 }
 fragment {
+    float kineCookieTexel(int map, ivec2 p) {
+        p = clamp(p, ivec2(0), ivec2(63));
+        int index = p.y * 64 + p.x;
+        int texel = index >> 2;
+        return texelFetch(materialParams_kineAreaLights, ivec2(texel & 63, 64 + map * 16 + (texel >> 6)), 0)[index & 3];
+    }
+    float kineLightCookie(highp vec3 toLight) {
+#if !defined(VARIANT_DEPTH) && !defined(VARIANT_HAS_SSR)
+        int count = int(getMaterialGlobal3().w - 0.5);
+        if (count <= 0) return 1.0;
+        highp vec3 offset = mat3(getUserWorldFromWorldMatrix()) * toLight;
+        highp vec3 position = getUserWorldPosition() + offset;
+        vec3 d = -normalize(offset);
+        for (int i = 0; i < 32; ++i) {
+            if (i >= count) break;
+            highp vec4 c0 = texelFetch(materialParams_kineAreaLights, ivec2(0, 32 + i), 0);
+            highp vec3 gap = abs(position - c0.xyz);
+            if (max(gap.x, max(gap.y, gap.z)) > c0.w) continue;
+            vec4 c1 = texelFetch(materialParams_kineAreaLights, ivec2(1, 32 + i), 0);
+            vec4 c2 = texelFetch(materialParams_kineAreaLights, ivec2(2, 32 + i), 0);
+            vec4 c3 = texelFetch(materialParams_kineAreaLights, ivec2(3, 32 + i), 0);
+            float along = dot(d, c3.xyz);
+            vec2 side = vec2(dot(d, c1.xyz), dot(d, c2.xyz));
+            vec2 uv;
+            if (c3.w < 0.5) {
+                if (along <= 0.0) return 0.0;
+                uv = vec2(side.x, -side.y) / (along * c2.w) * 0.5 + 0.5;
+                if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
+            } else {
+                uv = vec2(fract(atan(side.y, side.x) * 0.15915494 + 1.0), acos(clamp(along, -1.0, 1.0)) * 0.31830989);
+            }
+            int map = int(c1.w + 0.5);
+            vec2 p = uv * 64.0 - 0.5;
+            ivec2 base = ivec2(floor(p));
+            vec2 f = p - vec2(base);
+            int left = base.x;
+            int right = base.x + 1;
+            if (c3.w > 0.5) {
+                left = (left + 64) & 63;
+                right &= 63;
+            }
+            return mix(
+                mix(kineCookieTexel(map, ivec2(left, base.y)), kineCookieTexel(map, ivec2(right, base.y)), f.x),
+                mix(kineCookieTexel(map, ivec2(left, base.y + 1)), kineCookieTexel(map, ivec2(right, base.y + 1)), f.x), f.y);
+        }
+#endif
+        return 1.0;
+    }
+#define computePreExposedIntensity(value, exposure) (kineLightCookie(posToLight) * computePreExposedIntensity(value, exposure))
     float kineAreaEdge(vec3 a, vec3 b, vec3 n) {
         vec3 x = cross(a, b);
         float l = length(x);

@@ -909,7 +909,11 @@ when !#config(KINE_ANDROID, false) {
 				kineffi.Kine_Filament_ReportFrameTiming(
 					filament,
 					f32(finished - now) / 1_000_000_000.0,
-					f32(finished - present_started + begin_present_wait) / 1_000_000_000.0,
+					frame_pressure_seconds(
+						compositor,
+						kineffi.Kine_Filament_GetDisplayRefreshRate(filament),
+						finished - present_started + begin_present_wait,
+					),
 				)
 			}
 			if rendered_3d && world_3d && !xr_active && renderer.FrameMaintenance != nil {

@@ -154,6 +154,8 @@ ownership_links :: proc(
 		"RopeConstraint",
 		"SpringConstraint",
 		"WeldConstraint",
+		"Weld",
+		"Motor6D",
 	}
 	for name in constraint_names {
 		descriptor := classes.Find_Class(registry, name)
@@ -169,6 +171,10 @@ ownership_links :: proc(
 			if object.class == &classes.WeldConstraint_Class {
 				weld := cast(^classes.WeldConstraint)object
 				a, b = weld.part0, weld.part1
+			} else if classes.Is_A_Class(object, &classes.JointInstance_Class) {
+				joint := cast(^classes.JointInstance)object
+				if !joint.enabled {continue}
+				a, b = joint.part0, joint.part1
 			} else {
 				if !constraint.enabled &&
 				   (classes.Is_Attachment_Joint(object.class) ||

@@ -1,0 +1,51 @@
+material {
+    name : "KineEpipolar",
+    shadingModel : unlit,
+    culling : none,
+    depthCulling : false,
+    depthWrite : false,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : depthTexture, precision : high },
+        { type : sampler2d, name : sunOcclusion, precision : high },
+        { type : float2, name : focal },
+        { type : float, name : nearPlane },
+        { type : float3, name : cameraRight },
+        { type : float3, name : cameraUp },
+        { type : float3, name : cameraForward },
+        { type : float3, name : sunDirection },
+        { type : float3, name : sunRight },
+        { type : float3, name : sunUp },
+        { type : float2, name : sunDepthRange },
+        { type : float3, name : epipolarX },
+        { type : float3, name : epipolarY },
+        { type : float4, name : epipolarRange, precision : high },
+        { type : float, name : epipolarDensity },
+        { type : float, name : epipolarDistance },
+        { type : int, name : epipolarSteps }
+    ]
+}
+fragment {
+    #include "kine_sun_occlusion.glsl"
+    #include "kine_epipolar.glsl"
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 cell = getUV0();
+        highp float angle = materialParams.epipolarRange.x + cell.x * materialParams.epipolarRange.y;
+        highp float plane = materialParams.epipolarRange.z + cell.y * materialParams.epipolarRange.w;
+        highp vec3 ray = materialParams.sunDirection * cos(angle) +
+            (materialParams.epipolarX * cos(plane) + materialParams.epipolarY * sin(plane)) * sin(angle);
+        float ahead = dot(ray, materialParams.cameraForward);
+        material.baseColor = vec4(0.0, -1.0, 0.0, 1.0);
+        if (ahead < 0.001) return;
+        highp vec2 ndc = vec2(dot(ray, materialParams.cameraRight), dot(ray, materialParams.cameraUp)) /
+            ahead * materialParams.focal;
+        if (max(abs(ndc.x), abs(ndc.y)) > 1.08) return;
+        vec2 uv = uvToRenderTargetUV(clamp(ndc, -0.999, 0.999) * 0.5 + 0.5);
+        highp float surface = materialParams.nearPlane /
+            max(texture(materialParams_depthTexture, uv).r, 0.000001) / ahead;
+        float distance = min(surface, materialParams.epipolarDistance);
+        material.baseColor = vec4(epipolarAverage(ray, distance), distance, 0.0, 1.0);
+    }
+}

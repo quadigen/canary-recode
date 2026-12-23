@@ -1,0 +1,129 @@
+material {
+    name : kine_rain,
+    shadingModel : unlit,
+    blending : transparent,
+    depthWrite : false,
+    culling : none,
+    variables : [ rainShape, rainFade ],
+    parameters : [
+        { type : float3, name : eye, precision : high },
+        { type : float3, name : fall, precision : high },
+        { type : float3, name : velocity },
+        { type : float, name : time, precision : high },
+        { type : float, name : amount },
+        { type : bool, name : flakes },
+        { type : float, name : pixelAngle },
+        { type : float3, name : light },
+        { type : float3, name : coverRight, precision : high },
+        { type : float3, name : coverUp, precision : high },
+        { type : float3, name : coverDirection, precision : high },
+        { type : float2, name : coverShift, precision : high },
+        { type : float2, name : coverDepthRange, precision : high },
+        { type : sampler2d, name : cover, precision : high }
+    ]
+}
+
+vertex {
+    #include "kine_cover.glsl"
+    highp float rainHash(highp vec2 p) {
+        highp vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+    }
+    void materialVertex(inout MaterialVertexInputs material) {
+        highp vec3 corner = getPosition().xyz;
+        highp float id = floor(corner.z * 0.5);
+        bool splash = corner.z - id * 2.0 > 0.5;
+        highp vec4 seed = vec4(rainHash(vec2(id, 1.7)), rainHash(vec2(id, 5.3)),
+                rainHash(vec2(id, 9.1)), rainHash(vec2(id, 14.9)));
+        bool present = seed.w < materialParams.amount;
+        vec3 downwards = normalize(materialParams.velocity);
+        highp vec3 offset;
+        vec2 shape = corner.xy;
+        float fade = 0.0;
+        if (materialParams.flakes) {
+            float layer = mod(id, 8.0);
+            highp vec3 span = layer < 3.0 ? vec3(12.0, 8.0, 12.0) :
+                    (layer < 6.0 ? vec3(28.0, 16.0, 28.0) : vec3(70.0, 39.0, 70.0));
+            highp vec3 start = seed.xyz * span + materialParams.fall * (1.0 + layer * 0.05);
+            offset = mod(start - materialParams.eye, span) - span * 0.5;
+            vec3 edge = abs(offset) / (span * 0.5);
+            float border = 1.0 - smoothstep(0.75, 1.0, max(edge.x, max(edge.y, edge.z)));
+            highp float turn = materialParams.time * (0.7 + seed.w) + seed.x * 40.0;
+            offset.xz += vec2(sin(turn), cos(turn * 0.83)) * 0.3;
+            float range = length(offset);
+            present = present && !splash && coverDistance(offset) > 0.0;
+            float natural = (layer < 3.0 ? 0.018 : (layer < 6.0 ? 0.032 : 0.06)) * (0.7 + 0.6 * seed.y);
+            float width = max(natural, range * materialParams.pixelAngle * 0.9);
+            fade = natural / width * border * smoothstep(0.5, 1.6, range) * 0.95;
+            vec3 toward = offset / max(range, 0.001);
+            vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toward) + vec3(1.0e-5, 0.0, 0.0));
+            shape.y = shape.y * 2.0 - 1.0;
+            offset += (side * shape.x + cross(toward, side) * shape.y) * width;
+            shape.x += 8.0;
+        } else if (splash) {
+            float period = 0.24 + 0.14 * seed.y;
+            highp float cycle = materialParams.time / period + seed.z * 17.0;
+            highp float turn = mod(floor(cycle), 4096.0);
+            float life = fract(cycle);
+            highp vec2 spot = vec2(rainHash(vec2(id, turn + 2.3)), rainHash(vec2(id, turn + 7.9))) * 24.0;
+            offset.xz = mod(spot - materialParams.eye.xz, 24.0) - 12.0;
+            offset.y = 0.0;
+            highp float ground = coverDistance(offset);
+            present = present && ground < 1.0e5;
+            offset += downwards * (ground - 0.01);
+            float range = length(offset);
+            present = present && range < 14.0;
+            fade = (1.0 - life) * (1.0 - smoothstep(6.0, 14.0, range)) * 0.55;
+            float size = mix(0.018, 0.055, life) * (0.7 + 0.6 * seed.x);
+            vec3 side = normalize(vec3(-offset.z, 0.0, offset.x) + vec3(1.0e-4, 0.0, 0.0));
+            vec3 away = normalize(vec3(offset.x, 0.0, offset.z) + vec3(0.0, 0.0, 1.0e-4));
+            float overhead = clamp(-offset.y / max(range, 0.01), 0.0, 1.0);
+            vec3 rise = normalize(mix(vec3(0.0, 1.0, 0.0), away, overhead));
+            offset += side * (corner.x * size) + rise * (corner.y * size);
+            shape.x += 4.0;
+        } else {
+            float layer = mod(id, 8.0);
+            highp vec3 span = layer < 3.0 ? vec3(14.0, 12.0, 14.0) :
+                    (layer < 6.0 ? vec3(40.0, 26.0, 40.0) : vec3(100.0, 48.0, 100.0));
+            highp vec3 start = seed.xyz * span + materialParams.fall * (1.0 + layer * 0.02);
+            offset = mod(start - materialParams.eye, span) - span * 0.5;
+            float range = length(offset);
+            present = present && coverDistance(offset) > 0.0;
+            float streak = (0.16 + 0.2 * seed.y) * (layer < 3.0 ? 0.8 : (layer < 6.0 ? 1.3 : 2.4));
+            float natural = layer < 3.0 ? 0.0022 : (layer < 6.0 ? 0.004 : 0.009);
+            float width = max(natural, range * materialParams.pixelAngle * 0.65);
+            vec3 edge = abs(offset) / (span * 0.5);
+            float border = 1.0 - smoothstep(0.75, 1.0, max(edge.x, max(edge.y, edge.z)));
+            fade = sqrt(natural / width) * border * smoothstep(0.7, 2.5, range) * 0.5;
+            vec3 side = normalize(cross(downwards, offset) + vec3(1.0e-5, 0.0, 0.0));
+            offset += side * (corner.x * width) - downwards * (corner.y * streak);
+        }
+        material.rainShape = vec4(shape, 0.0, 0.0);
+        material.rainFade = vec4(fade, seed.xyz);
+        material.worldPosition = mulMat4x4Float3(getWorldFromModelMatrix(), present ? offset : vec3(0.0));
+        if (!present) material.rainFade = vec4(0.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec2 shape = variable_rainShape.xy;
+        float alpha;
+        if (shape.x > 6.0) {
+            shape.x -= 8.0;
+            alpha = 1.0 - smoothstep(0.35, 1.0, length(shape));
+        } else if (shape.x > 2.0) {
+            shape.x -= 4.0;
+            float reach = length(shape);
+            float rim = exp(-pow((reach - 0.72) * 6.0, 2.0));
+            float beads = 0.55 + 0.45 * cos(atan(shape.y, shape.x) * 7.0 + variable_rainFade.y * 6.0);
+            alpha = rim * beads * step(0.0, shape.y);
+        } else {
+            alpha = (1.0 - shape.x * shape.x) * smoothstep(0.0, 0.12, shape.y) * (1.0 - smoothstep(0.35, 1.0, shape.y));
+        }
+        alpha = clamp(alpha * variable_rainFade.x, 0.0, 1.0);
+        material.baseColor = vec4(materialParams.light * alpha, alpha);
+    }
+}
