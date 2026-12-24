@@ -327,7 +327,6 @@ Registry :: struct {
 	gui_gamepad_direction:      [2]i32,
 	classes:                    [dynamic]^Class_Descriptor,
 	classes_by_name:            map[string]^Class_Descriptor,
-	datatypes:                  ^datatypes.Registry,
 	enums:                      ^enums.Registry,
 	renderer:                   ^Renderer_Object,
 	data_model:                 rawptr,
@@ -395,7 +394,8 @@ Registry :: struct {
 	custom_class_defined_ctx:   rawptr,
 	custom_class_undefined:     proc(ctx: rawptr, name: string),
 	custom_class_undefined_ctx: rawptr,
-	retired_classes: [dynamic]^Class_Descriptor,
+	retired_classes:            [dynamic]^Class_Descriptor,
+	datatypes:                  ^datatypes.Registry,
 }
 
 Mesh_Triangles_Proc :: proc(

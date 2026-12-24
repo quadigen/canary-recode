@@ -59,6 +59,9 @@ def static_link_flags(extra_flags):
         if executable in linker_names:
             linker_line = candidate
             break
+        if "-o" in words or any(word.strip('"').lower().startswith("/out:") for word in words):
+            linker_line = f"linker {candidate}"
+            break
     if not linker_line:
         raise RuntimeError("Could not locate the linker command in odin linker output")
 

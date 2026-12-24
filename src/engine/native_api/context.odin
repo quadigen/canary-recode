@@ -27,6 +27,7 @@ next_generation :: proc() -> u32 {
 
 Context :: struct {
 	script_vm:              ^vm.VM,
+	previous_destroy_hook:  proc(_: ^classes.Object, _: rawptr),
 	classes:                ^classes.Registry,
 	datatypes:              ^datatypes.Registry,
 	services:               ^services.Registry,
@@ -45,7 +46,6 @@ Context :: struct {
 	all_connections:        [dynamic]^Native_Connection,
 	all_retained_callbacks: [dynamic]^Native_Retained_Callback,
 	scene:                  Scene_State,
-	previous_destroy_hook:  proc(_: ^classes.Object, _: rawptr),
 	previous_destroy_ctx:   rawptr,
 }
 
