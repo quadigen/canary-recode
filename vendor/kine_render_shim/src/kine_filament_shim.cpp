@@ -4197,7 +4197,9 @@ static void kine_bind_area_lights(KineFilamentContext *ctx, MaterialInstance *mi
 }
 
 static void kine_bind_ddgi_material(KineFilamentContext *ctx, MaterialInstance *mi);
+extern "C" {
 static void kine_apply_particle_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key);
+}
 
 static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key, bool inheritGlobalShader = true) {
 	kine_bind_area_lights(ctx, mi);

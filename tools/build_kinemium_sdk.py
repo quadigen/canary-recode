@@ -27,6 +27,12 @@ def pkg_config(*args):
     return shlex.split(subprocess.check_output(["pkg-config", *args], text=True))
 
 
+def split_command(text, windows):
+    if windows:
+        return re.findall(r'(?:[^\s"]|"[^"]*")+', text)
+    return shlex.split(text)
+
+
 def static_link_flags(extra_flags):
     system = platform.system()
     suffix = ".dll" if system == "Windows" else ".dylib" if system == "Darwin" else ".so"
@@ -41,7 +47,7 @@ def static_link_flags(extra_flags):
 
     windows = system == "Windows"
     linker_names = {
-        "link", "link.exe", "lld-link", "lld-link.exe",
+        "link", "link.exe", "lld-link", "lld-link.exe", "radlink", "radlink.exe",
         "clang", "clang.exe", "clang-cl", "clang-cl.exe", "clang++", "cc", "gcc",
     } if windows else {"clang", "cc", "gcc"}
     linker_line = None
@@ -50,7 +56,7 @@ def static_link_flags(extra_flags):
         if not candidate:
             continue
         try:
-            words = shlex.split(candidate, posix=not windows)
+            words = split_command(candidate, windows)
         except ValueError:
             continue
         if not words:
@@ -59,22 +65,22 @@ def static_link_flags(extra_flags):
         if executable in linker_names:
             linker_line = candidate
             break
-        if "-o" in words or any(word.strip('"').lower().startswith("/out:") for word in words):
+        if "-o" in words or any(word.strip('"').lower().startswith(("/out:", "-out:")) for word in words):
             linker_line = f"linker {candidate}"
             break
     if not linker_line:
         raise RuntimeError("Could not locate the linker command in odin linker output")
 
-    arguments = shlex.split(linker_line, posix=not windows)
-    arguments = [argument.strip('"') for argument in arguments]
+    arguments = split_command(linker_line, windows)
+    arguments = [argument.replace('"', "") if windows else argument.strip('"') for argument in arguments]
     if "-o" in arguments:
         output_index = arguments.index("-o")
         flags = arguments[output_index + 2:]
     elif windows:
         flags = [
             argument for argument in arguments[1:]
-            if not argument.lower().startswith(("/out:", "/implib:"))
-            and argument.lower() not in ("/dll", "/nologo")
+            if not argument.lower().startswith(("/out:", "-out:", "/implib:", "-implib:"))
+            and argument.lower() not in ("/dll", "-dll", "/nologo", "-nologo")
         ]
     else:
         raise RuntimeError("The linker command did not contain an output argument")
@@ -83,7 +89,7 @@ def static_link_flags(extra_flags):
         flag for flag in flags
         if flag not in ("-shared", "-dynamiclib", "-Wl,-rpath,$ORIGIN", "/DLL", "/NOLOGO")
         and not flag.startswith(("-Wl,-init,", "-Wl,-fini,", "-Wl,-rpath,"))
-        and not flag.lower().startswith(("/out:", "/implib:"))
+        and not flag.lower().startswith(("/out:", "-out:", "/implib:", "-implib:"))
         and not flag.lower().endswith((".o", ".obj"))
     ]
 
