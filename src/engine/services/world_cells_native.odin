@@ -82,7 +82,7 @@ world_cell_model :: proc(workspace: ^Workspace, cell: ^World_Cell) -> ^classes.O
 world_cell_snapshot :: proc(workspace: ^Workspace, L: ^vm.State, model: ^classes.Object) -> []u8 {
 	count := 0
 	if !world_cell_static_tree(model, &count) {return nil}
-	data, err := serializer.Serialize(workspace.signal_registry, L, model)
+	data, err := serializer.Serialize(workspace.signal_registry, L, model, live_editables = true)
 	if !serializer.Error_Is_None(err) {serializer.Error_Delete(&err); delete(data); return nil}
 	if len(data) == 0 || len(data) > WORLD_CELL_MAX_SNAPSHOT {delete(data); return nil}
 	return data
@@ -212,6 +212,7 @@ World_Cells_Step :: proc(workspace: ^Workspace, L: ^vm.State) {
 				nil,
 				job.payload,
 				fresh_unique_ids = true,
+				live_editables = true,
 			)
 			if !serializer.Error_Is_None(
 				err,

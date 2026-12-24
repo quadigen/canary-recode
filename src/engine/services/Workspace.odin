@@ -1810,7 +1810,7 @@ workspace_stream_unload :: proc(L: ^vm.State, workspace: ^Workspace) -> i32 {
 	for existing in workspace.streamed_regions {
 		if existing.name == region.name {return vm.RaiseError(L, "region already unloaded")}
 	}
-	data, err := serializer.Serialize(workspace.signal_registry, L, region)
+	data, err := serializer.Serialize(workspace.signal_registry, L, region, live_editables = true)
 	if !serializer.Error_Is_None(err) {
 		delete(data)
 		return workspace_stream_error(L, &err)
@@ -1855,6 +1855,7 @@ workspace_stream_load :: proc(L: ^vm.State, workspace: ^Workspace) -> i32 {
 		nil,
 		region.payload,
 		fresh_unique_ids = true,
+		live_editables = true,
 	)
 	if !serializer.Error_Is_None(err) {return workspace_stream_error(L, &err)}
 	if model == nil || !classes.Is_A(model, "Model") {

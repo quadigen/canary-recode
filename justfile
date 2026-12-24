@@ -241,6 +241,7 @@ tests_serializer := '''
     serializer_depth_smoke
     kine_format_scale_smoke
     kine_compact_smoke
+    kine_references_smoke
     asset_portability_smoke
     part_operation_smoke
     kine_map_smoke

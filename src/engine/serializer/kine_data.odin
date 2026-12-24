@@ -144,6 +144,7 @@ Load_Embedded_Assets :: proc(data: []u8) -> Error {
 		data = raw,
 	}
 	defer Error_Delete(&reader.err)
+	defer reader_references_destroy(&reader)
 	if !read_kine_header(&reader) {return Error_Take(&reader.err)}
 	if reader.version >= KINE_ASSET_VERSION && !read_asset_table(&reader) {
 		return Error_Take(&reader.err)

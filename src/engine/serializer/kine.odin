@@ -219,6 +219,10 @@ Writer :: struct {
 	fatal:              Error,
 	instance_indices:   map[^classes.Object]u32,
 	instance_patches:   [dynamic]Instance_Reference_Patch,
+	root:               ^classes.Object,
+	root_is_container:  bool,
+	live_editables:     bool,
+	editable_uris:      map[^classes.Object]string,
 	bytecode_pool:      [dynamic][]u8,
 	bytecode_indices:   map[string]u32,
 	strings:            [dynamic]string,
@@ -229,6 +233,7 @@ Writer :: struct {
 Instance_Reference_Patch :: struct {
 	offset: int,
 	target: ^classes.Object,
+	padded: bool,
 }
 
 Pending_Instance_Reference :: struct {
@@ -270,6 +275,12 @@ Reader :: struct {
 	bytecode_pool:       [dynamic][]u8,
 	strings:             [dynamic]string,
 	missing_classes:     ^[dynamic]string,
+	live_editables:      bool,
+	pending:             Pending_Value,
+	pending_values:      [dynamic]Pending_Value,
+	editable_payloads:   map[string][]u8,
+	editables:           map[string]^classes.Object,
+	saved_ids:           map[datatypes.UniqueId]^classes.Object,
 }
 
 
@@ -1181,22 +1192,12 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 		delete(uri)
 	case .Content:
 		value := cast(^datatypes.Content)ptr
-
-
-		uri := embed_path(w, value.uri, .Data)
-		write_string(w, uri)
-		delete(uri)
-
-
-		if w.version >= 3 {
-
-			if value.object_kind == 2 {
-				write_packed_u32(w, 0)
-				write_u8(w, 0)
-			} else {
-				write_packed_u32(w, value.object_id)
-				write_u8(w, value.object_kind)
-			}
+		if w.version >= KINE_ASSET_VERSION {
+			write_content_value(w, value)
+		} else {
+			uri := embed_path(w, value.uri, .Data)
+			write_string(w, uri)
+			delete(uri)
 		}
 	case .DateTime:
 		value := cast(^datatypes.DateTime)ptr
@@ -1346,6 +1347,23 @@ write_datatype_value :: proc(w: ^Writer, L: ^vm.State, id: Datatype_Id, value_in
 	case .InstanceHandle:
 		value := cast(^datatypes.InstanceHandle)ptr
 		network_id := value.network_id
+		if !w.replicated_value && w.version >= KINE_REFERENCE_VERSION {
+			if binding := vm.UserdataBindingOf(L, value_index);
+			   binding != nil && binding.owner != nil {
+				target := cast(^classes.Object)datatypes.InstanceHandle_Resolve(
+					cast(^datatypes.Registry)binding.owner,
+					nil,
+					value^,
+				)
+				if writer_tree_contains(w, target) {
+					write_packed_i64(w, 0)
+					write_packed_u32(w, 0)
+					write_reference_index(w, target)
+					write_packed_u32(w, 0)
+					return true
+				}
+			}
+		}
 		if w.replicated_value && network_id == 0 && value.target_id != (datatypes.UniqueId{}) {
 			if binding := vm.UserdataBindingOf(L, value_index);
 			   binding != nil && binding.owner != nil {
@@ -1675,8 +1693,7 @@ read_datatype_value_record :: proc(
 					"a Content object handle cannot be replicated",
 				)
 			}
-			content.object_id = object_id
-			content.object_kind = object_kind
+			content = read_content_value(r, uri, object_id, object_kind)
 		}
 		datatypes.Push_Content(L, registry, content)
 	case .DateTime:
@@ -2050,6 +2067,17 @@ read_datatype_value_record :: proc(
 		if !o1 || !o2 || !o3 || !o4 {
 			return false
 		}
+		if !r.replicated_value && r.version >= KINE_REFERENCE_VERSION {
+			if random == 0 && time == 0 && network_id == 0 {
+				if index != 0 {r.pending = {kind = .Tree_Handle, index = index}}
+				index = 0
+			} else {
+				r.pending = {
+					kind      = .Id_Handle,
+					target_id = {Random = random, Time = time, Index = index},
+				}
+			}
+		}
 		datatypes.Push_InstanceHandle(
 			L,
 			registry,
@@ -2353,7 +2381,11 @@ read_class_property :: proc(
 		   source != nil && classes.Is_A_Class(source, &classes.EditableImage_Class) {
 			uri := (cast(^classes.EditableImage)source).source
 			vm.SetStackTop(L, base)
-			vm.PushString(L, uri)
+			if uri == "" && w.version >= KINE_ASSET_VERSION {
+				datatypes.Push_Content(L, registry.datatypes, datatypes.Content_From_Object(source))
+			} else {
+				vm.PushString(L, uri)
+			}
 		}
 	}
 
@@ -2388,7 +2420,7 @@ read_class_property :: proc(
 	if w.version >= KINE_REFERENCE_VERSION && property_is_instance_reference(object, property) {
 		if target := classes.Object_From_Argument(L, base + 1); target != nil {
 			write_u8(w, u8(Value_Tag.InstanceReference))
-			append(&w.instance_patches, Instance_Reference_Patch{len(w.data), target})
+			append(&w.instance_patches, Instance_Reference_Patch{len(w.data), target, false})
 			write_u32(w, 0)
 			vm.SetStackTop(L, base)
 			return true
@@ -2821,6 +2853,7 @@ write_instance :: proc(
 			}
 		}
 	}
+	if write_editable_data(w, L, registry, object) {property_count += 1}
 	extras := classes.Custom_Class_Placeholder_Extras(registry, object)
 	for key in extras {
 		ref, stored := classes.object_imported_value(object, key)
@@ -2835,7 +2868,7 @@ write_instance :: proc(
 		target := classes.Object_From_Argument(L, base + 1)
 		if w.version >= KINE_REFERENCE_VERSION && target != nil {
 			write_u8(w, u8(Value_Tag.InstanceReference))
-			append(&w.instance_patches, Instance_Reference_Patch{len(w.data), target})
+			append(&w.instance_patches, Instance_Reference_Patch{len(w.data), target, false})
 			write_u32(w, 0)
 			property_count += 1
 		} else if write_value(w, L, registry, base + 1) {
@@ -3188,12 +3221,14 @@ read_instance :: proc(
 				object.name,
 			)
 		}
-		if !r.fresh_unique_ids && !is_export_version(r.version) {
-			object.unique_id = datatypes.UniqueId {
-				Random = random,
-				Time   = time,
-				Index  = index,
-			}
+		saved_id := datatypes.UniqueId {
+			Random = random,
+			Time   = time,
+			Index  = index,
+		}
+		if saved_id != (datatypes.UniqueId{}) && !is_export_version(r.version) {
+			r.saved_ids[saved_id] = object
+			if !r.fresh_unique_ids {classes.Set_Unique_Id(registry, object, saved_id)}
 		}
 	}
 
@@ -3393,6 +3428,7 @@ read_instance :: proc(
 			}
 			continue
 		}
+		pending_value_delete(&r.pending)
 		if !read_value(r, L, registry) {
 			classes.Destroy_Hierarchy(object)
 			return nil, reader_context(
@@ -3409,8 +3445,20 @@ read_instance :: proc(
 		if key == "UniqueId" {
 			if registry.datatypes != nil &&
 			   vm.IsUserdataType(L, value_index, &registry.datatypes.unique_id) {
-				object.unique_id = datatypes.Arg_UniqueId(L, value_index, registry.datatypes)
+				saved_id := datatypes.Arg_UniqueId(L, value_index, registry.datatypes)
+				r.saved_ids[saved_id] = object
+				if !r.fresh_unique_ids {classes.Set_Unique_Id(registry, object, saved_id)}
 			}
+			vm.Pop(L)
+			continue
+		}
+
+		if key == EDITABLE_DATA_PROPERTY && unsupported_class == "" {
+			reader_load_editable_data(r, object)
+			vm.Pop(L)
+			continue
+		}
+		if unsupported_class == "" && reader_queue_pending(r, object, descriptor, key, false) {
 			vm.Pop(L)
 			continue
 		}
@@ -3472,6 +3520,7 @@ read_instance :: proc(
 				object.name,
 			)
 		}
+		pending_value_delete(&r.pending)
 		if !read_value(r, L, registry) {
 			classes.Destroy_Hierarchy(object)
 			return nil, reader_context(
@@ -3481,6 +3530,10 @@ read_instance :: proc(
 				class_name,
 				object.name,
 			)
+		}
+		if reader_queue_pending(r, object, descriptor, name, true) {
+			vm.Pop(L)
+			continue
 		}
 		applied, apply_err := apply_attribute(L, registry, object, name, vm.StackTop(L))
 		if !applied {
@@ -3673,6 +3726,10 @@ read_asset_table :: proc(r: ^Reader) -> bool {
 		}
 
 
+		if kind_byte == u8(assetstore.Asset_Kind.Data) && classes.Editable_Data_Is_Payload(bytes) {
+			if id not_in r.editable_payloads {r.editable_payloads[strings.clone(id)] = bytes}
+			continue
+		}
 		owned := slice.clone(bytes)
 		accepted := assetstore.Register_As(id, owned, path, assetstore.Asset_Kind(kind_byte))
 		if !accepted {
@@ -4100,6 +4157,7 @@ Serialize :: proc(
 	format_version: u8 = KINE_VERSION,
 	scenes: []Kine_Scene = nil,
 	start_scene := "",
+	live_editables := false,
 ) -> (
 	[]u8,
 	Error,
@@ -4126,6 +4184,7 @@ Serialize :: proc(
 		project_output_directory,
 		scenes,
 		start_scene,
+		live_editables,
 	)
 }
 
@@ -4164,6 +4223,7 @@ serialize :: proc(
 	script_asset_root, project_output_file, project_output_directory: string,
 	scenes: []Kine_Scene,
 	start_scene: string,
+	live_editables := false,
 ) -> (
 	[]u8,
 	Error,
@@ -4221,6 +4281,11 @@ serialize :: proc(
 		symbol_indices    = make(map[string]u32),
 		bytecode_indices  = make(map[string]u32),
 		pool_strings      = true,
+		root              = object,
+		live_editables    = live_editables,
+	}
+	for child in object.children {
+		if child != nil && child.parent != object {tree.root_is_container = true; break}
 	}
 
 
@@ -4247,6 +4312,8 @@ serialize :: proc(
 		Error_Delete(&tree.fatal)
 		delete(tree.instance_indices)
 		delete(tree.instance_patches)
+		for _, uri in tree.editable_uris {delete(uri)}
+		delete(tree.editable_uris)
 		for symbol in tree.symbols {delete(symbol)}
 		delete(tree.symbols)
 		delete(tree.symbol_indices)
@@ -4286,7 +4353,7 @@ serialize :: proc(
 		if writer_has_fatal(&tree) {return nil, Error_Take(&tree.fatal)}
 	}
 	for patch in tree.instance_patches {
-		patch_u32(&tree, patch.offset, tree.instance_indices[patch.target])
+		patch_reference_index(&tree, patch)
 	}
 
 
@@ -4434,6 +4501,7 @@ Deserialize :: proc(
 	scenes: ^[dynamic]Kine_Scene = nil,
 	start_scene: ^string = nil,
 	missing_classes: ^[dynamic]string = nil,
+	live_editables := false,
 ) -> (
 	^classes.Object,
 	Error,
@@ -4468,8 +4536,10 @@ Deserialize :: proc(
 		service_properties = service_properties,
 		fresh_unique_ids   = fresh_unique_ids,
 		missing_classes    = missing_classes,
+		live_editables     = live_editables,
 	}
 	defer Error_Delete(&reader.err)
+	defer reader_references_destroy(&reader)
 
 	defer delete(reader.symbols)
 	defer delete(reader.strings)
@@ -4553,6 +4623,7 @@ Deserialize :: proc(
 		}
 		delete(apply_err)
 	}
+	reader_apply_pending(&reader, L, registry)
 	classes.Custom_Class_Run_Init_List(L, reader.instances[:])
 	return object, Error_None
 }

@@ -640,14 +640,12 @@ part.MeshContent = Content.fromObject(editable)
 assert(part.MeshContent.IsObject)
 model.Parent = game.Workspace
 KineRoot = model
-KineHandleObjectId = part.MeshContent.ObjectId
 `,
 		"asset_handle_build",
 	)
 	vm.GetGlobal(script_vm.L, "KineRoot")
 	handle_root := cast(^classes.Object)vm.UserdataValue(script_vm.L, -1)
 	vm.Pop(script_vm.L)
-	handle_source_id := read_global_number(&script_vm, "KineHandleObjectId")
 	handle_stream, handle_err := serializer.Serialize(
 		&environment.classes,
 		script_vm.L,
@@ -690,22 +688,16 @@ KineHandleObjectId = part.MeshContent.ObjectId
 		&script_vm,
 		`
 KineHandleIsObject = HandleRoot:FindFirstChild("Piece").MeshContent.IsObject
-KineHandleRestoredId = HandleRoot:FindFirstChild("Piece").MeshContent.ObjectId
+KineHandleRelinked =
+	HandleRoot:FindFirstChild("Piece").MeshContent.GetObject == HandleRoot:FindFirstChild("Edited")
 `,
 		"asset_handle_verify",
 	)
 	if !read_global_bool(&script_vm, "KineHandleIsObject") {
 		panic("a Content object handle did not survive the round-trip")
 	}
-	handle_restored_id := read_global_number(&script_vm, "KineHandleRestoredId")
-	if handle_restored_id != handle_source_id {
-		panic(
-			fmt.tprintf(
-				"Content object id changed across the round-trip: %v became %v",
-				handle_source_id,
-				handle_restored_id,
-			),
-		)
+	if !read_global_bool(&script_vm, "KineHandleRelinked") {
+		panic("a loaded Content object handle does not point at the loaded EditableMesh")
 	}
 
 	check_project_bundle(&script_vm, &environment, scratch)

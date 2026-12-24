@@ -987,7 +987,7 @@ descriptor_destroy :: proc(value, ctx: rawptr) {
 	}
 
 	if descriptor != nil && descriptor.registry != nil {
-		delete_key(&descriptor.registry.unique_id_map, object.unique_id)
+		unique_id_forget(descriptor.registry, object)
 		if descriptor.registry.renderer != nil &&
 		   descriptor.registry.renderer.ActiveCamera == object {
 			descriptor.registry.renderer.ActiveCamera = nil
@@ -1258,6 +1258,20 @@ Push_New :: proc(
 }
 
 
+unique_id_forget :: proc(registry: ^Registry, object: ^Object) {
+	if registry.unique_id_map[object.unique_id] == object {
+		delete_key(&registry.unique_id_map, object.unique_id)
+	}
+}
+
+Set_Unique_Id :: proc(registry: ^Registry, object: ^Object, id: datatypes.UniqueId) {
+	existing := registry.unique_id_map[id]
+	if existing != nil && existing != object && !existing.destroyed {return}
+	unique_id_forget(registry, object)
+	object.unique_id = id
+	registry.unique_id_map[id] = object
+}
+
 Flush_Pending_Destroy :: proc(registry: ^Registry) {
 	if registry == nil || len(registry.pending_destroy) == 0 {
 		return
@@ -1281,7 +1295,7 @@ Flush_Pending_Destroy :: proc(registry: ^Registry) {
 				break
 			}
 		}
-		delete_key(&registry.unique_id_map, object.unique_id)
+		unique_id_forget(registry, object)
 
 		if descriptor.registry != nil &&
 		   descriptor.registry.renderer != nil &&
@@ -1907,11 +1921,9 @@ instance_handle_resolve_proc :: proc(
 	if registry == nil {return nil}
 
 	if handle.target_id != (datatypes.UniqueId{}) {
-		if object, ok := registry.unique_id_map[handle.target_id]; ok {
-			if object != nil &&
-			   !object.destroyed &&
-			   object.lua_ref > 0 &&
-			   (L == nil || Object_Is_Accessible(L, object)) {
+		if object, ok := registry.unique_id_map[handle.target_id];
+		   ok && object != nil && !object.destroyed {
+			if object.lua_ref > 0 && (L == nil || Object_Is_Accessible(L, object)) {
 				return object
 			}
 			return nil

@@ -38,6 +38,8 @@ meshPart.Parent = workspace
 
 Keep the `EditableMesh` alive while the `MeshPart` uses it. Geometry positions are in mesh-local space. Changes to the editable mesh are reflected by the `MeshPart` that references it.
 
+Saving a place stores the geometry of every editable mesh it uses. When the place is loaded, parts that shared one mesh still share it.
+
 ```lua
 local function createTriangle(mesh: EditableMesh)
     local a = mesh:AddVertex(Vector3.new(0, 0, 0))
