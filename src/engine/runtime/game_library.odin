@@ -142,7 +142,10 @@ Game_Load :: proc(
 			request_exit    = game_request_exit,
 		}
 		game.start_called = true
-		if desc.start(&game.api) {return ""}
+		ctx.scene.in_game_module = true
+		started := desc.start(&game.api)
+		ctx.scene.in_game_module = false
+		if started {return ""}
 		detail := "game start returned false"
 		buffer := make([dynamic]u8, 4096)
 		defer delete(buffer)
@@ -161,6 +164,7 @@ Game_Load :: proc(
 Game_Unload :: proc(game: ^Game_Library) {
 	if game == nil || game.desc == nil {return}
 	if game.start_called && game.desc.stop != nil {game.desc.stop()}
+	native_api.Scene_Release_Owner(game.ctx, "")
 	if game.library != nil {
 		if !dynlib.unload_library(game.library) {
 			err := dynlib.last_error()
@@ -173,7 +177,9 @@ Game_Unload :: proc(game: ^Game_Library) {
 
 Game_Update :: proc(game: ^Game_Library, delta_seconds: f64) {
 	if game != nil && game.desc != nil && !game.exit_requested && game.desc.update != nil {
+		game.ctx.scene.in_game_module = true
 		game.desc.update(delta_seconds)
+		game.ctx.scene.in_game_module = false
 	}
 }
 

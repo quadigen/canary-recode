@@ -111,15 +111,19 @@ terrain_pop_priority :: proc(
 	key := service.dirty_queue[best]
 	service.dirty_queue[best] = service.dirty_queue[service.dirty_head]
 	service.dirty_head += 1
+	if service.dirty_head >= 4096 && service.dirty_head * 2 >= len(service.dirty_queue) {
+		remove_range(&service.dirty_queue, 0, service.dirty_head)
+		service.dirty_head = 0
+	}
 	delete_key(&service.dirty_lookup, key)
 	return key, true
 }
 
 terrain_cancel_mesh_key :: proc(service: ^Terrain, key: Terrain_Chunk_Key) {
-	batch := service.mesh_batch
-	if batch == nil {return}
-	for &job in batch.jobs[:batch.count] {
-		if job.key == key {sync.atomic_store(&job.cancel, 1)}
+	for batch := service.mesh_batch; batch != nil; batch = batch.next {
+		for &job in batch.jobs[:batch.count] {
+			if job.key == key {sync.atomic_store(&job.cancel, 1)}
+		}
 	}
 }
 
@@ -164,9 +168,9 @@ terrain_update_lods :: proc(service: ^Terrain, renderer: ^classes.Renderer_Objec
 		key := service.lod_keys[service.lod_cursor]
 		service.lod_cursor += 1
 		chunk := service.chunks[key]
-		if chunk == nil || chunk.dirty {continue}
+		if chunk == nil || chunk.dirty || len(chunk.meshes) == 0 {continue}
 		target := chunk.mesh_lod
-		if batch := service.mesh_batch; batch != nil {
+		for batch := service.mesh_batch; batch != nil; batch = batch.next {
 			for &job in batch.jobs[:batch.count] {
 				if job.key == key && sync.atomic_load(&job.cancel) == 0 {target = job.lod; break}
 			}
@@ -222,7 +226,7 @@ terrain_simplify_lod :: proc(service: ^Terrain, job: ^Terrain_Mesh_Job) {
 		index := u16(len(vertices) / 8)
 		mapping[i] = index
 		append(&vertices, ..v)
-		append(&weights, ..job.material_weights[i * 8:][:8])
+		append(&weights, ..job.material_weights[i * 16:][:16])
 		if interior {clusters[key] = index}
 	}
 	for i := 0; i + 2 < len(job.indices); i += 3 {
@@ -245,4 +249,5 @@ Terrain_Process_Background :: proc(service: ^Terrain) {
 	defer terrain_end_frame(service)
 	_ = terrain_poll_generation(service)
 	_ = terrain_poll_chunk_generation(service)
+	terrain_stream_step(service, nil)
 }

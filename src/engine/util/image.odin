@@ -5,7 +5,7 @@ import renderer "../renderer"
 import "../services"
 import "../signals"
 import "../vm"
-import "vendor:stb/image"
+import image "../imagecodec"
 
 EngineImage :: struct {
 	width:  i32,

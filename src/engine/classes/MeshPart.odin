@@ -21,6 +21,9 @@ MeshPart :: struct {
 	native_context:        ^kineffi.KineFilamentContext,
 	native_mesh_id:        string,
 	native_mesh_index:     u32,
+	native_mesh_serial:    u64,
+	native_watch_epoch:    u64,
+	native_watch_revision: u64,
 	mesh_content:          datatypes.Content,
 	editable_mesh_id:      u32,
 	editable_mesh_version: u64,
@@ -79,6 +82,7 @@ MeshPart_Release_Native_Mesh :: proc(part: ^MeshPart) {
 	}
 	part.native_mesh = nil
 	part.native_context = nil
+	part.native_mesh_serial = Next_Native_Mesh_Serial()
 	part.native_is_editable = false
 	MeshPart_Reset_Bone_Transforms(part)
 }
@@ -101,6 +105,15 @@ mesh_part_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 MeshPart_Source_Path :: proc(part: ^MeshPart) -> string {
 	if part.mesh_content.uri != "" {return part.mesh_content.uri}
 	return part.mesh_id
+}
+
+MeshPart_Source_Current :: proc(part: ^MeshPart) -> bool {
+	epoch := Mesh_Watch_Epoch()
+	if part.native_watch_epoch == epoch {return true}
+	if part.native_watch_revision !=
+	   Mesh_Watch_Revision(MeshPart_Source_Path(part)) {return false}
+	part.native_watch_epoch = epoch
+	return true
 }
 
 mesh_part_get :: proc(

@@ -1,0 +1,48 @@
+material {
+    name : "KineParticleLit",
+    shadingModel : lit,
+    customSurfaceShading : true,
+    blending : transparent,
+    depthWrite : false,
+    doubleSided : true,
+    instanced : true,
+    requires : [ uv0 ],
+    parameters : [
+        { type : float4[64], name : instanceColors },
+        { type : float4[64], name : instanceDetail },
+        { type : float4[64], name : instanceDetailMotion },
+        { type : float4[64], name : instanceWarp },
+        { type : float4[64], name : instanceWarpMotion },
+        { type : float, name : hasTexture },
+        { type : float, name : hasDetail },
+        { type : float, name : hasWarp },
+        { type : sampler2d, name : baseColorMap },
+        { type : sampler2d, name : detailMap },
+        { type : sampler2d, name : warpMap },
+        { type : float2, name : uvScale },
+        { type : float2, name : uvOffset },
+        { type : float, name : lightInfluence },
+        { type : float, name : softness },
+        { type : float3, name : softEye, precision : high },
+        { type : sampler2d, name : sceneDepth, precision : high }
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        material.worldNormal = normalize(material.worldNormal * 0.35 + vec3(0.0, 0.5, 0.0) +
+                frameUniforms.lightDirection);
+    }
+}
+fragment {
+    #include "kine_particle_soft.glsl"
+    #include "kine_particle_fx.glsl"
+    #include "kine_particle_lit.glsl"
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        int instance = getInstanceIndex();
+        vec4 color = particleSurface(instance, getUV0(), materialParams.instanceColors[instance]);
+        color.a *= particleSoftFade();
+        particleLighting(material, color);
+    }
+}

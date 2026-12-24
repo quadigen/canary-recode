@@ -114,15 +114,6 @@ KINE_SKIA_API int Kine_Skia_Surface_ReadPixels(
 	KineSkiaSurface *surface,
 	int x, int y, int width, int height,
 	void *destination, uint32_t rowBytes);
-KINE_SKIA_API int Kine_Skia_Surface_DrawVulkanImage(
-	KineSkiaSurface *surface,
-	const KineSkiaVulkanImageInfo *info,
-	int sourceWidth, int sourceHeight,
-	float x, float y,
-	float width, float height,
-	int bottomLeftOrigin,
-	uint8_t alpha,
-	void *waitSemaphore);
 KINE_SKIA_API int Kine_Skia_Surface_FlushVulkanLayout(KineSkiaSurface *surface, uint32_t layout);
 KINE_SKIA_API int Kine_Skia_Surface_GetVulkanLayout(KineSkiaSurface *surface, uint32_t *layout);
 KINE_SKIA_API void Kine_Skia_Surface_SetBackdropFromSurface(
@@ -297,6 +288,7 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawPolygon(
 	float strokeWidth);
 
 
+KINE_SKIA_API bool Kine_Skia_Surface_SetPixelSnap(KineSkiaSurface *surface, bool enabled);
 KINE_SKIA_API void Kine_Skia_Surface_Save(KineSkiaSurface *surface);
 KINE_SKIA_API void Kine_Skia_Surface_SaveLayerAlpha(KineSkiaSurface *surface, float alpha);
 KINE_SKIA_API void Kine_Skia_Surface_Restore(KineSkiaSurface *surface);
@@ -509,6 +501,9 @@ KINE_SKIA_API float Kine_Skia_Surface_GetFontLineHeight(
 	const char *fontPath);
 
 
+typedef uint8_t *(*KineSkiaImageDecode)(const void *data, size_t size, int32_t *width, int32_t *height);
+typedef void (*KineSkiaImageRelease)(uint8_t *pixels);
+KINE_SKIA_API void Kine_Skia_Image_SetDecoder(KineSkiaImageDecode decode, KineSkiaImageRelease release);
 KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_LoadFromFile(const char *path);
 KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_LoadFromMemory(const uint8_t *data, size_t size);
 
@@ -568,6 +563,18 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawParticleBatch(
 	KineSkiaSurface *surface,
 	KineSkiaImage *image,
 	const KineSkiaParticleDraw *draws,
+	size_t drawCount);
+
+typedef struct KineSkiaParticleState {
+	float age, lifetime, seed, time;
+} KineSkiaParticleState;
+
+KINE_SKIA_API void Kine_Skia_Surface_DrawShaderParticles(
+	KineSkiaSurface *surface,
+	KineSkiaRuntimeShader *shader,
+	KineSkiaImage *image,
+	const KineSkiaParticleDraw *draws,
+	const KineSkiaParticleState *states,
 	size_t drawCount);
 
 #ifdef __cplusplus

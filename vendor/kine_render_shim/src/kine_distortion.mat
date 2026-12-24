@@ -1,0 +1,68 @@
+material {
+    name : "KineDistortion",
+    shadingModel : unlit,
+    refractionMode : screenspace,
+    refractionType : solid,
+    blending : transparent,
+    depthWrite : false,
+    culling : none,
+    instanced : true,
+    variables : [ localPosition, localEye ],
+    parameters : [
+        { type : float4[64], name : instanceColors },
+        { type : float, name : strength },
+        { type : float, name : noiseScale },
+        { type : float, name : edgeFade },
+        { type : float, name : phase, precision : high },
+        { type : bool, name : rounded }
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        highp mat4 modelFromWorld = inverse(getWorldFromModelMatrix());
+        material.localPosition = modelFromWorld * vec4(material.worldPosition.xyz, 1.0);
+        material.localEye = modelFromWorld * vec4(getWorldCameraPosition(), 1.0);
+    }
+}
+fragment {
+    #include "kine_scene_color.glsl"
+
+    vec2 volumeSpan(vec3 origin, vec3 ray) {
+        if (materialParams.rounded) {
+            float a = dot(ray, ray);
+            float b = dot(origin, ray);
+            float h = b * b - a * (dot(origin, origin) - 1.0);
+            if (h <= 0.0) return vec2(0.0);
+            h = sqrt(h);
+            return vec2(-b - h, -b + h) / a;
+        }
+        vec3 inverseRay = 1.0 / (ray + vec3(lessThan(abs(ray), vec3(1.0e-5))) * 1.0e-5);
+        vec3 a = (-1.0 - origin) * inverseRay;
+        vec3 b = (1.0 - origin) * inverseRay;
+        vec3 low = min(a, b);
+        vec3 high = max(a, b);
+        return vec2(max(low.x, max(low.y, low.z)), min(high.x, min(high.y, high.z)));
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec3 eye = variable_localEye.xyz;
+        vec3 ray = normalize(variable_localPosition.xyz - eye);
+        vec2 span = volumeSpan(eye, ray);
+        bool inside = materialParams.rounded ? dot(eye, eye) < 1.0 : all(lessThan(abs(eye), vec3(1.0)));
+        if (inside == gl_FrontFacing) discard;
+        vec4 tint = materialParams.instanceColors[getInstanceIndex()];
+        float thickness = max(span.y - max(span.x, 0.0), 0.0);
+        float mask = materialParams.edgeFade > 0.0 ? smoothstep(0.0, materialParams.edgeFade * 2.0, thickness) : 1.0;
+        highp vec3 world = (getUserWorldFromWorldMatrix() * vec4(getWorldPosition(), 1.0)).xyz * materialParams.noiseScale;
+        highp float t = materialParams.phase;
+        vec2 field = vec2(
+            sin(world.x * 2.1 + world.y * 1.3 - t * 1.7) + sin(world.z * 2.7 - world.y * 2.3 + t * 2.3) +
+                0.5 * sin((world.x + world.z) * 5.1 + world.y * 4.3 - t * 3.9),
+            sin(world.y * 2.3 - t * 2.9 + world.x * 0.7) + sin(world.y * 3.7 + world.z * 1.9 - t * 4.1) +
+                0.5 * sin(world.y * 7.3 - (world.x - world.z) * 3.1 - t * 5.3)) * 0.4;
+        vec3 behind = sceneColor(field * materialParams.strength * mask);
+        float opacity = tint.a * mask;
+        material.baseColor = vec4(behind * tint.rgb * opacity, opacity);
+    }
+}

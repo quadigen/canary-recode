@@ -44,6 +44,7 @@ Context :: struct {
 	retired_datatypes:      [dynamic]^Native_Datatype_Registration,
 	all_connections:        [dynamic]^Native_Connection,
 	all_retained_callbacks: [dynamic]^Native_Retained_Callback,
+	scene:                  Scene_State,
 	previous_destroy_hook:  proc(_: ^classes.Object, _: rawptr),
 	previous_destroy_ctx:   rawptr,
 }
@@ -94,6 +95,7 @@ Context_Destroy :: proc(ctx: ^Context) {
 	ClearOwnerCallbacks(ctx)
 	UnregisterOwnerDatatypes(ctx)
 	UnregisterOwnerClasses(ctx)
+	scene_destroy(ctx)
 	Context_Disable(ctx)
 	if ctx.classes != nil && ctx.classes.destroy_hook_ctx == ctx {
 		ctx.classes.destroy_hook = ctx.previous_destroy_hook
@@ -120,7 +122,7 @@ Kinemium_GetABIVersion :: proc "c" () -> u32 {
 Kinemium_GetABIMajor :: proc "c" () -> u32 {return 2}
 
 @(export)
-Kinemium_GetABIMinor :: proc "c" () -> u32 {return 10}
+Kinemium_GetABIMinor :: proc "c" () -> u32 {return 14}
 
 @(export)
 Kinemium_RunLuau :: proc "c" (ctx: ^Context, source: cstring) -> bool {

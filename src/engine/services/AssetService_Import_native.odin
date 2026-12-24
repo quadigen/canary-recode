@@ -14,11 +14,13 @@ AssetService_Import_Native :: proc(path: string) -> (string, assetstore.Asset_Ki
 	extension := strings.to_lower(filepath.ext(path))
 	kind: assetstore.Asset_Kind
 	switch extension {
-	case ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tga":
-		kind = .Texture
 	case ".wav", ".ogg", ".mp3", ".flac", ".aiff", ".opus":
 		kind = .Audio
 	case:
+		if assetstore.Is_Texture_Extension(strings.trim_prefix(extension, ".")) {
+			kind = .Texture
+			break
+		}
 		return "", .Unknown, strings.clone(fmt.tprintf("unsupported asset type %q", extension))
 	}
 

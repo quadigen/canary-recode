@@ -8,7 +8,7 @@ import materials "../material"
 import vm "../vm"
 import "core:math"
 import "core:strings"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 GPUCompute_Luau_Buffer :: struct {
 	data: rawptr,

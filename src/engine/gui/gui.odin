@@ -831,6 +831,11 @@ drawImageScaled :: proc(
 	)
 }
 
+setPixelSnap :: proc(surface: ^kineffi.KineSkiaSurface, enabled: bool) -> bool {
+	if surface == nil {return false}
+	return kineffi.Kine_Skia_Surface_SetPixelSnap(surface, enabled)
+}
+
 save :: proc(surface: ^kineffi.KineSkiaSurface) {
 	if surface != nil {
 		kineffi.Kine_Skia_Surface_Save(surface)

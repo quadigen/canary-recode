@@ -196,6 +196,7 @@ lighting_apply_advanced :: proc(
 	service: ^Lighting,
 	ctx: ^k.KineFilamentContext,
 	fast_viewport: bool,
+	mobile := false,
 ) {
 	{value: ^classes.ReflectionProbeEffect
 		for object in service.children {if classes.Get_Class_Name(object) == "ReflectionProbeEffect" {value = cast(^classes.ReflectionProbeEffect)object}}
@@ -238,7 +239,7 @@ lighting_apply_advanced :: proc(
 		k.Kine_Filament_SetAdvancedEffect(
 			ctx,
 			1,
-			value.enabled && !fast_viewport && service.quality_preset != .Low,
+			value.enabled && !fast_viewport && !mobile && service.quality_preset != .Low,
 			&values[0],
 			i32(len(values)),
 		)

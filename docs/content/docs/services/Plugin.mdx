@@ -1,9 +1,9 @@
 ---
 title: Plugin
-description: Toolbars, actions, keyboard shortcuts, menus and dock widgets for editor plugins.
+description: Toolbars, actions, keyboard shortcuts, menus, dock widgets and themes for editor plugins.
 ---
 
-Editor plugins reach the editor through the `plugin` global. This page covers commands: actions that run from toolbars, menus, keyboard shortcuts and command lists.
+Editor plugins reach the editor through the `plugin` global. This page covers commands (actions that run from toolbars, menus, keyboard shortcuts and command lists) and editor themes. The script editor completes every member of `plugin` and the objects it returns.
 
 ## Actions
 
@@ -52,3 +52,30 @@ end
 ## Toolbars and menus
 
 `plugin:CreateToolbar(name)` returns a toolbar whose `CreateButton(id, tooltip, icon, text)` adds buttons with a `Click` event. `plugin:CreatePluginMenu(id, title, icon)` returns a menu: add actions with `AddAction`, submenus with `AddMenu`, then show it with `ShowAsync()`. `ShowAsync()` returns immediately with `nil`; listen to each action's `Triggered` event for the choice.
+
+## Themes
+
+| Member | Description |
+| --- | --- |
+| `plugin:GetThemes(): {string}` | Every theme installed in the editor: built-in, custom, and added by plugins. |
+| `plugin:GetTheme(): string` | The name of the theme in use. |
+| `plugin:SetTheme(name: string): (boolean, string?)` | Switches the editor to a theme. Returns `false` and a message if no theme has that name. |
+| `plugin:NewTheme(theme)` | Adds a theme and switches to it. |
+| `plugin.ThemeChanged` | Event that fires with the new theme's name. |
+
+```lua
+plugin:NewTheme({
+    Name = "Ocean",
+    BasedOn = "Dark",
+    Accent = Color3.fromRGB(0, 150, 220),
+    Selection = Color3.fromRGB(20, 70, 110),
+})
+
+plugin.ThemeChanged:Connect(function(name)
+    print("Now using", name)
+end)
+```
+
+`Name` is required and can't be a built-in theme's name. Every color is optional: a color you leave out comes from the `BasedOn` theme, or from Dark without one. The colors are `Canvas`, `Panel`, `PanelRaised`, `Surface`, `SurfaceAlt`, `RowEven`, `RowOdd`, `Hover`, `Pressed`, `Input`, `Border`, `BorderStrong`, `Text`, `Subtext`, `Muted`, `Accent`, `AccentSoft`, `Selection`, `SelectionHover`, `Focus`, `Warning`, `Error` and `Success`.
+
+A theme set by a plugin lasts for the session. It doesn't replace the theme chosen in Settings, which returns the next time the editor starts.

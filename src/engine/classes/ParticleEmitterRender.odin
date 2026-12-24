@@ -8,7 +8,7 @@ import jolt "../physics"
 import "core:c"
 import "core:math"
 import "core:math/rand"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 PARTICLE_EMITTER_LIMIT :: 2048
 PARTICLE_DEGREES :: f32(math.PI / 180)
@@ -622,6 +622,10 @@ particle_emitter_channel :: proc(value: f32) -> u8 {
 	return u8(clamp(value, 0, 1) * 255 + 0.5)
 }
 
+particle_emitter_shader_ready :: proc(emitter: ^ParticleEmitter) -> bool {
+	return emitter.shader.source != "" && emitter.shader.filament_shader != nil
+}
+
 ParticleEmitter_Uses_3D_Meshes :: proc(registry: ^Registry) -> bool {
 	if registry == nil {return false}
 	descriptor := Find_Class(registry, "ParticleEmitter")
@@ -663,12 +667,44 @@ ParticleEmitter_Render :: proc(
 		detail_active = detail_active && emitter.native_detail_texture != nil
 		warp_active = warp_active && emitter.native_warp_texture != nil
 		erosion_active := particle_emitter_sequence_has_effect(emitter.alpha_erosion)
-		fx_active := !emitter.is_3d && (detail_active || warp_active || erosion_active)
+		particle_emitter_update_shader(emitter, renderer, descriptor.instances[:])
+		shader_active := particle_emitter_shader_ready(emitter)
+		distorting := !shader_active && emitter.distortion > 0
+		mesh_active := emitter.is_3d && mesh_3d != nil && !distorting
+		fx_active := (!mesh_active || shader_active) && (detail_active || warp_active || erosion_active)
+		styled :=
+			fx_active ||
+			shader_active ||
+			distorting ||
+			emitter.softness > 0 ||
+			emitter.light_influence > 0
 		detail_texture: ^kineffi.KineFilamentTex
 		warp_texture: ^kineffi.KineFilamentTex
 		if detail_active {detail_texture = emitter.native_detail_texture}
 		if warp_active {warp_texture = emitter.native_warp_texture}
 
+		style := kineffi.KineFilamentParticleStyle {
+			base_texture    = emitter.native_texture,
+			detail_texture  = detail_texture,
+			warp_texture    = warp_texture,
+			softness        = emitter.softness,
+			light_influence = emitter.light_influence,
+			distortion      = emitter.distortion,
+			material_kind   = kineffi.KINE_MAT_PARTICLE_FX,
+		}
+		if mesh_active {style.mesh = mesh_3d}
+		if shader_active {
+			style.shader = emitter.shader.filament_shader
+			if emitter.shader_scene {
+				style.material_kind = kineffi.KINE_MAT_PARTICLE_DISTORT
+			} else if emitter.shader_lit {
+				style.material_kind = kineffi.KINE_MAT_PARTICLE_LIT
+			}
+		} else if distorting {
+			style.material_kind = kineffi.KINE_MAT_PARTICLE_DISTORT
+		} else if emitter.light_influence > 0 {
+			style.material_kind = kineffi.KINE_MAT_PARTICLE_LIT
+		}
 		grid := particle_emitter_grid(emitter.flipbook_layout)
 		clear(&emitter.draw_items)
 		clear(&emitter.effect_draw_items)
@@ -685,7 +721,7 @@ ParticleEmitter_Render :: proc(
 			)
 			if !(size > 0) || math.is_inf(size) || alpha == 0 {continue}
 			tint := datatypes.ColorSequence_At(emitter.color, age)
-			if emitter.is_3d && mesh_3d != nil {
+			if mesh_active && !styled {
 				position := datatypes.Vec3_Add(
 					particle.position,
 					datatypes.Vec3_Multiply(back, f64(emitter.z_offset)),
@@ -794,19 +830,27 @@ ParticleEmitter_Render :: proc(
 				b             = particle_emitter_channel(tint.B * emitter.brightness),
 				a             = alpha,
 			}
-			if fx_active {
-				age_variation := particle.alpha_variation
+			if styled {
+				if mesh_active {
+					scale := f32(size * 0.5)
+					item.transform = {scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1}
+				}
+				seed := particle.size_variation * 37.7 + particle.alpha_variation * 91.3
+				seed -= math.floor(seed)
 				fx_item := kineffi.KineFilamentParticleFxItem {
 					particle = item,
-					fx = {
+				}
+				if fx_active {
+					age_variation := particle.alpha_variation
+					fx_item.fx = {
 						particle_emitter_sequence_at(emitter.detail_size, age, particle.size_variation),
 						particle_emitter_sequence_at(emitter.detail_squash, age, particle.size_variation),
 						particle.detail_rotation + particle.detail_spin * particle.age,
 						particle_emitter_sequence_at(emitter.alpha_erosion, age, age_variation),
 						particle_emitter_sequence_integral(emitter.detail_scroll_speed_x, age, particle.lifetime, age_variation),
 						particle_emitter_sequence_integral(emitter.detail_scroll_speed_y, age, particle.lifetime, age_variation),
-						0,
-						0,
+						age,
+						particle.lifetime,
 						particle.warp_rotation + particle.warp_spin * particle.age,
 						particle_emitter_sequence_at(emitter.base_warp_strength, age, particle.size_variation),
 						particle_emitter_sequence_integral(emitter.warp_scroll_speed_x, age, particle.lifetime, age_variation),
@@ -814,8 +858,12 @@ ParticleEmitter_Render :: proc(
 						particle_emitter_sequence_at(emitter.warp_size, age, particle.size_variation),
 						particle_emitter_sequence_at(emitter.warp_squash, age, particle.size_variation),
 						particle_emitter_sequence_at(emitter.detail_warp_strength, age, particle.size_variation),
-						0,
-					},
+						seed,
+					}
+				} else {
+					fx_item.fx[6] = age
+					fx_item.fx[7] = particle.lifetime
+					fx_item.fx[15] = seed
 				}
 				if grid == 1 {
 					fx_item.uv = {1, 1, 0, 0}
@@ -829,14 +877,7 @@ ParticleEmitter_Render :: proc(
 						f32(frame % grid) * scale,
 						f32(frame / grid) * scale,
 					}
-					kineffi.Kine_Filament_DrawParticleEffects(
-						renderer.Filament,
-						emitter.native_texture,
-						detail_texture,
-						warp_texture,
-						&fx_item,
-						1,
-					)
+					kineffi.Kine_Filament_DrawStyledParticles(renderer.Filament, &style, &fx_item, 1)
 				}
 				continue
 			}
@@ -860,11 +901,9 @@ ParticleEmitter_Render :: proc(
 			}
 		}
 		if len(emitter.effect_draw_items) > 0 {
-			kineffi.Kine_Filament_DrawParticleEffects(
+			kineffi.Kine_Filament_DrawStyledParticles(
 				renderer.Filament,
-				emitter.native_texture,
-				detail_texture,
-				warp_texture,
+				&style,
 				raw_data(emitter.effect_draw_items),
 				u32(len(emitter.effect_draw_items)),
 			)

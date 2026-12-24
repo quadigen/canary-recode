@@ -38,6 +38,9 @@ Plugin :: struct {
 	dock_widgets:        [dynamic]^DockWidgetPluginGui,
 	next_button_id:      i64,
 	next_dock_id:        i64,
+	themes:              [dynamic]string,
+	theme:               string,
+	theme_changed:       ^signals.Signal,
 }
 
 PluginButton_Kind :: enum {
@@ -64,6 +67,7 @@ PluginButton :: struct {
 	shortcut:                       string,
 	shortcut_key:                   enums.KeyCode,
 	shortcut_mods:                  bit_set[enums.ModifierKey],
+	plugin_id:                      string,
 }
 
 PluginAction :: struct {
@@ -81,6 +85,7 @@ PluginToolbar :: struct {
 	plugin:       ^Plugin,
 	title:        string,
 	buttons:      [dynamic]^PluginToolbarButton,
+	plugin_id:    string,
 }
 
 PluginMenu_Item :: struct {
@@ -95,6 +100,7 @@ PluginMenu :: struct {
 	title:        string,
 	icon:         string,
 	items:        [dynamic]PluginMenu_Item,
+	plugin_id:    string,
 }
 
 DockWidgetPluginGui_Class := classes.Class_Info {
@@ -112,6 +118,7 @@ DockWidgetPluginGui :: struct {
 	close_callback_ref: i32,
 	focused:            bool,
 	closed:             bool,
+	plugin_id:          string,
 }
 
 PluginAction_Class := classes.Class_Info {
@@ -188,31 +195,40 @@ Plugin_List :: struct {
 	plugins:      []KinemiumPlugin `json:"plugins"`,
 }
 
-Studio_Theme :: struct {
-	Name:           string,
-	Canvas:         datatypes.Color3,
-	Panel:          datatypes.Color3,
-	PanelRaised:    datatypes.Color3,
-	Surface:        datatypes.Color3,
-	SurfaceAlt:     datatypes.Color3,
-	RowEven:        datatypes.Color3,
-	RowOdd:         datatypes.Color3,
-	Hover:          datatypes.Color3,
-	Pressed:        datatypes.Color3,
-	Input:          datatypes.Color3,
-	Border:         datatypes.Color3,
-	BorderStrong:   datatypes.Color3,
-	Text:           datatypes.Color3,
-	Subtext:        datatypes.Color3,
-	Muted:          datatypes.Color3,
-	Accent:         datatypes.Color3,
-	AccentSoft:     datatypes.Color3,
-	Selection:      datatypes.Color3,
-	SelectionHover: datatypes.Color3,
-	Focus:          datatypes.Color3,
-	Warning:        datatypes.Color3,
-	Error:          datatypes.Color3,
-	Success:        datatypes.Color3,
+PLUGIN_THEME_COLORS := [?]string {
+	"Canvas",
+	"Panel",
+	"PanelRaised",
+	"Surface",
+	"SurfaceAlt",
+	"RowEven",
+	"RowOdd",
+	"Hover",
+	"Pressed",
+	"Input",
+	"Border",
+	"BorderStrong",
+	"Text",
+	"Subtext",
+	"Muted",
+	"Accent",
+	"AccentSoft",
+	"Selection",
+	"SelectionHover",
+	"Focus",
+	"Warning",
+	"Error",
+	"Success",
+}
+
+PLUGIN_BUILTIN_THEMES := [?]string {
+	"Dark",
+	"Light",
+	"Blue",
+	"Night",
+	"Catppuccin Mocha",
+	"Void",
+	"Red",
 }
 
 Studio_Window :: struct {
@@ -471,20 +487,6 @@ plugin_studio :: proc(service: ^Plugin) -> ^Studio {
 	return cast(^Studio)descriptor.object
 }
 
-plugin_get_color3_arg :: proc(
-	field: string,
-	L: ^vm.State,
-	index: int,
-	datatype_registry: ^datatypes.Registry,
-) -> datatypes.Color3 {
-	_ = vm.GetField(L, index, field)
-	defer vm.Pop(L)
-	if datatype_registry == nil || !vm.IsUserdataType(L, -1, &datatype_registry.color3) {
-		return {}
-	}
-	return datatypes.Arg_Color3(L, -1, datatype_registry)
-}
-
 plugin_next_button_id :: proc(service: ^Plugin) -> i64 {
 	service.next_button_id += 1
 	return service.next_button_id
@@ -497,7 +499,8 @@ plugin_arg_string :: proc(L: ^vm.State, index: int) -> string {
 	return vm.ArgString(L, index)
 }
 
-plugin_register_button :: proc(service: ^Plugin, button: ^PluginButton) {
+plugin_register_button :: proc(service: ^Plugin, L: ^vm.State, button: ^PluginButton) {
+	button.plugin_id = strings.clone(vm.ThreadPluginContext(L))
 	button.plugin = service
 	button.id = plugin_next_button_id(service)
 	append(&service.buttons, button)
@@ -642,7 +645,9 @@ Plugin_construct :: proc(
 	   service.data_model.registry.signal_registry != nil {
 		service.deactivation = signals.Create(service.data_model.registry.signal_registry)
 		service.unloading = signals.Create(service.data_model.registry.signal_registry)
+		service.theme_changed = signals.Create(service.data_model.registry.signal_registry)
 	}
+	for theme in PLUGIN_BUILTIN_THEMES {append(&service.themes, strings.clone(theme))}
 
 	plugin_load_settings(service)
 
@@ -835,99 +840,128 @@ Plugin_Topbar_Set_Expanded :: proc(Studio: ^Studio, L: ^vm.State, expanded: bool
 	Studio_Send_Through_Pipe(Studio, "SetTopbarExpanded", ref)
 }
 
-Plugin_New_Theme :: proc(Studio: ^Studio, L: ^vm.State, theme: Studio_Theme, service: ^Plugin) {
-	registry := service.data_model.registry
-	dt := registry.classes.datatypes
-
-	vm.NewTable(L, 0, 2)
-	vm.PushString(L, theme.Name)
-	vm.SetField(L, -2, "Name")
-
-	vm.NewTable(L, 0, 23)
-
-	datatypes.Push_Color3(L, dt, theme.Canvas)
-	vm.SetField(L, -2, "Canvas")
-
-	datatypes.Push_Color3(L, dt, theme.Panel)
-	vm.SetField(L, -2, "Panel")
-
-	datatypes.Push_Color3(L, dt, theme.Accent)
-	vm.SetField(L, -2, "Accent")
-
-	datatypes.Push_Color3(L, dt, theme.PanelRaised)
-	vm.SetField(L, -2, "PanelRaised")
-
-	datatypes.Push_Color3(L, dt, theme.Surface)
-	vm.SetField(L, -2, "Surface")
-
-	datatypes.Push_Color3(L, dt, theme.SurfaceAlt)
-	vm.SetField(L, -2, "SurfaceAlt")
-
-	datatypes.Push_Color3(L, dt, theme.RowEven)
-	vm.SetField(L, -2, "RowEven")
-
-	datatypes.Push_Color3(L, dt, theme.RowOdd)
-	vm.SetField(L, -2, "RowOdd")
-
-	datatypes.Push_Color3(L, dt, theme.Hover)
-	vm.SetField(L, -2, "Hover")
-
-	datatypes.Push_Color3(L, dt, theme.Pressed)
-	vm.SetField(L, -2, "Pressed")
-
-	datatypes.Push_Color3(L, dt, theme.Input)
-	vm.SetField(L, -2, "Input")
-
-	datatypes.Push_Color3(L, dt, theme.Border)
-	vm.SetField(L, -2, "Border")
-
-	datatypes.Push_Color3(L, dt, theme.BorderStrong)
-	vm.SetField(L, -2, "BorderStrong")
-
-	datatypes.Push_Color3(L, dt, theme.Text)
-	vm.SetField(L, -2, "Text")
-
-	datatypes.Push_Color3(L, dt, theme.Subtext)
-	vm.SetField(L, -2, "Subtext")
-
-	datatypes.Push_Color3(L, dt, theme.Muted)
-	vm.SetField(L, -2, "Muted")
-
-	datatypes.Push_Color3(L, dt, theme.AccentSoft)
-	vm.SetField(L, -2, "AccentSoft")
-
-	datatypes.Push_Color3(L, dt, theme.Selection)
-	vm.SetField(L, -2, "Selection")
-
-	datatypes.Push_Color3(L, dt, theme.SelectionHover)
-	vm.SetField(L, -2, "SelectionHover")
-
-	datatypes.Push_Color3(L, dt, theme.Focus)
-	vm.SetField(L, -2, "Focus")
-
-	datatypes.Push_Color3(L, dt, theme.Warning)
-	vm.SetField(L, -2, "Warning")
-
-	datatypes.Push_Color3(L, dt, theme.Error)
-	vm.SetField(L, -2, "Error")
-
-	datatypes.Push_Color3(L, dt, theme.Success)
-	vm.SetField(L, -2, "Success")
-
-	vm.SetField(L, -2, "Color")
-
-	ref := vm.RetainValue(L)
-	Studio_Send_Through_Pipe(Studio, "NewTheme", ref)
+plugin_theme_known :: proc(service: ^Plugin, name: string) -> bool {
+	for theme in service.themes {
+		if theme == name {return true}
+	}
+	return false
 }
 
-Plugin_Set_Theme :: proc(Studio: ^Studio, L: ^vm.State, theme: string, service: ^Plugin) {
-	vm.NewTable(L, 0, 1)
+plugin_theme_builtin :: proc(name: string) -> bool {
+	for theme in PLUGIN_BUILTIN_THEMES {
+		if theme == name {return true}
+	}
+	return false
+}
 
-	vm.PushString(L, theme)
+plugin_theme_current :: proc(service: ^Plugin) -> string {
+	if service.theme != "" {return service.theme}
+	if studio := plugin_studio(service); studio != nil {
+		if setting, ok := studio.settings["theme"];
+		   ok && setting.kind == .String && setting.string_val != "" {
+			return setting.string_val
+		}
+	}
+	return "Dark"
+}
+
+plugin_theme_set_current :: proc(service: ^Plugin, L: ^vm.State, name: string) {
+	changed := plugin_theme_current(service) != name
+	if service.theme != name {
+		delete(service.theme)
+		service.theme = strings.clone(name)
+	}
+	if changed && service.theme_changed != nil {
+		vm.PushString(L, name)
+		signals.Fire(L, service.theme_changed, 1)
+		vm.Pop(L)
+	}
+}
+
+plugin_theme_apply :: proc(service: ^Plugin, L: ^vm.State, name: string) {
+	if studio := plugin_studio(service); studio != nil {
+		vm.NewTable(L, 0, 1)
+		vm.PushString(L, name)
+		vm.SetField(L, -2, "Name")
+		plugin_pipe_send(studio, L, "ChangeTheme", vm.RetainValue(L))
+	}
+	plugin_theme_set_current(service, L, name)
+}
+
+plugin_new_theme :: proc(
+	service: ^Plugin,
+	L: ^vm.State,
+	datatype_registry: ^datatypes.Registry,
+) -> i32 {
+	if !vm.IsTable(L, 2) {
+		return vm.RaiseError(L, "Plugin:NewTheme expects a table")
+	}
+	if vm.GetField(L, 2, "Name") != .String {
+		return vm.RaiseError(L, "Plugin:NewTheme requires a Name string")
+	}
+	name := vm.ArgString(L, -1)
+	if name == "" {
+		return vm.RaiseError(L, "Plugin:NewTheme requires a non-empty Name")
+	}
+	if plugin_theme_builtin(name) {
+		return vm.RaiseError(L, "Plugin:NewTheme cannot replace a built-in theme")
+	}
+
+	based_on := vm.GetField(L, 2, "BasedOn")
+	if based_on != .Nil {
+		if based_on != .String || !plugin_theme_known(service, vm.ArgString(L, -1)) {
+			return vm.RaiseError(L, "Plugin:NewTheme BasedOn must be the name of an existing theme")
+		}
+	}
+
+	vm.NewTable(L, 0, 3)
+	vm.PushValue(L, -3)
 	vm.SetField(L, -2, "Name")
+	vm.PushValue(L, -2)
+	vm.SetField(L, -2, "BasedOn")
+	vm.NewTable(L, 0, len(PLUGIN_THEME_COLORS))
+	for field in PLUGIN_THEME_COLORS {
+		if vm.GetField(L, 2, field) == .Nil {
+			vm.Pop(L)
+			continue
+		}
+		if datatype_registry == nil || !vm.IsUserdataType(L, -1, &datatype_registry.color3) {
+			return vm.RaiseError(
+				L,
+				fmt.tprintf("Plugin:NewTheme %s must be a Color3", field),
+			)
+		}
+		vm.SetField(L, -2, field)
+	}
+	vm.SetField(L, -2, "Color")
 
-	ref := vm.RetainValue(L)
-	plugin_pipe_send(Studio, L, "ChangeTheme", ref)
+	if !plugin_theme_known(service, name) {
+		append(&service.themes, strings.clone(name))
+	}
+	if studio := plugin_studio(service); studio != nil {
+		plugin_pipe_send(studio, L, "NewTheme", vm.RetainValue(L))
+	} else {
+		vm.Pop(L)
+	}
+	plugin_theme_apply(service, L, name)
+	return 0
+}
+
+plugin_sync_themes :: proc(service: ^Plugin, L: ^vm.State) -> i32 {
+	if !vm.IsTable(L, 2) {
+		return vm.RaiseError(L, "Theme names must be an array")
+	}
+	current := vm.ArgString(L, 3)
+	for theme in service.themes {delete(theme)}
+	clear(&service.themes)
+	for index in 1 ..= vm.RawLen(L, 2) {
+		if vm.RawGetIndex(L, 2, index) == .String {
+			append(&service.themes, strings.clone(vm.ArgString(L, -1)))
+		}
+		vm.Pop(L)
+	}
+	plugin_theme_set_current(service, L, current)
+	return 0
 }
 
 Studio_Push_String_Array :: proc(L: ^vm.State, values: []string) {
@@ -1496,6 +1530,8 @@ plugin_button_free_strings :: proc(button: ^PluginButton) {
 	if len(button.shortcut) > 0 {
 		delete(button.shortcut)
 	}
+	delete(button.plugin_id)
+	button.plugin_id = ""
 	button.shortcut = ""
 	button.text = ""
 	button.tooltip = ""
@@ -1646,20 +1682,23 @@ plugin_action_construct :: proc(
 	return &action.object
 }
 
-plugin_action_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
-	action := cast(^PluginAction)object
-	if action.button.plugin != nil {
-		for menu in action.button.plugin.menus {
-			if menu == nil {
-				continue
-			}
-			for index := len(menu.items) - 1; index >= 0; index -= 1 {
-				if menu.items[index].action == action {
-					ordered_remove(&menu.items, index)
-				}
+plugin_menus_forget_action :: proc(action: ^PluginAction) {
+	if action.button.plugin == nil {return}
+	for menu in action.button.plugin.menus {
+		if menu == nil {
+			continue
+		}
+		for index := len(menu.items) - 1; index >= 0; index -= 1 {
+			if menu.items[index].action == action {
+				ordered_remove(&menu.items, index)
 			}
 		}
 	}
+}
+
+plugin_action_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	action := cast(^PluginAction)object
+	plugin_menus_forget_action(action)
 	plugin_remove_button(&action.button)
 	classes.Object_Destroy(object)
 	free(action)
@@ -1827,6 +1866,7 @@ plugin_toolbar_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rende
 	if len(toolbar.title) > 0 {
 		delete(toolbar.title)
 	}
+	delete(toolbar.plugin_id)
 	delete(toolbar.buttons)
 	classes.Object_Destroy(object)
 	free(toolbar)
@@ -1894,7 +1934,7 @@ plugin_toolbar_namecall :: proc(
 		button.button.text = strings.clone(text)
 		button.button.tooltip = strings.clone(tooltip)
 		button.button.icon = strings.clone(icon)
-		plugin_register_button(service, &button.button)
+		plugin_register_button(service, L, &button.button)
 		append(&toolbar.buttons, button)
 
 		if studio := plugin_studio(service); studio != nil {
@@ -1944,6 +1984,7 @@ plugin_menu_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 	if len(menu.icon) > 0 {
 		delete(menu.icon)
 	}
+	delete(menu.plugin_id)
 	delete(menu.items)
 	classes.Object_Destroy(object)
 	free(menu)
@@ -2025,7 +2066,7 @@ plugin_menu_namecall :: proc(
 		if len(action.button.text) == 0 {
 			action.button.text = strings.clone(action.button.action_id)
 		}
-		plugin_register_button(service, &action.button)
+		plugin_register_button(service, L, &action.button)
 		append(&menu.items, PluginMenu_Item{action = action})
 		return 1, true
 	case "AddSeparator":
@@ -2091,6 +2132,7 @@ plugin_dock_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 	if len(dock.title) > 0 {
 		delete(dock.title)
 	}
+	delete(dock.plugin_id)
 	classes.GuiObject_Free_Signals(cast(^classes.GuiObject)object)
 	classes.Object_Destroy(object)
 	free(dock)
@@ -2239,6 +2281,7 @@ plugin_create_toolbar :: proc(service: ^Plugin, L: ^vm.State) -> (i32, bool) {
 	toolbar := cast(^PluginToolbar)object
 	toolbar.plugin = service
 	toolbar.title = strings.clone(title)
+	toolbar.plugin_id = strings.clone(vm.ThreadPluginContext(L))
 	append(&service.toolbars, toolbar)
 
 	return 1, true
@@ -2271,7 +2314,7 @@ plugin_create_action :: proc(service: ^Plugin, L: ^vm.State) -> (i32, bool) {
 	if len(action.button.text) == 0 {
 		action.button.text = strings.clone(action.button.action_id)
 	}
-	plugin_register_button(service, &action.button)
+	plugin_register_button(service, L, &action.button)
 
 	return 1, true
 }
@@ -2294,6 +2337,7 @@ plugin_create_menu :: proc(service: ^Plugin, L: ^vm.State) -> (i32, bool) {
 	menu.plugin = service
 	menu.title = strings.clone(title)
 	menu.icon = strings.clone(icon)
+	menu.plugin_id = strings.clone(vm.ThreadPluginContext(L))
 	append(&service.menus, menu)
 
 	return 1, true
@@ -2328,6 +2372,7 @@ plugin_create_dock_widget :: proc(service: ^Plugin, L: ^vm.State, async: bool) -
 		f32(info.floating_x_size),
 		f32(info.floating_y_size),
 	)
+	dock.plugin_id = strings.clone(vm.ThreadPluginContext(L))
 	append(&service.dock_widgets, dock)
 
 	if studio := plugin_studio(service); studio != nil {
@@ -2466,6 +2511,12 @@ Plugin_get :: proc(
 		} else {
 			vm.PushNil(L)
 		}
+	case "ThemeChanged":
+		if service.theme_changed != nil {
+			signals.Push(L, service.theme_changed)
+		} else {
+			vm.PushNil(L)
+		}
 	case "SettingChanged":
 		plugin_id, _ := plugin_setting_scope(service, L)
 		signal := plugin_setting_signal(service, plugin_id, true)
@@ -2508,6 +2559,9 @@ Plugin_get :: proc(
 	     "GetSettings",
 	     "OpenScript",
 	     "NewTheme",
+	     "GetThemes",
+	     "GetTheme",
+	     "SetTheme",
 	     "SelectRibbonTool":
 		vm.PushUserdataMethod(L, key)
 	case:
@@ -2694,46 +2748,32 @@ Plugin_namecall :: proc(
 		plugin_open_script(service, L)
 		return 0, true
 	case "NewTheme":
-		Plugin := cast(^Plugin)object
-		Studio := cast(^Studio)Service_Get_Service(&Plugin.service, "Studio")
-
-		new := Studio_Theme{}
-
-		if vm.IsTable(L, 2) {
-			_ = vm.GetField(L, 2, "Name")
-			if vm.IsString(L, -1) {
-				new.Name = vm.ArgString(L, -1)
-			}
-			vm.Pop(L)
-
-			new.Accent = plugin_get_color3_arg("Accent", L, 2, datatype_registry)
-			new.AccentSoft = plugin_get_color3_arg("AccentSoft", L, 2, datatype_registry)
-			new.Border = plugin_get_color3_arg("Border", L, 2, datatype_registry)
-			new.BorderStrong = plugin_get_color3_arg("BorderStrong", L, 2, datatype_registry)
-			new.Canvas = plugin_get_color3_arg("Canvas", L, 2, datatype_registry)
-			new.Error = plugin_get_color3_arg("Error", L, 2, datatype_registry)
-			new.Focus = plugin_get_color3_arg("Focus", L, 2, datatype_registry)
-			new.Hover = plugin_get_color3_arg("Hover", L, 2, datatype_registry)
-			new.Input = plugin_get_color3_arg("Input", L, 2, datatype_registry)
-			new.Muted = plugin_get_color3_arg("Muted", L, 2, datatype_registry)
-			new.Panel = plugin_get_color3_arg("Panel", L, 2, datatype_registry)
-			new.PanelRaised = plugin_get_color3_arg("PanelRaised", L, 2, datatype_registry)
-			new.Surface = plugin_get_color3_arg("Surface", L, 2, datatype_registry)
-			new.SurfaceAlt = plugin_get_color3_arg("SurfaceAlt", L, 2, datatype_registry)
-			new.RowEven = plugin_get_color3_arg("RowEven", L, 2, datatype_registry)
-			new.RowOdd = plugin_get_color3_arg("RowOdd", L, 2, datatype_registry)
-			new.Selection = plugin_get_color3_arg("Selection", L, 2, datatype_registry)
-			new.SelectionHover = plugin_get_color3_arg("SelectionHover", L, 2, datatype_registry)
-			new.Subtext = plugin_get_color3_arg("Subtext", L, 2, datatype_registry)
-			new.Success = plugin_get_color3_arg("Success", L, 2, datatype_registry)
-			new.Text = plugin_get_color3_arg("Text", L, 2, datatype_registry)
-			new.Warning = plugin_get_color3_arg("Warning", L, 2, datatype_registry)
+		return plugin_new_theme(service, L, datatype_registry), true
+	case "GetThemes":
+		Studio_Push_String_Array(L, service.themes[:])
+		return 1, true
+	case "GetTheme":
+		vm.PushString(L, plugin_theme_current(service))
+		return 1, true
+	case "SetTheme":
+		name := vm.ArgString(L, 2)
+		if !plugin_theme_known(service, name) {
+			vm.PushBoolean(L, false)
+			vm.PushString(L, fmt.tprintf("unknown theme: %s", name))
+			return 2, true
 		}
-
-		Plugin_New_Theme(Studio, L, new, Plugin)
-		Plugin_Set_Theme(Studio, L, new.Name, Plugin)
-		free(&new)
-		return 0, true
+		plugin_theme_apply(service, L, name)
+		vm.PushBoolean(L, true)
+		vm.PushNil(L)
+		return 2, true
+	case "__SyncThemes":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS,
+		) {
+			return vm.RaiseError(L, "Theme synchronization requires Studio capability"), true
+		}
+		return plugin_sync_themes(service, L), true
 	case "SelectRibbonTool":
 		plugin_select_ribbon_tool(service, L, enum_registry)
 		return 0, true
@@ -2853,6 +2893,10 @@ Plugin_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 	service.dock_widgets = nil
 	service.deactivation = nil
 	service.unloading = nil
+	service.theme_changed = nil
+	for theme in service.themes {delete(theme)}
+	delete(service.themes)
+	delete(service.theme)
 
 	classes.Object_Destroy(object)
 	free(service)
@@ -2860,6 +2904,9 @@ Plugin_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obje
 
 Register_Plugin_Class :: proc(registry: ^classes.Registry) {
 	plugin_shortcut_handler = plugin_dispatch_shortcut
+	classes.Script_Plugin_Provider = proc(data_model: rawptr) -> ^classes.Object {
+		return DataModel_Get_Service(cast(^DataModel)data_model, "Plugin")
+	}
 	classes.Register_Class(
 		registry,
 		&Plugin_Class,

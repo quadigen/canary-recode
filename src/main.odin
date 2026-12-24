@@ -307,10 +307,8 @@ runtime_potato_enabled :: proc(user_data: rawptr) -> bool {
 	return os.get_env("KINE_POTATO", context.temp_allocator) == "1"
 }
 
-// Effective frame-rate cap priority: script (RenderSettings.MaxFPS) > CLI
-// flag > editor setting > export payload default > unlimited (0). Potato
-// mode ceilings the result at 30 FPS (unless a script set MaxFPS, which
-// always wins).
+MOBILE_DEFAULT_FPS :: 60
+
 runtime_frame_limit_fps :: proc(user_data: rawptr) -> int {
 	ctx := cast(^Runtime_Render_Context)user_data
 	if ctx == nil {return 0}
@@ -347,6 +345,9 @@ runtime_frame_limit_fps :: proc(user_data: rawptr) -> int {
 	if cap_fps < 0 && ctx.defaults_given {cap_fps = ctx.default_max_fps}
 	if runtime_potato_enabled(user_data) {
 		if cap_fps <= 0 || cap_fps > 30 {return 30}
+	}
+	when #config(KINE_ANDROID, false) {
+		if cap_fps <= 0 && !target.is_editor() {return MOBILE_DEFAULT_FPS}
 	}
 	return cap_fps > 0 ? cap_fps : 0
 }
@@ -540,6 +541,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 			return false
 		}
 	}
+	profiling.set_tracking_default(target.is_editor() || options.playtest)
 	script_vm := vm.New()
 	services.Log_Pause_On_Playtest_Error(options.playtest && options.pause_on_error)
 	if !audio.init() {
@@ -875,6 +877,9 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 			"Project",
 		)
 		services.Project_Bind_State(project, script_vm.L)
+		if options.no_native_extensions {
+			services.NativePluginLoader_Set_Safe_Mode(&environment.services, true)
+		}
 		if project == nil || !services.Project_Open(project, options.project) {
 			fmt.eprintf("Could not open project %q\n", options.project)
 			return false
@@ -897,7 +902,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 			service.max_fps_set = true
 		} else if render_context.defaults_given {
 			service.max_fps = render_context.default_max_fps
-			service.max_fps_set = true
+			service.max_fps_set = !#config(KINE_ANDROID, false) || service.max_fps > 0
 		}
 		if render_context.cli_potato_given {
 			service.potato = render_context.cli_potato

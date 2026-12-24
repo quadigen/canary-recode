@@ -4,7 +4,7 @@ static constexpr int KINE_EFFECT_WEATHER = 23;
 static constexpr uint8_t KINE_RAIN_COVER_LAYER = 128;
 static constexpr uint32_t KINE_RAIN_DROPS = 16000;
 static constexpr uint32_t KINE_RAIN_SPLASHES = 3000;
-static constexpr uint32_t KINE_RAIN_COVER_SIZE = 1024;
+static constexpr uint32_t KINE_RAIN_COVER_SIZE = 1024, KINE_SNOW_COVER_SIZE = 2048;
 static constexpr size_t KINE_RAIN_MAX_COVERS = 64;
 static constexpr double KINE_RAIN_REACH = 52.0;
 static constexpr double KINE_RAIN_CEILING = 150.0;
@@ -21,6 +21,7 @@ struct KineRainState {
     Camera *camera = nullptr;
     Entity entity, flakeEntity, coverEntity, cameraEntity;
     size_t covers = 0;
+    uint32_t coverSize = 0;
 };
 
 static void kine_destroy_rain(KineFilamentContext *ctx) {
@@ -70,19 +71,21 @@ static IndexBuffer *kine_rain_indices(Engine &engine, std::vector<uint32_t> indi
 
 #include "kine_snow.inc"
 
-static bool kine_create_rain(KineFilamentContext *ctx) {
-    if (ctx->rain) return true;
+static bool kine_create_rain(KineFilamentContext *ctx, uint32_t coverSize) {
+    if (ctx->rain && ctx->rain->coverSize == coverSize) return true;
+    kine_destroy_rain(ctx);
     auto *state = ctx->rain = new KineRainState();
+    state->coverSize = coverSize;
     Engine &engine = *ctx->engine;
     state->material = Material::Builder().package(KINE_RAIN_PACKAGE_KINE_RAIN_DATA, KINE_RAIN_PACKAGE_KINE_RAIN_SIZE)
             .build(engine);
     state->coverMaterial = Material::Builder()
             .package(KINE_RAIN_COVER_PACKAGE_KINE_RAIN_COVER_DATA, KINE_RAIN_COVER_PACKAGE_KINE_RAIN_COVER_SIZE)
             .build(engine);
-    state->depth = Texture::Builder().width(KINE_RAIN_COVER_SIZE).height(KINE_RAIN_COVER_SIZE).levels(1)
+    state->depth = Texture::Builder().width(coverSize).height(coverSize).levels(1)
             .format(Texture::InternalFormat::DEPTH32F)
             .usage(Texture::Usage::DEPTH_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(engine);
-    state->color = Texture::Builder().width(KINE_RAIN_COVER_SIZE).height(KINE_RAIN_COVER_SIZE).levels(1)
+    state->color = Texture::Builder().width(coverSize).height(coverSize).levels(1)
             .format(Texture::InternalFormat::RGBA8).usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE)
             .build(engine);
     if (state->depth && state->color)
@@ -130,7 +133,7 @@ static bool kine_create_rain(KineFilamentContext *ctx) {
     state->view = engine.createView();
     state->view->setScene(ctx->scene);
     state->view->setCamera(state->camera);
-    state->view->setViewport({0, 0, KINE_RAIN_COVER_SIZE, KINE_RAIN_COVER_SIZE});
+    state->view->setViewport({0, 0, coverSize, coverSize});
     state->view->setRenderTarget(state->target);
     state->view->setVisibleLayers(0xff, KINE_WATER_CONTACT_LAYER | KINE_RAIN_COVER_LAYER);
     state->view->setShadowingEnabled(false);
@@ -138,7 +141,7 @@ static bool kine_create_rain(KineFilamentContext *ctx) {
     return true;
 }
 
-static void kine_update_rain_covers(KineFilamentContext *ctx, KineRainState *state, const math::double3 &eye) {
+static void kine_update_rain_covers(KineFilamentContext *ctx, KineRainState *state, const math::double3 &eye, double reach) {
     struct Cover {
         double distance;
         bool water;
@@ -156,7 +159,7 @@ static void kine_update_rain_covers(KineFilamentContext *ctx, KineRainState *sta
                     std::abs(world[2].x), 0.0);
             const double z = std::max(std::abs(world[3].z - eye.z) - std::abs(world[0].z) - std::abs(world[1].z) -
                     std::abs(world[2].z), 0.0);
-            if (x > KINE_RAIN_REACH || z > KINE_RAIN_REACH) continue;
+            if (x > reach || z > reach) continue;
             world[3].xyz -= eye;
             covers.push_back({x * x + z * z, key.materialKind == KINE_MAT_WATER, math::mat4f(world)});
         }
@@ -209,16 +212,18 @@ static void kine_update_rain(KineFilamentContext *ctx, float deltaTime) {
         kine_destroy_snow(ctx);
         return;
     }
-    if (!kine_create_rain(ctx)) return;
+    const double reach = kine_snow_depth(ctx) >= 0.01f ?
+            std::max(double(kine_snow_distance(ctx)) + KINE_SNOW_MARGIN, KINE_RAIN_REACH) : KINE_RAIN_REACH;
+    if (!kine_create_rain(ctx, reach > KINE_RAIN_REACH * 1.5 ? KINE_SNOW_COVER_SIZE : KINE_RAIN_COVER_SIZE)) return;
     KineRainState *state = ctx->rain;
     const math::mat4 model = ctx->camera->getModelMatrix();
     const math::double3 eye = model[3].xyz;
     const math::double3 velocity = snow > 0.0f ? math::double3{0, -9.0, 0} : math::double3{0.7, -9.0, 0.35};
     const math::double3 upwards = -normalize(velocity);
-    kine_update_rain_covers(ctx, state, eye);
+    kine_update_rain_covers(ctx, state, eye, reach);
     kine_update_snow(ctx, eye, deltaTime);
 
-    const double texel = 2 * KINE_RAIN_REACH / KINE_RAIN_COVER_SIZE;
+    const double texel = 2 * reach / state->coverSize;
     constexpr double near = 0.1, far = KINE_RAIN_CEILING * 2;
     state->camera->lookAt(eye + upwards * KINE_RAIN_CEILING, eye, {0, 0, 1});
     const math::mat4 oriented = state->camera->getModelMatrix();
@@ -226,8 +231,8 @@ static void kine_update_rain(KineFilamentContext *ctx, float deltaTime) {
     const double shiftY = std::remainder(dot(eye, oriented[1].xyz), texel);
     const math::double3 anchor = eye - oriented[0].xyz * shiftX - oriented[1].xyz * shiftY;
     state->camera->lookAt(anchor + upwards * KINE_RAIN_CEILING, anchor, {0, 0, 1});
-    state->camera->setProjection(Camera::Projection::ORTHO, -KINE_RAIN_REACH, KINE_RAIN_REACH,
-            -KINE_RAIN_REACH, KINE_RAIN_REACH, near, far);
+    state->camera->setProjection(Camera::Projection::ORTHO, -reach, reach,
+            -reach, reach, near, far);
 
     const math::mat4 projection = ctx->camera->getProjectionMatrix();
     const int height = std::max(1, ctx->viewportHeight > 0 ? ctx->viewportHeight : ctx->height);
@@ -258,10 +263,10 @@ static void kine_update_rain(KineFilamentContext *ctx, float deltaTime) {
     }
     for (MaterialInstance *mi : {state->mi, state->flakeMi, ctx->snow ? ctx->snow->mi : nullptr}) {
         if (!mi) continue;
-        mi->setParameter("coverRight", math::float3(oriented[0].xyz / (2 * KINE_RAIN_REACH)));
-        mi->setParameter("coverUp", math::float3(oriented[1].xyz / (2 * KINE_RAIN_REACH)));
+        mi->setParameter("coverRight", math::float3(oriented[0].xyz / (2 * reach)));
+        mi->setParameter("coverUp", math::float3(oriented[1].xyz / (2 * reach)));
         mi->setParameter("coverDirection", math::float3(upwards));
-        mi->setParameter("coverShift", math::float2(float(shiftX), float(shiftY)) / float(2 * KINE_RAIN_REACH));
+        mi->setParameter("coverShift", math::float2(float(shiftX), float(shiftY)) / float(2 * reach));
         mi->setParameter("coverDepthRange", math::float2{float((far - KINE_RAIN_CEILING) / (far - near)),
                 float(1 / (far - near))});
         mi->setParameter("cover", state->depth, nearest);

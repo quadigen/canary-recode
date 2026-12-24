@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 13u
+#define KINEMIUM_ABI_MINOR 14u
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -928,6 +928,80 @@ KINEMIUM_API bool Kinemium_GPUComputeBindTexture(Kinemium_Context *context, uint
 KINEMIUM_API bool Kinemium_GPUComputeDestroyTexture(Kinemium_Context *context, uint32_t texture_id);
 KINEMIUM_API bool Kinemium_GPUComputeDispatchMaterialTexture(Kinemium_Context *context, Kinemium_Handle material_variant, const char *sampler_name, const char *glsl_source, uint32_t width, uint32_t height);
 KINEMIUM_API bool Kinemium_GPUComputeGetRenderStats(Kinemium_GPUComputeRenderStats *output);
+
+typedef enum Kinemium_SceneShape {
+    KINEMIUM_SCENE_CUBE = 0,
+    KINEMIUM_SCENE_SPHERE = 1,
+    KINEMIUM_SCENE_CYLINDER = 2,
+    KINEMIUM_SCENE_PYRAMID = 3
+} Kinemium_SceneShape;
+typedef enum Kinemium_SceneMaterial {
+    KINEMIUM_SCENE_STANDARD = 0,
+    KINEMIUM_SCENE_NEON = 1,
+    KINEMIUM_SCENE_GLASS = 2
+} Kinemium_SceneMaterial;
+#define KINEMIUM_SCENE_CAST_SHADOWS (1u << 0)
+#define KINEMIUM_SCENE_RECEIVE_SHADOWS (1u << 1)
+typedef struct Kinemium_SceneVertex {
+    float position[3];
+    float normal[3];
+    float uv[2];
+} Kinemium_SceneVertex;
+typedef struct Kinemium_SceneMeshDesc {
+    uint32_t size;
+    uint32_t vertex_count;
+    uint32_t index_count;
+    bool double_sided;
+    const Kinemium_SceneVertex *vertices;
+    /* Optional: four floats (RGBA) per vertex. */
+    const float *colors;
+    /* Three per triangle, counter-clockwise seen from the front. */
+    const uint32_t *indices;
+} Kinemium_SceneMeshDesc;
+/* Built-in shapes are 1 stud across, so scale is their size in studs. */
+typedef struct Kinemium_SceneDrawItem {
+    uint32_t size;
+    uint32_t mesh;
+    uint32_t texture;
+    uint32_t material;
+    uint32_t flags;
+    float color[4];
+    float roughness;
+    float metallic;
+    float glow;
+    double scale[3];
+    Kinemium_CFrame cframe;
+} Kinemium_SceneDrawItem;
+typedef void (*Kinemium_SceneRenderFn)(Kinemium_Context *context, void *user_data, double delta_seconds);
+
+/* Called once for every rendered 3D frame. Each plugin has one callback; pass NULL to remove it. */
+KINEMIUM_API bool Kinemium_SceneSetRenderCallback(Kinemium_Context *context, Kinemium_SceneRenderFn callback, void *user_data);
+KINEMIUM_API bool Kinemium_SceneCreateShape(Kinemium_Context *context, uint32_t shape, uint32_t *mesh);
+KINEMIUM_API bool Kinemium_SceneCreateMesh(Kinemium_Context *context, const Kinemium_SceneMeshDesc *desc, uint32_t *mesh);
+KINEMIUM_API bool Kinemium_SceneLoadModel(Kinemium_Context *context, const void *data, uint64_t bytes, const char *format, uint32_t *mesh);
+KINEMIUM_API bool Kinemium_SceneDestroyMesh(Kinemium_Context *context, uint32_t mesh);
+KINEMIUM_API bool Kinemium_SceneCreateTexture(Kinemium_Context *context, uint32_t width, uint32_t height, const void *rgba, uint32_t *texture);
+KINEMIUM_API bool Kinemium_SceneUpdateTexture(Kinemium_Context *context, uint32_t texture, uint32_t width, uint32_t height, const void *rgba);
+KINEMIUM_API bool Kinemium_SceneDestroyTexture(Kinemium_Context *context, uint32_t texture);
+/* Draws for the current frame only. Valid inside the render callback. */
+KINEMIUM_API bool Kinemium_SceneDraw(Kinemium_Context *context, const Kinemium_SceneDrawItem *items, uint32_t count);
+/* Copies the newest captured 3D scene as tightly packed RGBA8, top row first, without UI.
+   Returns the image size in bytes, or 0 while no image is ready. Nothing is copied when the
+   result is larger than capacity. Every call also asks for a new image, which arrives a few
+   frames later; frame increases with each new image. width, height and frame may be NULL. */
+KINEMIUM_API uint64_t Kinemium_SceneReadPixels(Kinemium_Context *context, void *rgba, uint64_t capacity, uint32_t *width, uint32_t *height, uint64_t *frame);
+
+static inline Kinemium_SceneDrawItem Kinemium_SceneItem(uint32_t mesh, double x, double y, double z) {
+    Kinemium_SceneDrawItem item = KINEMIUM_ZERO_INIT;
+    item.size = sizeof(item); item.mesh = mesh;
+    item.flags = KINEMIUM_SCENE_CAST_SHADOWS | KINEMIUM_SCENE_RECEIVE_SHADOWS;
+    item.color[0] = item.color[1] = item.color[2] = item.color[3] = 1.0f;
+    item.roughness = 0.8f; item.glow = 1.0f;
+    item.scale[0] = item.scale[1] = item.scale[2] = 1.0;
+    item.cframe.x = x; item.cframe.y = y; item.cframe.z = z;
+    item.cframe.r00 = item.cframe.r11 = item.cframe.r22 = 1.0;
+    return item;
+}
 
 #ifdef __cplusplus
 }

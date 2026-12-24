@@ -74,6 +74,7 @@ Terrain_Gen_Column_Job :: struct {
 	cx, cz: int,
 	dist2:  int,
 	ready:  int,
+	low:    f32,
 	chunks: [dynamic]^Terrain_Chunk_Data,
 }
 
@@ -297,6 +298,7 @@ terrain_gen_fill_chunk :: proc(
 	sea_vox := o.sea_level / vs
 	caves := o.caves && scale <= 2.5
 	data := new(Terrain_Chunk_Data)
+	full_cells := 0
 	for lx in 0 ..< S {
 		if cancel != nil && sync.atomic_load(cancel) != 0 {free(data); return nil}
 		for lz in 0 ..< S {
@@ -378,13 +380,15 @@ terrain_gen_fill_chunk :: proc(
 				idx := (lx * S + ly) * S + lz
 				data.occupancy[idx] = occ
 				data.water[idx] = water
-				data.material[idx] = material
+				data.material[idx] = u8(material)
 				data.present += 1
 				if occ > 0 {data.solid += 1}
+				if occ >= 1 && water <= 0 {full_cells += 1}
 				if terrain_cell_has_surface(water, material) {data.surface += 1}
 			}
 		}
 	}
+	data.full = full_cells == TERRAIN_CHUNK_VOXELS
 	if data.present == 0 {
 		free(data)
 		return nil
@@ -422,6 +426,7 @@ terrain_gen_run_column :: proc(
 
 	inv := 0.125 / scale
 	max_h := f32(-1.0e9)
+	min_h := f32(1.0e9)
 	for i in 1 ..< DIM - 1 {
 		for j in 1 ..< DIM - 1 {
 			c := &cols[i * DIM + j]
@@ -443,6 +448,7 @@ terrain_gen_run_column :: proc(
 				inv
 			c.biome = terrain_gen_pick_biome(o, c)
 			max_h = max(max_h, c.height)
+			min_h = min(min_h, c.height)
 			if o.sdf_style {
 				c.sdf_rocks = terrain_sdf_rocks_at(o, f32(x0 - 1 + i) * vs, f32(z0 - 1 + j) * vs)
 				for rock in c.sdf_rocks {
@@ -456,6 +462,8 @@ terrain_gen_run_column :: proc(
 		}
 	}
 
+	job.low = min_h * TERRAIN_GEN_REF
+	if o.sdf_style {job.low -= terrain_sdf_band(o)}
 	count := o.max_chunk_y - o.min_chunk_y + 1
 	job.chunks = make([dynamic]^Terrain_Chunk_Data, 0, count)
 	for cy in o.min_chunk_y ..= o.max_chunk_y {
@@ -530,6 +538,7 @@ Terrain_Generate_Chunks :: proc(
 	options: Terrain_Chunk_Gen_Options,
 ) {
 	if service == nil || max_cx < min_cx || max_cz < min_cz {return}
+	if service.stream != nil {terrain_clear(service, service.renderer)}
 	terrain_release_chunk_generation(service)
 
 	gen := new(Terrain_Chunk_Generation)
@@ -581,7 +590,7 @@ terrain_commit_gen_chunk :: proc(
 		return
 	}
 	chunk := terrain_get_or_create_chunk(service, key)
-	if chunk.data != nil {free(chunk.data)}
+	terrain_chunk_data_release(chunk.data)
 	chunk.data = data
 	terrain_mark_chunk_dirty(service, key)
 

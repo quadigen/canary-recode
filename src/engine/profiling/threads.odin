@@ -106,6 +106,8 @@ thread_frame_serial: u64
 next_thread_id: u64 = 1
 thread_state_ready: bool
 thread_tracking_on: bool = true
+thread_tracking_default: bool = true
+thread_tracking_chosen: bool
 chained_userthread: proc "c" (parent, thread: ^luauh.lua_State)
 
 
@@ -333,7 +335,8 @@ reset_thread_state :: proc() {
 	clear(&script_total_index)
 	thread_frame_serial = 0
 	next_thread_id = 1
-	thread_tracking_on = true
+	thread_tracking_on = thread_tracking_default
+	thread_tracking_chosen = false
 }
 
 
@@ -635,7 +638,21 @@ is_tracking_enabled :: proc() -> bool {
 }
 
 
+set_tracking_default :: proc(on: bool) {
+	thread_tracking_default = on
+	if !thread_tracking_chosen {apply_tracking(on)}
+}
+
+request_tracking :: proc() {
+	if !thread_tracking_chosen {apply_tracking(true)}
+}
+
 set_tracking_enabled :: proc(on: bool) {
+	thread_tracking_chosen = true
+	apply_tracking(on)
+}
+
+apply_tracking :: proc(on: bool) {
 	if on == thread_tracking_on {
 		return
 	}

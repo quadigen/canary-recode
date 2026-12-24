@@ -1012,9 +1012,18 @@ physics_destroy_terrain_body :: proc(service: ^Physics) {
 
 
 physics_rebuild_chunk_body :: proc(service: ^Physics, terrain: ^Terrain, key: Terrain_Chunk_Key) {
-	physics_destroy_terrain_chunk_body(service, key)
-
 	shape, triangle_count := physics_build_chunk_shape(terrain, key)
+	physics_replace_chunk_body(service, terrain, key, shape, triangle_count)
+}
+
+physics_replace_chunk_body :: proc(
+	service: ^Physics,
+	terrain: ^Terrain,
+	key: Terrain_Chunk_Key,
+	shape: kineffi.JPH_ShapeRef,
+	triangle_count: int,
+) {
+	physics_destroy_terrain_chunk_body(service, key)
 	if shape == nil {return}
 	defer kineffi.JPH_Shape_Destroy(shape)
 
@@ -1038,6 +1047,11 @@ Physics_Synchronize_Terrain :: proc(service: ^Physics) {
 	if terrain_object == nil {return}
 	terrain := cast(^Terrain)terrain_object
 	if terrain == nil {return}
+	if service.terrain_job != nil {physics_poll_terrain_job(service, terrain)}
+	if terrain.stream != nil {
+		physics_sync_streamed_terrain(service, terrain)
+		return
+	}
 
 
 	if service.terrain_valid && service.terrain_version == terrain.geometry_version {
@@ -1090,6 +1104,10 @@ physics_mesh_part_version :: proc(mesh_part: ^classes.MeshPart) -> u64 {
 		if mesh != nil {
 			return mesh.version
 		}
+		return 0
+	}
+	if mesh_part != nil {
+		return classes.Mesh_Watch_Revision(classes.MeshPart_Source_Path(mesh_part))
 	}
 	return 0
 }
@@ -1226,6 +1244,7 @@ physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_i
 
 physics_forget_part :: proc(service: ^Physics, part: ^classes.Part) {
 	defer physics_contacts_forget_part(service, part)
+	physics_scatter_forget_part(service, part)
 	index := part.part_index
 	if index < 0 || index >= len(service.bodies) || service.bodies[index].object != &part.object {
 		index = physics_find_body_index(service, &part.object)
@@ -1352,6 +1371,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 
 	tracy.ZoneNC("Jolt Terrain Synchronize", 0xE06C75)
 	Physics_Synchronize_Terrain(service)
+	Physics_Synchronize_Scatter(service, workspace)
 
 	if !Physics_Sync_Needed(service) && service.scratch_parts_workspace == workspace {
 		return
@@ -1941,6 +1961,7 @@ Physics_Fill_Candidate_Bodies :: proc(
 			append(out, terrain_body)
 		}
 	}
+	for scatter_body in service.scatter.parts {append(out, scatter_body)}
 	for body in service.bodies {
 		if body.body_id == exclude || body.body_id == kineffi.JPH_BODY_ID_INVALID {continue}
 		part := cast(^classes.Part)body.object

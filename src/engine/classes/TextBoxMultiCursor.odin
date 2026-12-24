@@ -164,6 +164,11 @@ text_box_group_undo_with_previous :: proc(box: ^TextBox) -> bool {
 		return false
 	}
 	top := text_box_undo_last(box)
+	if box.code_editor {
+		if top == nil || top.group == 0 {return false}
+		box.undo_group = top.group
+		return true
+	}
 	if top == nil || top.epoch != box.undo_epoch || top.group != 0 {
 		return false
 	}
@@ -245,40 +250,8 @@ text_box_for_each_cursor :: proc(box: ^TextBox, op: Text_Cursor_Op, data: rawptr
 	text_box_restart_caret(box)
 }
 
-Text_Key_Op_Data :: struct {
-	scancode: sdl3.Scancode,
-	shift:    bool,
-	shortcut: bool,
-}
-
-text_box_key_op :: proc(box: ^TextBox, data: rawptr) {
-	key := cast(^Text_Key_Op_Data)data
-	text_box_handle_edit_key(box, key.scancode, key.shift, key.shortcut)
-}
-
 text_box_text_op :: proc(box: ^TextBox, data: rawptr) {
 	text_box_handle_text(box, (cast(^string)data)^)
-}
-
-
-text_box_is_per_cursor_key :: proc(scancode: sdl3.Scancode) -> bool {
-	#partial switch scancode {
-	case .LEFT,
-	     .RIGHT,
-	     .UP,
-	     .DOWN,
-	     .HOME,
-	     .END,
-	     .PAGEUP,
-	     .PAGEDOWN,
-	     .BACKSPACE,
-	     .DELETE,
-	     .RETURN,
-	     .KP_ENTER,
-	     .TAB:
-		return true
-	}
-	return false
 }
 
 
@@ -300,268 +273,6 @@ text_box_toggle_cursor_at :: proc(box: ^TextBox, position: int) -> bool {
 	}
 	text_box_push_cursor(box, Text_Cursor{cursor = position, anchor = position})
 	return true
-}
-
-
-text_box_add_cursor_vertical :: proc(box: ^TextBox, direction: int) {
-	if box == nil || direction == 0 {return}
-	content_width := text_box_editor_content_width(box, box.absolute_size.X)
-	lines := text_box_visual_lines(box, content_width)
-	if len(lines) == 0 {return}
-
-	source := text_box_primary_cursor(box)
-	for c in box.extra_cursors {
-		if (direction < 0 && c.cursor < source.cursor) ||
-		   (direction > 0 && c.cursor > source.cursor) {
-			source = c
-		}
-	}
-	current := text_box_visual_index_at(lines[:], source.cursor)
-	target := current + direction
-	if target < 0 || target >= len(lines) {return}
-	x := source.preferred_x
-	if !source.preferred_x_valid {
-		x = text_box_measure_range(box, lines[current].start, source.cursor)
-	}
-	position := text_box_cursor_on_line_from_x(box, lines[target].start, lines[target].finish, x)
-	text_box_push_cursor(
-		box,
-		Text_Cursor {
-			cursor = position,
-			anchor = position,
-			preferred_x = x,
-			preferred_x_valid = true,
-		},
-	)
-}
-
-
-text_box_select_word_if_empty :: proc(box: ^TextBox) -> bool {
-	if box.cursor_byte != box.selection_anchor {return false}
-	start, finish := text_box_word_range_at(box.text, box.cursor_byte)
-	if start == finish {return false}
-	box.selection_anchor = start
-	box.cursor_byte = finish
-	text_box_restart_caret(box)
-	return true
-}
-
-text_box_cursor_selects :: proc(box: ^TextBox, start, finish: int) -> bool {
-	a, b := text_box_cursor_bounds(text_box_primary_cursor(box))
-	if a == start && b == finish {return true}
-	for c in box.extra_cursors {
-		a, b = text_box_cursor_bounds(c)
-		if a == start && b == finish {return true}
-	}
-	return false
-}
-
-text_box_find_occurrence :: proc(text, needle: string, from: int, whole_word: bool) -> int {
-	if len(needle) == 0 || len(needle) > len(text) {return -1}
-	offset := clamp(from, 0, len(text))
-	for pass in 0 ..< 2 {
-		limit := len(text) if pass == 0 else min(from + len(needle), len(text))
-		for offset <= limit - len(needle) {
-			found := strings.index(text[offset:limit], needle)
-			if found < 0 {break}
-			start := offset + found
-			if !whole_word ||
-			   (!text_box_is_word_at(text, start - 1) &&
-					   !text_box_is_word_at(text, start + len(needle))) {
-				return start
-			}
-			offset = start + 1
-		}
-		offset = 0
-	}
-	return -1
-}
-
-
-text_box_add_next_occurrence :: proc(box: ^TextBox) {
-	if box == nil {return}
-	if text_box_select_word_if_empty(box) {
-		box.occurrence_whole_word = true
-		return
-	}
-	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
-	if start == finish {return}
-	needle := box.text[start:finish]
-	if len(box.extra_cursors) == 0 {box.occurrence_whole_word = false}
-	search_from := finish
-	for attempt := 0; attempt < len(box.extra_cursors) + 2; attempt += 1 {
-		found := text_box_find_occurrence(box.text, needle, search_from, box.occurrence_whole_word)
-		if found < 0 {return}
-		if !text_box_cursor_selects(box, found, found + len(needle)) {
-			text_box_push_cursor(box, Text_Cursor{cursor = found + len(needle), anchor = found})
-			return
-		}
-		search_from = found + len(needle)
-		if found + len(needle) == finish {return}
-	}
-}
-
-
-text_box_move_to_next_occurrence :: proc(box: ^TextBox) {
-	if box == nil {return}
-	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
-	if start == finish {
-		text_box_add_next_occurrence(box)
-		return
-	}
-	needle := box.text[start:finish]
-	found := text_box_find_occurrence(box.text, needle, finish, box.occurrence_whole_word)
-	if found < 0 || found == start {return}
-	box.selection_anchor = found
-	box.cursor_byte = found + len(needle)
-	text_box_normalize_cursors(box)
-	text_box_restart_caret(box)
-}
-
-
-text_box_select_all_occurrences :: proc(box: ^TextBox) {
-	if box == nil {return}
-	whole_word := text_box_select_word_if_empty(box) || box.occurrence_whole_word
-	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
-	if start == finish {return}
-	needle := strings.clone(box.text[start:finish], context.temp_allocator)
-	primary_start := start
-	clear(&box.extra_cursors)
-	offset := 0
-	for offset <= len(box.text) - len(needle) {
-		found := strings.index(box.text[offset:], needle)
-		if found < 0 {break}
-		match := offset + found
-		offset = match + max(len(needle), 1)
-		if whole_word &&
-		   (text_box_is_word_at(box.text, match - 1) ||
-				   text_box_is_word_at(box.text, match + len(needle))) {
-			continue
-		}
-		if match == primary_start {continue}
-		append(&box.extra_cursors, Text_Cursor{cursor = match + len(needle), anchor = match})
-	}
-	text_box_normalize_cursors(box)
-	text_box_restart_caret(box)
-}
-
-
-text_box_cursors_at_line_ends :: proc(box: ^TextBox) {
-	if box == nil {return}
-	ranges := make([dynamic]Text_Cursor, 0, len(box.extra_cursors) + 1, context.temp_allocator)
-	append(&ranges, text_box_primary_cursor(box))
-	for c in box.extra_cursors {append(&ranges, c)}
-	ends := make([dynamic]int, 0, 16, context.temp_allocator)
-	for r in ranges {
-		start, finish := text_box_cursor_bounds(r)
-		if start == finish {continue}
-		position := start
-		for {
-			line_end := text_box_line_end(box.text, position)
-
-			if line_end >= finish &&
-			   finish > start &&
-			   finish == text_box_line_start(box.text, finish) &&
-			   position >= finish {break}
-			append(&ends, line_end)
-			if line_end >= finish || line_end >= len(box.text) {break}
-			position = line_end + 1
-		}
-	}
-	if len(ends) == 0 {return}
-	clear(&box.extra_cursors)
-	box.cursor_byte = ends[len(ends) - 1]
-	box.selection_anchor = box.cursor_byte
-	for i in 0 ..< len(ends) - 1 {
-		append(&box.extra_cursors, Text_Cursor{cursor = ends[i], anchor = ends[i]})
-	}
-	text_box_normalize_cursors(box)
-	text_box_restart_caret(box)
-}
-
-
-text_box_column_select :: proc(box: ^TextBox, anchor_line, anchor_x, line, x: f32) {
-	if box == nil {return}
-	content_width := text_box_editor_content_width(box, box.absolute_size.X)
-	lines := text_box_visual_lines(box, content_width)
-	if len(lines) == 0 {return}
-	first := clamp(int(min(anchor_line, line)), 0, len(lines) - 1)
-	last := clamp(int(max(anchor_line, line)), 0, len(lines) - 1)
-	downward := line >= anchor_line
-	clear(&box.extra_cursors)
-	have_primary := false
-	for index := first; index <= last; index += 1 {
-		visual := lines[index]
-		a := text_box_cursor_on_line_from_x(box, visual.start, visual.finish, anchor_x)
-		b := text_box_cursor_on_line_from_x(box, visual.start, visual.finish, x)
-		cursor := Text_Cursor {
-			cursor            = b,
-			anchor            = a,
-			preferred_x       = x,
-			preferred_x_valid = true,
-		}
-		is_primary := (downward && index == last) || (!downward && index == first)
-		if is_primary {
-			text_box_apply_primary_cursor(box, cursor)
-			have_primary = true
-		} else {
-			append(&box.extra_cursors, cursor)
-		}
-	}
-	if !have_primary && len(box.extra_cursors) > 0 {
-		text_box_apply_primary_cursor(box, pop(&box.extra_cursors))
-	}
-	text_box_restart_caret(box)
-}
-
-text_box_column_point :: proc(box: ^TextBox, position: int) -> (line: f32, x: f32) {
-	content_width := text_box_editor_content_width(box, box.absolute_size.X)
-	lines := text_box_visual_lines(box, content_width)
-	if len(lines) == 0 {return 0, 0}
-	index := text_box_visual_index_at(lines[:], position)
-	return f32(index), text_box_measure_range(box, lines[index].start, position)
-}
-
-
-text_box_column_select_step :: proc(box: ^TextBox, dx, dy: int) {
-	if box == nil {return}
-	if !box.column_selecting ||
-	   len(box.extra_cursors) == 0 && box.cursor_byte == box.selection_anchor {
-		box.column_anchor_line, box.column_anchor_x = text_box_column_point(
-			box,
-			box.selection_anchor,
-		)
-		box.column_line, box.column_x = text_box_column_point(box, box.cursor_byte)
-		box.column_selecting = true
-	}
-	box.column_line += f32(dy)
-	if dx != 0 {
-		char_width := max(text_box_measure_text(box, " "), 1)
-		box.column_x = max(box.column_x + f32(dx) * char_width, 0)
-	}
-	text_box_column_select(
-		box,
-		box.column_anchor_line,
-		box.column_anchor_x,
-		box.column_line,
-		box.column_x,
-	)
-}
-
-
-text_box_expand_line_selection :: proc(box: ^TextBox, data: rawptr) {
-	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
-	line_start := text_box_line_start(box.text, start)
-	line_end := text_box_line_end(box.text, finish)
-	if start == line_start && finish > start && finish == text_box_line_start(box.text, finish) {
-
-		line_end = text_box_line_end(box.text, finish)
-	}
-	next := line_end
-	if next < len(box.text) {next += 1}
-	box.selection_anchor = line_start
-	box.cursor_byte = next
-	text_box_restart_caret(box)
 }
 
 
@@ -628,28 +339,6 @@ text_box_copy_all :: proc(box: ^TextBox) -> bool {
 	return true
 }
 
-text_box_cut_line_op :: proc(box: ^TextBox, data: rawptr) {
-	start, finish := text_box_cursor_bounds(text_box_primary_cursor(box))
-	if start != finish {
-		text_box_erase(box, start, finish)
-		return
-	}
-	line_start := text_box_line_start(box.text, start)
-	line_end := text_box_line_end(box.text, start)
-	if line_end < len(box.text) {
-		line_end += 1
-	} else if line_start > 0 {
-		line_start -= 1
-	}
-	text_box_erase(box, line_start, line_end)
-}
-
-text_box_cut_all :: proc(box: ^TextBox) {
-	if box == nil || !box.text_editable {return}
-	if !text_box_copy_all(box) {return}
-	text_box_for_each_cursor(box, text_box_cut_line_op, nil)
-}
-
 Text_Paste_Data :: struct {
 	pieces:      []string,
 	whole:       string,
@@ -692,6 +381,10 @@ text_box_paste_all :: proc(box: ^TextBox) {
 		context.temp_allocator,
 	)
 	if len(text) == 0 {return}
+	if box.code_editor {
+		_ = code_paste(box, text, box.clipboard_whole_lines && text == box.clipboard_whole_lines_text)
+		return
+	}
 
 	data := Text_Paste_Data {
 		whole = text,
@@ -719,141 +412,8 @@ text_box_handle_monaco_key :: proc(
 	shift, shortcut, alt: bool,
 ) -> bool {
 	if box == nil || !box.code_editor {return false}
-
-	if !(shortcut && shift && alt) {box.column_selecting = false}
-
-	if shortcut && alt && !shift {
-		#partial switch scancode {
-		case .UP:
-			text_box_add_cursor_vertical(box, -1)
-			return true
-		case .DOWN:
-			text_box_add_cursor_vertical(box, 1)
-			return true
-		}
-	}
-	if shortcut && shift && alt {
-		#partial switch scancode {
-		case .UP:
-			text_box_column_select_step(box, 0, -1)
-			return true
-		case .DOWN:
-			text_box_column_select_step(box, 0, 1)
-			return true
-		case .LEFT:
-			text_box_column_select_step(box, -1, 0)
-			return true
-		case .RIGHT:
-			text_box_column_select_step(box, 1, 0)
-			return true
-		}
-	}
-	if shift && alt && !shortcut && scancode == .I {
-		text_box_cursors_at_line_ends(box)
-		return true
-	}
-	if shortcut && !alt {
-		#partial switch scancode {
-		case .D:
-			if !shift {
-				text_box_add_next_occurrence(box)
-				return true
-			}
-		case .U:
-			if !shift {
-				_ = text_box_pop_cursor(box)
-				return true
-			}
-		case .L:
-			if shift {
-				text_box_select_all_occurrences(box)
-			} else {
-				text_box_for_each_cursor(box, text_box_expand_line_selection, nil)
-			}
-			return true
-		case .F2:
-			text_box_select_all_occurrences(box)
-			return true
-		case .A:
-			text_box_collapse_cursors(box)
-			text_box_select_all(box)
-			return true
-		case .C:
-			_ = text_box_copy_all(box)
-			return true
-		case .X:
-			text_box_cut_all(box)
-			return true
-		case .V:
-			text_box_paste_all(box)
-			return true
-		case .Z:
-			if shift {text_box_redo(box)} else {text_box_undo(box)}
-			return true
-		case .Y:
-			text_box_redo(box)
-			return true
-		case .UP, .DOWN:
-			direction: f32 = -1 if scancode == .UP else 1
-			box.scroll_target_y = max(
-				box.scroll_target_y + direction * text_box_line_height(box),
-				0,
-			)
-			gui_invalidate_draw(&box.object)
-			return true
-		}
-	}
-	if alt && !shortcut && !shift {
-		#partial switch scancode {
-		case .PAGEUP, .PAGEDOWN:
-			direction: f32 = -1 if scancode == .PAGEUP else 1
-			box.scroll_target_y = max(
-				box.scroll_target_y +
-				direction * max(box.absolute_size.Y - text_box_line_height(box), 0),
-				0,
-			)
-			gui_invalidate_draw(&box.object)
-			return true
-		}
-	}
-	if scancode == .ESCAPE && len(box.extra_cursors) > 0 {
-		text_box_collapse_cursors(box)
-		return true
-	}
-	if scancode == .ESCAPE {
-
-
-		if box.find_visible {
-			text_box_close_find(box)
-		} else if box.cursor_byte != box.selection_anchor {
-			box.selection_anchor = box.cursor_byte
-			gui_invalidate_draw(&box.object)
-		}
-		return true
-	}
-
-	if len(box.extra_cursors) > 0 && !alt && text_box_is_per_cursor_key(scancode) {
-		data := Text_Key_Op_Data {
-			scancode = scancode,
-			shift    = shift,
-			shortcut = shortcut,
-		}
-		text_box_for_each_cursor(box, text_box_key_op, &data)
-		return true
-	}
-	return false
-}
-
-
-text_box_editor_point_column :: proc(box: ^TextBox, point_x, point_y: f32) -> (line: f32, x: f32) {
-	content_x := box.absolute_position.X + box.editor_padding + text_box_gutter_width(box)
-	line_height := max(text_box_line_height(box), 1)
-	local_y := point_y - box.absolute_position.Y - box.editor_padding + box.scroll_y
-	content_width := text_box_editor_content_width(box, box.absolute_size.X)
-	count := text_box_visual_line_count(box, content_width)
-	line = clamp(f32(int(max(local_y, 0) / line_height)), 0, f32(max(count - 1, 0)))
-	x = max(point_x - content_x + box.scroll_x, 0)
-	return
+	if !box.code.chord && code_find_key(box, scancode, shortcut, shift, alt) {return true}
+	return code_handle_key(box, scancode, shortcut, shift, alt)
 }
 
 
@@ -946,22 +506,22 @@ text_box_multi_cursor_namecall :: proc(
 		text_box_restart_caret(box)
 		return 0, true
 	case "AddNextOccurrence":
-		text_box_add_next_occurrence(box)
+		_ = code_run_command(box, "editor.action.addSelectionToNextFindMatch")
 		return 0, true
 	case "MoveToNextOccurrence":
-		text_box_move_to_next_occurrence(box)
+		_ = code_run_command(box, "editor.action.moveSelectionToNextFindMatch")
 		return 0, true
 	case "SelectAllOccurrences":
-		text_box_select_all_occurrences(box)
+		_ = code_run_command(box, "editor.action.selectHighlights")
 		return 0, true
 	case "AddCursorAbove":
-		text_box_add_cursor_vertical(box, -1)
+		_ = code_run_command(box, "editor.action.insertCursorAbove")
 		return 0, true
 	case "AddCursorBelow":
-		text_box_add_cursor_vertical(box, 1)
+		_ = code_run_command(box, "editor.action.insertCursorBelow")
 		return 0, true
 	case "InsertCursorsAtLineEnds":
-		text_box_cursors_at_line_ends(box)
+		_ = code_run_command(box, "editor.action.insertCursorAtEndOfEachLineSelected")
 		return 0, true
 	case "CursorUndo":
 		vm.PushBoolean(L, text_box_pop_cursor(box))
@@ -970,7 +530,7 @@ text_box_multi_cursor_namecall :: proc(
 		vm.PushBoolean(L, text_box_collapse_cursors(box))
 		return 1, true
 	case "ExpandLineSelection":
-		text_box_for_each_cursor(box, text_box_expand_line_selection, nil)
+		_ = code_run_command(box, "expandLineSelection")
 		return 0, true
 	}
 	return 0, false

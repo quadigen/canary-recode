@@ -2,10 +2,12 @@ extern "C++" {
 
 static constexpr int KINE_SNOW_SIZE = 512;
 static constexpr double KINE_SNOW_CELL = 0.25;
-static constexpr int KINE_SNOW_LEVELS = 3;
-static constexpr double KINE_SNOW_LEVEL_CELL[KINE_SNOW_LEVELS] = {0.25, 0.5, 1.0};
-static constexpr int KINE_SNOW_LEVEL_CELLS[KINE_SNOW_LEVELS] = {160, 160, 104};
-static constexpr double KINE_SNOW_LEVEL_HOLE[KINE_SNOW_LEVELS] = {0.0, 18.0, 36.0};
+static constexpr int KINE_SNOW_LEVELS = 5;
+static constexpr int KINE_SNOW_LEVEL_CELLS = 160;
+static constexpr double KINE_SNOW_LEVEL_CELL[KINE_SNOW_LEVELS] = {0.25, 0.5, 1.0, 2.0, 4.0};
+static constexpr double KINE_SNOW_LEVEL_HOLE[KINE_SNOW_LEVELS] = {0.0, 18.0, 36.0, 72.0, 144.0};
+static constexpr float KINE_SNOW_DEFAULT_DISTANCE = 48.0f;
+static constexpr double KINE_SNOW_MARGIN = 4.0;
 
 struct KineSnowState {
     Material *material = nullptr;
@@ -19,24 +21,32 @@ struct KineSnowState {
     std::vector<float> away, share;
     std::unordered_map<uint64_t, math::double3> pushers;
     int64_t centreX = 0, centreZ = 0;
-    float depth = 0, settled = 0;
+    int levelCells[KINE_SNOW_LEVELS] = {};
+    float depth = 0, settled = 0, distance = 0;
     bool placed = false;
 };
+
+static void kine_destroy_snow_sheet(KineFilamentContext *ctx, KineSnowState *state) {
+    if (!state->entity.isNull()) {
+        ctx->scene->remove(state->entity);
+        ctx->engine->destroy(state->entity);
+        EntityManager::get().destroy(state->entity);
+        state->entity = {};
+    }
+    if (state->vb) ctx->engine->destroy(state->vb);
+    if (state->ib) ctx->engine->destroy(state->ib);
+    state->vb = nullptr;
+    state->ib = nullptr;
+}
 
 static void kine_destroy_snow(KineFilamentContext *ctx) {
     KineSnowState *state = ctx->snow;
     if (!state) return;
     ctx->snow = nullptr;
-    if (!state->entity.isNull()) {
-        ctx->scene->remove(state->entity);
-        ctx->engine->destroy(state->entity);
-        EntityManager::get().destroy(state->entity);
-    }
+    kine_destroy_snow_sheet(ctx, state);
     if (state->mi) ctx->engine->destroy(state->mi);
     if (state->material) ctx->engine->destroy(state->material);
     if (state->field) ctx->engine->destroy(state->field);
-    if (state->vb) ctx->engine->destroy(state->vb);
-    if (state->ib) ctx->engine->destroy(state->ib);
     delete state;
 }
 
@@ -306,6 +316,11 @@ static void kine_snow_upload(KineFilamentContext *ctx, KineSnowState *state) {
     }
 }
 
+static float kine_snow_distance(const KineFilamentContext *ctx) {
+    const float wanted = ctx->advancedEffects[KINE_EFFECT_WEATHER].values[5];
+    return wanted > 0.0f ? std::clamp(wanted, 16.0f, 256.0f) : KINE_SNOW_DEFAULT_DISTANCE;
+}
+
 static bool kine_create_snow(KineFilamentContext *ctx) {
     if (ctx->snow) return true;
     auto *state = ctx->snow = new KineSnowState();
@@ -322,13 +337,31 @@ static bool kine_create_snow(KineFilamentContext *ctx) {
     }
     state->height.resize(size_t(KINE_SNOW_SIZE) * KINE_SNOW_SIZE);
     state->dirty.resize(KINE_SNOW_SIZE);
+    state->mi = state->material->createInstance();
+    return true;
+}
+
+static void kine_build_snow_sheet(KineFilamentContext *ctx, KineSnowState *state, float distance) {
+    if (state->distance == distance && !state->entity.isNull()) return;
+    kine_destroy_snow_sheet(ctx, state);
+    state->distance = distance;
+    Engine &engine = *ctx->engine;
+    const double extent = distance + KINE_SNOW_MARGIN;
+    int levels = 0;
+    for (double covered = 0; levels < KINE_SNOW_LEVELS && covered < extent; ++levels) {
+        const double cell = KINE_SNOW_LEVEL_CELL[levels];
+        state->levelCells[levels] = std::min(KINE_SNOW_LEVEL_CELLS, int(std::ceil(extent / (cell * 2.0))) * 4);
+        covered = state->levelCells[levels] * cell * 0.5;
+    }
     std::vector<math::float3> points;
     std::vector<uint32_t> indices;
-    for (int level = 0; level < KINE_SNOW_LEVELS; ++level) {
-        const int cells = KINE_SNOW_LEVEL_CELLS[level];
+    for (int layer = 0; layer < KINE_SNOW_LEVELS * 2; ++layer) {
+        const int level = layer % KINE_SNOW_LEVELS;
+        if (level >= levels) continue;
+        const int cells = state->levelCells[level];
         const uint32_t first = uint32_t(points.size()), stride = uint32_t(cells) + 1;
         for (int z = 0; z <= cells; ++z)
-            for (int x = 0; x <= cells; ++x) points.push_back({float(x), float(z), float(level)});
+            for (int x = 0; x <= cells; ++x) points.push_back({float(x), float(z), float(layer)});
         for (int z = 0; z < cells; ++z) {
             for (int x = 0; x < cells; ++x) {
                 const double away = std::max(std::abs(x + 0.5 - cells * 0.5), std::abs(z + 0.5 - cells * 0.5));
@@ -354,14 +387,12 @@ static bool kine_create_snow(KineFilamentContext *ctx) {
                 delete static_cast<std::vector<math::float4> *>(user);
             }, frames));
     state->ib = kine_rain_indices(engine, std::move(indices));
-    state->mi = state->material->createInstance();
     state->entity = EntityManager::get().create();
-    RenderableManager::Builder(1).boundingBox({{0, 0, 0}, {52, 150, 52}}).material(0, state->mi)
+    RenderableManager::Builder(1).boundingBox({{0, 0, 0}, {float(extent), 150, float(extent)}}).material(0, state->mi)
             .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, state->vb, state->ib, 0, indexCount)
             .layerMask(0xff, 1).culling(false).castShadows(false).receiveShadows(true)
             .build(engine, state->entity);
     ctx->scene->addEntity(state->entity);
-    return true;
 }
 
 static float kine_snow_depth(const KineFilamentContext *ctx) {
@@ -378,6 +409,7 @@ static void kine_update_snow(KineFilamentContext *ctx, const math::double3 &eye,
     }
     if (!kine_create_snow(ctx)) return;
     KineSnowState *state = ctx->snow;
+    kine_build_snow_sheet(ctx, state, kine_snow_distance(ctx));
     if (state->depth != depth) {
         const float scale = state->depth > 0 ? depth / state->depth : 1.0f;
         for (float &height : state->height) height = state->depth > 0 ? height * scale : depth;
@@ -390,7 +422,7 @@ static void kine_update_snow(KineFilamentContext *ctx, const math::double3 &eye,
 
     math::float2 origins[KINE_SNOW_LEVELS];
     for (int level = 0; level < KINE_SNOW_LEVELS; ++level) {
-        const double cell = KINE_SNOW_LEVEL_CELL[level], half = cell * KINE_SNOW_LEVEL_CELLS[level] * 0.5;
+        const double cell = KINE_SNOW_LEVEL_CELL[level], half = cell * state->levelCells[level] * 0.5;
         const auto start = [&](double centre) { return float(std::floor(centre / (cell * 2)) * cell * 2 - centre - half); };
         origins[level] = {start(eye.x), start(eye.z)};
     }
@@ -400,6 +432,7 @@ static void kine_update_snow(KineFilamentContext *ctx, const math::double3 &eye,
     state->mi->setParameter("fieldOrigin", math::float2{wrap(eye.x, span) / float(span), wrap(eye.z, span) / float(span)});
     state->mi->setParameter("noiseOrigin", math::float2{wrap(eye.x, 4096), wrap(eye.z, 4096)});
     state->mi->setParameter("depth", depth);
+    state->mi->setParameter("distance", state->distance);
     state->mi->setParameter("field", state->field, TextureSampler(TextureSampler::MinFilter::LINEAR,
             TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::REPEAT));
     auto &tm = ctx->engine->getTransformManager();

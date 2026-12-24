@@ -458,6 +458,7 @@ scene_expire_callbacks :: proc(registry: ^Registry, L: ^vm.State) {
 			if signals.Session_Expired(signal_registry, binding.session) {
 				vm.ReleaseValue(L, binding.callback_ref)
 				delete(binding.name)
+				delete(binding.plugin_id)
 			} else {
 				run.callbacks[write] = binding
 				write += 1

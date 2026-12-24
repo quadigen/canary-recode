@@ -7,7 +7,7 @@ import enums "../enum"
 import vm "../vm"
 import "core:c"
 import "core:strings"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 Sky_Class := Class_Info {
 	name   = "Sky",

@@ -35,10 +35,7 @@ physics_part_body_id :: proc(service: ^Physics, part: ^classes.Part) -> kineffi.
 	return service.body_ids[part.part_index]
 }
 
-character_ride_part :: proc(
-	cc: ^classes.CharacterController,
-	physics: ^Physics,
-) -> ^classes.Part {
+character_ride_part :: proc(cc: ^classes.CharacterController, physics: ^Physics) -> ^classes.Part {
 	if !character_riding(cc) {return nil}
 	part := physics_part_for_body(physics, cc.ride.body)
 	if part == nil || part.destroyed || !physics_valid_cframe(part.cframe) {return nil}
@@ -90,11 +87,7 @@ character_ride_attach :: proc(
 	}
 	if anchored || largest.shape == .Ball || largest.shape == .Cylinder {return}
 	up: datatypes.Vector3
-	for axis in ([3]datatypes.Vector3 {
-			datatypes.CFrame_XVector(largest.cframe),
-			datatypes.CFrame_YVector(largest.cframe),
-			datatypes.CFrame_ZVector(largest.cframe),
-		}) {
+	for axis in ([3]datatypes.Vector3{datatypes.CFrame_XVector(largest.cframe), datatypes.CFrame_YVector(largest.cframe), datatypes.CFrame_ZVector(largest.cframe)}) {
 		if abs(axis.y) > abs(up.y) {
 			up = axis.y < 0 ? datatypes.Vec3_Negate(axis) : axis
 		}
@@ -103,7 +96,11 @@ character_ride_attach :: proc(
 	cc.ride.up = datatypes.CFrame_VectorToObjectSpace(part.cframe, up)
 }
 
-character_frame :: proc(position: datatypes.Vector3, yaw: f64, up: datatypes.Vector3) -> datatypes.CFrame {
+character_frame :: proc(
+	position: datatypes.Vector3,
+	yaw: f64,
+	up: datatypes.Vector3,
+) -> datatypes.CFrame {
 	frame := datatypes.CFrame_FromEulerAnglesYXZ(0, yaw, 0)
 	if up != {0, 1, 0} {
 		look := datatypes.CFrame_LookVector(frame)
@@ -222,9 +219,9 @@ character_ride_follow :: proc(cc: ^classes.CharacterController, physics: ^Physic
 		turn := math.atan2(-turned.x, -turned.z) - math.atan2(-look.x, -look.z)
 		yaw := math.atan2(-turned.x, -turned.z)
 		if rotation := cast(^classes.RotationController)classes.CharacterController_Find(
-			cc,
-			"RotationController",
-		); rotation != nil {
+			   cc,
+			   "RotationController",
+		   ); rotation != nil {
 			rotation.target_yaw = classes.wrap_angle_180(
 				rotation.target_yaw + f32(math.to_degrees(turn)),
 			)
@@ -367,7 +364,8 @@ Character_Rides_Step :: proc(registry: ^Registry, dt: f32) {
 		if object == nil || object.destroyed {continue}
 		cc := cast(^classes.CharacterController)object
 		if cc.ragdoll {continue}
-		remote := registry.mode == .Client &&
+		remote :=
+			registry.mode == .Client &&
 			(players == nil ||
 					players.local_player == nil ||
 					players.local_player.character == nil ||
@@ -414,8 +412,8 @@ character_send_ride :: proc(
 	part: ^classes.Part,
 ) {
 	if (service.client_capabilities &
-		   service.server_capabilities &
-		   Replication_Capability_Compact_Physics) ==
+			   service.server_capabilities &
+			   Replication_Capability_Compact_Physics) ==
 		   0 ||
 	   part.parent == nil ||
 	   !classes.Is_A(part.parent, "CharacterModel") {return}
@@ -447,13 +445,7 @@ character_send_ride :: proc(
 		relative.r22,
 	}
 	replication_put_compact_f64s(&bytes, values[:])
-	_ = replication_send(
-		service,
-		service.remote,
-		Replication_Kind_Character_Ride,
-		bytes[:],
-		false,
-	)
+	_ = replication_send(service, service.remote, Replication_Kind_Character_Ride, bytes[:], false)
 }
 
 character_rides :: proc(part: ^classes.Part) -> bool {
@@ -537,8 +529,7 @@ character_receive_ride :: proc(
 	accepted_ms := transport_time_get()
 	if character_riding(cc) && cc.ride.body == body {
 		elapsed := min(f64(accepted_ms - cc.ride.accepted_ms) / 1000, 1)
-		if datatypes.Vec3_Magnitude(offset) >
-		   f64(service.owned_max_speed) * elapsed + 2 {return}
+		if datatypes.Vec3_Magnitude(offset) > f64(service.owned_max_speed) * elapsed + 2 {return}
 	} else {
 		point := datatypes.CFrame_Position(frame)
 		if datatypes.Vec3_Magnitude(

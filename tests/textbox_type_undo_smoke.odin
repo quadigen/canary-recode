@@ -136,8 +136,8 @@ _G.box = box
 			run_script(
 				&script_vm,
 				`
-assert(#TEXT_CHANGES == 4)
-assert(table.concat(TEXT_CHANGES, ",") == ",X,XY,XYZ")
+assert(#TEXT_CHANGES == 3)
+assert(table.concat(TEXT_CHANGES, ",") == "X,XY,XYZ")
 `,
 				"textbox_native_text_changes",
 			)
@@ -198,20 +198,14 @@ _G.box.Text = "alpha\nbeta_name! gamma"
 		"textbox_click_setup",
 	)
 	classes.Update_GUI_Layout(&environment.classes, 800, 600)
-	last_glyph_left := classes.text_box_measure_range(box, 6, 14)
-	last_glyph_right := classes.text_box_measure_range(box, 6, 15)
+	last_glyph_left, line_height := classes.code_point_at(box, 14)
+	last_glyph_right, _ := classes.code_point_at(box, 15)
 	event: sdl3.Event
 	event.type = .MOUSE_BUTTON_DOWN
 	event.button.button = sdl3.BUTTON_LEFT
 	event.button.clicks = 2
-	event.button.x =
-		box.absolute_position.X +
-		box.editor_padding +
-		classes.text_box_gutter_width(box) +
-		last_glyph_left +
-		(last_glyph_right - last_glyph_left) * 0.75
-	event.button.y =
-		box.absolute_position.Y + box.editor_padding + 1.5 * classes.text_box_line_height(box)
+	event.button.x = last_glyph_left.X + (last_glyph_right.X - last_glyph_left.X) * 0.75
+	event.button.y = last_glyph_left.Y + line_height * 0.5
 	classes.TextBox_Handle_Event(&environment.classes, script_vm.L, event)
 	run_script(
 		&script_vm,

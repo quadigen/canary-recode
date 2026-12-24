@@ -107,6 +107,10 @@
 #include "kine_outline_package.h"
 #include "kine_particle_package.h"
 #include "kine_particle_fx_package.h"
+#include "kine_particle_lit_package.h"
+#include "kine_particle_distort_package.h"
+#include "kine_distortion_package.h"
+#include "kine_mirror_package.h"
 #include "kine_terrain_package.h"
 #include "kine_terrain_raymarch_package.h"
 #include "kine_water_package.h"
@@ -139,11 +143,8 @@ struct VkQueue_T;
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 
-#define STB_IMAGE_IMPLEMENTATION
-#define STBIDEF static
-#include <stb_image.h>
-#undef STBIDEF
-#undef STB_IMAGE_IMPLEMENTATION
+#include "kine_mesh_import.h"
+#include <kine_image_codec.h>
 #endif
 
 #include "kine_frame_budget.h"
@@ -574,6 +575,7 @@ struct KineMesh {
 
 	std::vector<math::float4> vertexColors;
 	std::vector<KineTerrainWeights> terrainWeights;
+	bool compactTerrain = false;
 	KineTerrainField *terrainField = nullptr;
 	std::vector<KineSkinVertex> skinVertices;
 	std::vector<uint32_t> indices;
@@ -650,7 +652,9 @@ struct KineBatchKey {
 	float param1 = 0, param2 = 0, param3 = 0;
 	float transmission = 0;
 	float particleUvOffsetY = 0;
+	float param4 = 0, param5 = 0;
 	bool particleEffects = false;
+	float softness = 0, lightInfluence = 0, distortion = 0;
 	KineTexHandle *detailTexture = nullptr;
 	KineTexHandle *warpTexture = nullptr;
 
@@ -665,8 +669,10 @@ struct KineBatchKey {
 		return mesh == o.mesh && shader == o.shader && streamId == o.streamId && materialKind == o.materialKind &&
 			   originX == o.originX && originY == o.originY && originZ == o.originZ &&
 			   param1 == o.param1 && param2 == o.param2 && param3 == o.param3 &&
+			   param4 == o.param4 && param5 == o.param5 &&
 			   transmission == o.transmission && particleUvOffsetY == o.particleUvOffsetY &&
-			   particleEffects == o.particleEffects && detailTexture == o.detailTexture &&
+			   particleEffects == o.particleEffects && softness == o.softness &&
+			   lightInfluence == o.lightInfluence && distortion == o.distortion && detailTexture == o.detailTexture &&
 			   warpTexture == o.warpTexture && castShadow == o.castShadow &&
 			   receiveShadow == o.receiveShadow && culling == o.culling && snowMover == o.snowMover &&
 			   texture == o.texture;
@@ -686,9 +692,14 @@ struct KineBatchKeyHash {
 		mix(std::hash<float>()(k.param1));
 		mix(std::hash<float>()(k.param2));
 		mix(std::hash<float>()(k.param3));
+		mix(std::hash<float>()(k.param4));
+		mix(std::hash<float>()(k.param5));
 		mix(std::hash<float>()(k.transmission));
 		mix(std::hash<float>()(k.particleUvOffsetY));
 		mix(std::hash<bool>()(k.particleEffects));
+		mix(std::hash<float>()(k.softness));
+		mix(std::hash<float>()(k.lightInfluence));
+		mix(std::hash<float>()(k.distortion));
 		mix(std::hash<void *>()(k.detailTexture));
 		mix(std::hash<void *>()(k.warpTexture));
 		mix(std::hash<bool>()(k.castShadow));
@@ -791,6 +802,7 @@ struct KineComputeTexture;
 struct KineFilamentShader {
 	KineFilamentContext *ctx = nullptr;
 	Material *material = nullptr;
+	std::shared_ptr<bool> materialUsers;
 	std::unordered_map<std::string, std::vector<float>> uniforms;
 	std::unordered_map<std::string, Texture *> textures;
 	std::unordered_map<std::string, std::shared_ptr<KineComputeTexture>> computeTextures;
@@ -805,6 +817,7 @@ struct KineFilamentShader {
 
 struct KineViewportPool;
 struct KineReflectionProbeState;
+struct KineMirrorSlot;
 struct KineLocalProbe;
 struct KineAreaLight;
 struct KineSsgiState;
@@ -949,6 +962,9 @@ struct KineFilamentContext {
 	bool glEngine = false;
 	KineFrameBudget frameBudget;
 	float backendPressureSeconds = 0.0f;
+	float targetFrameHz = 0.0f;
+	bool glFrameBudget = false;
+	uint32_t lastGpuFrameId = UINT32_MAX;
 	DynamicResolutionOptions authoredResolution{};
 	bool adaptiveResolutionApplied = false;
 	float cloudBudgetScale = 1.0f;
@@ -961,6 +977,7 @@ struct KineFilamentContext {
 	bool readbackReady = false;
 	bool readbackPending = false;
 #endif
+	struct KineSceneCapture *sceneCapture = nullptr;
 	int viewportX = 0;
 	int viewportY = 0;
 	int viewportWidth = 0;
@@ -999,6 +1016,10 @@ struct KineFilamentContext {
 	int planarWidth = 0, planarHeightPixels = 0;
 	bool planarActive = false;
 	math::mat4f planarClipFromWorld;
+	std::vector<KineFilamentMirrorItem> mirrorItems;
+	std::vector<std::unique_ptr<KineMirrorSlot>> mirrorSlots;
+	uint32_t mirrorsActive = 0;
+	bool softParticleDepth = false;
 	int waterCompartmentCount = 0;
 	bool underwater = false;
 	Material *cloudMaterial = nullptr;
@@ -1054,6 +1075,10 @@ struct KineFilamentContext {
 	Material *gizmoMaterial = nullptr;
 	Material *particleMaterial = nullptr;
 	Material *particleFxMaterial = nullptr;
+	Material *particleLitMaterial = nullptr;
+	Material *particleDistortMaterial = nullptr;
+	Material *distortionMaterial = nullptr;
+	Material *mirrorMaterial = nullptr;
 	Material *terrainMaterial = nullptr;
 	Material *terrainRaymarchMaterial = nullptr;
 	KineFilamentShader *grassShader = nullptr;
@@ -1859,48 +1884,6 @@ class KineFilamentCompositorVulkanPlatform final : public KineFilamentVulkanPlat
 			}
 		}
 
-#if defined(__linux__) && !defined(__ANDROID__)
-		{
-			auto getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-				SDL_Vulkan_GetVkGetInstanceProcAddr());
-			auto enumerate = getInstanceProcAddr
-				? reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
-					  getInstanceProcAddr(this->getInstance(), "vkEnumerateDeviceExtensionProperties"))
-				: nullptr;
-			uint32_t count = 0;
-			if (enumerate && this->getPhysicalDevice() &&
-				enumerate(this->getPhysicalDevice(), nullptr, &count, nullptr) == VK_SUCCESS) {
-				std::vector<VkExtensionProperties> available(count);
-				if (enumerate(this->getPhysicalDevice(), nullptr, &count, available.data()) == VK_SUCCESS) {
-					auto isAvailable = [&](const char *name) {
-						return std::any_of(available.begin(), available.end(), [name](const VkExtensionProperties &p) {
-							return std::strcmp(p.extensionName, name) == 0;
-						});
-					};
-					auto isEnabled = [&](const char *name) {
-						return std::any_of(extensions.begin(), extensions.end(), [name](const char *e) {
-							return e && std::strcmp(e, name) == 0;
-						});
-					};
-					const char *interop[] = {
-						VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
-						VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
-						VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
-						VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
-						VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME,
-						VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
-					};
-					bool complete = true;
-					for (const char *name : interop) complete = complete && isAvailable(name);
-					if (complete) {
-						for (const char *name : interop) {
-							if (!isEnabled(name)) extensions.push_back(name);
-						}
-					}
-				}
-			}
-		}
-#endif
 #if KINE_XR_COMPILED
 		if (mXrVulkanReady) {
 			uint32_t count = 0;
@@ -2639,17 +2622,9 @@ static KineMesh *buildParticleQuad() {
 	return m;
 }
 
-static KineMesh *buildPostProcessQuad() {
+static KineMesh *buildPostProcessQuad(bool glEngine) {
 	auto *m = new KineMesh();
-	                                                                      
-	                                                                         
-	                                                                      
-	                                                                     
-#if KINE_FILAMENT_USE_VULKAN
-	constexpr float v0 = 0.0f, v1 = 1.0f;
-#else
-	constexpr float v0 = 1.0f, v1 = 0.0f;
-#endif
+	const float v0 = glEngine ? 1.0f : 0.0f, v1 = 1.0f - v0;
 	m->vertices = {
 		{-0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, v0},
 		{0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, v0},
@@ -3346,24 +3321,26 @@ struct KineAssimpPrep {
 	std::vector<KineAnimation> animations;
 };
 
-static bool kine_decode_image(const uint8_t *data, size_t size, KineImage &out) {
-	if (!data || size == 0 || size > (size_t)INT32_MAX)
+static bool kine_take_pixels(uint8_t *pixels, int32_t width, int32_t height, KineImage &out) {
+	if (!pixels)
 		return false;
-
-	int w = 0, h = 0, c = 0;
-	stbi_uc *px = stbi_load_from_memory(data, (int)size, &w, &h, &c, 4);
-	if (!px)
-		return false;
-	if (w <= 0 || h <= 0) {
-		stbi_image_free(px);
-		return false;
-	}
-
-	out.width = w;
-	out.height = h;
-	out.rgba.assign(px, px + (size_t)w * h * 4);
-	stbi_image_free(px);
+	out.width = width;
+	out.height = height;
+	out.rgba.assign(pixels, pixels + (size_t)width * height * 4);
+	Kine_Image_Free(pixels);
 	return true;
+}
+
+static bool kine_decode_image(const uint8_t *data, size_t size, KineImage &out) {
+	int32_t width = 0, height = 0;
+	uint8_t *pixels = Kine_Image_Decode(data, size, &width, &height);
+	return kine_take_pixels(pixels, width, height, out);
+}
+
+static bool kine_decode_image_file(const std::string &path, KineImage &out) {
+	int32_t width = 0, height = 0;
+	uint8_t *pixels = Kine_Image_DecodeFile(path.c_str(), &width, &height);
+	return kine_take_pixels(pixels, width, height, out);
 }
 
 static bool kine_load_assimp_texture(
@@ -3412,18 +3389,11 @@ static bool kine_load_assimp_texture(
 	std::replace(rel.begin(), rel.end(), '\\', '/');
 	const std::string full = baseDir + rel;
 
-	int w = 0, h = 0, c = 0;
-	stbi_uc *px = stbi_load(full.c_str(), &w, &h, &c, 4);
-	if (!px) {
-		fprintf(stderr, "[Kine] could not load texture '%s'\n", full.c_str());
-		return false;
-	}
-
-	out.width = w;
-	out.height = h;
-	out.rgba.assign(px, px + (size_t)w * h * 4);
-	stbi_image_free(px);
-	return true;
+	const std::string beside = baseDir + rel.substr(rel.find_last_of('/') + 1);
+	if (kine_decode_image_file(full, out) || (beside != full && kine_decode_image_file(beside, out)))
+		return true;
+	fprintf(stderr, "[Kine] could not load texture '%s'\n", full.c_str());
+	return false;
 }
 
 static KineMesh *buildMeshFromAssimpScene(
@@ -3775,7 +3745,8 @@ static KineMesh *buildMeshFromAssimpScene(
 static KineMesh *loadMeshWithAssimp(const char *path, bool loadMaterials, uint32_t meshIndex) {
 	Assimp::Importer importer;
 
-	const aiScene *scene = importer.ReadFile(
+	const aiScene *scene = kine_mesh::readFile(
+		importer,
 		path,
 		KINE_ASSIMP_FLAGS);
 
@@ -3809,11 +3780,12 @@ static KineMesh *loadMeshWithAssimpMemory(
 			? formatHint
 			: nullptr;
 
-	const aiScene *scene = importer.ReadFileFromMemory(
+	const aiScene *scene = kine_mesh::readMemory(
+		importer,
 		data,
 		dataSize,
-		KINE_ASSIMP_FLAGS,
-		hint);
+		hint,
+		KINE_ASSIMP_FLAGS);
 
 	if (!scene || !scene->HasMeshes()) {
 		fprintf(
@@ -3850,7 +3822,8 @@ static std::vector<KineMesh *> loadMeshBundleWithAssimp(const char *path) {
 	std::vector<KineMesh *> meshes;
 	Assimp::Importer importer;
 
-	const aiScene *scene = importer.ReadFile(
+	const aiScene *scene = kine_mesh::readFile(
+		importer,
 		path,
 		KINE_ASSIMP_FLAGS);
 
@@ -3885,11 +3858,12 @@ static std::vector<KineMesh *> loadMeshBundleWithAssimpMemory(
 			? formatHint
 			: nullptr;
 
-	const aiScene *scene = importer.ReadFileFromMemory(
+	const aiScene *scene = kine_mesh::readMemory(
+		importer,
 		data,
 		dataSize,
-		KINE_ASSIMP_FLAGS,
-		hint);
+		hint,
+		KINE_ASSIMP_FLAGS);
 
 	if (!scene || !scene->HasMeshes()) {
 		fprintf(
@@ -4027,6 +4001,7 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 	const bool hasTerrainWeights = m->terrainWeights.size() == m->vertices.size();
 	const bool hasSkin = !m->bones.empty() && m->skinVertices.size() == m->vertices.size();
 	const bool hasVertexColors = !m->vertexColors.empty() && m->vertexColors.size() == m->vertices.size();
+	const bool compactTerrain = m->compactTerrain && hasTerrainWeights && !hasVertexColors;
 
 	int bufferCount = 2;
 	if (hasTerrainWeights || hasSkin)
@@ -4049,9 +4024,18 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 
 		const int colorBuf = (hasTerrainWeights || hasSkin) ? 3 : 2;
 		vertexBufferBuilder
-			.attribute(VertexAttribute::COLOR, colorBuf, VertexBuffer::AttributeType::FLOAT4, 0, sizeof(math::float4));
+			.attribute(VertexAttribute::COLOR, colorBuf,
+					   compactTerrain ? VertexBuffer::AttributeType::UBYTE4 : VertexBuffer::AttributeType::FLOAT4,
+					   0, compactTerrain ? 4 : sizeof(math::float4))
+			.normalized(VertexAttribute::COLOR, compactTerrain);
 	}
-	if (hasTerrainWeights) {
+	if (compactTerrain) {
+		vertexBufferBuilder
+			.attribute(VertexAttribute::CUSTOM0, 2, VertexBuffer::AttributeType::UBYTE4, 0, 8)
+			.normalized(VertexAttribute::CUSTOM0)
+			.attribute(VertexAttribute::CUSTOM1, 2, VertexBuffer::AttributeType::UBYTE4, 4, 8)
+			.normalized(VertexAttribute::CUSTOM1);
+	} else if (hasTerrainWeights) {
 		vertexBufferBuilder
 			.attribute(VertexAttribute::CUSTOM0, 2, VertexBuffer::AttributeType::FLOAT4, 0, sizeof(KineTerrainWeights))
 			.attribute(VertexAttribute::CUSTOM1, 2, VertexBuffer::AttributeType::FLOAT4, 4 * sizeof(float), sizeof(KineTerrainWeights))
@@ -4077,7 +4061,15 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 	m->vb->setBufferAt(*engine, 1,
 					   VertexBuffer::BufferDescriptor(qcopy, qsize, [](void *buf, size_t, void *) { free(buf); }, nullptr));
 
-	if (hasTerrainWeights) {
+	if (compactTerrain) {
+		const size_t weightSize = m->terrainWeights.size() * 8;
+		auto *weightCopy = (uint8_t *)malloc(weightSize);
+		for (size_t i = 0; i < m->terrainWeights.size(); ++i)
+			for (size_t c = 0; c < 8; ++c)
+				weightCopy[i * 8 + c] = uint8_t(std::clamp(m->terrainWeights[i].values[c], 0.0f, 1.0f) * 255.0f + 0.5f);
+		m->vb->setBufferAt(*engine, 2,
+						   VertexBuffer::BufferDescriptor(weightCopy, weightSize, [](void *buf, size_t, void *) { free(buf); }, nullptr));
+	} else if (hasTerrainWeights) {
 		const size_t weightSize = m->terrainWeights.size() * sizeof(KineTerrainWeights);
 		void *weightCopy = malloc(weightSize);
 		memcpy(weightCopy, m->terrainWeights.data(), weightSize);
@@ -4098,6 +4090,12 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 		memcpy(ccopy, m->vertexColors.data(), csize);
 		m->vb->setBufferAt(*engine, colorBuf,
 						   VertexBuffer::BufferDescriptor(ccopy, csize, [](void *buf, size_t, void *) { free(buf); }, nullptr));
+	} else if (compactTerrain) {
+		const size_t csize = m->vertices.size() * 4;
+		void *white = malloc(csize);
+		memset(white, 255, csize);
+		m->vb->setBufferAt(*engine, 3,
+						   VertexBuffer::BufferDescriptor(white, csize, [](void *buf, size_t, void *) { free(buf); }, nullptr));
 	} else if (needsColorAttr) {
 
 		const int colorBuf = (hasTerrainWeights || hasSkin) ? 3 : 2;
@@ -4199,13 +4197,14 @@ static void kine_bind_area_lights(KineFilamentContext *ctx, MaterialInstance *mi
 }
 
 static void kine_bind_ddgi_material(KineFilamentContext *ctx, MaterialInstance *mi);
+static void kine_apply_particle_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key);
 
 static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstance *mi, const KineBatchKey &key, bool inheritGlobalShader = true) {
 	kine_bind_area_lights(ctx, mi);
 	kine_bind_ddgi_material(ctx, mi);
 	const bool fade = key.materialKind == KINE_MAT_FADE || key.materialKind == KINE_MAT_NEON_FADE;
 	const bool outlineMask = key.materialKind == KINE_MAT_OUTLINE_MASK;
-	KineFilamentShader *runtimeShader = (outlineMask || key.particleEffects) ? nullptr : (key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
+	KineFilamentShader *runtimeShader = (outlineMask || (key.particleEffects && !key.shader)) ? nullptr : (key.shader ? key.shader : (inheritGlobalShader && !fade ? ctx->globalShader : nullptr));
 	if (runtimeShader && runtimeShader->material) {
 		const auto *uniformSource = runtimeShader->opacitySource ? runtimeShader->opacitySource : runtimeShader;
 		TextureSampler sampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
@@ -4271,6 +4270,10 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		}
 		if (runtimeShader->opacitySource)
 			mi->setParameter("kineSoftBodyOpacity", key.transmission);
+		if (key.particleEffects) {
+			kine_apply_particle_params(ctx, mi, key);
+			return;
+		}
 		if (key.mesh) {
 
 			if (mi->getMaterial()->hasParameter("_doubleSided")) {
@@ -4351,42 +4354,14 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setParameter("maskValue", key.param1 > 0.0f ? key.param1 : 1.0f);
 	} else if (key.materialKind == KINE_MAT_GIZMO) {
 
-	} else if (key.particleEffects) {
-		mi->setParameter("uvScale", math::float2{key.param1, key.param2});
-		mi->setParameter("uvOffset", math::float2{key.param3, key.particleUvOffsetY});
-
-		TextureSampler baseSampler(TextureSampler::MinFilter::LINEAR,
-								   TextureSampler::MagFilter::LINEAR,
-								   TextureSampler::WrapMode::CLAMP_TO_EDGE);
-		TextureSampler layerSampler(TextureSampler::MinFilter::LINEAR,
-									TextureSampler::MagFilter::LINEAR,
-									TextureSampler::WrapMode::REPEAT);
-		Texture *base = key.texture && key.texture->tex ? key.texture->tex : whiteTex;
-		Texture *detail = key.detailTexture && key.detailTexture->tex ? key.detailTexture->tex : whiteTex;
-		Texture *warp = key.warpTexture && key.warpTexture->tex ? key.warpTexture->tex : whiteTex;
-		mi->setParameter("hasTexture", key.texture && key.texture->tex ? 1.0f : 0.0f);
-		mi->setParameter("hasDetail", key.detailTexture && key.detailTexture->tex ? 1.0f : 0.0f);
-		mi->setParameter("hasWarp", key.warpTexture && key.warpTexture->tex ? 1.0f : 0.0f);
-		mi->setParameter("baseColorMap", base, baseSampler);
-		mi->setParameter("detailMap", detail, layerSampler);
-		mi->setParameter("warpMap", warp, layerSampler);
-	} else if (key.materialKind == KINE_MAT_PARTICLE) {
-
-		mi->setParameter("uvScale", math::float2{key.param1, key.param2});
-		mi->setParameter("uvOffset", math::float2{key.param3, key.particleUvOffsetY});
-
-		TextureSampler clampSampler(
-			TextureSampler::MinFilter::LINEAR,
-			TextureSampler::MagFilter::LINEAR,
-			TextureSampler::WrapMode::CLAMP_TO_EDGE);
-
-		if (key.texture && key.texture->tex) {
-			mi->setParameter("hasTexture", 1.0f);
-			mi->setParameter("baseColorMap", key.texture->tex, clampSampler);
-		} else {
-			mi->setParameter("hasTexture", 0.0f);
-			mi->setParameter("baseColorMap", whiteTex, clampSampler);
-		}
+	} else if (key.particleEffects || key.materialKind == KINE_MAT_PARTICLE) {
+		kine_apply_particle_params(ctx, mi, key);
+	} else if (key.materialKind == KINE_MAT_DISTORTION) {
+		mi->setParameter("strength", key.param1);
+		mi->setParameter("noiseScale", key.param2);
+		mi->setParameter("edgeFade", key.param3);
+		mi->setParameter("rounded", key.param4 > 0.5f);
+		mi->setParameter("phase", std::fmod(ctx->time * key.param5, 1000.0f));
 	} else if (key.materialKind == KINE_MAT_TERRAIN) {
 		if (mi->getMaterial() == ctx->terrainRaymarchMaterial) {
 			const KineTerrainField &field = *key.mesh->terrainField;
@@ -4556,6 +4531,9 @@ static bool kine_material_is_outline_mask(int materialKind) {
 static bool kine_material_uses_instance_alpha(int materialKind) {
 	return materialKind == KINE_MAT_PARTICLE ||
 		   materialKind == KINE_MAT_PARTICLE_FX ||
+		   materialKind == KINE_MAT_PARTICLE_LIT ||
+		   materialKind == KINE_MAT_PARTICLE_DISTORT ||
+		   materialKind == KINE_MAT_DISTORTION ||
 		   materialKind == KINE_MAT_FADE ||
 		   materialKind == KINE_MAT_NEON_FADE ||
 		   materialKind == KINE_MAT_HIGHLIGHT_OUTLINE ||
@@ -4578,10 +4556,16 @@ static Material *kine_select_material(
 
 	if (materialKind == KINE_MAT_OUTLINE_MASK)
 		return ctx->outlineMaskMaterial;
-	if (materialKind == KINE_MAT_PARTICLE_FX)
-		return ctx->particleFxMaterial;
 	if (shader && shader->ctx == ctx && shader->material)
 		return shader->material;
+	if (materialKind == KINE_MAT_PARTICLE_FX)
+		return ctx->particleFxMaterial;
+	if (materialKind == KINE_MAT_PARTICLE_LIT)
+		return ctx->particleLitMaterial;
+	if (materialKind == KINE_MAT_PARTICLE_DISTORT)
+		return ctx->particleDistortMaterial;
+	if (materialKind == KINE_MAT_DISTORTION)
+		return ctx->distortionMaterial;
 	if (inheritGlobalShader && materialKind != KINE_MAT_FADE && materialKind != KINE_MAT_NEON_FADE &&
 		ctx->globalShader && ctx->globalShader->material)
 		return ctx->globalShader->material;
@@ -5564,7 +5548,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 				renderableBuilder.boundingBox(bounds)
 					.culling(key.culling)
 					.receiveShadows(key.receiveShadow)
-					.screenSpaceContactShadows(key.receiveShadow)
+					.screenSpaceContactShadows(key.receiveShadow && !key.particleEffects)
 					.layerMask(0xff, kine_scene_geometry_layer(key.materialKind, key.castShadow))
 					.castShadows(key.castShadow)
 					.instances(count, instanceBuffer);
@@ -6559,6 +6543,30 @@ static Material *buildParticleFxMaterial(Engine *engine) {
 		.build(*engine);
 }
 
+static Material *buildParticleLitMaterial(Engine *engine) {
+	return Material::Builder()
+		.package(KINE_PARTICLE_LIT_PACKAGE_KINE_PARTICLE_LIT_DATA, KINE_PARTICLE_LIT_PACKAGE_KINE_PARTICLE_LIT_SIZE)
+		.build(*engine);
+}
+
+static Material *buildParticleDistortMaterial(Engine *engine) {
+	return Material::Builder()
+		.package(KINE_PARTICLE_DISTORT_PACKAGE_KINE_PARTICLE_DISTORT_DATA, KINE_PARTICLE_DISTORT_PACKAGE_KINE_PARTICLE_DISTORT_SIZE)
+		.build(*engine);
+}
+
+static Material *buildDistortionMaterial(Engine *engine) {
+	return Material::Builder()
+		.package(KINE_DISTORTION_PACKAGE_KINE_DISTORTION_DATA, KINE_DISTORTION_PACKAGE_KINE_DISTORTION_SIZE)
+		.build(*engine);
+}
+
+static Material *buildMirrorMaterial(Engine *engine) {
+	return Material::Builder()
+		.package(KINE_MIRROR_PACKAGE_KINE_MIRROR_DATA, KINE_MIRROR_PACKAGE_KINE_MIRROR_SIZE)
+		.build(*engine);
+}
+
 static Material *buildTerrainMaterial(Engine *engine) {
 	return Material::Builder()
 		.package(KINE_TERRAIN_PACKAGE_KINE_TERRAIN_DATA, KINE_TERRAIN_PACKAGE_KINE_TERRAIN_SIZE)
@@ -6776,6 +6784,9 @@ extern "C" {
 static Engine::Config kine_engine_config() {
 	Engine::Config config;
 	config.driverHandleArenaSizeMB = 64;
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+	config.minCommandBufferSizeMB = 32;
+#endif
 #if defined(_WIN32)
 	config.disableParallelShaderCompile = true;
 #endif
@@ -7005,6 +7016,10 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 	ctx->gizmoMaterial = buildGizmoMaterial(ctx->engine);
 	ctx->particleMaterial = buildParticleMaterial(ctx->engine);
 	ctx->particleFxMaterial = buildParticleFxMaterial(ctx->engine);
+	ctx->particleLitMaterial = buildParticleLitMaterial(ctx->engine);
+	ctx->particleDistortMaterial = buildParticleDistortMaterial(ctx->engine);
+	ctx->distortionMaterial = buildDistortionMaterial(ctx->engine);
+	ctx->mirrorMaterial = buildMirrorMaterial(ctx->engine);
 	ctx->terrainMaterial = buildTerrainMaterial(ctx->engine);
 	if (ctx->engine->getActiveFeatureLevel() >= Engine::FeatureLevel::FEATURE_LEVEL_1 &&
 		Texture::isTextureFormatSupported(*ctx->engine, Texture::InternalFormat::RGBA16F)) {
@@ -7040,7 +7055,7 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 	ctx->outlineCompositeMaterial = buildOutlineCompositeMaterial(ctx->engine);
 	ctx->particleQuadMesh = buildParticleQuad();
 	uploadMesh(ctx->particleQuadMesh, ctx->engine);
-	ctx->postProcessQuadMesh = buildPostProcessQuad();
+	ctx->postProcessQuadMesh = buildPostProcessQuad(ctx->glEngine);
 	uploadMesh(ctx->postProcessQuadMesh, ctx->engine);
 
 	static const uint8_t whitePixel[4] = {255, 255, 255, 255};
@@ -7307,7 +7322,7 @@ KINE_API void Kine_Filament_SetAntiAliasing(
 }
 
 static bool kine_uses_frame_budget(KineFilamentContext *ctx) {
-	return ctx && ctx->useFilamentOwnedCompositor && ctx->displayRefreshHz >= 20.0f &&
+	return ctx && (ctx->useFilamentOwnedCompositor || ctx->glFrameBudget) && ctx->displayRefreshHz >= 20.0f &&
 		   ctx->renderWorld && !ctx->xr && ctx->frameBudget.enabled;
 }
 
@@ -7366,9 +7381,50 @@ KINE_API void Kine_Filament_SetDynamicResolution(
 	kine_apply_frame_budget(ctx);
 }
 
+static float kine_frame_budget_hz(const KineFilamentContext *ctx) {
+	return ctx->targetFrameHz >= 20.0f ? std::min(ctx->targetFrameHz, ctx->displayRefreshHz) : ctx->displayRefreshHz;
+}
+
+KINE_API void Kine_Filament_SetTargetFrameRate(KineFilamentContext *ctx, float hz) {
+	if (ctx)
+		ctx->targetFrameHz = std::isfinite(hz) ? std::max(hz, 0.0f) : 0.0f;
+}
+
+static bool kine_latest_gpu_seconds(KineFilamentContext *ctx, float &seconds) {
+	for (const auto &frame : ctx->renderer->getFrameInfoHistory(ctx->renderer->getMaxFrameHistorySize())) {
+		if (frame.gpuFrameDuration <= 0)
+			continue;
+		if (frame.frameId == ctx->lastGpuFrameId)
+			return false;
+		ctx->lastGpuFrameId = frame.frameId;
+		seconds = float(double(frame.gpuFrameDuration) * 1e-9);
+		return true;
+	}
+	return false;
+}
+
+KINE_API float Kine_Filament_GetGpuFrameSeconds(KineFilamentContext *ctx) {
+	if (!ctx || !ctx->renderer)
+		return 0.0f;
+	for (const auto &frame : ctx->renderer->getFrameInfoHistory(ctx->renderer->getMaxFrameHistorySize()))
+		if (frame.gpuFrameDuration > 0)
+			return float(double(frame.gpuFrameDuration) * 1e-9);
+	return 0.0f;
+}
+
 KINE_API void Kine_Filament_ReportFrameTiming(KineFilamentContext *ctx, float seconds, float presentSeconds) {
 	if (!ctx || !ctx->view)
 		return;
+	if (ctx->glEngine) {
+		ctx->glFrameBudget = true;
+		float gpuSeconds = 0.0f;
+		bool resized = false;
+		if (kine_uses_frame_budget(ctx) && kine_latest_gpu_seconds(ctx, gpuSeconds))
+			resized = ctx->frameBudget.update(std::min(gpuSeconds, 0.1f), gpuSeconds, kine_frame_budget_hz(ctx));
+		if (resized || kine_uses_frame_budget(ctx) != ctx->adaptiveResolutionApplied)
+			kine_apply_frame_budget(ctx);
+		return;
+	}
 	const bool active = kine_uses_frame_budget(ctx);
 	const bool changed = active && ctx->frameBudget.update(seconds, presentSeconds + ctx->backendPressureSeconds, ctx->displayRefreshHz);
 	if (changed || active != ctx->adaptiveResolutionApplied)
@@ -8215,10 +8271,13 @@ KINE_API void Kine_Filament_SetSunColor(KineFilamentContext *ctx, float r, float
 #include "kine_screen_lighting.inc"
 #include "kine_rain.inc"
 #include "kine_advanced_lighting.inc"
+#include "kine_mirror.inc"
+#include "kine_particles.inc"
 #include "kine_local_probes.inc"
 #include "kine_area_lights.inc"
 #include "kine_light_cookies.inc"
 #include "kine_openxr.inc"
+#include "kine_scene_capture.inc"
 
 KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 	if (!ctx)
@@ -8235,6 +8294,8 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 	}
 
 	if (ctx->engine) {
+		kine_destroy_scene_capture(ctx);
+		kine_destroy_mirrors(ctx);
 		kine_destroy_planar_reflection(ctx);
 		kine_destroy_ssgi(ctx);
 		kine_destroy_ddgi(ctx);
@@ -8415,6 +8476,14 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 			ctx->engine->destroy(ctx->particleMaterial);
 		if (ctx->particleFxMaterial)
 			ctx->engine->destroy(ctx->particleFxMaterial);
+		if (ctx->particleLitMaterial)
+			ctx->engine->destroy(ctx->particleLitMaterial);
+		if (ctx->particleDistortMaterial)
+			ctx->engine->destroy(ctx->particleDistortMaterial);
+		if (ctx->distortionMaterial)
+			ctx->engine->destroy(ctx->distortionMaterial);
+		if (ctx->mirrorMaterial)
+			ctx->engine->destroy(ctx->mirrorMaterial);
 		if (ctx->terrainMaterial)
 			ctx->engine->destroy(ctx->terrainMaterial);
 		if (ctx->terrainRaymarchMaterial)
@@ -8668,6 +8737,13 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 			if (chunk.materialInstance)
 				chunk.materialInstance->setParameter("time", ctx->time);
 	}
+	for (auto &[key, batch] : ctx->builtBatches) {
+		if (key.materialKind != KINE_MAT_DISTORTION || key.shader || ctx->globalShader)
+			continue;
+		for (auto &chunk : batch.chunks)
+			if (chunk.materialInstance)
+				chunk.materialInstance->setParameter("phase", std::fmod(ctx->time * key.param5, 1000.0f));
+	}
 	for (auto *batch : ctx->instanceBatches) {
 		if (!batch || batch->key.materialKind != KINE_MAT_FORCEFIELD)
 			continue;
@@ -8726,6 +8802,7 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	{
 		KineFrameProfileScope profile(ctx, "Filament Prepare Planar Reflection");
 		kine_prepare_planar_reflection(ctx);
+		kine_prepare_mirrors(ctx);
 	}
 
 	const bool refreshClouds = kine_prepare_cloud_low_pass(ctx);
@@ -8749,6 +8826,7 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 							  kine_weather_active(ctx) ||
 							  cloudShadowActive ||
 							  (hasPostProcess && ctx->postDepthView));
+	kine_prepare_soft_particles(ctx, sharedDepth ? ctx->ssgi->depth : nullptr);
 	if (hasPostProcess) {
 		for (auto &pass : ctx->postPasses)
 			kine_prepare_custom_post(ctx, deltaTime, sharedDepth, pass.shader, pass.mi, pass.uniforms);
@@ -8812,6 +8890,8 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 			KineFrameProfileScope profile(ctx, "Filament Water Contact CPU");
 			if (ctx->renderWorld)
 				kine_render_world_water_contact(ctx);
+			if (ctx->softParticleDepth)
+				kine_render_water_contact(ctx, ctx->view, ctx->waterContact);
 		}
 
 		if (outlineActive) {
@@ -8837,6 +8917,10 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 		if (ctx->planarActive) {
 			KineFrameProfileScope profile(ctx, "Filament Planar Reflection CPU");
 			kine_render_planar_reflection(ctx);
+		}
+		if (ctx->mirrorsActive) {
+			KineFrameProfileScope profile(ctx, "Filament Mirrors CPU");
+			kine_render_mirrors(ctx);
 		}
 		clearOptions.clearColor = ctx->skyColor;
 
@@ -8922,6 +9006,11 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 				++ctx->passStats.outlineComposite;
 				ctx->renderer->render(ctx->outlineView);
 			}
+		}
+
+		{
+			KineFrameProfileScope profile(ctx, "Filament Scene Capture CPU");
+			kine_render_scene_capture(ctx, hasPostProcess, outlineActive && ctx->outlineCompositeMI, clearOptions);
 		}
 
 		{
@@ -10034,6 +10123,7 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateTerrainMesh(
 	memcpy(m->vertices.data(), vertexData, vertexCount * sizeof(KineVertex));
 	m->terrainWeights.resize(vertexCount);
 	memcpy(m->terrainWeights.data(), materialWeights, vertexCount * sizeof(KineTerrainWeights));
+	m->compactTerrain = true;
 	m->indices.assign(indices, indices + indexCount);
 	m->indexCount = (uint32_t)indexCount;
 	uploadMesh(m, ctx->engine);
@@ -10390,7 +10480,7 @@ KINE_API KineFilamentMeshList *Kine_Filament_ListMeshes(const char *path) {
 	if (!path || !*path)
 		return nullptr;
 	Assimp::Importer importer;
-	const aiScene *scene = importer.ReadFile(path, KINE_ASSIMP_LIST_FLAGS);
+	const aiScene *scene = kine_mesh::readFile(importer, path, KINE_ASSIMP_LIST_FLAGS);
 	if (!scene || !scene->HasMeshes() || !scene->mRootNode)
 		return nullptr;
 	auto *list = new KineFilamentMeshList();
@@ -11142,7 +11232,10 @@ static void kine_queue_mesh(
 	KineFilamentTex *detailTexture = nullptr,
 	KineFilamentTex *warpTexture = nullptr,
 	const float *particleFx = nullptr,
-	bool snowMover = false) {
+	bool snowMover = false,
+	const KineFilamentParticleStyle *style = nullptr,
+	float param4 = 0.0f,
+	float param5 = 0.0f) {
 	if (!ctx || !mesh || !mat4)
 		return;
 	if (materialKind == KINE_MAT_FOLIAGE) {
@@ -11187,12 +11280,19 @@ static void kine_queue_mesh(
 	key.param3 = perInstanceUv ? 0.0f : param3;
 	const bool instanceAlpha = kine_material_uses_instance_alpha(materialKind) &&
 							   !(key.shader && key.shader->opacitySource);
-	const bool builtinAlpha = instanceAlpha && !key.shader &&
-							  (!ctx->globalShader || materialKind == KINE_MAT_FADE || materialKind == KINE_MAT_NEON_FADE ||
+	const bool builtinAlpha = instanceAlpha && (!key.shader || particleFx) &&
+							  (particleFx || !ctx->globalShader || materialKind == KINE_MAT_FADE || materialKind == KINE_MAT_NEON_FADE ||
 							   materialKind == KINE_MAT_OUTLINE_MASK);
 	key.transmission = builtinAlpha ? 0.0f : transmission;
 	key.particleUvOffsetY = particleUvOffsetY;
 	key.particleEffects = particleFx != nullptr;
+	if (style) {
+		key.softness = std::isfinite(style->softness) ? std::max(style->softness, 0.0f) : 0.0f;
+		key.lightInfluence = std::clamp(style->lightInfluence, 0.0f, 1.0f);
+		key.distortion = std::isfinite(style->distortion) ? style->distortion : 0.0f;
+	}
+	key.param4 = param4;
+	key.param5 = param5;
 	key.detailTexture = detailTexture ? (KineTexHandle *)detailTexture : nullptr;
 	key.warpTexture = warpTexture ? (KineTexHandle *)warpTexture : nullptr;
 	key.castShadow = castShadow;
@@ -11523,7 +11623,7 @@ KINE_API void Kine_Filament_DrawMeshListVersioned(
 
 		if (!key.mesh)
 			continue;
-		if (item.materialKind == KINE_MAT_TERRAIN && item.mesh) {
+		if (item.materialKind == KINE_MAT_TERRAIN && item.mesh && !(item.flags & KINE_FILAMENT_DRAW_NO_GRASS)) {
 			KineRetainedTerrainGrassDraw draw;
 			draw.terrain = (KineMesh *)item.mesh;
 			draw.texture = item.tex;
@@ -11702,6 +11802,45 @@ KINE_API void Kine_Filament_DrawParticleEffects(
 			warpTexture,
 			item.fx);
 	}
+}
+
+KINE_API void Kine_Filament_DrawStyledParticles(
+	KineFilamentContext *ctx,
+	const KineFilamentParticleStyle *style,
+	const KineFilamentParticleFxItem *items,
+	uint32_t itemCount) {
+	static_assert(sizeof(void *) != 8 || sizeof(KineFilamentParticleStyle) == 56,
+				  "KineFilamentParticleStyle ABI must match filament.odin");
+	if (!ctx || !ctx->particleQuadMesh || !style || !items || itemCount == 0)
+		return;
+	KineFilamentMesh *mesh = style->mesh ? style->mesh : reinterpret_cast<KineFilamentMesh *>(ctx->particleQuadMesh);
+	const int kind = style->materialKind == KINE_MAT_PARTICLE_LIT || style->materialKind == KINE_MAT_PARTICLE_DISTORT
+						 ? style->materialKind
+						 : KINE_MAT_PARTICLE_FX;
+	for (uint32_t i = 0; i < itemCount; ++i) {
+		const KineFilamentParticleFxItem &item = items[i];
+		const KineFilamentParticleItem &particle = item.particle;
+		if (particle.a == 0)
+			continue;
+		kine_queue_mesh(
+			ctx, mesh, kind,
+			particle.r / 255.0f, particle.g / 255.0f, particle.b / 255.0f,
+			item.uv[0], item.uv[1], item.uv[2], particle.a / 255.0f,
+			particle.transform, false, kind == KINE_MAT_PARTICLE_LIT, false,
+			style->baseTexture, style->shader, 0, item.uv[3], nullptr, 1.0f,
+			particle.worldPosition, 0, nullptr,
+			style->detailTexture, style->warpTexture, item.fx, false, style);
+	}
+}
+
+KINE_API void Kine_Filament_DrawDistortion(
+	KineFilamentContext *ctx, KineFilamentMesh *mesh, const float *transform, const double *worldPosition,
+	const float *tint, float opacity, float strength, float noiseScale, float speed, float edgeFade, bool rounded) {
+	if (!ctx || !mesh || !transform || !worldPosition || !tint || !(opacity > 0.0f))
+		return;
+	kine_queue_mesh(ctx, mesh, KINE_MAT_DISTORTION, tint[0], tint[1], tint[2], strength, noiseScale, edgeFade,
+					opacity, transform, false, false, false, nullptr, nullptr, 0, 0.0f, nullptr, 1.0f, worldPosition,
+					0, nullptr, nullptr, nullptr, nullptr, false, nullptr, rounded ? 1.0f : 0.0f, speed);
 }
 
 KINE_API void Kine_Filament_DrawMeshOutline(
@@ -12558,6 +12697,37 @@ KINE_API void Kine_Filament_DrawGizmo(
 
 extern "C" {
 
+KINE_API bool Kine_Filament_SceneCapture_Request(KineFilamentContext *ctx) {
+	if (!ctx || !ctx->engine)
+		return false;
+	if (!ctx->sceneCapture)
+		ctx->sceneCapture = new KineSceneCapture();
+	if (ctx->sceneCapture->image->pending)
+		ctx->engine->pumpMessageQueues();
+	ctx->sceneCapture->requested = true;
+	return true;
+}
+
+KINE_API bool Kine_Filament_SceneCapture_Info(KineFilamentContext *ctx, int *width, int *height, uint64_t *serial) {
+	if (!ctx || !ctx->sceneCapture || ctx->sceneCapture->image->serial == 0 || !width || !height || !serial)
+		return false;
+	const auto &image = *ctx->sceneCapture->image;
+	*width = image.width;
+	*height = image.height;
+	*serial = image.serial;
+	return true;
+}
+
+KINE_API bool Kine_Filament_SceneCapture_Copy(KineFilamentContext *ctx, void *output, uint64_t capacity) {
+	if (!ctx || !ctx->sceneCapture || !output)
+		return false;
+	const auto &pixels = ctx->sceneCapture->image->pixels;
+	if (pixels.empty() || capacity < pixels.size())
+		return false;
+	memcpy(output, pixels.data(), pixels.size());
+	return true;
+}
+
 KINE_API void Kine_Filament_ReadPixels(KineFilamentContext *ctx, void *outPixels) {
 #if KINE_FILAMENT_USE_VULKAN
 	if (ctx && ctx->glEngine) {
@@ -12936,10 +13106,30 @@ KINE_API KineFilamentShader *Kine_Filament_Shader_ResolveFade(KineFilamentShader
 	return shader->fade;
 }
 
+KINE_API KineFilamentShader *Kine_Filament_Shader_Share(KineFilamentShader *source) {
+	if (!source || !source->material || !source->ctx)
+		return nullptr;
+	if (!source->materialUsers)
+		source->materialUsers = std::make_shared<bool>(true);
+	auto *shader = new KineFilamentShader();
+	shader->ctx = source->ctx;
+	shader->material = source->material;
+	shader->materialUsers = source->materialUsers;
+	shader->source = source->source;
+	shader->ctx->runtimeShaders.insert(shader);
+	return shader;
+}
+
 KINE_API void Kine_Filament_Shader_Destroy(KineFilamentShader *shader) {
 	if (!shader)
 		return;
 	KineFilamentContext *ctx = shader->ctx;
+	if (ctx && ctx->engine && shader->materialUsers && shader->materialUsers.use_count() > 1) {
+		kine_destroy_shader_batches(ctx, shader);
+		ctx->runtimeShaders.erase(shader);
+		delete shader;
+		return;
+	}
 	if (shader->fadeJob)
 		Kine_Filament_Shader_CompileRelease(shader->fadeJob);
 	if (shader->fade)

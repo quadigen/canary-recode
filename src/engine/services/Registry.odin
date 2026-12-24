@@ -99,9 +99,11 @@ Registry :: struct {
 	native_context:         rawptr,
 	native_physics_backend: Native_Physics_Backend,
 	native_physics_owner:   string,
+	native_plugin_released: proc(native_context: rawptr, owner: string),
 	signal_registry:        ^signals.Registry,
 	mode:                   target.Mode,
 	fast_editor_viewport:   bool,
+	missing_map_classes:    [dynamic]string,
 }
 
 Registry_Init :: proc(
@@ -347,7 +349,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Filesystem_Class(registry.classes) }
 	when ODIN_OS != .JS { Register_GitService_Class(registry.classes) }
 	Register_GuiService_Class(registry.classes)
-	Register_HTMLRenderer_Class(registry.classes)
 	when ODIN_OS != .JS { Register_HttpService_Class(registry.classes) }
 	Register_IconService_Class(registry.classes)
 	Register_InsertService_Class(registry.classes)
@@ -454,7 +455,6 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Service(registry, "Filesystem", "Filesystem") }
 	when ODIN_OS != .JS { Register_Service(registry, "GitService", "GitService") }
 	Register_Service(registry, "GuiService", "GuiService")
-	Register_Service(registry, "HTMLRenderer", "HTMLRenderer")
 	when ODIN_OS != .JS { Register_Service(registry, "HttpService", "HttpService") }
 	Register_Service(registry, "IconService", "IconService")
 	Register_Service(registry, "InsertService", "InsertService")
@@ -845,6 +845,7 @@ Prepare_3D :: proc(registry: ^Registry, renderer: ^classes.Renderer_Object) {
 	if terrain_service == nil || terrain_service.object == nil {return}
 	workspace_prepare_3d(cast(^Workspace)workspace_service.object, renderer)
 	Terrain_Prepare_3D(cast(^Terrain)terrain_service.object, renderer)
+	Scatter_Step(cast(^Workspace)workspace_service.object, renderer)
 }
 
 Render_3D :: proc(
@@ -882,6 +883,7 @@ Render_3D :: proc(
 		particle_mesh = workspace_part_mesh(ws, renderer.Filament, .Ball)
 	}
 	classes.ParticleEmitter_Render(registry.classes, renderer, particle_mesh)
+	classes.Mirror_Render(registry.classes, renderer)
 }
 
 Resize :: proc(registry: ^Registry, datatype_registry: ^datatypes.Registry, width, height: i32) {
@@ -991,6 +993,11 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	}
 }
 
+Registry_Clear_Missing_Map_Classes :: proc(registry: ^Registry) {
+	for class_name in registry.missing_map_classes {delete(class_name)}
+	clear(&registry.missing_map_classes)
+}
+
 Registry_Destroy :: proc(registry: ^Registry) {
 	if registry == nil {return}
 	_ = Native_Physics_Backend_Clear_Context(
@@ -1010,6 +1017,9 @@ Registry_Destroy :: proc(registry: ^Registry) {
 			replication_stop(cast(^ReplicatorService)replicator.object)
 		}
 	}
+	Registry_Clear_Missing_Map_Classes(registry)
+	delete(registry.missing_map_classes)
+	registry.missing_map_classes = nil
 	delete(registry.services)
 	registry.services = nil
 	delete(registry.service_index)

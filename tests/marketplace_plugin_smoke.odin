@@ -157,7 +157,7 @@ main :: proc() {
 			"plugin.kine",
 			`assert(SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.Plugin), "plugin thread lacks Plugin capability")
 assert(not SecurityCapabilities.fromCurrent():Contains(Enum.SecurityCapability.CapabilityControl), "plugin thread gained elevated capabilities")
-local plugin = game:GetService("Plugin")
+assert(plugin == game:GetService("Plugin"), "plugin scripts must receive the plugin global")
 local ok, err = plugin:RegisterSetting("enabled", {
     Label = "Enabled",
     Description = "Whether the plugin feature is active.",
@@ -304,7 +304,8 @@ game:GetService("Plugin"):CreateToolbar("MarketplaceSmoke")`,
 	engine_runtime.Environment_Update_Step(&environment, &script_vm, 1.0 / 60.0)
 
 	settings_check_source := fmt.aprintf(
-		`local plugin = game:GetService("Plugin")
+		`assert(plugin == nil, "the plugin global leaked outside plugin scripts")
+local plugin = game:GetService("Plugin")
 local settings = plugin:GetRegisteredSettings()
 assert(#settings == 3, "Luau plugin setting definitions were not registered")
 assert(plugin:GetPluginSetting("%s", "enabled") == false,

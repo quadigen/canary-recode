@@ -37,7 +37,7 @@ dist/kinemium/
 
 The shared-library filename differs by platform: Linux uses `libkinemium.so`, and macOS uses `libkinemium.dylib`.
 
-The current packaging script builds on Linux and macOS. The macOS build recipe is not yet verified, and Windows SDK packaging is not implemented. The presence of Windows paths in the CMake package config does not mean a Windows SDK binary is available.
+The packaging script supports Linux, macOS and Windows, and must run on the platform it packages for. On Windows, the DLLs are in `bin/` and `kinemium.lib` is in `lib/`. After packaging, the script runs the headless and runtime-loading examples against the new library and fails if either one does.
 
 ## 2. Link with CMake
 

@@ -11,7 +11,7 @@ Supported loader implementations:
 - macOS: dlopen / dlsym (libkinemium.dylib)
 - Windows: LoadLibraryA / GetProcAddress (kinemium.dll)
 
-The Linux implementation is tested. macOS and Windows source paths have not yet been validated on their native platforms.
+On Windows, `windows.h` defines macros named `RegisterClass` and `UnregisterClass`. If a file uses those two loader functions, define `NOUSER` before including `windows.h`, or keep the two headers in separate files.
 
 ## C usage
 
@@ -51,7 +51,7 @@ int main(void) {
 }
 ~~~
 
-All 258 currently declared C functions have type-safe function pointers in Kinemium_Runtime, generated from kinemium.h. Call them as sdk.Create, sdk.HandleService, sdk.RunLuau, sdk.GuiDrawRect, etc. The ABI major version remains 2; the current minor version is 1.
+All declared C functions have type-safe function pointers in Kinemium_Runtime, generated from kinemium.h. Call them as sdk.Create, sdk.HandleService, sdk.RunLuau, sdk.GuiDrawRect, etc. The ABI major version is 2.
 
 ## Build without linking to Kinemium
 

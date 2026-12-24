@@ -1,10 +1,22 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#  define _POSIX_C_SOURCE 200809L
+#endif
 #include "kinemium_runtime.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <threads.h>
+
+#ifdef _WIN32
+__declspec(dllimport) void __stdcall Sleep(unsigned long milliseconds);
+static void sleep_one_millisecond(void) { Sleep(1); }
+#else
+static void sleep_one_millisecond(void) {
+    struct timespec pause = {0, 1000000L};
+    nanosleep(&pause, NULL);
+}
+#endif
 
 #define W 64
 #define H 64
@@ -95,8 +107,7 @@ int main(int argc, char **argv) {
             goto finish;
         }
         if (completed) break;
-        struct timespec pause = {0, 1000000L};
-        thrd_sleep(&pause, NULL);
+        sleep_one_millisecond();
     }
     if (!completed) {
         fprintf(stderr, "GPUCompute timed out waiting for the shader\n");

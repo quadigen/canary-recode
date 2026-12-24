@@ -61,7 +61,7 @@ terrain_append_exposed_surfaces :: proc(
 			for lz in 0 ..< TERRAIN_CHUNK_SIZE {
 				index := (lx * TERRAIN_CHUNK_SIZE + ly) * TERRAIN_CHUNK_SIZE + lz
 				water := data.water[index]
-				material := data.material[index]
+				material := enums.Material(data.material[index])
 				if !terrain_cell_has_surface(water, material) {continue}
 
 				above_data := data
@@ -132,7 +132,7 @@ terrain_extend_water_under_shore :: proc(
 				data := chunks[lx / S][0][lz / S]
 				if data == nil {continue}
 				index := ((lx % S) * S + ly) * S + lz % S
-				level, material := data.water[index], data.material[index]
+				level, material := data.water[index], enums.Material(data.material[index])
 				if level <= 0 || material == .Glass || material == .Neon {continue}
 				above := chunks[lx / S][(ly + 1) / S][lz / S]
 				above_index := ((lx % S) * S + (ly + 1) % S) * S + lz % S

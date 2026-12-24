@@ -37,9 +37,59 @@ Search by name or category, then click a font to preview it in the sample box. *
 
 Use the search box to filter the list, and the refresh button to rescan. Changes to Luau plugins apply immediately, with no restart.
 
+**Disable** stops a plugin but keeps it installed. **Delete** stops it and removes its files, every downloaded version, and its saved settings from your computer, after asking you to confirm. A Marketplace plugin can be downloaded again. A local plugin can't be recovered, but you can make it again if you still have the original script.
+
 Native extensions are separate. They're managed per project in [Game Settings → Native Extensions](/docs/editor/project-manager#game-settings).
 
 Plugins with their own settings show them under [Settings → Plugins](/docs/editor/settings).
+
+### Make a plugin from a script
+
+1. In the Explorer, right-click a server `Script` and pick **New Local Plugin…**.
+2. Choose a name. Spaces become dashes.
+3. Press **Create**.
+
+The plugin starts straight away, and again every time the editor opens. It gets the [`plugin` global](/docs/services/Plugin), so it can add toolbars, actions, menus, and dock widgets. It's listed in **See Luau Plugins** as `local/<name>`, where you can turn it off or delete it.
+
+The plugin is a copy of the script and everything inside it, including `ModuleScript`s. Objects next to or above the script aren't copied, so a line like `require(script.Parent.Helper)` won't work in the plugin. Move what it needs inside the script first.
+
+**Turn off the original script in the game** keeps the script from also running when you playtest, where `plugin` doesn't exist. The script stays in your project so you can keep editing it.
+
+To replace a local plugin, use **New Local Plugin…** on the new script and pick **Replace &lt;name&gt;** from the list at the top. If the script has the same name as the plugin, that's already picked for you, so updating is just edit, right-click, **Replace**. The old version is stopped, and its toolbars, windows, and event connections are removed, before the new one starts. The plugin keeps its name and saved settings. Objects the old version added to your game stay there.
+
+### Add settings to a plugin
+
+A plugin can put its own settings in **Editor → Settings → Plugins**:
+
+```lua
+plugin:RegisterSetting("density", {
+    Label = "Tree density",
+    Description = "How many trees each stroke places.",
+    Type = "number",
+    Default = 20,
+    Min = 1,
+    Max = 100,
+})
+
+local density = plugin:GetSetting("density")
+
+plugin.SettingChanged:Connect(function(key, value)
+    if key == "density" then
+        density = value
+    end
+end)
+```
+
+| Field | Description |
+| --- | --- |
+| `Label` | The name shown in Settings. Uses the key if you leave it out. |
+| `Description` | Optional text shown under the name. |
+| `Type` | `"boolean"`, `"number"`, `"string"`, or `"select"`. |
+| `Default` | The value until the user changes it. |
+| `Min`, `Max`, `Step` | Optional limits for a number. |
+| `Options` | The list of choices for a `"select"`. |
+
+`RegisterSetting` returns `false` and a message if something in the table is wrong. Values are saved between sessions. Use `plugin:SetSetting(key, value)` to change one from code.
 
 ## Marketplace
 

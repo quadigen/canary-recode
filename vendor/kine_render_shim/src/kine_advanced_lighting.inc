@@ -719,9 +719,23 @@ static bool kine_scene_has_water(KineFilamentContext* ctx) {
     return false;
 }
 
-
-
-
+static math::mat4 kine_oblique_projection(const math::mat4 &standard, const math::double4 &plane) {
+    math::mat4 oblique = standard;
+    if (plane.w < 0.0) {
+        auto sign = [](double v) { return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0); };
+        const math::double4 corner{
+            (sign(plane.x) + oblique[2][0]) / oblique[0][0],
+            (sign(plane.y) + oblique[2][1]) / oblique[1][1],
+            -1.0,
+            (1.0 + oblique[2][2]) / oblique[3][2]};
+        const math::double4 scaled = plane * (2.0 / dot(plane, corner));
+        oblique[0][2] = scaled.x - oblique[0][3];
+        oblique[1][2] = scaled.y - oblique[1][3];
+        oblique[2][2] = scaled.z - oblique[2][3];
+        oblique[3][2] = scaled.w - oblique[3][3];
+    }
+    return oblique;
+}
 
 static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
     const bool wanted = ctx->renderWorld && ctx->camera && ctx->water.planarReflection > 0.5f &&
@@ -781,20 +795,7 @@ static void kine_prepare_planar_reflection(KineFilamentContext* ctx) {
 
     const math::double4 worldPlane{0.0, 1.0, 0.0, -(h - 0.05)};
     const math::double4 plane = transpose(planarModel) * worldPlane;
-    math::mat4 oblique = standard;
-    if (plane.w < 0.0) {
-        auto sign = [](double v) { return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0); };
-        const math::double4 corner{
-            (sign(plane.x) + oblique[2][0]) / oblique[0][0],
-            (sign(plane.y) + oblique[2][1]) / oblique[1][1],
-            -1.0,
-            (1.0 + oblique[2][2]) / oblique[3][2]};
-        const math::double4 scaled = plane * (2.0 / dot(plane, corner));
-        oblique[0][2] = scaled.x - oblique[0][3];
-        oblique[1][2] = scaled.y - oblique[1][3];
-        oblique[2][2] = scaled.z - oblique[2][3];
-        oblique[3][2] = scaled.w - oblique[3][3];
-    }
+    const math::mat4 oblique = kine_oblique_projection(standard, plane);
     ctx->planarCamera->setCustomProjection(oblique, math::mat4::scaling(math::double3{0.8, 0.8, 1.0}) * ctx->camera->getCullingProjectionMatrix(),
             ctx->camera->getNear(), ctx->camera->getCullingFar());
     ctx->planarCamera->setExposure(ctx->camera->getAperture(), ctx->camera->getShutterSpeed(),
@@ -835,14 +836,21 @@ static void kine_update_environment_irradiance(KineFilamentContext* ctx,
 }
 
 static constexpr int kine_advanced_effect_counts[] = {9, 7, 8, 7, 5, 4, 4, 12, 1, 2, 1, 8, 9, 5, 9, 5, 4, 4, 6, 9,
-        4, 4, 3, 5, 10, 9, 5, 7};
+        4, 4, 3, 6, 10, 9, 5, 7};
 
 KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effect,bool enabled,const float *values,int count) {
     if(!ctx || !ctx->engine || !ctx->view || effect<0 ||
             effect>=int(std::size(kine_advanced_effect_counts)) || !values)return;
     const bool legacySsgi = effect == 1 && count == 5;
     const bool legacyTaa = effect == 4 && count == 4;
-    if (count != kine_advanced_effect_counts[effect] && !legacySsgi && !legacyTaa) return;
+    const bool legacyWeather = effect == KINE_EFFECT_WEATHER && count == 5;
+    if (count != kine_advanced_effect_counts[effect] && !legacySsgi && !legacyTaa && !legacyWeather) return;
+    float previousWeather[6]{};
+    if (legacyWeather) {
+        std::copy_n(values, 5, previousWeather);
+        values = previousWeather;
+        count = 6;
+    }
     float previousSsgi[7]{};
     if (legacySsgi) {
         std::copy_n(values, 5, previousSsgi);

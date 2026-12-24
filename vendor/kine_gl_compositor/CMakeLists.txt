@@ -58,7 +58,7 @@ elseif(APPLE)
         "-framework OpenGL"
     )
 elseif(ANDROID)
-    target_link_libraries(kine_gl_compositor PRIVATE dl EGL GLESv3)
+    target_link_libraries(kine_gl_compositor PRIVATE dl EGL GLESv3 nativewindow)
 else()
     target_link_libraries(kine_gl_compositor PRIVATE dl GL)
 endif()

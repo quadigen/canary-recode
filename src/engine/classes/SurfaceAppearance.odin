@@ -9,7 +9,7 @@ import vm "../vm"
 import "core:fmt"
 import "core:math"
 import "core:strings"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 SurfaceAppearance_Class := Class_Info {
 	name   = "SurfaceAppearance",

@@ -28,6 +28,10 @@ KineSkiaParticleDraw :: struct {
 	brightness:                                  f32,
 }
 
+KineSkiaParticleState :: struct {
+	age, lifetime, seed, time: f32,
+}
+
 KineSkiaVulkanBackend :: struct {
 	instance:                 rawptr,
 	physicalDevice:           rawptr,
@@ -89,7 +93,6 @@ foreign kine_skia {
 	Kine_Skia_Surface_Destroy :: proc(surface: ^KineSkiaSurface) ---
 	Kine_Skia_Surface_FlushVulkanLayout :: proc(surface: ^KineSkiaSurface, layout: u32) -> i32 ---
 	Kine_Skia_Surface_WaitVulkanSemaphore :: proc(surface: ^KineSkiaSurface, semaphore: rawptr) -> i32 ---
-	Kine_Skia_Surface_DrawVulkanImage :: proc(surface: ^KineSkiaSurface, info: ^KineSkiaVulkanImageInfo, sourceWidth, sourceHeight: i32, x, y, width, height: f32, bottomLeftOrigin: i32, alpha: u8, waitSemaphore: rawptr) -> i32 ---
 	Kine_Skia_Surface_ReadPixels :: proc(surface: ^KineSkiaSurface, x, y, width, height: i32, destination: rawptr, rowBytes: u32) -> i32 ---
 	Kine_Skia_Surface_GetWidth :: proc(surface: ^KineSkiaSurface) -> i32 ---
 	Kine_Skia_Surface_GetHeight :: proc(surface: ^KineSkiaSurface) -> i32 ---
@@ -161,6 +164,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_BeginUIShaderScaled :: proc "c" (surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x, y, width, height: f32, background_color: ^f32, sample_radius, resolution_scale: f32) -> bool ---
 	Kine_Skia_Surface_DrawUIShaderScaled :: proc "c" (surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x, y, width, height: f32, background_color: ^f32, resolution_scale: f32) -> bool ---
 	Kine_Skia_Surface_DrawPolygon :: proc(surface: ^KineSkiaSurface, points: ^f32, pointCount: i32, closed: i32, r: u8, g: u8, b: u8, a: u8, strokeWidth: f32) ---
+	Kine_Skia_Surface_SetPixelSnap :: proc(surface: ^KineSkiaSurface, enabled: bool) -> bool ---
 	Kine_Skia_Surface_Save :: proc(surface: ^KineSkiaSurface) ---
 	Kine_Skia_Surface_SaveLayerAlpha :: proc(surface: ^KineSkiaSurface, alpha: f32) ---
 	Kine_Skia_Surface_Restore :: proc(surface: ^KineSkiaSurface) ---
@@ -186,6 +190,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_GetFontLineHeight :: proc(fontSize: f32, fontPath: cstring) -> f32 ---
 
 
+	Kine_Skia_Image_SetDecoder :: proc(decode: proc "c" (data: rawptr, size: uint, width, height: ^i32) -> [^]u8, release: proc "c" (pixels: [^]u8)) ---
 	Kine_Skia_Image_LoadFromFile :: proc(path: cstring) -> ^KineSkiaImage ---
 	Kine_Skia_Image_LoadFromMemory :: proc(data: ^u8, size: uintptr) -> ^KineSkiaImage ---
 	Kine_Skia_Image_Destroy :: proc(image: ^KineSkiaImage) ---
@@ -202,6 +207,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_DrawImageScaled :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8) ---
 	Kine_Skia_Surface_DrawImageScaledEx :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8, blendMode: i32, brightness: f32) ---
 	Kine_Skia_Surface_DrawParticleBatch :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, draws: ^KineSkiaParticleDraw, drawCount: uintptr) ---
+	Kine_Skia_Surface_DrawShaderParticles :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, image: ^KineSkiaImage, draws: ^KineSkiaParticleDraw, states: ^KineSkiaParticleState, drawCount: uintptr) ---
 }
 
 when ODIN_OS == .JS {

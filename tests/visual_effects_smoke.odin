@@ -181,6 +181,7 @@ lut:Destroy()
 local settings = game:GetService("RenderSettings")
 assert(settings.OcclusionCulling == "Default" and settings.AutomaticLOD == "Default")
 settings.OcclusionCulling = "Off"; assert(settings.OcclusionCulling == "Off"); settings.OcclusionCulling = "Default"
+settings.MobileOptimizations = "On"; assert(settings.MobileOptimizations == "On"); settings.MobileOptimizations = "Default"
 assert(settings.LODPixelError == 0.75 and settings.SmallObjectPixels == 0.5)
 assert(not pcall(function() settings.LODPixelError = -1 end))
 local appearance = Instance.new("SurfaceAppearance")

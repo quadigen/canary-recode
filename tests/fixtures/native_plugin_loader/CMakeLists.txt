@@ -9,6 +9,7 @@ set(KINEMIUM_INCLUDE_DIR "${KINEMIUM_REPO_ROOT}/include")
 
 add_library(native_plugin_loader_fixture SHARED
     "${CMAKE_CURRENT_LIST_DIR}/../native_plugin_loader_fixture.c"
+    "${KINEMIUM_INCLUDE_DIR}/kinemium_plugin_host.c"
 )
 target_include_directories(native_plugin_loader_fixture PRIVATE "${KINEMIUM_INCLUDE_DIR}")
 set_target_properties(native_plugin_loader_fixture PROPERTIES
@@ -26,15 +27,6 @@ foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     )
 endforeach()
 
-if(WIN32)
-    find_library(KINEMIUM_IMPORT_LIBRARY
-        NAMES kinemium
-        HINTS "${KINEMIUM_REPO_ROOT}/build" "${KINEMIUM_REPO_ROOT}/lib"
-    )
-    if(NOT KINEMIUM_IMPORT_LIBRARY)
-        message(FATAL_ERROR "The native plugin fixture requires the Kinemium SDK import library on Windows")
-    endif()
-    target_link_libraries(native_plugin_loader_fixture PRIVATE "${KINEMIUM_IMPORT_LIBRARY}")
-elseif(APPLE)
+if(APPLE)
     target_link_options(native_plugin_loader_fixture PRIVATE "LINKER:-undefined,dynamic_lookup")
 endif()

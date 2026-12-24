@@ -159,6 +159,7 @@ Replication_Peer :: struct {
 	terrain_snapshot_serial:   u64,
 	terrain_snapshot_epoch:    u64,
 	terrain_initial_sent:      bool,
+	terrain_stream_sent:       bool,
 	terrain_cursor:            u64,
 	terrain_epoch:             u64,
 	terrain_deltas_sent:       u64,
@@ -190,6 +191,7 @@ Replication_Peer :: struct {
 	last_ack_sent:             u32,
 	script_sources:            map[u32]u64,
 	script_send:               Replication_Script_Send,
+	scatter:                   map[u32]^Replication_Scatter_Send,
 	metadata_revisions:        map[u64]u64,
 	metadata_send:             Replication_Metadata_Send,
 	session_token:             string,
@@ -229,6 +231,9 @@ Replication_Peer_Dispose :: proc(connection: ^Replication_Peer) {
 	delete(connection.script_sources)
 	connection.script_sources = nil
 	replication_clear_script_send(&connection.script_send)
+	replication_clear_scatter_sends(connection)
+	delete(connection.scatter)
+	connection.scatter = nil
 	delete(connection.metadata_revisions)
 	connection.metadata_revisions = nil
 	delete(connection.appearance_states)

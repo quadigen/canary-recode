@@ -184,6 +184,7 @@ Deserialize_From_Data :: proc(
 	service_properties: ^Loaded_Service_Properties = nil,
 	scenes: ^[dynamic]Kine_Scene = nil,
 	start_scene: ^string = nil,
+	missing_classes: ^[dynamic]string = nil,
 ) -> (
 	^classes.Object,
 	Error,
@@ -210,6 +211,7 @@ Deserialize_From_Data :: proc(
 			false,
 			scenes,
 			start_scene,
+			missing_classes,
 		)
 	}
 
@@ -223,5 +225,6 @@ Deserialize_From_Data :: proc(
 		false,
 		scenes,
 		start_scene,
+		missing_classes,
 	)
 }

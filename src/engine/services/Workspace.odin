@@ -74,6 +74,7 @@ Workspace :: struct {
 	cache_rebuilds:              u64,
 	cache_refreshes:             u64,
 	draw_version:                u64,
+	scatter_tick:                u64,
 	enable_3d:                   bool,
 	cull_parts:                  bool,
 	max_draw_distance:           f32,
@@ -220,7 +221,8 @@ workspace_meshpart_mesh :: proc(
 	   part.native_context == ctx &&
 	   !part.native_is_editable &&
 	   part.native_mesh_id == mesh_path &&
-	   part.native_mesh_index == part.mesh_index {
+	   part.native_mesh_index == part.mesh_index &&
+	   classes.MeshPart_Source_Current(part) {
 		return part.native_mesh
 	}
 
@@ -229,6 +231,8 @@ workspace_meshpart_mesh :: proc(
 	delete(part.native_mesh_id)
 	part.native_mesh_id = strings.clone(mesh_path)
 	part.native_mesh_index = part.mesh_index
+	part.native_watch_epoch = classes.Mesh_Watch_Epoch()
+	part.native_watch_revision = classes.Mesh_Watch_Revision(mesh_path)
 
 	hint := assetstore.Format_Hint(mesh_path)
 	defer delete(hint)
@@ -1194,6 +1198,12 @@ workspace_build_part :: proc(
 	entry.has_item = true
 	item_hash: u64
 	entry.item, item_hash = workspace_part_item(workspace, renderer, &state, mesh)
+	if is_meshpart {
+		item_hash = workspace_hash_u64(
+			item_hash,
+			(cast(^classes.MeshPart)part).native_mesh_serial,
+		)
+	}
 	lod_item_hash := item_hash
 	if !is_meshpart && special == nil && !is_water {
 		entry.has_lod = true
@@ -1330,6 +1340,8 @@ workspace_cache_walk :: proc(
 		if child == nil || child.destroyed {continue}
 		kind := workspace_render_kind(child)
 		if kind == .ViewportFrame || child == params.hidden_character {continue}
+		if classes.Is_A_Class(child, &classes.ScatterModel_Class) &&
+		   !(cast(^classes.ScatterModel)child).show_templates {continue}
 		switch kind {
 		case .Cloth, .SoftBody, .Beam, .Trail, .Rope:
 			append(&workspace.dynamic_objects, child)
@@ -1723,6 +1735,8 @@ workspace_render :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 		}
 
 		workspace_set_3d_state(workspace.enable_3d, workspace)
+		classes.Mesh_Watch_Poll()
+		Scatter_Render(workspace, ctx.renderer, &params)
 		if !workspace_cache_update(workspace, ctx.renderer, &params, false) {
 			workspace_streams_reset(workspace)
 			workspace_streams_submit(workspace, ctx.renderer.Filament)
@@ -2335,6 +2349,7 @@ workspace_update :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Conte
 	   workspace.dimension != .D3 {
 		terrain := cast(^Terrain)workspace_existing_service(workspace, "Terrain")
 		if terrain != nil {Terrain_Process_Background(terrain)}
+		Scatter_Step(workspace, ctx.renderer)
 	}
 	World_Cells_Step(workspace, ctx.L)
 	if workspace.rewind.enabled {
@@ -2391,6 +2406,8 @@ workspace_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_O
 
 Register_Workspace_Class :: proc(registry: ^classes.Registry) {
 	classes.ViewportFrame_MeshPart_Provider = workspace_meshpart_mesh
+	classes.ScatterModel_Runtime_Release = scatter_runtime_release
+	classes.ScatterModel_Fill_Area = scatter_fill_area
 	classes.Highlight_Part_Mesh_Provider = proc(
 		data_model: rawptr,
 		ctx: ^kineffi.KineFilamentContext,

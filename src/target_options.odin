@@ -19,6 +19,7 @@ Startup_Options :: struct {
 	playtest:                bool,
 	playtest_tree_dir:       string,
 	native_extension_dir:    string,
+	no_native_extensions:    bool,
 	singleplayer:            bool,
 	update_check:            bool,
 	no_update:               bool,
@@ -246,6 +247,8 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 			if index + 1 >= len(args) {return options, false}
 			index += 1
 			options.playtest_tree_dir = args[index]
+		case "--no-native-extensions":
+			options.no_native_extensions = true
 		case "--native-extension-dir":
 			if index + 1 >= len(args) || strings.has_prefix(args[index + 1], "--") {
 				fmt.eprintln("--native-extension-dir requires a directory path")

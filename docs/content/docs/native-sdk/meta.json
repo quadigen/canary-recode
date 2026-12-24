@@ -13,6 +13,7 @@
     "instance-metadata",
     "networking-and-services",
     "players-and-physics",
+    "scene-rendering",
     "gpu-compute",
     "datatypes",
     "signals-and-callbacks",

@@ -103,6 +103,7 @@ instanced_model_parallel_namecall :: proc(
 
 InstancedModel_Physics_Enabled :: proc(object: ^Object) -> bool {
 	for node := object.parent; node != nil; node = node.parent {
+		if Is_A_Class(node, &ScatterModel_Class) {return false}
 		if Is_A_Class(node, &InstancedModel_Class) {
 			model := cast(^InstancedModel)node
 			if !model.physics_enabled {return false}

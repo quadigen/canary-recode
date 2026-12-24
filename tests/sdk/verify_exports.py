@@ -5,15 +5,21 @@ import subprocess
 import sys
 
 static = "--static" in sys.argv
-arguments = [argument for argument in sys.argv[1:] if argument != "--static"]
+engine = "--engine" in sys.argv
+arguments = [argument for argument in sys.argv[1:] if argument not in ("--static", "--engine")]
 if len(arguments) != 2:
-    raise SystemExit("usage: verify_exports.py HEADER LIBRARY [--static]")
+    raise SystemExit("usage: verify_exports.py HEADER LIBRARY [--static | --engine]")
 
 header = pathlib.Path(arguments[0]).read_text(encoding="utf-8")
 library = pathlib.Path(arguments[1])
 declared = set(re.findall(r"KINEMIUM_API[^;]*?\b(Kinemium_[A-Za-z0-9_]+)\s*\(", header, re.S))
 if not declared:
     raise SystemExit("No Kinemium API declarations found")
+
+if engine:
+    sources = pathlib.Path(__file__).resolve().parents[2] / "src/shared_library"
+    for source in sources.glob("*.odin"):
+        declared -= set(re.findall(r"(?m)^\s*(Kinemium_\w+) ::", source.read_text(encoding="utf-8")))
 
 if sys.platform == "win32" and not static:
     readobj = shutil.which("llvm-readobj")
@@ -54,5 +60,5 @@ else:
 missing = declared - exported
 if missing:
     raise SystemExit("Missing exported symbols: " + ", ".join(sorted(missing)))
-kind = "static archive" if static else "shared library"
+kind = "engine executable" if engine else "static archive" if static else "shared library"
 print(f"PASS SDK export audit: {len(declared)} declarations found in {kind}")

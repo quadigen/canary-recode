@@ -4,6 +4,7 @@ import kineffi "../bindings"
 import datatypes "../datatypes"
 import enums "../enum"
 import guilib "../gui"
+import platform "../platform"
 import profiling "../profiling"
 import renderer "../renderer"
 import tracy "../util/odin-tracy"
@@ -153,6 +154,7 @@ ScreenGui_RenderChild :: proc(child: ^Object, ctx: ^Class_Step_Context) {
 	if gui.draw_picture != nil &&
 	   gui.draw_picture_revision == revision &&
 	   gui.draw_picture_icon_revision == IconPack_Revision() &&
+	   gui.draw_picture_scale == platform.UI_Scale &&
 	   gui.draw_picture_rect == bounds {
 		zone := profiling.Begin("GUI Cached Picture", 0x61AFEF)
 		kineffi.Kine_Skia_Surface_DrawPicture(surface, gui.draw_picture)
@@ -179,6 +181,7 @@ ScreenGui_RenderChild :: proc(child: ^Object, ctx: ^Class_Step_Context) {
 				gui.draw_picture = picture
 				gui.draw_picture_revision = revision
 				gui.draw_picture_icon_revision = IconPack_Revision()
+				gui.draw_picture_scale = platform.UI_Scale
 			} else {
 				kineffi.Kine_Skia_Picture_Destroy(picture)
 			}

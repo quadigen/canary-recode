@@ -18,7 +18,7 @@ print(RenderSettings.VSync, RenderSettings.MaxFPS) -- true, 0
 | Property | Type | Description |
 | --- | --- | --- |
 | `VSync` | `boolean` | When `true`, frames are presented on the display refresh rate (FIFO). When `false`, a low-latency presentation mode is used and the frame rate is not tied to the refresh rate. |
-| `MaxFPS` | `number` | The maximum frame rate, or `0` for unlimited. Values are clamped to between `0` and `1000`. |
+| `MaxFPS` | `number` | The maximum frame rate, or `0` for unlimited. Values are clamped to between `0` and `1000`. Android games run at up to 60 FPS until a script or the export sets a limit. |
 | `Backend` | `string` | `"Vulkan"` or `"OpenGL"`. Readable at any time; assigning to it stores the backend for the next launch. If the requested backend can't start, the engine logs a warning and falls back to the other backend. |
 | `Potato` | `boolean` | Extremely low quality mode for very weak devices: the 3D view renders at quarter resolution with post-processing, shadows, clouds, and effects disabled, and the frame rate is capped at 30 FPS unless a script-set `MaxFPS` or a lower cap already applies. Launch the engine with `--potato` (or set `KINE_POTATO=1`) to start in this mode. |
 | `PresentMode` | `string` | The swapchain present mode: `"Default"`, `"Immediate"`, `"Mailbox"`, `"FIFO"`, `"Relaxed"`, or `"Fast"`. `"Default"` follows the `VSync` setting. `"Mailbox"` presents at vsync without blocking the main thread waiting for a swapchain image, which avoids the acquire stall FIFO can cause in simple scenes. Applies on the next frame; on web and Android this is a no-op. |
@@ -29,6 +29,7 @@ print(RenderSettings.VSync, RenderSettings.MaxFPS) -- true, 0
 | `Bloom` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces bloom off even when a Bloom effect is enabled. |
 | `AmbientOcclusion` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces ambient occlusion off. |
 | `ScreenReflections` | `string` | `"Default"`, `"On"`, or `"Off"`. `"Off"` forces screen-space reflections off. |
+| `MobileOptimizations` | `string` | `"Default"`, `"On"`, or `"Off"`. Uses cheaper lighting effects made for phones. `"Default"` is on for Android and off everywhere else. See [Phones](#phones). |
 | `OcclusionCulling` | `string` | `"Default"`, `"On"`, or `"Off"`. Skips groups of parts that are completely hidden behind large opaque blocks. On by default. |
 | `AutomaticLOD` | `string` | `"Default"`, `"On"`, or `"Off"`. Draws distant detailed meshes with fewer triangles. On by default. |
 | `LODPixelError` | `number` | How far, in pixels, a reduced mesh may differ from the original, between `0` and `16`. Higher values reduce sooner. Default `0.75`. Potato Mode uses at least `2`. |
@@ -49,6 +50,22 @@ RenderSettings.MaxFPS = 60
 Reduced meshes are made in the background the first time a mesh with at least 512 triangles is drawn. Animated meshes, terrain, and meshes that are edited at runtime always keep every triangle.
 
 The `Culling` table in [`ProfilerService:GetFrameStats`](/docs/services/ProfilerService) shows what was skipped. These settings do nothing in web builds.
+
+## Phones
+
+`MobileOptimizations` lowers the cost of a frame on phones. It only applies while the Lighting `QualityPreset` is `Custom`, which is the default; if you pick another preset, that preset is used as it is. While it is on:
+
+- Shadow maps are at most 1024 pixels, with at most two cascades and hard filtering.
+- Ambient occlusion, screen-space reflections, SSGI, sun rays, and cloud shadows are off. Setting `AmbientOcclusion` or `ScreenReflections` to `"On"` turns that effect back on.
+- Clouds, HDR color, and upscaling use their lower quality settings.
+- Dynamic resolution is on, so the 3D view lowers its resolution when the GPU can't keep up.
+
+```lua
+local RenderSettings = game:GetService("RenderSettings")
+
+-- Keep the full desktop look on Android.
+RenderSettings.MobileOptimizations = "Off"
+```
 
 ## Where the starting values come from
 

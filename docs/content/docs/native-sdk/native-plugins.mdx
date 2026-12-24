@@ -98,11 +98,15 @@ CMake writes the current platform library to `templates/native-extension/build/n
 | macOS | `libkinemium_extension_template.dylib` |
 | Linux | `libkinemium_extension_template.so` |
 
-On Windows, provide the SDK import library when CMake cannot find it automatically:
+The template compiles `include/kinemium_plugin_host.c` into the extension. On Windows, this file connects the SDK functions to the program that loaded the extension, such as the editor or an exported game with any file name. On macOS and Linux it does nothing. If you use your own build files, add it to your sources and do not link `kinemium.lib`:
 
 ```powershell
-cmake -S templates/native-extension -B templates/native-extension/build -DKINEMIUM_SDK_ROOT=C:/SDK/Kinemium -DKINEMIUM_LIBRARY=C:/SDK/Kinemium/lib/kinemium.lib
+cl /std:c11 /LD /I C:/SDK/Kinemium/include src/extension.c C:/SDK/Kinemium/include/kinemium_plugin_host.c
 ```
+
+An extension linked to `kinemium.lib` instead needs `kinemium.dll`, which the editor and exported games do not include, so it does not load there. Rebuild such extensions with `kinemium_plugin_host.c`.
+
+Extensions can use every function the engine itself provides. Functions for embedding Kinemium in another application, such as `Kinemium_Create` and `Kinemium_RenderFrame`, are only in the SDK library.
 
 Build each platform library with that platform's toolchain. A Windows build does not produce macOS or Linux binaries.
 
@@ -352,11 +356,15 @@ When an extension declares at least one setting, Kinemium automatically adds the
 
 Trusted in-process extensions can use the C SDK functions `Kinemium_GetNativePluginSettingJSON` and `Kinemium_SetNativePluginSettingJSON`. The getter returns a declared setting as a JSON scalar; pass a null output buffer and zero capacity to query the required size. The setter accepts a JSON scalar such as `"false"` or `"42"`. Both functions require the active `Kinemium_Context`, the extension's manifest ID, and a declared setting key.
 
+## Draw in the 3D scene
+
+Trusted in-process extensions can draw 3D objects and read the rendered scene as RGBA pixels. See [3D scene rendering](/docs/native-sdk/scene-rendering).
+
 ## Install and enable an extension
 
 Install the ZIP in the user's Kinemium extensions directory or use the editor's native extension interface. The shared package directory is under the user's application data directory at `Kinemium/extensions`. Kinemium discovers ZIP archives and extracted package directories placed directly in that folder.
 
-Enable the extension for the project that needs it. Project selections are stored in `.kinemium/native-extensions.json`; another project does not inherit them. When the active project changes, Kinemium unloads the previous project's extensions and loads the selected set for the new project.
+Enable the extension for the project that needs it. Project selections are stored in `.kinemium/native-extensions.json`; another project does not inherit them. Each user also approves the extension's exact files on their own computer before it runs, so rebuilding or updating an extension asks for approval again. When the active project changes, Kinemium unloads the previous project's extensions and loads the selected set for the new project.
 
 The native loader is an internal engine/editor service. Ordinary game scripts and Luau plugins cannot install, load, or unload native libraries. They can use the custom classes that an enabled extension registers, as shown in the Luau example at the top of this page.
 

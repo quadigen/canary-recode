@@ -29,5 +29,6 @@ foreign kine_gl {
 	Kine_GL_Compositor_BeginBackdrop :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 	Kine_GL_Compositor_GetBackdropSurface :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 	Kine_GL_Compositor_EndFrame :: proc(compositor: ^KineGLCompositor) -> i32 ---
+	Kine_GL_Compositor_SetFrameRate :: proc(compositor: ^KineGLCompositor, fps: f32) ---
 	Kine_GL_Compositor_GetSkiaContext :: proc(compositor: ^KineGLCompositor) -> rawptr ---
 }

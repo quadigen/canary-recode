@@ -4,6 +4,7 @@ package classes
 import kineffi "../bindings"
 import datatypes "../datatypes"
 import enums "../enum"
+import platform "../platform"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:math"
@@ -290,7 +291,7 @@ highlight_part_mesh :: proc(
 	ctx: ^kineffi.KineFilamentContext,
 	data_model: rawptr,
 ) -> ^kineffi.KineFilamentMesh {
-	if Is_A(&part.object, "MeshPart") {
+	if Is_A_Class(&part.object, &MeshPart_Class) {
 
 
 		mesh_part := cast(^MeshPart)part
@@ -370,7 +371,7 @@ highlight_append_part_items :: proc(
 			items,
 		)
 	} else if highlight.outline_transparency < 1.0 {
-		outline_width := HIGHLIGHT_OUTLINE_PIXELS * world_per_pixel
+		outline_width := HIGHLIGHT_OUTLINE_PIXELS * platform.Pixel_Density * world_per_pixel
 		outline_kind := i32(kineffi.KINE_MAT_HIGHLIGHT_OUTLINE)
 		if highlight.depth_mode == .AlwaysOnTop {
 			outline_kind = kineffi.KINE_MAT_HIGHLIGHT_OUTLINE_TOP
@@ -429,7 +430,7 @@ highlight_append_part :: proc(
 		return
 	}
 
-	if Is_A(root, "Part") {
+	if Is_A_Class(root, &Part_Class) {
 		part := cast(^Part)root
 		mesh := highlight_part_mesh(highlight, part, ctx.renderer.Filament, ctx.data_model)
 		if mesh != nil {

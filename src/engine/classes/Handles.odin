@@ -1025,11 +1025,14 @@ handles_hit_test :: proc(
 	gizmo_type: i32,
 	adornee: ^Object,
 	visible: bool,
-	x, y: f32,
+	ui_x, ui_y: f32,
 ) -> bool {
 	if !visible || adornee == nil || object.signal_registry == nil {return false}
 	renderer := object.signal_registry.renderer
 	if renderer == nil || renderer.Filament == nil || !renderer.HasViewportRect {return false}
+	ui_scale := sdl3.UI_Scale > 0 ? sdl3.UI_Scale : f32(1)
+	x := ui_x * ui_scale + sdl3.UI_Safe_Left
+	y := ui_y * ui_scale + sdl3.UI_Safe_Top
 	rect := renderer.ViewportRect
 	if rect[2] <= 0 || rect[3] <= 0 {return false}
 	if x < f32(rect[0]) ||

@@ -115,7 +115,7 @@ For non-GUI tests use `examples/kinemium_sdk/headless.c` or `build/sdk-example/k
 
 To verify windowed rendering, build the CMake examples above and launch `kinemium_sdk_example` in a desktop session. The offscreen GPUCompute example is also included in the packaged SDK.
 
-The Kinemium shared library exposes the engine, instance tree, Luau runtime, physics, rendering, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2`; the header records ABI minor version `13` for SDK/API tracking.
+The Kinemium shared library exposes the engine, instance tree, Luau runtime, physics, rendering, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2`; the header records ABI minor version `14` for SDK/API tracking.
 
 `Kinemium_Value` carries nil, boolean, double, exact 64-bit integer, string, Vector3, Color3, and Instance values. `Color3` uses the `vector` triple as RGB; `Integer` uses the `integer` member. The generic `Kinemium_HandleGetValue` / `Kinemium_HandleSetValue` functions support typed property access, with a caller-owned buffer for copied string results.
 
@@ -136,6 +136,8 @@ The generated `dist/kinemium/` contains:
 - `include/kinemium.h`
 - `include/kinemium_game.h` (optional native game-library entry point)
 - `include/kinemium_plugin.h` (native plugin ABI for `NativePluginLoader`)
+- `include/kinemium_plugin_host.c` (compile into native plugins; needed on Windows)
+- `include/kinemium_worker_plugin.h` (isolated worker plugin ABI)
 - `include/kinemium_runtime.h` and `include/kinemium_runtime_symbols.h`
 - Linux: `lib/libkinemium.so`, `lib/libkinemium_static.a`, and `lib/libGameNetworkingSockets.so`.
 - macOS: `lib/libkinemium.dylib` and `lib/libkinemium_static.a`, with `lib/libGameNetworkingSockets.dylib` when present.
@@ -323,6 +325,10 @@ if (!Kinemium_PhysicsSetBackend(ctx, &backend)) {
 When this backend is active, the regular 3D Part velocity, mass, impulse, collision-filter, and Kinemium_Raycast APIs are dispatched to these callbacks. The engine does not run its Jolt constraint step while the custom backend is active: version 2 gives the plugin each live Constraint handle before step, but the plugin must implement the actual joint solver in its own backend. Built-in constraint properties (for example HingeConstraint limits/motors, SpringConstraint stiffness, RopeConstraint length, and Attachment0/Attachment1) are readable and writable through Kinemium_HandleGetDynamic* / Kinemium_HandleSetDynamic* APIs. Kinemium_PhysicsFireTouched(ctx, part, other) lets the solver raise BasePart.Touched on contact entry; it expects valid BasePart handles from the same context, and both parts must have CanTouch enabled. Call it for each side that should receive the event. Call Kinemium_PhysicsClearBackend to return to Jolt, or let the native plugin unload—the loader unregisters its backend before unloading the plugin library. Kinemium_PhysicsHasBackend reports whether a backend is active.
 
 This replaces 3D BasePart and Constraint simulation only when the plugin registers the version-2 descriptor. Constraint handles/configuration are exposed, but the native plugin supplies the joint solver; Kinemium does not translate built-in constraints into a plugin-specific representation automatically. Jolt is still built and initialized as the fallback. Other engine subsystems that directly depend on Jolt (including character controllers, soft bodies/cloth, terrain and camera/pathfinding collision queries) are not yet implemented through this backend contract. Workspace2D remains Box2D-controlled. Native plugins execute trusted in-process code, and this backend cannot be registered from an isolated worker extension; use execution: trusted-in-process.
+
+### 3D scene rendering
+
+Draw meshes through the engine's renderer with `Kinemium_SceneSetRenderCallback` and `Kinemium_SceneDraw`, and read the rendered scene as RGBA pixels with `Kinemium_SceneReadPixels`. See [3D scene rendering](/docs/native-sdk/scene-rendering).
 
 ### GPUCompute for custom C/C++ renderers
 

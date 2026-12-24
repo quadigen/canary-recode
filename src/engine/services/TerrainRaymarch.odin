@@ -40,7 +40,7 @@ terrain_queue_raymarch_neighbors :: proc(service: ^Terrain, chunk: ^Terrain_Chun
 						for z in 0 ..< (dz == 1 ? 1 : TERRAIN_CHUNK_SIZE) {
 							i := (x * TERRAIN_CHUNK_SIZE + y) * TERRAIN_CHUNK_SIZE + z
 							if data.occupancy[i] >= service.iso_level &&
-							   !terrain_material_is_liquid(data.material[i]) {
+							   !terrain_material_is_liquid(enums.Material(data.material[i])) {
 								terrain_mark_chunk_dirty(service, key)
 								added = true
 								continue neighbor_z

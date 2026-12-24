@@ -22,6 +22,7 @@ Listener :: struct {
 	actor_id:          u64,
 	parallel:          bool,
 	plugin_context_id: string,
+	plugin_generation: u32,
 	native:            Native_Listener_Fn,
 	native_ctx:        rawptr,
 	connection:        ^KinemiumConnection,
@@ -35,6 +36,7 @@ Waiter :: struct {
 	actor_id:          u64,
 	parallel:          bool,
 	plugin_context_id: string,
+	plugin_generation: u32,
 	session:           u32,
 }
 
@@ -77,6 +79,7 @@ Registry :: struct {
 	),
 	schedule_ctx:       rawptr,
 	session:            u32,
+	plugin_generations: map[string]u32,
 }
 
 Thread_Session :: proc(registry: ^Registry, L: ^vm.State) -> u32 {
@@ -95,6 +98,31 @@ Begin_Session :: proc(registry: ^Registry) {
 	if registry == nil {return}
 	registry.session += 1
 	if registry.session == 0 {registry.session = 1}
+}
+
+Plugin_Generation :: proc(registry: ^Registry, plugin_id: string) -> u32 {
+	if registry == nil || plugin_id == "" || len(registry.plugin_generations) == 0 {return 0}
+	return registry.plugin_generations[plugin_id]
+}
+
+Expire_Plugin :: proc(registry: ^Registry, plugin_id: string) {
+	if registry == nil || plugin_id == "" {return}
+	if plugin_id in registry.plugin_generations {
+		registry.plugin_generations[plugin_id] += 1
+	} else {
+		registry.plugin_generations[strings.clone(plugin_id)] = 1
+	}
+}
+
+plugin_expired :: proc(registry: ^Registry, plugin_id: string, generation: u32) -> bool {
+	return plugin_id != "" && generation != Plugin_Generation(registry, plugin_id)
+}
+
+listener_expired :: proc(registry: ^Registry, listener: Listener) -> bool {
+	return(
+		Session_Expired(registry, listener.session) ||
+		plugin_expired(registry, listener.plugin_context_id, listener.plugin_generation) \
+	)
 }
 
 signal_has_internal_fire_capability :: proc(L: ^vm.State) -> bool {
@@ -138,7 +166,7 @@ expire_session_listeners :: proc(signal: ^Signal) {
 	registry := signal.registry
 	expired := false
 	for listener in signal.listeners {
-		if Session_Expired(registry, listener.session) {
+		if listener_expired(registry, listener) {
 			expired = true
 			break
 		}
@@ -146,7 +174,7 @@ expire_session_listeners :: proc(signal: ^Signal) {
 	if !expired {return}
 	write := 0
 	for listener in signal.listeners {
-		if Session_Expired(registry, listener.session) {
+		if listener_expired(registry, listener) {
 			detach_listener(signal, listener)
 		} else {
 			signal.listeners[write] = listener
@@ -262,6 +290,7 @@ Connect_Lua :: proc(
 			actor_id = vm.ThreadActor(L),
 			parallel = parallel,
 			plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
+			plugin_generation = Plugin_Generation(signal.registry, vm.ThreadPluginContext(L)),
 			session = Thread_Session(signal.registry, L),
 		},
 	)
@@ -410,7 +439,8 @@ signal_fire_arguments :: proc(
 			vm.ReleaseValue(registry.L, waiter.thread_ref)
 			continue
 		}
-		if Session_Expired(registry, waiter.session) {
+		if Session_Expired(registry, waiter.session) ||
+		   plugin_expired(registry, waiter.plugin_context_id, waiter.plugin_generation) {
 			delete(waiter.plugin_context_id)
 			vm.ReleaseValue(registry.L, waiter.thread_ref)
 			continue
@@ -552,6 +582,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 				actor_id = vm.ThreadActor(L),
 				parallel = vm.ThreadIsParallel(L),
 				plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
+				plugin_generation = Plugin_Generation(signal.registry, vm.ThreadPluginContext(L)),
 				session = Thread_Session(signal.registry, L),
 			},
 		)
@@ -781,6 +812,9 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 Registry_Destroy :: proc(registry: ^Registry) {
 	if registry == nil {return}
 	for signal in registry.free_signals {free(signal)}
+	for plugin_id in registry.plugin_generations {delete(plugin_id)}
+	delete(registry.plugin_generations)
+	registry.plugin_generations = nil
 	delete(registry.free_signals)
 	registry.free_signals = nil
 	registry.L = nil

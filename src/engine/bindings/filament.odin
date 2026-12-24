@@ -121,9 +121,14 @@ KineFilamentShaderCompile :: struct {}
 
 
 foreign kine_filament {
+	Kine_Image_Decode :: proc(data: rawptr, size: uint, width, height: ^i32) -> [^]u8 ---
+	Kine_Image_DecodeFile :: proc(path: cstring, width, height: ^i32) -> [^]u8 ---
+	Kine_Image_Info :: proc(data: rawptr, size: uint, width, height: ^i32) -> bool ---
+	Kine_Image_Free :: proc(pixels: [^]u8) ---
 
 
 	Kine_Filament_Shader_Destroy :: proc(shader: ^KineFilamentShader) ---
+	Kine_Filament_Shader_Share :: proc(source: ^KineFilamentShader) -> ^KineFilamentShader ---
 
 
 	Kine_Filament_Shader_SetUniform :: proc(shader: ^KineFilamentShader, name: cstring, values: ^f32, valueCount: i32) -> bool ---
@@ -165,6 +170,7 @@ KINE_FILAMENT_DRAW_CULLING :: (1 << 2)
 
 KINE_FILAMENT_DRAW_WORLD_POSITION :: (1 << 3)
 KINE_FILAMENT_DRAW_SNOW_MOVER :: (1 << 4)
+KINE_FILAMENT_DRAW_NO_GRASS :: (1 << 5)
 
 KineFilamentDrawItem :: struct {
 	mesh:          ^KineFilamentMesh,
@@ -269,6 +275,32 @@ KineFilamentParticleItem :: struct {
 	worldPosition: [3]f64,
 }
 
+KineFilamentParticleStyle :: struct {
+	mesh:           ^KineFilamentMesh,
+	base_texture:   ^KineFilamentTex,
+	detail_texture: ^KineFilamentTex,
+	warp_texture:   ^KineFilamentTex,
+	shader:         ^KineFilamentShader,
+	softness:       f32,
+	light_influence: f32,
+	distortion:     f32,
+	material_kind:  i32,
+}
+
+KineFilamentMirrorItem :: struct {
+	id:           u64,
+	position:     [3]f64,
+	right:        [3]f32,
+	up:           [3]f32,
+	normal:       [3]f32,
+	size:         [2]f32,
+	tint:         [3]f32,
+	reflectivity: f32,
+	resolution:   f32,
+	shadows:      u32,
+	reserved:     u32,
+}
+
 KineFilamentParticleFxItem :: struct {
 	particle: KineFilamentParticleItem,
 	fx:       [16]f32,
@@ -345,6 +377,9 @@ KINE_MAT_FADE :: 14
 KINE_MAT_NEON_FADE :: 15
 KINE_MAT_FOLIAGE :: 16
 KINE_MAT_PARTICLE_FX :: 17
+KINE_MAT_PARTICLE_LIT :: 18
+KINE_MAT_PARTICLE_DISTORT :: 19
+KINE_MAT_DISTORTION :: 20
 
 
 KINE_GIZMO_AXIS_NONE :: 0
@@ -432,6 +467,8 @@ foreign kine_filament {
 	Kine_Filament_SetAdaptiveShadowResolution :: proc(ctx: ^KineFilamentContext, enabled: bool) ---
 	Kine_Filament_GetEffectiveShadowMapSize :: proc(ctx: ^KineFilamentContext) -> u32 ---
 	Kine_Filament_ReportFrameTiming :: proc(ctx: ^KineFilamentContext, seconds: f32, presentSeconds: f32) ---
+	Kine_Filament_SetTargetFrameRate :: proc(ctx: ^KineFilamentContext, hz: f32) ---
+	Kine_Filament_GetGpuFrameSeconds :: proc(ctx: ^KineFilamentContext) -> f32 ---
 
 
 	Kine_Filament_GetColorTextureId :: proc(ctx: ^KineFilamentContext) -> i32 ---
@@ -820,6 +857,10 @@ foreign kine_filament {
 	Kine_Filament_DrawParticles :: proc(ctx: ^KineFilamentContext, texture: ^KineFilamentTex, items: ^KineFilamentParticleItem, itemCount: u32, uvScaleX: f32, uvScaleY: f32, uvOffsetX: f32, uvOffsetY: f32, castShadows: bool, culling: bool) ---
 
 	Kine_Filament_DrawParticleEffects :: proc(ctx: ^KineFilamentContext, baseTexture, detailTexture, warpTexture: ^KineFilamentTex, items: ^KineFilamentParticleFxItem, itemCount: u32) ---
+	Kine_Filament_DrawStyledParticles :: proc(ctx: ^KineFilamentContext, style: ^KineFilamentParticleStyle, items: ^KineFilamentParticleFxItem, itemCount: u32) ---
+	Kine_Filament_DrawDistortion :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, transform: ^f32, worldPosition: ^f64, tint: ^f32, opacity, strength, noiseScale, speed, edgeFade: f32, rounded: bool) ---
+	Kine_Filament_SetMirrors :: proc(ctx: ^KineFilamentContext, items: ^KineFilamentMirrorItem, count: u32) ---
+	Kine_Filament_GetActiveMirrorCount :: proc(ctx: ^KineFilamentContext) -> u32 ---
 
 
 	Kine_Filament_DrawMeshOutline :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, r: f32, g: f32, b: f32, thickness: f32, mat4: ^f32) -> i32 ---
@@ -878,6 +919,9 @@ foreign kine_filament {
 
 
 	Kine_Filament_ReadPixels :: proc(ctx: ^KineFilamentContext, outPixels: rawptr) -> i32 ---
+	Kine_Filament_SceneCapture_Request :: proc(ctx: ^KineFilamentContext) -> bool ---
+	Kine_Filament_SceneCapture_Info :: proc(ctx: ^KineFilamentContext, width, height: ^i32, serial: ^u64) -> bool ---
+	Kine_Filament_SceneCapture_Copy :: proc(ctx: ^KineFilamentContext, output: rawptr, capacity: u64) -> bool ---
 
 
 	Kine_Filament_GetWidth :: proc(ctx: ^KineFilamentContext) -> i32 ---

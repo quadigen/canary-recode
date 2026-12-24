@@ -555,6 +555,8 @@ Render_2D :: proc(
 		world := cast(^Workspace2D)world_object
 		world.width, world.height = ctx.viewport_width, ctx.viewport_height
 	}
+	previous_snap := guilib.setPixelSnap(r.SkiaSurface, false)
+	defer guilib.setPixelSnap(r.SkiaSurface, previous_snap)
 	guilib.save(r.SkiaSurface)
 	defer guilib.restore(r.SkiaSurface)
 	guilib.clipRect(r.SkiaSurface, viewport)

@@ -367,7 +367,7 @@ user_input_touch_size :: proc(window_id: sdl3.WindowID = 0) -> [2]f32 {
 	if window == nil {window = sdl3.GetMouseFocus()}
 	if window == nil {return {}}
 	w, h: i32
-	if !sdl3.GetWindowSize(window, &w, &h) {return {}}
+	if !sdl3.GetWindowSizeInPixels(window, &w, &h) {return {}}
 	size := [2]f32{f32(w), f32(h)}
 	scale := sdl3.UI_Scale
 	if abs(scale - 1) > 0.0001 {

@@ -81,6 +81,7 @@ Restore_Map :: proc(
 		&service_properties,
 		scenes_out,
 		start_out,
+		&registry.missing_map_classes,
 	)
 	if root == nil || !serializer.Error_Is_None(err) {
 		if clear_assets {assetstore.Clear()}

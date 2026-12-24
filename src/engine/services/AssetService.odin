@@ -4,7 +4,7 @@ package services
 import "core:c"
 import "core:fmt"
 import "core:strings"
-import stb "vendor:stb/image"
+import stb "../imagecodec"
 
 import assetstore "../assetstore"
 import classes "../classes"

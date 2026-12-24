@@ -193,13 +193,14 @@ replication_read_cframe :: proc(reader: ^Replication_Reader) -> datatypes.CFrame
 Replication_Terrain_Subtype_Header: u8 = 0
 Replication_Terrain_Subtype_Batch: u8 = 1
 Replication_Terrain_Subtype_End: u8 = 2
+Replication_Terrain_Subtype_Stream: u8 = 3
 
 
 Replication_Terrain_Max_Cells: u32 = 4096
 Replication_Terrain_Max_Total_Cells: u32 = 4 * 1024 * 1024
 
 
-Replication_Terrain_Max_Coordinate: i32 = 16000
+Replication_Terrain_Max_Coordinate: i32 = TERRAIN_STREAM_CELL_LIMIT
 
 
 replication_put_u16 :: proc(bytes: ^[dynamic]u8, value: u16) {
@@ -263,6 +264,92 @@ encode_terrain_batch :: proc(bytes: ^[dynamic]u8, cells: []Terrain_Cell_Record) 
 		replication_put_fixed16(bytes, cell.water)
 		append(bytes, cell.variant)
 	}
+}
+
+
+terrain_stream_wire_floats :: proc(config: ^Terrain_Stream_Config) -> [17]^f32 {
+	o := &config.gen
+	return {
+		&o.voxel_size,
+		&o.sea_level,
+		&o.base_height,
+		&o.mountain_height,
+		&o.hill_height,
+		&o.snow_line,
+		&o.min_y,
+		&o.max_y,
+		&o.feature_scale,
+		&o.cave_size,
+		&o.sdf_scale,
+		&o.sdf_gain,
+		&o.sdf_lacunarity,
+		&o.sdf_amplitude,
+		&o.sdf_blend,
+		&o.sdf_rock_size,
+		&o.sdf_rock_density,
+	}
+}
+
+encode_terrain_stream :: proc(bytes: ^[dynamic]u8, terrain: ^Terrain) {
+	append(bytes, Replication_Terrain_Subtype_Stream)
+	if terrain.stream == nil {
+		append(bytes, 0)
+		return
+	}
+	append(bytes, 1)
+	config := terrain.stream.config
+	seed := transmute(u64)config.gen.seed
+	replication_put_u32(bytes, u32(seed >> 32))
+	replication_put_u32(bytes, u32(seed & 0xffffffff))
+	for value in terrain_stream_wire_floats(&config) {replication_put_f32(bytes, value^)}
+	replication_put_f32(bytes, f32(config.radius))
+	replication_put_f32(bytes, f32(config.view_distance))
+	replication_put_f32(bytes, f32(config.collision_radius))
+	flags: u8
+	if config.gen.caves {flags |= 1}
+	if config.gen.overhangs {flags |= 2}
+	if config.gen.biomes {flags |= 4}
+	if config.gen.sdf_style {flags |= 8}
+	if terrain.flat_shading {flags |= 16}
+	append(bytes, flags, u8(config.gen.sdf_octaves), u8(config.gen.sdf_material))
+}
+
+decode_terrain_stream :: proc(
+	reader: ^Replication_Reader,
+) -> (
+	config: Terrain_Stream_Config,
+	active: bool,
+	ok: bool,
+) {
+	config = terrain_default_stream_config()
+	active = replication_read_u8(reader) != 0
+	if !reader.valid || !active {return config, active, reader.valid}
+	high := u64(replication_read_u32(reader))
+	low := u64(replication_read_u32(reader))
+	config.gen.seed = transmute(i64)(high << 32 | low)
+	for value in terrain_stream_wire_floats(&config) {value^ = replication_read_f32(reader)}
+	radius := replication_read_f32(reader)
+	view_distance := replication_read_f32(reader)
+	collision_radius := replication_read_f32(reader)
+	flags := replication_read_u8(reader)
+	config.gen.sdf_octaves = int(replication_read_u8(reader))
+	config.gen.sdf_material = enums.Material(replication_read_u8(reader))
+	if !reader.valid ||
+	   !physics_finite_f32(radius) ||
+	   !physics_finite_f32(view_distance) ||
+	   !physics_finite_f32(collision_radius) {
+		reader.valid = false
+		return config, false, false
+	}
+	config.radius = f64(radius)
+	config.view_distance = f64(view_distance)
+	config.collision_radius = f64(collision_radius)
+	config.gen.caves = flags & 1 != 0
+	config.gen.overhangs = flags & 2 != 0
+	config.gen.biomes = flags & 4 != 0
+	config.gen.sdf_style = flags & 8 != 0
+	config.gen.flat_shading = flags & 16 != 0
+	return config, true, true
 }
 
 

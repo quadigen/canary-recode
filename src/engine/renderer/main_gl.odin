@@ -154,38 +154,12 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		return true
 	}
 
-	update_mouse_scale_gl :: proc(renderer: ^RendererObject, window: ^sdl3.Window) {
-		if renderer == nil || window == nil {return}
-
-		pixel_width, pixel_height: i32
-		if !sdl3.GetWindowSizeInPixels(window, &pixel_width, &pixel_height) {return}
-
-		logical_width, logical_height: i32
-		if !sdl3.GetWindowSize(window, &logical_width, &logical_height) {return}
-		if logical_width <= 0 || logical_height <= 0 {return}
-
-		scale := [2]f32 {
-			f32(pixel_width) / f32(logical_width),
-			f32(pixel_height) / f32(logical_height),
-		}
-		if renderer.MouseScale == scale {return}
-
-		renderer.MouseScale = scale
-		fmt.eprintln(
-			"Kinemium: mouse density ",
-			scale[0],
-			"x",
-			scale[1],
-			" (logical ",
-			logical_width,
-			"x",
-			logical_height,
-			", pixels ",
-			pixel_width,
-			"x",
-			pixel_height,
-			")",
-		)
+	update_mouse_scale_gl :: proc(renderer: ^RendererObject, window: ^sdl3.Window) -> bool {
+		if renderer == nil || window == nil {return false}
+		renderer.MouseScale = {1, 1}
+		if !sdl3.Update_Pixel_Density(window) {return false}
+		fmt.eprintln("Kinemium: pixel density ", sdl3.Pixel_Density)
+		return true
 	}
 
 	apply_viewport_rect_gl :: proc(renderer: ^RendererObject) {
@@ -230,7 +204,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		}
 		sdl3.Reset_UI_Scale()
 		if renderer.UI_Scale_Override > 0 {
-			sdl3.UI_Scale = clamp(renderer.UI_Scale_Override, f32(0.5), f32(3))
+			sdl3.Set_UI_Scale(clamp(renderer.UI_Scale_Override, f32(0.5), f32(3)))
 		}
 		fmt.eprintln("Kinemium: UI scale ", sdl3.UI_Scale)
 		defer sdl3.Quit()
@@ -238,7 +212,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 
 		kineffi.Kine_GL_Compositor_SetDefaultAttributes()
 
-		window_flags := sdl3.WINDOW_OPENGL
+		window_flags := sdl3.WINDOW_OPENGL | sdl3.WINDOW_HIGH_PIXEL_DENSITY
 		if !renderer.Window_Lock_Size {window_flags |= sdl3.WINDOW_RESIZABLE}
 		if renderer.Window_Fullscreen {window_flags |= sdl3.WINDOW_FULLSCREEN}
 		if renderer.Window_Borderless {window_flags |= sdl3.WINDOW_BORDERLESS}
@@ -264,6 +238,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 			time.duration_milliseconds(time.tick_since(startup_started)),
 		)
 		_ = sdl3.GetWindowSizeInPixels(window, &width, &height)
+		_ = update_mouse_scale_gl(renderer, window)
 
 		compositor := kineffi.Kine_GL_Compositor_CreateForSDLWindow(window, width, height)
 		if compositor == nil || kineffi.Kine_GL_Compositor_IsReady(compositor) == 0 {
@@ -307,6 +282,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		running := true
 		drawable := true
 		frame_deadline: u64
+		applied_fps := -1
 
 		tracy.SetThreadName("Main/Render")
 
@@ -361,6 +337,9 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 			pixel_width, pixel_height: i32
 			_ = sdl3.GetWindowSizeInPixels(window, &pixel_width, &pixel_height)
 			if pixel_width <= 0 || pixel_height <= 0 {sdl3.Delay(10); continue}
+			if update_mouse_scale_gl(renderer, window) && renderer.OnResize != nil {
+				renderer.OnResize(renderer.UserData, frame_width, frame_height)
+			}
 			if pixel_width != frame_width || pixel_height != frame_height {
 				if !native_compositor.resize_settled(
 					&resize_state,
@@ -394,6 +373,15 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 				if renderer.FrameLimitFPS != nil {
 					fps = renderer.FrameLimitFPS(renderer.UserData)
 				}
+				if fps != applied_fps {
+					applied_fps = fps
+					kineffi.Kine_Filament_SetTargetFrameRate(filament, f32(fps))
+					kineffi.Kine_GL_Compositor_SetFrameRate(compositor, f32(fps))
+				}
+				refresh := kineffi.Kine_Filament_GetDisplayRefreshRate(filament)
+				if refresh >= 20 && f32(fps) >= refresh * 0.97 && f32(fps) <= refresh * 1.03 {
+					when #config(KINE_ANDROID, false) {fps = 0}
+				}
 				frame_interval = native_compositor.frame_interval_ns(fps)
 				if frame_interval > 0 {
 					wait_ns := native_compositor.frame_wait_ns(sdl3.GetTicksNS(), frame_deadline)
@@ -417,7 +405,6 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 			if !renderer.ViewportRect_Host {
 				set_viewport_rect_gl(renderer, 0, 0, frame_width, frame_height, false)
 			}
-			update_mouse_scale_gl(renderer, window)
 			sdl3.update_ui_safe_area(window)
 
 			now := sdl3.GetTicksNS()
@@ -578,6 +565,13 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 			}
 			renderer.Ready = true
 			renderer.SkiaSurface = nil
+			if rendered_3d {
+				kineffi.Kine_Filament_ReportFrameTiming(
+					filament,
+					f32(sdl3.GetTicksNS() - now) / 1_000_000_000.0,
+					0,
+				)
+			}
 
 			tracy.FrameMark()
 		}

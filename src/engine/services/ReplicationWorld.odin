@@ -88,6 +88,7 @@ replication_forget_peer_entity :: proc(connection: ^Replication_Peer, id: u32) {
 		connection.attachment_generation += 1
 	}
 	delete_key(&connection.script_sources, id)
+	replication_clear_scatter_send(connection, id)
 	if connection.script_send.id == id {replication_clear_script_send(&connection.script_send)}
 	delete_key(&connection.metadata_revisions, u64(id))
 	remote_player_key := REPLICATION_METADATA_REMOTE_PLAYER_BASE + u64(id)
@@ -327,6 +328,7 @@ replication_schema :: proc(
 		if descriptor != nil &&
 		   !classes.Custom_Property_Replicates(descriptor.info, property) {continue}
 		if class_name == "Sound" && property == "EditableSound" {continue}
+		if class_name == "ScatterModel" && property == "PlacementData" {continue}
 		if class_name == "Humanoid" && property == "SeatPart" {continue}
 		if (class_name == "Seat" || class_name == "VehicleSeat") &&
 		   property == "Occupant" {continue}
@@ -1662,6 +1664,7 @@ replication_initialise_entity :: proc(
 	if sent && script != nil {
 		sent = replication_send_script_source(service, connection, item, script)
 	}
+	if sent {sent = replication_send_scatter(service, connection, item)}
 	if sent && classes.Is_A(item.object, "Part") {
 		// Ownership can be assigned before a peer has this entity in its
 		// known set, so the ordinary ownership broadcast may be missed.
@@ -2212,6 +2215,7 @@ replication_sync :: proc(service: ^ReplicatorService) {
 			   script != nil {
 				_ = replication_send_script_source(service, &connection, item, script)
 			}
+			_ = replication_send_scatter(service, &connection, item)
 			replication_send_character_ack(service, &connection, item.object)
 		}
 

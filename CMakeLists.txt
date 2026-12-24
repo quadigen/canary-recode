@@ -79,7 +79,6 @@ set(KINEMIUM_ODIN_LIBRARY_TARGETS
     kine_luau
     kine_filament_shim
     kine_skia
-    kine_html
     kine_vulkan_compositor
     JoltWrapper
 )

@@ -1420,7 +1420,12 @@ replication_send_terrain :: proc(service: ^ReplicatorService, connection: ^Repli
 		connection.terrain_snapshot_serial = terrain.change_serial
 		connection.terrain_snapshot_epoch = terrain.dirty_epoch
 		terrain.dirty_tracking = true
-		entries := Terrain_Collect_Cells(terrain)
+		entries: [dynamic]Terrain_Cell_Entry
+		if terrain.stream != nil {
+			entries = terrain_stream_collect_edits(terrain)
+		} else {
+			entries = Terrain_Collect_Cells(terrain)
+		}
 		defer delete(entries)
 		sort.quick_sort_proc(entries[:], replication_cell_entry_compare)
 		connection.terrain_snapshot_cells = make([dynamic]Terrain_Cell_Record, 0, len(entries))
@@ -1449,6 +1454,18 @@ replication_send_terrain :: proc(service: ^ReplicatorService, connection: ^Repli
 	payload: [dynamic]u8
 	defer delete(payload)
 	if !connection.terrain_snapshot_header {
+		if terrain.stream != nil || connection.terrain_stream_sent {
+			encode_terrain_stream(&payload, terrain)
+			if !replication_send(
+				service,
+				connection.peer,
+				Replication_Kind_Terrain,
+				payload[:],
+				true,
+			) {return}
+			connection.terrain_stream_sent = terrain.stream != nil
+			clear(&payload)
+		}
 		append(&payload, Replication_Terrain_Subtype_Header)
 		replication_put_u32(&payload, u32(len(cells)))
 		replication_put_f32(&payload, terrain.voxel_size)
@@ -1559,6 +1576,17 @@ replication_receive_terrain :: proc(
 	terrain := cast(^Terrain)terrain_object
 	if terrain == nil {reader.valid = false; return}
 
+	if subtype == Replication_Terrain_Subtype_Stream {
+		config, active, ok := decode_terrain_stream(reader)
+		if !ok {return}
+		if active {
+			Terrain_Start_Streaming(terrain, config)
+		} else if terrain.stream != nil {
+			terrain_clear(terrain, terrain.renderer)
+		}
+		return
+	}
+
 	if subtype == Replication_Terrain_Subtype_Header {
 		voxel_size, iso_level, draw_version, declared, ok := decode_terrain_header(reader)
 		if !ok {return}
@@ -1596,7 +1624,12 @@ replication_receive_terrain :: proc(
 			service.terrain_rejections += 1
 			return
 		}
-		if terrain.voxel_size != service.terrain_pending_voxel_size ||
+		if terrain.stream != nil {
+			if terrain.iso_level != service.terrain_pending_iso_level {
+				terrain.iso_level = service.terrain_pending_iso_level
+				terrain_mark_all_dirty(terrain)
+			}
+		} else if terrain.voxel_size != service.terrain_pending_voxel_size ||
 		   terrain.iso_level != service.terrain_pending_iso_level {
 			terrain_clear(terrain, terrain.renderer)
 			terrain.voxel_size = service.terrain_pending_voxel_size
@@ -2111,6 +2144,8 @@ replication_receive :: proc(
 		replication_receive_deformable(service, peer, &reader)
 	case Replication_Kind_Script_Source:
 		replication_receive_script_source(service, L, peer, &reader)
+	case Replication_Kind_Scatter:
+		replication_receive_scatter(service, peer, &reader)
 	case Replication_Kind_Metadata:
 		replication_receive_metadata(service, L, peer, &reader)
 	case Replication_Kind_Scene_Ready:

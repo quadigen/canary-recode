@@ -50,6 +50,7 @@ Physics_Step_Cloth :: proc(service: ^Physics, workspace: ^Workspace, delta_time:
 			for _, id in service.terrain_bodies {
 				if id != kineffi.JPH_BODY_ID_INVALID {append(candidates, id)}
 			}
+			for id in service.scatter.parts {append(candidates, id)}
 			for body in service.bodies {
 				part := cast(^classes.Part)body.object
 				if part != nil &&

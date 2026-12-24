@@ -193,38 +193,12 @@ when !#config(KINE_ANDROID, false) {
 	}
 
 
-	update_mouse_scale :: proc(renderer: ^RendererObject, window: ^sdl3.Window) {
-		if renderer == nil || window == nil {return}
-
-		pixel_width, pixel_height: i32
-		if !sdl3.GetWindowSizeInPixels(window, &pixel_width, &pixel_height) {return}
-
-		logical_width, logical_height: i32
-		if !sdl3.GetWindowSize(window, &logical_width, &logical_height) {return}
-		if logical_width <= 0 || logical_height <= 0 {return}
-
-		scale := [2]f32 {
-			f32(pixel_width) / f32(logical_width),
-			f32(pixel_height) / f32(logical_height),
-		}
-		if renderer.MouseScale == scale {return}
-
-		renderer.MouseScale = scale
-		fmt.eprintln(
-			"Kinemium: mouse density ",
-			scale[0],
-			"x",
-			scale[1],
-			" (logical ",
-			logical_width,
-			"x",
-			logical_height,
-			", pixels ",
-			pixel_width,
-			"x",
-			pixel_height,
-			")",
-		)
+	update_mouse_scale :: proc(renderer: ^RendererObject, window: ^sdl3.Window) -> bool {
+		if renderer == nil || window == nil {return false}
+		renderer.MouseScale = {1, 1}
+		if !sdl3.Update_Pixel_Density(window) {return false}
+		fmt.eprintln("Kinemium: pixel density ", sdl3.Pixel_Density)
+		return true
 	}
 
 	apply_viewport_rect :: proc(renderer: ^RendererObject) {
@@ -271,14 +245,14 @@ when !#config(KINE_ANDROID, false) {
 		}
 		sdl3.Reset_UI_Scale()
 		if renderer.UI_Scale_Override > 0 {
-			sdl3.UI_Scale = clamp(renderer.UI_Scale_Override, f32(0.5), f32(3))
+			sdl3.Set_UI_Scale(clamp(renderer.UI_Scale_Override, f32(0.5), f32(3)))
 		}
 		defer sdl3.Quit()
 
 		name := strings.clone_to_cstring(windowName)
 		defer delete(name)
 
-		window_flags := sdl3.WINDOW_VULKAN
+		window_flags := sdl3.WINDOW_VULKAN | sdl3.WINDOW_HIGH_PIXEL_DENSITY
 		if !renderer.Window_Lock_Size {window_flags |= sdl3.WINDOW_RESIZABLE}
 		if renderer.Window_Fullscreen {window_flags |= sdl3.WINDOW_FULLSCREEN}
 		if renderer.Window_Borderless {window_flags |= sdl3.WINDOW_BORDERLESS}
@@ -303,6 +277,7 @@ when !#config(KINE_ANDROID, false) {
 			time.duration_milliseconds(time.tick_since(startup_started)),
 		)
 		_ = sdl3.GetWindowSizeInPixels(window, &width, &height)
+		_ = update_mouse_scale(renderer, window)
 
 		use_native_compositor := !#config(KINE_ANDROID, false)
 		window_id := u32(sdl3.GetWindowID(window))
@@ -589,6 +564,9 @@ when !#config(KINE_ANDROID, false) {
 			pixel_width, pixel_height: i32
 			_ = sdl3.GetWindowSizeInPixels(window, &pixel_width, &pixel_height)
 			if pixel_width <= 0 || pixel_height <= 0 {sdl3.Delay(10); continue}
+			if update_mouse_scale(renderer, window) && renderer.OnResize != nil {
+				renderer.OnResize(renderer.UserData, frame_width, frame_height)
+			}
 			if pixel_width != requested_width ||
 			   pixel_height != requested_height ||
 			   kineffi.Kine_VulkanCompositor_NeedsResize(compositor) != 0 {
@@ -663,7 +641,6 @@ when !#config(KINE_ANDROID, false) {
 			if !renderer.ViewportRect_Host {
 				set_viewport_rect(renderer, 0, 0, frame_width, frame_height, false)
 			}
-			update_mouse_scale(renderer, window)
 
 			now := sdl3.GetTicksNS()
 			delta_time := min(f32(now - previous_ticks) / 1_000_000_000.0, 0.1)

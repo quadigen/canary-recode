@@ -239,7 +239,13 @@ Script_Common_Set_Enabled :: proc(common: ^Script_Common, enabled: bool) -> bool
 	return restart
 }
 
-Script_Apply_Environment :: proc(L: ^vm.State, object: ^Object) -> bool {
+Script_Plugin_Provider: proc(data_model: rawptr) -> ^Object
+
+Script_Apply_Environment :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	data_model: rawptr = nil,
+) -> bool {
 	if L == nil || object == nil {
 		return false
 	}
@@ -248,6 +254,17 @@ Script_Apply_Environment :: proc(L: ^vm.State, object: ^Object) -> bool {
 
 	Push_Object(L, object)
 	vm.SetField(L, -2, "script")
+
+	if common := Script_Common_Of(object);
+	   common != nil &&
+	   common.plugin_security &&
+	   data_model != nil &&
+	   Script_Plugin_Provider != nil {
+		if plugin := Script_Plugin_Provider(data_model); plugin != nil {
+			Push_Object(L, plugin)
+			vm.SetField(L, -2, "plugin")
+		}
+	}
 
 	vm.NewTable(L, 0, 2)
 	vm.PushGlobals(L)

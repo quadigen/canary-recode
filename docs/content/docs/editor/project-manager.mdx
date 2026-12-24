@@ -72,7 +72,17 @@ A new project folder contains:
 
 It also holds the game's render defaults: **VSync**, **Max Frame Rate**, **Renderer Backend** (Vulkan or OpenGL, chosen when the game starts), and **Potato Mode** (extremely low quality rendering for weak devices). Playtests and exported builds start with these values, and scripts can change VSync, the frame-rate cap, and Potato Mode at runtime through [RenderSettings](/docs/services/RenderSettings).
 
-**Native Extensions** manages native plugins for this project.
+**Native Extensions** lists the extensions installed on this computer and controls which ones run in this project.
+
+- **Turning one on** shows its publisher, permissions, and execution mode, and asks for your approval.
+- **Your approval is saved on your computer, not in the project.** It covers the extension's exact files. Kinemium asks again when those files change, and when you open a shared project that uses an extension you haven't approved for it.
+- **Uninstall** removes the extension from your computer, along with its settings and your approvals. Files the extension saved itself are kept.
+
+A project still opens when one of its extensions can't run. Kinemium tells you why, and you can approve it, install it, retry, or turn it off.
+
+While the map has objects from an extension that isn't loaded, they appear as Folders, and saving and autosave are paused so the originals aren't overwritten. Loading the extension reloads the map from its last save. Turning the extension off lets you save again, but those objects stay Folders.
+
+If an extension stops a project from opening properly, right-click the project in the project manager and choose **Open Without Native Extensions**, or start the editor with `--project <folder> --no-native-extensions`.
 
 ## Export Game
 

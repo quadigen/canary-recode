@@ -77,6 +77,10 @@ ParticleEmitter2D :: struct {
 	draw_commands:   [dynamic]kineffi.KineSkiaParticleDraw,
 	emission_credit: f32,
 	next_seed:       u32,
+	draw_states:     [dynamic]kineffi.KineSkiaParticleState,
+	shader:          Runtime_Shader,
+	compiled_shader: ^kineffi.KineSkiaRuntimeShader,
+	shader_time:     f32,
 }
 
 particle_emitter2d_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -167,6 +171,11 @@ particle_emitter2d_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) 
 	datatypes.NumberSequence_Destroy(emitter.transparency)
 	delete(emitter.particles)
 	delete(emitter.draw_commands)
+	delete(emitter.draw_states)
+	Runtime_Shader_Destroy(&emitter.shader)
+	if emitter.compiled_shader != nil {
+		kineffi.Kine_Skia_RuntimeShader_Destroy(emitter.compiled_shader)
+	}
 	Object_Destroy(object)
 	free(emitter)
 }
@@ -193,6 +202,7 @@ particle_emitter2d_clone :: proc(source, destination: ^Object) {
 	dst.texture_height = 0
 	dst.emission_credit = 0
 	dst.next_seed = src.next_seed
+	Runtime_Shader_Clone(&src.shader, &dst.shader)
 	particle_emitter2d_load_texture(dst)
 }
 
@@ -280,6 +290,12 @@ particle_emitter2d_get :: proc(
 		vm.PushNumber(L, f64(emitter.time_scale))
 	case "Transparency":
 		datatypes.Push_NumberSequence(L, types, emitter.transparency)
+	case "Shader":
+		vm.PushString(L, emitter.shader.source)
+	case "ShaderCompiled":
+		vm.PushBoolean(L, emitter.shader.source != "" && emitter.compiled_shader != nil)
+	case "ShaderError":
+		vm.PushString(L, emitter.shader.last_error)
 	case "ZIndex":
 		vm.PushNumber(L, f64(emitter.zindex))
 	case "Clear", "Emit":
@@ -395,6 +411,11 @@ particle_emitter2d_set :: proc(
 		value := datatypes.NumberSequence_Clone(datatypes.Arg_NumberSequence(L, index, types))
 		datatypes.NumberSequence_Destroy(emitter.transparency)
 		emitter.transparency = value
+	case "Shader":
+		if !particle_shader_set(L, &emitter.shader, index) {return true}
+	case "ShaderCompiled", "ShaderError":
+		_ = vm.RaiseError(L, "Shader status properties are read-only")
+		return true
 	case "ZIndex":
 		emitter.zindex = int(particle_emitter2d_number(L, index, -10000, 10000))
 	case:
@@ -447,7 +468,12 @@ particle_emitter2d_namecall :: proc(
 		gui_invalidate_draw(object)
 		Gui_Render_Mark_Dirty()
 	case:
-		return 0, false
+		result, handled := particle_shader_namecall(L, &emitter.shader, method)
+		if handled && (method == "SetUniform" || method == "RemoveUniform") {
+			gui_invalidate_draw(object)
+			Gui_Render_Mark_Dirty()
+		}
+		return result, handled
 	}
 	return 0, true
 }
@@ -496,8 +522,18 @@ Register_ParticleEmitter2D :: proc(registry: ^Registry) {
 			"TimeScale",
 			"Transparency",
 			"ZIndex",
+			"Shader",
+			"ShaderCompiled",
+			"ShaderError",
 		},
-		methods = []string{"Clear", "Emit"},
+		methods = []string {
+			"Clear",
+			"Emit",
+			"SetUniform",
+			"GetUniform",
+			"GetUniforms",
+			"RemoveUniform",
+		},
 	)
 }
 
@@ -671,6 +707,7 @@ particle_emitter2d_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	emitter := cast(^ParticleEmitter2D)object
 	delta_time := max(f32(0), ctx.delta_time * emitter.time_scale)
 	if delta_time <= 0 {return}
+	emitter.shader_time += delta_time
 	if len(emitter.particles) == 0 && (!emitter.enabled || emitter.rate <= 0) {return}
 
 	center, _, parent_rotation, parent_ok := particle_emitter2d_parent_transform(
@@ -808,14 +845,13 @@ particle_emitter2d_queue_draw :: proc(
 	opacity: f32,
 	frame: int,
 	grid_x, grid_y: int,
+	state: kineffi.KineSkiaParticleState,
+	shaded: bool,
 ) {
-	if emitter.texture_image == nil ||
-	   opacity <= 0 ||
-	   half_size <= 0 ||
-	   emitter.texture_width <= 0 ||
-	   emitter.texture_height <= 0 {
-		return
-	}
+	textured :=
+		emitter.texture_image != nil && emitter.texture_width > 0 && emitter.texture_height > 0
+	if opacity <= 0 || half_size <= 0 || (!textured && !shaded) {return}
+	if shaded {append(&emitter.draw_states, state)}
 	frame_width := f32(emitter.texture_width) / f32(grid_x)
 	frame_height := f32(emitter.texture_height) / f32(grid_y)
 	frame_index := frame % (grid_x * grid_y)
@@ -873,7 +909,8 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 		emitters[j + 1] = current
 	}
 	for emitter in emitters {
-		if emitter.texture_image == nil {continue}
+		shaded := particle_emitter2d_update_shader(emitter)
+		if emitter.texture_image == nil && !shaded {continue}
 		if len(emitter.particles) == 0 {
 			// Keep the GUI uncached while rate-based emission is active. The
 			// first particle may not exist until a later update tick.
@@ -883,6 +920,7 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 		ctx.gui_dynamic = true
 		if emitter.texture_width <= 0 {particle_emitter2d_measure_texture(emitter)}
 		clear(&emitter.draw_commands)
+		clear(&emitter.draw_states)
 		grid := particle_emitter2d_grid(emitter)
 		grid_x := int(grid.X)
 		grid_y := int(grid.Y)
@@ -922,6 +960,12 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 			// The GUI canvas already carries the parent's rotation transform.
 			// Only the particle's local rotation belongs in this draw transform.
 			rotation := particle.rotation
+			state := kineffi.KineSkiaParticleState {
+				age      = age,
+				lifetime = particle.lifetime,
+				seed     = particle_emitter2d_random_signed(particle.variation_seed, 401) * 0.5 + 0.5,
+				time     = emitter.shader_time,
+			}
 			if particle.flipbook_fps <= 0 || frame_count == 1 {
 				frame := particle.flipbook_start % frame_count
 				particle_emitter2d_queue_draw(
@@ -936,6 +980,8 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 					frame,
 					grid_x,
 					grid_y,
+					state,
+					shaded,
 				)
 				continue
 			}
@@ -957,6 +1003,8 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 					frame,
 					grid_x,
 					grid_y,
+					state,
+					shaded,
 				)
 				particle_emitter2d_queue_draw(
 					emitter,
@@ -970,6 +1018,8 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 					next_frame,
 					grid_x,
 					grid_y,
+					state,
+					shaded,
 				)
 			} else {
 				particle_emitter2d_queue_draw(
@@ -984,10 +1034,23 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 					frame,
 					grid_x,
 					grid_y,
+					state,
+					shaded,
 				)
 			}
 		}
-		if len(emitter.draw_commands) > 0 {
+		if shaded {
+			if len(emitter.draw_commands) > 0 {
+				kineffi.Kine_Skia_Surface_DrawShaderParticles(
+					ctx.renderer.SkiaSurface,
+					emitter.compiled_shader,
+					emitter.texture_image,
+					&emitter.draw_commands[0],
+					&emitter.draw_states[0],
+					uintptr(len(emitter.draw_commands)),
+				)
+			}
+		} else if len(emitter.draw_commands) > 0 {
 			kineffi.Kine_Skia_Surface_DrawParticleBatch(
 				ctx.renderer.SkiaSurface,
 				emitter.texture_image,

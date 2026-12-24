@@ -75,6 +75,9 @@ ParticleEmitter_Settings :: struct {
 	warp_scroll_speed_y:   datatypes.NumberSequence,
 	warp_rotation:         datatypes.NumberRange,
 	warp_rot_speed:        datatypes.NumberRange,
+	light_influence:       f32,
+	softness:              f32,
+	distortion:            f32,
 }
 
 ParticleEmitter :: struct {
@@ -93,6 +96,9 @@ ParticleEmitter :: struct {
 	fx_texture_context: ^kineffi.KineFilamentContext,
 	detail_texture_attempted: bool,
 	warp_texture_attempted: bool,
+	shader:          Runtime_Shader,
+	shader_lit:      bool,
+	shader_scene:    bool,
 }
 
 particle_emitter_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -142,6 +148,7 @@ particle_emitter_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	emitter := cast(^ParticleEmitter)object
 	particle_emitter_release_texture(emitter, renderer)
 	particle_emitter_release_effect_textures(emitter, renderer)
+	Runtime_Shader_Destroy(&emitter.shader)
 	delete(emitter.texture)
 	delete(emitter.detail_content.uri)
 	delete(emitter.warp_content.uri)
@@ -190,6 +197,7 @@ particle_emitter_clone :: proc(source, destination: ^Object) {
 	delete(dst.detail_content.uri)
 	delete(dst.warp_content.uri)
 	dst.settings = src.settings
+	Runtime_Shader_Clone(&src.shader, &dst.shader)
 	dst.texture = strings.clone(src.texture)
 	dst.detail_content = datatypes.Content_Clone(src.detail_content)
 	dst.warp_content = datatypes.Content_Clone(src.warp_content)
@@ -294,6 +302,18 @@ particle_emitter_get :: proc(
 		vm.PushNumber(L, f64(emitter.z_offset))
 	case "Texture":
 		vm.PushString(L, emitter.texture)
+	case "LightInfluence":
+		vm.PushNumber(L, f64(emitter.light_influence))
+	case "Softness":
+		vm.PushNumber(L, f64(emitter.softness))
+	case "Distortion":
+		vm.PushNumber(L, f64(emitter.distortion))
+	case "Shader":
+		vm.PushString(L, emitter.shader.source)
+	case "ShaderCompiled":
+		vm.PushBoolean(L, particle_emitter_shader_ready(emitter))
+	case "ShaderError":
+		vm.PushString(L, emitter.shader.last_error)
 	case "Orientation":
 		_ = enums.Push_Item_By_Value(
 			L,
@@ -495,6 +515,16 @@ particle_emitter_set :: proc(
 		emitter.brightness = particle_emitter_number(L, index, 0, 100)
 	case "ZOffset":
 		emitter.z_offset = particle_emitter_number(L, index, -10000, 10000)
+	case "LightInfluence":
+		emitter.light_influence = particle_emitter_number(L, index, 0, 1)
+	case "Softness":
+		emitter.softness = particle_emitter_number(L, index, 0, 100)
+	case "Distortion":
+		emitter.distortion = particle_emitter_number(L, index, 0, 10)
+	case "Shader":
+		particle_shader_set(L, &emitter.shader, index)
+	case "ShaderCompiled", "ShaderError":
+		_ = vm.RaiseError(L, "Shader status properties are read-only")
 	case "Texture":
 		texture := vm.ArgString(L, index)
 		if texture != emitter.texture {
@@ -681,7 +711,7 @@ particle_emitter_namecall :: proc(
 		clear(&emitter.particles)
 		Render_3D_Mark_Dirty()
 	case:
-		return 0, false
+		return particle_shader_namecall(L, &emitter.shader, method)
 	}
 	return 0, true
 }
@@ -758,7 +788,20 @@ Register_ParticleEmitter :: proc(registry: ^Registry) {
 			"WarpScrollSpeedY",
 			"WarpRotation",
 			"WarpRotSpeed",
+			"LightInfluence",
+			"Softness",
+			"Distortion",
+			"Shader",
+			"ShaderCompiled",
+			"ShaderError",
 		},
-		methods = []string{"Emit", "Clear"},
+		methods = []string {
+			"Emit",
+			"Clear",
+			"SetUniform",
+			"GetUniform",
+			"GetUniforms",
+			"RemoveUniform",
+		},
 	)
 }

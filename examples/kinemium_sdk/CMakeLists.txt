@@ -94,6 +94,16 @@ if(KINEMIUM_BUILD_WINDOWED_EXAMPLE)
     endif()
 endif()
 
+if(APPLE)
+    foreach(_target kinemium_sdk_example kinemium_sdk_headless kinemium_sdk_native_gui
+            kinemium_sdk_framebuffer kinemium_sdk_framebuffer_formats
+            kinemium_sdk_aerodynamics kinemium_sdk_windowed)
+        if(TARGET ${_target})
+            target_link_options(${_target} PRIVATE "LINKER:-rpath,@loader_path/../lib")
+        endif()
+    endforeach()
+endif()
+
 # Runtime loader builds have NO link-time dependency on libkinemium.
 set(KINEMIUM_RUNTIME_LOADER_SRC "${CMAKE_CURRENT_LIST_DIR}/../../src/kinemium_runtime.c")
 if(NOT EXISTS "${KINEMIUM_RUNTIME_LOADER_SRC}")
@@ -122,15 +132,13 @@ target_include_directories(kinemium_class_gui PUBLIC "${KINEMIUM_INCLUDE_DIR}")
 
 # NativePluginLoader extension. The package.py script combines the platform
 # outputs with native_gui/extension.json into a Marketplace-ready ZIP.
-add_library(kinemium_sdk_native_gui_plugin SHARED native_gui/extension.c)
+add_library(kinemium_sdk_native_gui_plugin SHARED
+    native_gui/extension.c
+    "${KINEMIUM_INCLUDE_DIR}/kinemium_plugin_host.c"
+)
 target_include_directories(kinemium_sdk_native_gui_plugin PRIVATE "${KINEMIUM_INCLUDE_DIR}")
 
-if(WIN32)
-    if(NOT KINEMIUM_LIBRARY)
-        message(FATAL_ERROR "The native GUI plugin needs the Kinemium SDK import library on Windows")
-    endif()
-    target_link_libraries(kinemium_sdk_native_gui_plugin PRIVATE "${KINEMIUM_LIBRARY}")
-elseif(APPLE)
+if(APPLE)
     # Resolve the Kinemium C ABI from the running engine, not a second SDK copy.
     target_link_options(kinemium_sdk_native_gui_plugin PRIVATE "LINKER:-undefined,dynamic_lookup")
 endif()

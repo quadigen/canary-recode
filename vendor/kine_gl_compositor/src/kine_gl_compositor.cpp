@@ -18,6 +18,9 @@
 #include <cstring>
 
 #include <SDL3/SDL.h>
+#if defined(__ANDROID__)
+#include <android/native_window.h>
+#endif
 
 #include "kine_skia.h"
 
@@ -866,6 +869,20 @@ extern "C" int Kine_GL_Compositor_EndFrame(KineGLCompositor *c) {
 	return 1;
 }
 
+extern "C" void Kine_GL_Compositor_SetFrameRate(KineGLCompositor *c, float fps) {
+#if defined(__ANDROID__)
+	if (c == nullptr || c->window == nullptr)
+		return;
+	auto *window = static_cast<ANativeWindow *>(SDL_GetPointerProperty(
+		SDL_GetWindowProperties(c->window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
+	if (window != nullptr)
+		ANativeWindow_setFrameRate(window, fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+#else
+	(void)c;
+	(void)fps;
+#endif
+}
+
 extern "C" void *Kine_GL_Compositor_GetSkiaContext(KineGLCompositor *c) {
 	return c != nullptr ? c->skiaContext : nullptr;
 }
@@ -961,6 +978,11 @@ extern "C" void *Kine_GL_Compositor_GetBackdropSurface(KineGLCompositor *c) {
 extern "C" int Kine_GL_Compositor_EndFrame(KineGLCompositor *c) {
 	(void)c;
 	return 0;
+}
+
+extern "C" void Kine_GL_Compositor_SetFrameRate(KineGLCompositor *c, float fps) {
+	(void)c;
+	(void)fps;
 }
 
 extern "C" void *Kine_GL_Compositor_GetSkiaContext(KineGLCompositor *c) {

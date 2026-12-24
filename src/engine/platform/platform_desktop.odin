@@ -2,6 +2,7 @@
 package platform
 
 import "core:fmt"
+import "core:math"
 import sdl "vendor:sdl3"
 
 DebugPhase :: proc(code: i32) {}
@@ -43,6 +44,7 @@ WINDOW_VULKAN :: sdl.WINDOW_VULKAN
 WINDOW_OPENGL :: sdl.WINDOW_OPENGL
 WINDOW_FULLSCREEN :: sdl.WINDOW_FULLSCREEN
 WINDOW_BORDERLESS :: sdl.WINDOW_BORDERLESS
+WINDOW_HIGH_PIXEL_DENSITY :: sdl.WINDOW_HIGH_PIXEL_DENSITY
 
 BUTTON_LEFT :: sdl.BUTTON_LEFT
 BUTTON_MIDDLE :: sdl.BUTTON_MIDDLE
@@ -66,7 +68,26 @@ GetWindowSize :: sdl.GetWindowSize
 SetWindowSize :: sdl.SetWindowSize
 GetWindowTitle :: sdl.GetWindowTitle
 SetWindowTitle :: sdl.SetWindowTitle
-PollEvent :: sdl.PollEvent
+PollEvent :: proc(event: ^Event) -> bool {
+	if !sdl.PollEvent(event) {return false}
+	if Pixel_Density != 1 {Event_To_Pixels(event)}
+	return true
+}
+Event_To_Pixels :: proc(event: ^Event) {
+	#partial switch event.type {
+	case .MOUSE_MOTION:
+		event.motion.x *= Pixel_Density
+		event.motion.y *= Pixel_Density
+		event.motion.xrel *= Pixel_Density
+		event.motion.yrel *= Pixel_Density
+	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
+		event.button.x *= Pixel_Density
+		event.button.y *= Pixel_Density
+	case .MOUSE_WHEEL:
+		event.wheel.mouse_x *= Pixel_Density
+		event.wheel.mouse_y *= Pixel_Density
+	}
+}
 GetTicksNS :: sdl.GetTicksNS
 Delay :: sdl.Delay
 DelayPrecise :: sdl.DelayPrecise
@@ -76,17 +97,25 @@ GetWindowDisplayScale :: sdl.GetWindowDisplayScale
 GetDisplayContentScale :: sdl.GetDisplayContentScale
 GetPrimaryDisplay :: sdl.GetPrimaryDisplay
 GetSystemTheme :: sdl.GetSystemTheme
-GetMouseState :: sdl.GetMouseState
+GetMouseState :: proc(x, y: ^f32) -> MouseButtonFlags {
+	buttons := sdl.GetMouseState(x, y)
+	if x != nil {x^ *= Pixel_Density}
+	if y != nil {y^ *= Pixel_Density}
+	return buttons
+}
 GetRelativeMouseState :: sdl.GetRelativeMouseState
 GetKeyboardState :: sdl.GetKeyboardState
 Keyboard_Name :: proc(scan: Scancode) -> string {
 	return string(sdl.GetKeyName(sdl.GetKeyFromScancode(scan, {}, false)))
 }
+Keymod :: sdl.Keymod
 GetModState :: sdl.GetModState
 SetWindowRelativeMouseMode :: sdl.SetWindowRelativeMouseMode
 ShowCursor :: sdl.ShowCursor
 HideCursor :: sdl.HideCursor
-WarpMouseInWindow :: sdl.WarpMouseInWindow
+WarpMouseInWindow :: proc(window: ^Window, x, y: f32) {
+	sdl.WarpMouseInWindow(window, x / Pixel_Density, y / Pixel_Density)
+}
 CreateSystemCursor :: sdl.CreateSystemCursor
 SetCursor :: sdl.SetCursor
 
@@ -130,12 +159,44 @@ strlen :: sdl.strlen
 free :: sdl.free
 
 UI_Scale: f32 = 1
+Pixel_Density: f32 = 1
+
+@(private = "file")
+requested_ui_scale: f32 = 1
+
+Set_UI_Scale :: proc(scale: f32) {
+	requested_ui_scale = scale
+	UI_Scale = scale * Pixel_Density
+}
+
+Update_Pixel_Density :: proc(window: ^Window) -> bool {
+	width, height, pixel_width, pixel_height: i32
+	if window == nil ||
+	   !sdl.GetWindowSize(window, &width, &height) ||
+	   !sdl.GetWindowSizeInPixels(window, &pixel_width, &pixel_height) ||
+	   width <= 0 ||
+	   height <= 0 ||
+	   pixel_width <= 0 ||
+	   pixel_height <= 0 {return false}
+	ratio :=
+		width >= height ? f32(pixel_width) / f32(width) : f32(pixel_height) / f32(height)
+	density := max(math.round(ratio * 120) / 120, f32(0.5))
+	if density == Pixel_Density {return false}
+	Pixel_Density = density
+	UI_Scale = requested_ui_scale * density
+	return true
+}
+
+Get_UI_Mouse_Position :: proc() -> (x, y: f32) {
+	_ = GetMouseState(&x, &y)
+	return (x - UI_Safe_Left) / UI_Scale, (y - UI_Safe_Top) / UI_Scale
+}
 
 Reset_UI_Scale :: proc() {
 	when #config(KINE_ANDROID, false) || ODIN_OS == .JS {
 		get_ui_scale_from_display()
 	} else {
-		UI_Scale = 1
+		Set_UI_Scale(1)
 	}
 }
 
@@ -148,12 +209,12 @@ get_ui_scale_from_display :: proc() {
 
 		content_scale := GetDisplayContentScale(GetPrimaryDisplay())
 		if content_scale > 0.0001 {
-			UI_Scale = clamp(content_scale * UI_SCALE_MULTIPLIER, UI_SCALE_MIN, UI_SCALE_MAX)
+			Set_UI_Scale(clamp(content_scale * UI_SCALE_MULTIPLIER, UI_SCALE_MIN, UI_SCALE_MAX))
 		} else {
-			UI_Scale = UI_SCALE_MIN
+			Set_UI_Scale(UI_SCALE_MIN)
 		}
 	} else {
-		UI_Scale = 1
+		Set_UI_Scale(1)
 	}
 }
 

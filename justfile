@@ -118,6 +118,8 @@ tests_services := '''
     capsule_part_smoke
     workspace_physics_smoke
     instanced_model_smoke
+    scatter_model_smoke
+    replication_scatter_model_smoke
     world2d_smoke
     world2d_editor_smoke
     instances2d_smoke
@@ -182,13 +184,13 @@ tests_services := '''
     material_catalog_smoke
     water_buoyancy_camera_smoke
     terrain_service_smoke
+    terrain_stream_smoke
+    replication_terrain_stream_smoke
     terrain_sdf_smoke
     terrain_collision_smoke
     playtest_output_smoke
     playtest_log_forward_smoke
     webview_service_smoke
-    html_renderer_service_smoke
-    monaco_embedded_smoke
     webview_oauth_detection_smoke
     odin_http_status_smoke
     kinemium_session_metadata_smoke
@@ -204,6 +206,7 @@ tests_services := '''
     plugin_api_smoke
     plugin_marketplace_smoke
     marketplace_plugin_smoke
+    local_plugin_smoke
     native_sdk_export_smoke
     native_sdk_persistence_smoke
 '''
@@ -534,6 +537,9 @@ _run-all-smoke:
         gapfill_geometry_smoke = 'requires an installed GapFill package directory'
         native_plugin_worker_loader_smoke = 'covered by the native-plugin-worker harness'
         security_tls_smoke = 'covered by the TLS harness, which creates certificates'
+        native_extension_project_smoke = 'Linux only'
+        native_extension_ui_smoke = 'Linux only'
+        native_scene_render_smoke = 'Linux only'
         billboard_gui_render_smoke = 'run by the visual-rendering suite'
         cloth_render_smoke = 'run by the visual-rendering suite'
         part_surface_render_smoke = 'run by the visual-rendering suite'

@@ -758,8 +758,7 @@ renderer_mouse_in_rect :: proc "c" (L: ^vm.State) -> i32 {
 	y := table_number(L, rect_index, "y")
 	width := table_number(L, rect_index, "width")
 	height := table_number(L, rect_index, "height")
-	mouse_x, mouse_y: f32
-	_ = sdl3.GetMouseState(&mouse_x, &mouse_y)
+	mouse_x, mouse_y := sdl3.Get_UI_Mouse_Position()
 	registry.mouse_x = mouse_x
 	registry.mouse_y = mouse_y
 	vm.PushBoolean(L, point_in_rect(mouse_x, mouse_y, x, y, width, height))
@@ -768,8 +767,7 @@ renderer_mouse_in_rect :: proc "c" (L: ^vm.State) -> i32 {
 renderer_get_mouse_position :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	registry := registry_from_upvalue(L)
-	x, y: f32
-	_ = sdl3.GetMouseState(&x, &y)
+	x, y := sdl3.Get_UI_Mouse_Position()
 	if registry != nil {
 		registry.mouse_x = x
 		registry.mouse_y = y
@@ -1317,8 +1315,7 @@ Render_2D :: proc(registry: ^Registry, width, height: i32, delta_time: f32) {
 	}
 	registry.width = width
 	registry.height = height
-	mouse_x, mouse_y: f32
-	_ = sdl3.GetMouseState(&mouse_x, &mouse_y)
+	mouse_x, mouse_y := sdl3.Get_UI_Mouse_Position()
 	registry.mouse_x = mouse_x
 	registry.mouse_y = mouse_y
 	for descriptor in registry.packages {

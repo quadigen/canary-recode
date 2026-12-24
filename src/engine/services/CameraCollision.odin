@@ -33,6 +33,9 @@ camera_resolve_obstruction :: proc(
 	candidates: [dynamic]k.JPH_BodyID
 	defer delete(candidates)
 	for _, id in physics.terrain_bodies {if id != k.JPH_BODY_ID_INVALID {append(&candidates, id)}}
+	for id, part in physics.scatter.parts {
+		if part.transparency < 1 {append(&candidates, id)}
+	}
 	subject := camera.CameraSubject
 	if subject != nil && classes.Is_A(subject, "Humanoid") {subject = subject.parent}
 	for body in physics.bodies {

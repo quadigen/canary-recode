@@ -64,6 +64,7 @@ Assigning `Font` with an enum uses that font. Assigning a `Font` object stores t
 | `SelectedText` | `string` | Read-only | `""` | Currently selected text, or an empty string. |
 | `CaretScreenPosition` | `Vector2` | Read-only | `(0, 0)` | Last resolved caret position on screen. |
 | `CaretColor3` | `Color3` | Read/write | `(0.25, 0.5, 1.0)` | Caret color. |
+| `SmoothCaret` | `boolean` | Read/write | `false` | Glides the caret between positions in single-line boxes and the code editor. In the code editor the blink also fades. |
 | `SelectionColor3` | `Color3` | Read/write | `(0.25, 0.5, 1.0)` | Selection highlight color. |
 | `SelectionTransparency` | `number` | Read/write | `0.65` | Selection highlight transparency, clamped to `0` through `1`. |
 | `FocusColor3` | `Color3` | Read/write | `(0.25, 0.5, 1.0)` | Focus outline color. |
@@ -98,7 +99,8 @@ These settings control code-editor presentation. All are read/write unless noted
 | `TabSpaces` | `boolean` | `true` | Insert spaces for tabs. |
 | `TabSize` | `number` | `4` | Spaces per tab, clamped to `1` through `16`. |
 | `AutoIndent` | `boolean` | `true` | Indent new lines to match the previous line. |
-| `AutoClose` | `boolean` | `true` | Insert closing brackets and quotes automatically. |
+| `AutoClose` | `boolean` | `true` | Insert closing brackets and quotes automatically. Setting it also sets `AutoCloseQuotes`. |
+| `AutoCloseQuotes` | `boolean` | `true` | Insert closing quotes automatically. |
 | `AutoIndentBrackets` | `boolean` | `true` | Indent after an opening bracket. |
 | `SmartHome` | `boolean` | `true` | Move Home to the first non-whitespace character first. |
 | `SmartBackspace` | `boolean` | `true` | Backspace by indentation level on whitespace. |
@@ -145,6 +147,9 @@ These settings control code-editor presentation. All are read/write unless noted
 | --- | --- | --- |
 | `FindNext(): boolean` | Whether a match was found | Move to the next find match. |
 | `FindPrevious(): boolean` | Whether a match was found | Move to the previous find match. |
+| `RunCommand(id: string): boolean` | Whether the code editor knows the command | Run a code editor command by its Monaco id, such as `editor.action.commentLine`, `editor.foldAll` or `undo`. |
+| `SetEditorLanguage(language: string): ()` | | Set the code editor language, such as `kinemium`, `cpp`, `csharp`, `json` or `plaintext`. |
+| `PointAtPosition(position: number): (Vector2, number)` | Screen position and line height | Find where a text position is drawn. |
 | `OpenFind(): ()` | | Open the find bar. |
 | `CloseFind(): ()` | | Close the find bar. |
 | `GoToLine(line: number, column?: number, selectionLength?: number, focus?: boolean): ()` | | Move the caret. `line` and `column` are one-based; `column` defaults to `1`, `selectionLength` to `0`, and `focus` to `false`. |
@@ -176,6 +181,8 @@ Diagnostic tables use the same shape as the entries passed to `SetDiagnostics`: 
 | `FocusLost` | `enterPressed: boolean` | The box loses focus. The flag is `true` when Enter caused the release. |
 | `TextChanged` | none | The text changes, including programmatic writes. Read `Text` inside the callback. |
 | `KeyDown` | `input: InputObject` | A key is pressed while the box has focus. |
+| `ColorActivated` | `start: number, finish: number` | A colour swatch in the code editor is clicked. The positions span the `Color3` expression. |
+| `ValueActivated` | `start: number, finish: number, kind: string` | The icon before a value in the code editor is clicked. `kind` is `CFrame`, `Vector3`, `ColorSequence`, `NumberSequence`, `TweenInfo`, `Ray`, `Region3`, `Font` or `Asset`, and the positions span the expression. |
 
 `TextChanged` doesn't pass the new text. Read the `Text` property instead. `KeyDown` passes an `InputObject` with `UserInputType` set to keyboard and the pressed `KeyCode`.
 

@@ -1,0 +1,102 @@
+---
+title: 3D scene rendering
+description: Draw your own 3D objects from a native plugin and read the rendered scene as RGBA pixels.
+---
+
+Trusted in-process plugins and applications that embed Kinemium can draw 3D objects through the engine's Filament renderer. The objects share the scene with the map: they are lit, cast shadows and are hidden behind parts in front of them.
+
+These functions need ABI minor version 14. Worker plugins and web builds cannot use them.
+
+## Draw an object
+
+Create meshes once, then submit what you want to see from a render callback. The engine calls it once for every rendered 3D frame. Nothing stays on screen unless you draw it again.
+
+```c
+#include "kinemium_plugin.h"
+
+static uint32_t cube;
+
+static void render(Kinemium_Context *context, void *user_data, double delta_seconds) {
+    Kinemium_SceneDrawItem item = Kinemium_SceneItem(cube, 0.0, 5.0, 0.0);
+    item.scale[0] = 4.0;
+    item.color[1] = 0.2f;
+    item.color[2] = 0.2f;
+    Kinemium_SceneDraw(context, &item, 1);
+}
+
+static bool start(Kinemium_Context *context) {
+    return Kinemium_SceneCreateShape(context, KINEMIUM_SCENE_CUBE, &cube) &&
+        Kinemium_SceneSetRenderCallback(context, render, NULL);
+}
+
+static void update(double delta_seconds) {}
+static void stop(void) {}
+
+KINEMIUM_PLUGIN_EXPORT const Kinemium_PluginDesc *KINEMIUM_PLUGIN_CALL Kinemium_PluginEntry(void) {
+    static const Kinemium_PluginDesc plugin = {
+        sizeof(Kinemium_PluginDesc), KINEMIUM_PLUGIN_ABI_MAJOR, KINEMIUM_PLUGIN_ABI_MINOR,
+        "red-box", start, update, stop,
+    };
+    return &plugin;
+}
+```
+
+`Kinemium_SceneItem` fills in a white, matte object at a position. Change these fields as needed:
+
+| Field | Meaning |
+| --- | --- |
+| `cframe` | Position and rotation in world space |
+| `scale` | Size multiplier. Built-in shapes are 1 stud across, so this is their size in studs |
+| `color` | Red, green, blue and opacity |
+| `texture` | A texture ID, or `0` for none |
+| `material` | `KINEMIUM_SCENE_STANDARD`, `KINEMIUM_SCENE_NEON` or `KINEMIUM_SCENE_GLASS` |
+| `roughness`, `metallic` | Surface look, from 0 to 1. `metallic` applies to the standard material |
+| `glow` | Neon brightness. `1` matches a Neon part. Neon adds light to what is behind it, so it looks see-through against a bright sky |
+| `flags` | `KINEMIUM_SCENE_CAST_SHADOWS` and `KINEMIUM_SCENE_RECEIVE_SHADOWS`, both on by default |
+
+Pass many items in one `Kinemium_SceneDraw` call when you can. If one item is invalid, the call draws none of them and returns `false`. `Kinemium_CopyLastError` explains why.
+
+## Meshes and textures
+
+- `Kinemium_SceneCreateShape` makes a cube, sphere, cylinder or pyramid.
+- `Kinemium_SceneCreateMesh` takes your own vertices and triangle indices, with optional vertex colors. Triangles are counter-clockwise seen from the front. Set `double_sided` to show both sides.
+- `Kinemium_SceneLoadModel` reads a model file from memory. Pass its format, such as `"glb"`. Textures stored inside the file are loaded with it.
+- `Kinemium_SceneCreateTexture` takes tightly packed RGBA pixels. `Kinemium_SceneUpdateTexture` replaces them, at the same size.
+
+Create and destroy resources in `start` or `update`. Destroying them inside the render callback is refused. Each plugin has one render callback, and Kinemium removes it and frees the plugin's meshes and textures when the plugin unloads.
+
+An embedding application registers its callback with no plugin involved. If native plugins are loaded in the same process, register it before loading them.
+
+## Read the scene as RGBA
+
+`Kinemium_SceneReadPixels` copies the newest image of the 3D scene, with your objects in it.
+
+```c
+static Kinemium_Context *plugin; /* Saved in start. */
+static uint8_t *pixels;
+static uint64_t capacity;
+
+static void update(double delta_seconds) {
+    uint32_t width, height;
+    uint64_t frame;
+    uint64_t bytes = Kinemium_SceneReadPixels(plugin, pixels, capacity, &width, &height, &frame);
+    if (bytes > capacity) {
+        free(pixels);
+        pixels = malloc(bytes);
+        capacity = pixels ? bytes : 0;
+        return;
+    }
+    if (bytes > 0) {
+        /* Use width * height RGBA pixels. */
+    }
+}
+```
+
+- Pixels are 8-bit RGBA with no padding, `width * height * 4` bytes in total. The top row comes first and alpha is always 255.
+- The image shows the 3D view with its effects and without any UI. In the editor, it covers the 3D viewport.
+- The GPU copy does not stall the game, so images arrive a few frames late. The function returns `0` until the first one is ready.
+- Each call asks for the next image. Call it every frame for a live feed, or stop calling it to stop the work.
+- `frame` goes up with every new image. If it has not changed, you already have that image.
+- Handle a size change by checking the returned byte count, as above. The size follows the window or viewport.
+
+Capturing renders the last pass again and copies every pixel back from the GPU, so continuous capture at high resolutions costs performance.

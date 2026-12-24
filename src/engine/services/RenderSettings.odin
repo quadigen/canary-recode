@@ -39,6 +39,7 @@ RenderSettings :: struct {
 	ambient_occlusion_set:  bool,
 	screen_reflections:     Render_Toggle,
 	screen_reflections_set: bool,
+	mobile_optimizations:   Render_Toggle,
 	occlusion_culling:      Render_Toggle,
 	automatic_lod:          Render_Toggle,
 	lod_pixel_error:        f32,
@@ -161,6 +162,13 @@ render_settings_effective_potato :: proc(service: ^RenderSettings) -> bool {
 	return service.potato
 }
 
+render_settings_effective_mobile :: proc(service: ^RenderSettings) -> bool {
+	if service != nil && service.mobile_optimizations != .Default {
+		return service.mobile_optimizations == .On
+	}
+	return #config(KINE_ANDROID, false)
+}
+
 render_settings_effective_present :: proc(service: ^RenderSettings) -> string {
 	if service == nil {return "Default"}
 	if service.present_set {return Render_Present_Mode_Name(service.present)}
@@ -235,6 +243,8 @@ render_settings_get :: proc(
 				service.screen_reflections_set ? service.screen_reflections : .Default,
 			),
 		)
+	case "MobileOptimizations":
+		vm.PushString(L, Render_Toggle_Name(service.mobile_optimizations))
 	case "OcclusionCulling":
 		vm.PushString(L, Render_Toggle_Name(service.occlusion_culling))
 	case "AutomaticLOD":
@@ -328,11 +338,13 @@ render_settings_set :: proc(
 		if !mode_ok {return false}
 		service.screen_reflections = mode
 		service.screen_reflections_set = true
-	case "OcclusionCulling", "AutomaticLOD":
+	case "OcclusionCulling", "AutomaticLOD", "MobileOptimizations":
 		if vm.TypeOf(L, value_index) != .String {return false}
 		mode, mode_ok := Render_Toggle_From_String(vm.ArgString(L, value_index))
 		if !mode_ok {return false}
-		if key == "OcclusionCulling" {
+		if key == "MobileOptimizations" {
+			service.mobile_optimizations = mode
+		} else if key == "OcclusionCulling" {
 			service.occlusion_culling = mode
 		} else {
 			service.automatic_lod = mode
@@ -374,6 +386,7 @@ Register_RenderSettings_Class :: proc(registry: ^classes.Registry) {
 			"Bloom",
 			"AmbientOcclusion",
 			"ScreenReflections",
+			"MobileOptimizations",
 			"OcclusionCulling",
 			"AutomaticLOD",
 			"LODPixelError",

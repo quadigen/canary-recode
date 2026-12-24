@@ -120,10 +120,10 @@ Scene_Lighting_Effects := [?]Scene_Lighting_Effect_Definition {
 	{
 		&WeatherEffect_Class,
 		23,
-		5,
-		{"Wetness", "Puddles", "Rain", "Snow", "SnowDepth"},
-		{0.7, 0.45, 0.6, 0, 0.8, 0, 0, 0, 0},
-		{1, 1, 1, 1, 4},
+		6,
+		{"Wetness", "Puddles", "Rain", "Snow", "SnowDepth", "SnowDistance"},
+		{0.7, 0.45, 0.6, 0, 0.8, 48, 0, 0, 0},
+		{1, 1, 1, 1, 4, 256},
 	},
 	{
 		&NightSkyEffect_Class,
@@ -362,6 +362,8 @@ scene_lighting_set :: proc(
 				number = clamp(number, -90, 90)
 			case "WaterLevel":
 				number = clamp(number, -100000, 100000)
+			case "SnowDistance":
+				number = clamp(number, 16, f64(definition.numeric_max[index]))
 			case "Scale":
 				number = clamp(number, 0.25, f64(definition.numeric_max[index]))
 			case "LineCount":
@@ -570,7 +572,7 @@ Register_Scene_Lighting_Effects :: proc(registry: ^Registry) {
 		get = scene_lighting_get,
 		set = scene_lighting_set,
 		clone = scene_lighting_clone,
-		properties = {"Enabled", "Wetness", "Puddles", "Rain", "Snow", "SnowDepth"},
+		properties = {"Enabled", "Wetness", "Puddles", "Rain", "Snow", "SnowDepth", "SnowDistance"},
 	)
 	Register_Class(
 		registry,

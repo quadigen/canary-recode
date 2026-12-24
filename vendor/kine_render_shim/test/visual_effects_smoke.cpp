@@ -509,6 +509,53 @@ void snowPartsCase() {
     require(drop[0] > 2, "a part that lands must dent the snow");
 }
 
+void snowShapesCase() {
+    Harness h;
+    KineFilamentMesh* sphere = Kine_Filament_CreateMesh(h.context, 2);
+    require(sphere, "create the sphere mesh");
+    h.box(0, -1, 0, 120, 2, 120, 0.3f, 0.12f, 0.1f);
+    const auto ball = [&](float x, float y, float z, float size) {
+        h.items[h.box(x, y, z, size, size, size, 0.8f, 0.1f, 0.05f)].mesh = sphere;
+    };
+    ball(-2.5f, 2, 8, 4);
+    ball(1.2f, 0.75f, 5, 1.5f);
+    ball(7, 5, 16, 10);
+    h.box(2.8f, 1, 8, 2, 2, 2, 0.8f, 0.1f, 0.05f);
+    h.box(-0.2f, 1.5f, 4.5f, 0.4f, 3, 0.4f, 0.8f, 0.1f, 0.05f);
+    h.camera(0, 4.5f, -1, 0, 1.2f, 8);
+    effect(h, 23, true, {0, 0, 0, 0, 0.8f});
+    const Pixels bare = h.settled(4, 0);
+    effect(h, 23, true, {0, 0, 0, 1, 0.8f});
+    const Pixels wide = h.settled(4, 0);
+    h.camera(-2.5f, 3.6f, 2.5f, -2.5f, 2.6f, 8);
+    const Pixels near = h.settled(4, 0);
+    h.camera(2.7f, 4, 4.4f, 2.8f, 1.6f, 8);
+    const Pixels crate = h.settled(4, 0);
+    h.camera(-1.2f, 2, 2.4f, -0.2f, 0.8f, 4.7f);
+    const Pixels pole = h.settled(4, 0);
+    capture("snow-shapes-pole", pole);
+    capture("snow-shapes-bare", bare);
+    capture("snow-shapes", wide);
+    capture("snow-shapes-ball", near);
+    capture("snow-shapes-crate", crate);
+    const auto pale = [](const Pixels& image, Region region) {
+        int count = 0;
+        for (int y = region.top; y < region.bottom; ++y)
+            for (int x = region.left; x < region.right; ++x) {
+                const size_t i = (size_t(y) * WIDTH + x) * 4;
+                count += image[i] > 130 && image[i + 1] > 130;
+            }
+        return count;
+    };
+    const int cap = pale(near, {145, 42, 175, 60}), tower = pale(near, {130, 26, 190, 35});
+    const int shards = pale(near, {115, 100, 205, 145}), top = pale(crate, {120, 80, 200, 105});
+    std::printf("SNOW_SHAPES cap=%d tower=%d shards=%d crate=%d\n", cap, tower, shards, top);
+    require(cap > 400, "snow must lie on top of a ball");
+    require(tower < 100, "snow must not tower over a ball");
+    require(shards < 60, "snow must not hang off the sides of a ball");
+    require(top > 1500, "snow must cover the top of a crate");
+}
+
 void causticsCase() {
     Harness h;
     h.camera(0, 18, -18, 0, 0, 6);
@@ -891,6 +938,7 @@ int main(int argc, char** argv) {
         {"snowfall", snowfallCase},
         {"snowpush", snowPushCase},
         {"snowparts", snowPartsCase},
+        {"snowshapes", snowShapesCase},
         {"caustics", causticsCase},
         {"lut", lutCase},
         {"motionblur", motionBlurCase},

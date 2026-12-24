@@ -386,6 +386,7 @@ profiler_push_thread_record :: proc(L: ^vm.State, record: ^profiling.Thread_Reco
 }
 
 profiler_push_threads :: proc(L: ^vm.State) {
+	profiling.request_tracking()
 	records := profiling.all_thread_records()
 	root := profiling.caller_root(L)
 	count := 0
@@ -407,6 +408,7 @@ profiler_push_threads :: proc(L: ^vm.State) {
 }
 
 profiler_push_thread_stats :: proc(L: ^vm.State) {
+	profiling.request_tracking()
 	records := profiling.all_thread_records()
 	root := profiling.caller_root(L)
 	alive := 0
@@ -458,6 +460,7 @@ profiler_push_thread_stats :: proc(L: ^vm.State) {
 }
 
 profiler_push_scripts :: proc(L: ^vm.State) {
+	profiling.request_tracking()
 	root := profiling.caller_root(L)
 	stats := profiling.script_stats(root)
 	defer delete(stats)
@@ -480,6 +483,7 @@ profiler_push_scripts :: proc(L: ^vm.State) {
 
 
 profiler_push_thread_history :: proc(L: ^vm.State, index: i64) {
+	profiling.request_tracking()
 	frames := profiling.thread_history_frames()
 	total := i64(len(frames))
 	if index < 1 || index > total {

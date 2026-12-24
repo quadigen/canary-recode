@@ -320,8 +320,18 @@
     X(bool, GPUComputeBindTexture, (Kinemium_Context *context, uint32_t binding, uint32_t texture_id)) \
     X(bool, GPUComputeDestroyTexture, (Kinemium_Context *context, uint32_t texture_id)) \
     X(bool, GPUComputeDispatchMaterialTexture, (Kinemium_Context *context, Kinemium_Handle material_variant, const char *sampler_name, const char *glsl_source, uint32_t width, uint32_t height)) \
-    X(bool, GPUComputeGetRenderStats, (Kinemium_GPUComputeRenderStats *output))
+    X(bool, GPUComputeGetRenderStats, (Kinemium_GPUComputeRenderStats *output)) \
+    X(bool, SceneSetRenderCallback, (Kinemium_Context *context, Kinemium_SceneRenderFn callback, void *user_data)) \
+    X(bool, SceneCreateShape, (Kinemium_Context *context, uint32_t shape, uint32_t *mesh)) \
+    X(bool, SceneCreateMesh, (Kinemium_Context *context, const Kinemium_SceneMeshDesc *desc, uint32_t *mesh)) \
+    X(bool, SceneLoadModel, (Kinemium_Context *context, const void *data, uint64_t bytes, const char *format, uint32_t *mesh)) \
+    X(bool, SceneDestroyMesh, (Kinemium_Context *context, uint32_t mesh)) \
+    X(bool, SceneCreateTexture, (Kinemium_Context *context, uint32_t width, uint32_t height, const void *rgba, uint32_t *texture)) \
+    X(bool, SceneUpdateTexture, (Kinemium_Context *context, uint32_t texture, uint32_t width, uint32_t height, const void *rgba)) \
+    X(bool, SceneDestroyTexture, (Kinemium_Context *context, uint32_t texture)) \
+    X(bool, SceneDraw, (Kinemium_Context *context, const Kinemium_SceneDrawItem *items, uint32_t count)) \
+    X(uint64_t, SceneReadPixels, (Kinemium_Context *context, void *rgba, uint64_t capacity, uint32_t *width, uint32_t *height, uint64_t *frame))
 
-#define KINEMIUM_RUNTIME_SYMBOL_COUNT 319u
+#define KINEMIUM_RUNTIME_SYMBOL_COUNT 329u
 
 #endif

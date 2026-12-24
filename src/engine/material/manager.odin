@@ -6,7 +6,7 @@ import renderer "../renderer"
 import tracy "../util/odin-tracy"
 import "base:runtime"
 import "core:thread"
-import "vendor:stb/image"
+import image "../imagecodec"
 
 MATERIAL_COUNT :: enums.MATERIAL_COUNT
 

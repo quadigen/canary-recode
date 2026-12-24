@@ -6,6 +6,7 @@ static void kine_record_instance_motion(KineFilamentContext *ctx, const KineBatc
         KineBuiltBatch &chunk, const math::mat4f *transforms, const uint64_t *hashes, size_t count) {
     if (!kine_motion_blur_active(ctx) || key.particleEffects || kine_material_is_highlight(key.materialKind) ||
             key.materialKind == KINE_MAT_PARTICLE || key.materialKind == KINE_MAT_PARTICLE_FX ||
+            key.materialKind == KINE_MAT_DISTORTION ||
             key.materialKind == KINE_MAT_WATER || key.materialKind == KINE_MAT_GIZMO ||
             kine_material_is_outline_mask(key.materialKind))
         return;

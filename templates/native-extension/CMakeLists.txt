@@ -27,7 +27,10 @@ if(NOT KINEMIUM_INCLUDE_DIR)
     )
 endif()
 
-add_library(kinemium_extension_template SHARED src/extension.c)
+add_library(kinemium_extension_template SHARED
+    src/extension.c
+    "${KINEMIUM_INCLUDE_DIR}/kinemium_plugin_host.c"
+)
 target_include_directories(
     kinemium_extension_template
     PRIVATE "${KINEMIUM_INCLUDE_DIR}"
@@ -42,27 +45,6 @@ set_target_properties(kinemium_extension_template PROPERTIES
 )
 
 if(WIN32)
-    # Windows resolves Kinemium SDK imports against the SDK import library.
-    set(KINEMIUM_LIBRARY "" CACHE FILEPATH "Path to the Kinemium SDK import library")
-    if(NOT KINEMIUM_LIBRARY)
-        find_library(
-            KINEMIUM_LIBRARY
-            NAMES kinemium
-            HINTS
-                "${KINEMIUM_SDK_ROOT}/lib"
-                "${KINEMIUM_SDK_ROOT}/build"
-                "${KINEMIUM_SDK_ROOT}/dist/kinemium/lib"
-        )
-    endif()
-
-    if(NOT KINEMIUM_LIBRARY)
-        message(FATAL_ERROR
-            "The Windows extension needs the Kinemium SDK import library. "
-            "Set -DKINEMIUM_LIBRARY=<path-to-kinemium.lib>."
-        )
-    endif()
-
-    target_link_libraries(kinemium_extension_template PRIVATE "${KINEMIUM_LIBRARY}")
     set_target_properties(kinemium_extension_template PROPERTIES PREFIX "" SUFFIX ".dll")
 elseif(APPLE)
     # Resolve Kinemium API symbols from the running Kinemium process.

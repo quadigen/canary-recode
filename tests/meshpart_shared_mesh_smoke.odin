@@ -4,6 +4,7 @@ import assetstore "../src/engine/assetstore"
 import k "../src/engine/bindings"
 import classes "../src/engine/classes"
 import renderer "../src/engine/renderer"
+import native_compositor "../src/engine/renderer/compositor"
 import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
@@ -80,6 +81,9 @@ main :: proc() {
 	)
 	assert(window != nil)
 	defer sdl.DestroyWindow(window)
+	window_id := u32(sdl.GetWindowID(window))
+	assert(native_compositor.Register_Swapchain(window_id))
+	defer native_compositor.Unregister_Swapchain(window_id)
 	ctx := k.Kine_Filament_CreateForVulkanCompositorWindow(window, 320, 240)
 	assert(ctx != nil)
 	defer k.Kine_Filament_Destroy(ctx)
@@ -197,6 +201,37 @@ main :: proc() {
 	free_meshpart(new_owner)
 	assert(classes.Shared_Mesh_Cache_Entry_Count() == 0)
 
+
+	classes.Mesh_Watch_Poll(true)
+	classes.Mesh_Watch_Poll(true)
+	live := new_meshpart(edit_path)
+	live_handle := services.workspace_meshpart_mesh(live, ctx)
+	live_serial := live.native_mesh_serial
+	live_version := services.physics_mesh_part_version(live)
+	assert(live_handle != nil)
+	assert(!classes.Mesh_Watch_Poll(true))
+	assert(services.workspace_meshpart_mesh(live, ctx) == live_handle)
+	assert(live.native_mesh_serial == live_serial, "an unchanged file must not reload")
+
+	assert(os.write_entire_file(edit_path, block_bytes) == nil)
+	assert(!classes.Mesh_Watch_Poll(true), "a file must settle before it reloads")
+	assert(services.workspace_meshpart_mesh(live, ctx) == live_handle)
+	assert(live.native_mesh_serial == live_serial)
+	assert(classes.Mesh_Watch_Poll(true), "a settled file change must publish")
+	assert(services.workspace_meshpart_mesh(live, ctx) != nil)
+	assert(live.native_mesh_serial != live_serial, "a changed file must reload its MeshPart")
+	assert(services.physics_mesh_part_version(live) != live_version)
+	reloaded_serial := live.native_mesh_serial
+	assert(services.workspace_meshpart_mesh(live, ctx) != nil)
+	assert(live.native_mesh_serial == reloaded_serial, "a reload must happen once")
+
+	assert(os.remove(edit_path) == nil)
+	assert(!classes.Mesh_Watch_Poll(true) && !classes.Mesh_Watch_Poll(true))
+	assert(services.workspace_meshpart_mesh(live, ctx) != nil)
+	assert(live.native_mesh_serial == reloaded_serial, "a removed file must keep the loaded mesh")
+	free_meshpart(live)
+	assert(classes.Shared_Mesh_Cache_Entry_Count() == 0)
+	fmt.println("MESHPART_FILE_RELOAD_SMOKE_PASSED")
 
 	view := renderer.RendererObject {
 		Filament        = ctx,

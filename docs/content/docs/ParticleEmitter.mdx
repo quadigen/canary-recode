@@ -78,6 +78,12 @@ emitter.Transparency = NumberSequence.new({
 | `WarpSize`, `WarpSquash` | `NumberSequence` | Read/write | Warp field scale and aspect deformation over the particle lifetime. |
 | `WarpScrollSpeedX`, `WarpScrollSpeedY` | `NumberSequence` | Read/write | Integrated horizontal and vertical Warp field scroll speeds. |
 | `WarpRotation`, `WarpRotSpeed` | `NumberRange` | Read/write | Initial Warp field rotation and angular velocity, in degrees and degrees per second. |
+| `Softness` | `number` | Read/write | Distance in studs over which a particle fades out as it meets a solid surface. `0` keeps a hard edge. Clamped to `0` through `100`. |
+| `LightInfluence` | `number` | Read/write | How much scene lighting affects the particle, from `0` (full brightness) to `1` (sun, shadows, sky, and lamps). |
+| `Distortion` | `number` | Read/write | Bends the scene behind the particle instead of drawing its texture color. `0` turns it off. Clamped to `0` through `10`. |
+| `Shader` | `string` | Read/write | Fragment code that replaces the look of each particle. See [Custom shaders](#custom-shaders). |
+| `ShaderCompiled` | `boolean` | Read-only | Whether a compiled shader is in use. |
+| `ShaderError` | `string` | Read-only | The last problem with `Shader`, or an empty string. |
 | `VelocitySpread` | `number` | Read/write | Convenience setter for both `SpreadAngle` axes, clamped to `0` through `360`. |
 
 New emitters default to `Enabled = true`, `Rate = 20`, `Lifetime = NumberRange.new(5, 10)`, `Speed = NumberRange.new(5, 5)`, white `Color`, `Size = NumberSequence.new(1)`, `Squash = NumberSequence.new(0)`, and `Transparency = NumberSequence.new(0)`. `TurbulenceFrequency`, `FluidRadius`, and `Brightness` default to `1`; `CollisionRadius`, `CollisionRestitution`, and `CollisionFriction` default to `0.1`, `0.3`, and `0.2`. `FlipbookFramerate` defaults to `NumberRange.new(1, 30)`. `AlphaErosion` defaults to `NumberSequence.new(0)`. Detail and Warp content use built-in cloud and simplex-noise textures, but both layers are disabled by default. `BaseWarpStrength` and `DetailWarpStrength` default to `NumberSequence.new(1)`. `EmissionDirection` defaults to `Enum.NormalId.Top`; `Shape`, `ShapeInOut`, `ShapeStyle`, `Orientation`, `FlipbookLayout`, and `FlipbookMode` default to `Enum.ParticleEmitterShape.Box`, `Enum.ParticleEmitterShapeInOut.Outward`, `Enum.ParticleEmitterShapeStyle.Volume`, `Enum.ParticleOrientation.FacingCamera`, `Enum.ParticleFlipbookLayout.None`, and `Enum.ParticleFlipbookMode.Loop`, respectively. Other numeric and vector properties default to zero, booleans to `false`, and `Texture` to an empty string.
@@ -102,6 +108,77 @@ sparks.Transparency = NumberSequence.new({
 ```
 
 3D mode uses sphere geometry and maps `Texture` onto the sphere. `Orientation` and flipbook animation only affect sprite mode. Set `Is3D` back to `false` to return to camera-facing sprites.
+
+## Soft and lit particles
+
+`Softness` removes the hard line where a smoke or dust sprite cuts into the floor or a wall. `LightInfluence` makes smoke darken at night, in shade, and brighten near a lamp. Leave it at `0` for fire, sparks, and magic.
+
+```lua
+smoke.Softness = 1.5
+smoke.LightInfluence = 0.8
+```
+
+`Softness` compares each particle with the depth of solid parts. Transparent parts, `Neon` parts, and water don't fade particles. The depth pass has a fixed cost shared by all soft emitters.
+
+## Heat haze and shockwaves
+
+Set `Distortion` to make particles bend what is behind them. The Warp texture supplies the pattern when `WarpEnabled` is `true`. Otherwise each particle acts as a round lens. `Color` tints the background, and `Texture` and `Transparency` mask the effect.
+
+```lua
+local heat = Instance.new("ParticleEmitter", attachment)
+heat.Distortion = 0.4
+heat.WarpEnabled = true
+heat.WarpScrollSpeedY = NumberSequence.new(-0.4)
+heat.Size = NumberSequence.new(3)
+heat.Transparency = NumberSequence.new(0, 1)
+```
+
+Only solid parts and the sky are bent. Transparent and `Neon` parts, water, and other particles aren't. Distorting particles are always sprites, even with `Is3D`. For a haze that fills a volume, use [`Distortion`](/docs/Distortion).
+
+## Custom shaders
+
+`Shader` takes GLSL with a function named `particle`. It runs for every pixel of every particle and returns a color with alpha.
+
+```lua
+emitter.Shader = [[
+uniform vec3 edgeColor;
+uniform float edgeWidth;
+
+vec4 particle(Particle p) {
+    vec4 look = particleColor(p);
+    float rim = smoothstep(0.5 - edgeWidth, 0.5, length(p.uv - 0.5));
+    look.rgb = mix(look.rgb, edgeColor, rim);
+    look.a *= 1.0 - p.age;
+    return look;
+}
+]]
+emitter:SetUniform("edgeColor", {1, 0.4, 0.1})
+emitter:SetUniform("edgeWidth", 0.15)
+```
+
+| `Particle` field | Description |
+| --- | --- |
+| `uv` | Position inside the particle, from `(0, 0)` at the top left to `(1, 1)`. |
+| `color` | `Color`, `Brightness`, and `Transparency` at this moment. |
+| `age` | Progress through its life, from `0` to `1`. |
+| `lifetime` | Its full lifetime in seconds. |
+| `seed` | A random value from `0` to `1` that stays the same for one particle. |
+| `time` | Seconds that keep counting up. |
+
+| Function | Description |
+| --- | --- |
+| `particleColor(p)` | The look the emitter has without a shader, including Detail, Warp, erosion, and flipbooks. Change `p.uv` first to move it. |
+| `sampleTexture(uv)` | Reads `Texture` at the current flipbook frame. White when there is no texture. |
+| `sceneColor(offset)` | The scene behind the particle, moved by `offset` studs. |
+
+- Uniforms can be `float`, `vec2`, `vec3`, or `vec4`. Set them with `SetUniform`. Names in the first table and names that start with `kine` are reserved.
+- Return a normal color. The engine applies the alpha, `Softness`, and `LightInfluence` for you. `Distortion` is ignored while a shader is active. Use `sceneColor` instead.
+- Compiling takes a moment and doesn't stop the game. The standard look shows until it finishes. If an edit fails, the last working shader stays and `ShaderError` says why.
+- Emitters with the same `Shader` text share one compiled shader and keep separate uniforms.
+- `Shader` is saved with the place. Uniform values aren't, so set them from a script.
+- Web and Android can't compile shaders at run time. They show the standard look and report it in `ShaderError`.
+
+2D emitters use the same function. See [`ParticleEmitter2D`](/docs/ParticleEmitter2D).
 
 ## Detail, Warp, and alpha erosion
 
@@ -210,6 +287,10 @@ Particles react to physics bodies but do not push those bodies. Collision sweeps
 | --- | --- |
 | `Emit(count?: number)` | Spawns a burst of particles. Defaults to `16` when `count` is omitted; `count` is clamped to `0` through `2048`. |
 | `Clear()` | Removes all live particles. |
+| `SetUniform(name: string, value: number \| {number})` | Sets a uniform declared in `Shader`. |
+| `GetUniform(name: string)` | Returns a value set earlier, or `nil`. |
+| `GetUniforms()` | Returns all set values by name. |
+| `RemoveUniform(name: string): boolean` | Forgets a value. Returns whether it existed. |
 
 ## Notes
 

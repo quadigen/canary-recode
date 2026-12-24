@@ -121,6 +121,106 @@ emitter:Emit(5)
 		if found_particle_pixel {break}
 	}
 	assert(found_particle_pixel, "batched ParticleEmitter2D rendering produced no pixels")
+
+	run(
+		&script_vm,
+		`
+shaded = Instance.new("ParticleEmitter2D", frame)
+shaded.Enabled = false
+shaded.Speed = NumberRange.new(0)
+shaded.Lifetime = NumberRange.new(100)
+shaded.Size = NumberSequence.new(20)
+shaded.Shader = [[
+uniform vec3 tone;
+vec4 particle(Particle p) {
+    float ring = length(p.uv - 0.5) < 0.4 ? 1.0 : 0.0;
+    return vec4(p.uv.x < 0.5 ? tone : vec3(p.age, 0.0, 1.0), ring);
+}
+]]
+shaded:SetUniform("tone", {0, 1, 0})
+shaded:Emit(1)
+`,
+	)
+	vm.GetGlobal(script_vm.L, "shaded")
+	shaded := cast(^classes.ParticleEmitter2D)classes.Object_From_Argument(script_vm.L, -1)
+	vm.Pop(script_vm.L)
+	shaded.particles[0].age = 50
+	draw_shaded :: proc(
+		surface: ^kineffi.KineSkiaSurface,
+		frame_object: ^classes.Object,
+		ctx: ^classes.Class_Step_Context,
+		x, y: f32,
+	) -> [4]u8 {
+		kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
+		classes.ParticleEmitter2D_Render_Children(frame_object, ctx)
+		kineffi.Kine_Skia_Surface_Flush(surface)
+		pixel: [4]u8
+		kineffi.Kine_Skia_Surface_GetPixel(
+			surface,
+			i32(x),
+			i32(y),
+			&pixel[0],
+			&pixel[1],
+			&pixel[2],
+			&pixel[3],
+		)
+		return pixel
+	}
+	run(&script_vm, "emitter:Clear()")
+	origin := shaded.particles[0].parent_center
+	left := draw_shaded(surface, frame_object, &render_context, origin.X - 8, origin.Y)
+	right := draw_shaded(surface, frame_object, &render_context, origin.X + 8, origin.Y)
+	corner := draw_shaded(surface, frame_object, &render_context, origin.X - 18, origin.Y - 18)
+	assert(left == {0, 255, 0, 255}, "2D shader uniform colour missing")
+	assert(right[0] >= 126 && right[0] <= 129 && right[2] == 255, "2D shader age is wrong")
+	assert(corner[3] == 0, "2D shader alpha ignored")
+	run(
+		&script_vm,
+		`assert(shaded.ShaderCompiled and shaded.ShaderError == "", shaded.ShaderError)
+shaded.Shader = "vec4 particle(Particle p) { return nonsense; }"`,
+	)
+	left = draw_shaded(surface, frame_object, &render_context, origin.X - 8, origin.Y)
+	assert(left[1] == 255, "a failed 2D shader edit must keep the last working one")
+	run(
+		&script_vm,
+		`assert(shaded.ShaderError ~= "")
+shaded.TextureContent = emitter.TextureContent
+shaded:RemoveUniform("tone")
+shaded.Color = ColorSequence.new(Color3.new(1, 0, 0))
+shaded.Shader = "vec4 particle(Particle p) { return particleColor(p); }"`,
+	)
+	kineffi.Kine_Skia_Surface_Clear(surface, 0, 0, 0, 0)
+	painted := 0
+	for shader_on in ([?]bool{true, false}) {
+		if !shader_on {run(&script_vm, `shaded.Shader = ""`)}
+		_ = draw_shaded(surface, frame_object, &render_context, 0, 0)
+		total := 0
+		for y in 0 ..< 256 {for x in 0 ..< 256 {
+				r, g, b, a: u8
+				kineffi.Kine_Skia_Surface_GetPixel(surface, i32(x), i32(y), &r, &g, &b, &a)
+				total += int(a)
+			}}
+		if shader_on {
+			run(&script_vm, `assert(shaded.ShaderError == "", shaded.ShaderError)`)
+			painted = total
+		} else {
+			fmt.println("particleColor", painted, "standard", total)
+			assert(total > 0 && abs(painted - total) * 20 < total, "particleColor must match the standard look")
+		}
+	}
+	run(&script_vm, `shaded.Shader = [[
+uniform vec3 tone;
+
+vec4 particle(Particle p) {
+    float distance = length(p.uv - 0.5) * 2.0;
+    float ring = smoothstep(0.7, 0.85, distance) * (1.0 - smoothstep(0.9, 1.0, distance));
+    return vec4(tone, ring * (1.0 - p.age));
+}
+]]
+shaded:SetUniform("tone", {0.3, 0.8, 1})`)
+	_ = draw_shaded(surface, frame_object, &render_context, 0, 0)
+	run(&script_vm, `assert(shaded.ShaderCompiled and shaded.ShaderError == "", shaded.ShaderError)`)
+	run(&script_vm, "shaded:Destroy()")
 	renderer_object.SkiaSurface = nil
 
 	run(&script_vm, "emitter:Clear()")

@@ -55,6 +55,81 @@ terrain_material_at_world :: proc(
 	return .Air
 }
 
+PHYSICS_RAY_LAZY_REJECTS :: 40
+PHYSICS_RAY_RECENT_REJECTS :: 16
+
+@(thread_local)
+physics_ray_recent: [PHYSICS_RAY_RECENT_REJECTS]kineffi.JPH_BodyID
+@(thread_local)
+physics_ray_recent_count: int
+
+Physics_Ray_Accept :: proc(part: ^classes.Part, data: rawptr) -> bool
+
+physics_ray_body_accepted :: proc(
+	service: ^Physics,
+	id: kineffi.JPH_BodyID,
+	accept: Physics_Ray_Accept,
+	data: rawptr,
+) -> bool {
+	if service.terrain_body_ids[id] {return true}
+	if part, found := service.scatter.parts[id]; found {return accept(part, data)}
+	part := physics_part_for_body(service, id)
+	if part == nil ||
+	   part.part_index < 0 ||
+	   part.part_index >= len(service.bodies) ||
+	   service.bodies[part.part_index].body_id != id {return false}
+	return accept(part, data)
+}
+
+physics_cast_filtered_ray :: proc(
+	service: ^Physics,
+	origin, direction: datatypes.Vector3,
+	accept: Physics_Ray_Accept,
+	data: rawptr,
+) -> (
+	result: kineffi.JPH_RayCastResult,
+	hit: bool,
+) {
+	tracy.ZoneNC("Jolt Raycast", 0xE06C75)
+	start := kineffi.JPH_RVec3{f64(origin.x), f64(origin.y), f64(origin.z)}
+	displacement := kineffi.JPH_Vec3{f32(direction.x), f32(direction.y), f32(direction.z)}
+	rejected: [PHYSICS_RAY_LAZY_REJECTS]kineffi.JPH_BodyID
+	count := 0
+	for id in physics_ray_recent[:min(physics_ray_recent_count, PHYSICS_RAY_RECENT_REJECTS)] {
+		if physics_ray_body_accepted(service, id, accept, data) {continue}
+		rejected[count] = id
+		count += 1
+	}
+	for ; count < len(rejected); count += 1 {
+		result, hit = jolt.System_Cast_Ray(
+			&service.system,
+			start,
+			displacement,
+			rejected[:count],
+			.Exclude if count > 0 else .None,
+		)
+		if !hit {return {}, false}
+		if physics_ray_body_accepted(service, result.bodyID, accept, data) {return}
+		rejected[count] = result.bodyID
+		physics_ray_recent[physics_ray_recent_count % PHYSICS_RAY_RECENT_REJECTS] = result.bodyID
+		physics_ray_recent_count += 1
+	}
+
+	candidates: [dynamic]kineffi.JPH_BodyID
+	defer delete(candidates)
+	for _, terrain_body in service.terrain_bodies {
+		if terrain_body != kineffi.JPH_BODY_ID_INVALID {append(&candidates, terrain_body)}
+	}
+	for id, part in service.scatter.parts {
+		if accept(part, data) {append(&candidates, id)}
+	}
+	for body in service.bodies {
+		if accept(cast(^classes.Part)body.object, data) {append(&candidates, body.body_id)}
+	}
+	if len(candidates) == 0 {return {}, false}
+	return jolt.System_Cast_Ray(&service.system, start, displacement, candidates[:], .Include)
+}
+
 Physics_Raycast :: proc(
 	service: ^Physics,
 	workspace: ^classes.Object,
@@ -67,35 +142,12 @@ Physics_Raycast :: proc(
 ) {
 	if service == nil || !service.initialized || datatypes.Vec3_Magnitude(direction) == 0 {return}
 
-	local_candidates: [dynamic]kineffi.JPH_BodyID
-	defer delete(local_candidates)
-	candidates := &local_candidates
-	if synchronize {
-		Physics_Synchronize(service, workspace)
-		candidates = &service.scratch_ray_candidates
-		physics_reset_scratch_ids(candidates)
-	}
+	if synchronize {Physics_Synchronize(service, workspace)}
 
-
-	for _, terrain_body in service.terrain_bodies {
-		if terrain_body != kineffi.JPH_BODY_ID_INVALID {
-			append(candidates, terrain_body)
-		}
+	accept :: proc(part: ^classes.Part, data: rawptr) -> bool {
+		return physics_is_query_candidate(part, cast(^datatypes.RaycastParams)data)
 	}
-	for body in service.bodies {
-		part := cast(^classes.Part)body.object
-		if physics_is_query_candidate(part, params) {append(candidates, body.body_id)}
-	}
-	if len(candidates^) == 0 {return}
-
-	tracy.ZoneNC("Jolt Raycast", 0xE06C75)
-	native_result, did_hit := jolt.System_Cast_Ray(
-		&service.system,
-		kineffi.JPH_RVec3{f64(origin.x), f64(origin.y), f64(origin.z)},
-		kineffi.JPH_Vec3{f32(direction.x), f32(direction.y), f32(direction.z)},
-		candidates[:],
-		.Include,
-	)
+	native_result, did_hit := physics_cast_filtered_ray(service, origin, direction, accept, params)
 	if !did_hit {return}
 
 
@@ -122,6 +174,7 @@ Physics_Raycast :: proc(
 
 
 	part := physics_part_for_body(service, native_result.bodyID)
+	if part == nil {part = service.scatter.parts[native_result.bodyID]}
 	if part == nil {return}
 	result = datatypes.RaycastResult {
 		Position    = {

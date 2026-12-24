@@ -134,35 +134,7 @@ jobs:
             vendor/build/**/*.dylib
             vendor/build/**/*.dll
             vendor/build/lib/*.anchor
-            !vendor/build/kine_servo-target/**
           key: native-v4-${{ runner.os }}-${{ runner.arch }}-${{ steps.skia.outputs.cache-key }}-${{ steps.dependency-hash.outputs.native }}-${{ steps.dependency-hash.outputs.workspace }}
-      - name: Setup Rust (Servo HTML backend)
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@stable
-      - name: Show Rust version
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          rustc --version
-          cargo --version
-      - name: Cache Cargo downloads (Servo HTML backend)
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/kine_servo/Cargo.lock') }}
-          restore-keys: |
-            cargo-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
-      - name: Configure Servo build environment (Windows)
-        if: runner.os == 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $llvm = 'C:/Program Files/LLVM/bin'
-          if (!(Test-Path -LiteralPath "$llvm/libclang.dll")) { throw "libclang.dll was not found in $llvm" }
-          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         shell: bash
@@ -393,7 +365,7 @@ jobs:
           $rocksdbLibs = @(Get-ChildItem -Path (Join-Path $PWD 'build/rocksdb-prebuilt/lib') -Filter 'rocksdb*.lib' -File -ErrorAction SilentlyContinue)
           if ($rocksdbLibs.Count -ne 1) { throw "Expected one prebuilt RocksDB library, found $($rocksdbLibs.Count)" }
           $rocksdb = $rocksdbLibs[0].FullName -replace '\\', '/'
-          cmake -S . -B vendor/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON -DKINE_MSVC_DISABLE_COMPILER_CACHE=ON -DKINE_REQUIRE_SERVO=ON "-DKINE_ROCKSDB_PREBUILT=$rocksdb" "-DCMAKE_TOOLCHAIN_FILE=$env:KINE_GNS_VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_INSTALLED_DIR=$env:KINE_GNS_INSTALLED" -C '${{ steps.skia.outputs.cmake }}'
+          cmake -S . -B vendor/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON -DKINE_MSVC_DISABLE_COMPILER_CACHE=ON "-DKINE_ROCKSDB_PREBUILT=$rocksdb" "-DCMAKE_TOOLCHAIN_FILE=$env:KINE_GNS_VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_INSTALLED_DIR=$env:KINE_GNS_INSTALLED" -C '${{ steps.skia.outputs.cmake }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/check_msvc_debug_information.py vendor/build/compile_commands.json --no-compiler-cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -427,8 +399,6 @@ jobs:
             -C '${{ steps.skia.outputs.cmake }}' \
             -DCMAKE_BUILD_TYPE=Release \
             -DPORTABLE=ON \
-            -DKINE_REQUIRE_SERVO=ON \
-            -DKINE_SERVO_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)" \
             "${cmake_platform_args[@]}"
           for attempt in 1 2 3; do
             if cmake --build vendor/build --config Release --parallel; then
@@ -453,8 +423,6 @@ jobs:
             'vendor/build/lib/kine_jolt.lib',
             'vendor/build/lib/kine_jolt_core.lib',
             'vendor/build/lib/kine_luau.lib',
-            'vendor/build/lib/kine_html.lib',
-            'vendor/build/lib/kine_servo.dll',
             'vendor/build/vendor/luau/Luau.Compiler.lib',
             'vendor/build/vendor/luau/Luau.VM.lib',
             'vendor/build/_deps/tracy-build/TracyClient.lib'
@@ -464,8 +432,6 @@ jobs:
               throw "Missing native library: $library"
             }
           }
-          $html = (Get-Item -LiteralPath 'vendor/build/lib/kine_servo.dll').Length
-          if ($html -lt 20MB) { throw "kine_servo.dll is $html bytes; the Servo HTML backend is incomplete" }
       - name: Isolate Skia Vulkan allocator (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -482,7 +448,6 @@ jobs:
           required=(
             vendor/build/lib/KinemiumLibs.a
             vendor/build/lib/kine_luau.a
-            vendor/build/lib/libkine_html.a
             vendor/build/vendor/luau/libLuau.Compiler.a
             vendor/build/vendor/luau/libLuau.VM.a
             vendor/build/_deps/tracy-build/libTracyClient.a
@@ -490,8 +455,6 @@ jobs:
           for library in "${required[@]}"; do
             test -f "$library" || { echo "Missing native library: $library"; exit 1; }
           done
-          python -c "import os, sys; size = os.path.getsize('vendor/build/lib/libkine_html.a'); print('libkine_html.a', size); sys.exit(size < 50 * 1024 * 1024)" \
-            || { echo 'libkine_html.a is the HTML stub, not the Servo backend'; exit 1; }
           file vendor/build/lib/KinemiumLibs.a
           if [[ "${{ runner.os }}" == 'Linux' ]]; then
             grep -q '^GROUP (' vendor/build/lib/KinemiumLibs.a
@@ -513,7 +476,6 @@ jobs:
             vendor/build/**/*.dylib
             vendor/build/**/*.dll
             vendor/build/lib/*.anchor
-            !vendor/build/kine_servo-target/**
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Flush desktop compiler cache
         if: runner.os != 'Windows' && steps.native-cache.outputs.cache-hit != 'true'
@@ -638,7 +600,6 @@ jobs:
           }
           Copy-Item -LiteralPath $sdl3Dll -Destination "dist/${{ matrix.folder }}/SDL3.dll"
           Copy-Item -Path (Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin/*.dll') -Destination "dist/${{ matrix.folder }}/" -Force
-          Copy-Item -LiteralPath 'vendor/build/lib/kine_servo.dll' -Destination "dist/${{ matrix.folder }}/kine_servo.dll" -ErrorAction Stop
           $icuData = 'vendor/build/vendor/kine_skia/skia-src/third_party/externals/icu/common/icudtl.dat'
           if (Test-Path -LiteralPath $icuData) {
             Copy-Item -LiteralPath $icuData -Destination "dist/${{ matrix.folder }}/icudtl.dat"
@@ -713,7 +674,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
           cp -a vendor/build/_deps/sdl3-build/libSDL3.so* "dist/${{ matrix.folder }}/"
           cp -a vendor/build/lib/libGameNetworkingSockets.so* "dist/${{ matrix.folder }}/"
           for soname in libc++.so.1 libc++abi.so.1; do
@@ -739,7 +700,7 @@ jobs:
               -define:RUNTIME_GIT_ENABLED=true \
               -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
               -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
+              -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -s -lEGL $webview_link_flags"
             if [[ $? -ne 0 ]]; then exit 1; fi
           done
           chmod +x "dist/${{ matrix.folder }}/kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}${ext}" \
@@ -766,7 +727,7 @@ jobs:
             -define:RUNTIME_GIT_ENABLED=true \
             -define:RUNTIME_GIT_COMMIT="$GITHUB_SHA" \
             -define:RUNTIME_GIT_BRANCH="$GITHUB_REF_NAME" \
-            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $webview_link_flags"
+            -extra-linker-flags:"-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $webview_link_flags"
           cp -a "dist/${{ matrix.folder }}"/lib*.so* "dist-debug/${{ matrix.folder }}/"
           chmod +x "dist-debug/${{ matrix.folder }}/${{ matrix.executable }}"
           file "dist-debug/${{ matrix.folder }}/${{ matrix.executable }}"
@@ -963,9 +924,6 @@ jobs:
           if (!(Test-Path -LiteralPath "dist/${{ matrix.folder }}/SDL3.dll")) {
             throw 'SDL3.dll was not copied next to the executable'
           }
-          if (!(Test-Path -LiteralPath "dist/${{ matrix.folder }}/kine_servo.dll")) {
-            throw 'kine_servo.dll was not copied next to the executable'
-          }
           $dependencyRoot = Join-Path $env:KINE_GNS_INSTALLED 'x64-windows/bin'
           $dependencyDlls = @(Get-ChildItem -LiteralPath $dependencyRoot -Filter '*.dll' -File)
           if ($dependencyDlls.Count -eq 0) { throw 'No vcpkg runtime DLLs were installed' }
@@ -985,6 +943,78 @@ jobs:
         with:
           name: ${{ matrix.folder }}-debug
           path: dist-debug/${{ matrix.folder }}
+          if-no-files-found: error
+      - name: Verify native SDK exports and plugin loading (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          KINEMIUM_SENTRY_DSN: ''
+        run: |
+          set -euo pipefail
+          for exe in "${{ matrix.executable }}" \
+            "kinemium-server-${{ matrix.template_os }}-${{ matrix.template_arch }}" \
+            "kinemium-client-${{ matrix.template_os }}-${{ matrix.template_arch }}"; do
+            python3 tests/sdk/verify_exports.py include/kinemium.h "dist/${{ matrix.folder }}/$exe" --engine
+          done
+          cmake -S tests/fixtures/native_plugin_loader -B build/tests/native-plugin-loader-fixture -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/tests/native-plugin-loader-fixture --config Release
+          plugin="$(find "$PWD/build/tests/native-plugin-loader-fixture/out" -type f -name '*native_plugin_loader_fixture*' -print -quit)"
+          libraries="$PWD/vendor/build/lib:$PWD/vendor/build/_deps/sdl3-build"
+          if [[ "$RUNNER_OS" == 'Linux' ]]; then
+            flags="-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -Wl,--export-dynamic-symbol=Kinemium_* -lstdc++ -lc++ -lc++abi -lfontconfig -lfreetype -lEGL $(pkg-config --libs gtk+-3.0 webkit2gtk-4.1)"
+            export LD_LIBRARY_PATH="$libraries:${LD_LIBRARY_PATH:-}"
+          else
+            flags="-L${PWD}/vendor/build/lib -L${PWD}/vendor/build/_deps/sdl3-build -L${VULKAN_SDK}/lib -Wl,-rpath,${PWD}/vendor/build/lib -Wl,-rpath,${PWD}/vendor/build/_deps/sdl3-build -Wl,-rpath,${VULKAN_SDK}/lib -Wl,-no_fixup_chains"
+          fi
+          odin build tests/native_plugin_loader_smoke.odin -file -out:build/native_plugin_loader_smoke "-extra-linker-flags:$flags"
+          ./build/native_plugin_loader_smoke "$plugin"
+      - name: Verify native SDK exports and plugin loading (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          KINEMIUM_SENTRY_DSN: ''
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          foreach ($exe in @('${{ matrix.executable }}', 'kinemium-server-windows-x86_64.exe', 'kinemium-client-windows-x86_64.exe')) {
+            python tests/sdk/verify_exports.py include/kinemium.h "dist/${{ matrix.folder }}/$exe" --engine
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          cmake -S tests/fixtures/native_plugin_loader -B build/tests/native-plugin-loader-fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/tests/native-plugin-loader-fixture --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$PWD/dist/${{ matrix.folder }};$env:PATH"
+          New-Item -ItemType Directory -Force build | Out-Null
+          & odin build tests/native_plugin_loader_smoke.odin -file -out:build/native_plugin_loader_smoke.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/native_plugin_loader_smoke.exe "$PWD/build/tests/native-plugin-loader-fixture/out/native_plugin_loader_fixture.dll"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and test the C SDK (Unix)
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        shell: bash
+        env:
+          KINEMIUM_SENTRY_DSN: ''
+        run: python3 tools/build_kinemium_sdk.py "$PWD/dist-sdk"
+      - name: Package and test the C SDK (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          KINEMIUM_SENTRY_DSN: ''
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          python tools/build_kinemium_sdk.py "$PWD/dist-sdk"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload C SDK
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.folder }}-sdk
+          path: dist-sdk
           if-no-files-found: error
   web:
     if: github.ref != 'refs/heads/release'

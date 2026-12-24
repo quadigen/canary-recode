@@ -72,6 +72,8 @@ READ_ONLY_PROPERTIES := [?]string {
 	"Parent",
 	"LastError",
 	"Compiled",
+	"ShaderCompiled",
+	"ShaderError",
 	"AbsolutePosition",
 	"AbsoluteSize",
 	"TextBounds",
@@ -267,6 +269,7 @@ Reader :: struct {
 	symbols:             [dynamic]string,
 	bytecode_pool:       [dynamic][]u8,
 	strings:             [dynamic]string,
+	missing_classes:     ^[dynamic]string,
 }
 
 
@@ -3114,6 +3117,9 @@ read_instance :: proc(
 		if object_ok && object != nil {
 			unsupported_class = class_name
 			class_name = "Folder"
+			if r.missing_classes != nil && !slice.contains(r.missing_classes[:], unsupported_class) {
+				append(r.missing_classes, strings.clone(unsupported_class))
+			}
 		}
 	}
 	if !object_ok || object == nil {
@@ -4427,6 +4433,7 @@ Deserialize :: proc(
 	fresh_unique_ids := false,
 	scenes: ^[dynamic]Kine_Scene = nil,
 	start_scene: ^string = nil,
+	missing_classes: ^[dynamic]string = nil,
 ) -> (
 	^classes.Object,
 	Error,
@@ -4460,6 +4467,7 @@ Deserialize :: proc(
 		data               = data,
 		service_properties = service_properties,
 		fresh_unique_ids   = fresh_unique_ids,
+		missing_classes    = missing_classes,
 	}
 	defer Error_Delete(&reader.err)
 

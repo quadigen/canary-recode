@@ -1,13 +1,22 @@
 import argparse
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK_BUILD_DIR = ROOT / "build" / "kinemium-sdk-package"
+SDL_BUILD_DIR = ROOT / "vendor/build/_deps/sdl3-build"
+
+
+def sdk_version():
+    header = (ROOT / "include/kinemium.h").read_text(encoding="utf-8")
+    major, minor = (re.search(rf"KINEMIUM_ABI_{part} (\d+)u", header).group(1) for part in ("MAJOR", "MINOR"))
+    return f"{major}.{minor}.0"
 
 
 def run(*args, env=None):
@@ -128,7 +137,8 @@ def write_static_dependency_metadata(output, flags):
         "libdir=$" + "{prefix}/lib\n"
         "includedir=$" + "{prefix}/include\n"
         "\nName: kinemium-static\nDescription: Kinemium static C SDK\n"
-        "Version: 2.7.0\nLibs: -L$" + "{libdir} -lkinemium_static\n"
+        f"Version: {sdk_version()}\n"
+        "Libs: -L$" + "{libdir} -lkinemium_static\n"
         "Libs.private: -Wl,-rpath,$" + "{libdir} " + private_flags + "\n"
         "Cflags: -I$" + "{includedir} -DKINEMIUM_STATIC\n"
     )
@@ -141,12 +151,17 @@ def build(output):
         library = "libkinemium.so"
         shared_directory = "lib"
         static_library = "libkinemium_static.a"
-        flags = f"-L{ROOT / 'vendor/build/lib'} -Wl,-rpath,$ORIGIN:$ORIGIN/../vendor/build/lib"
+        flags = (f"-L{ROOT / 'vendor/build/lib'} -L{SDL_BUILD_DIR} "
+                 "-Wl,-soname,libkinemium.so -Wl,-rpath,$ORIGIN:$ORIGIN/../vendor/build/lib")
     elif system == "Darwin":
         library = "libkinemium.dylib"
         shared_directory = "lib"
         static_library = "libkinemium_static.a"
-        flags = f"-L{ROOT / 'vendor/build/lib'} -Wl,-rpath,@loader_path"
+        vulkan = os.environ.get("VULKAN_SDK")
+        flags = (f"-L{ROOT / 'vendor/build/lib'} -L{SDL_BUILD_DIR} "
+                 + (f"-L{Path(vulkan) / 'lib'} " if vulkan else "")
+                 + "-Wl,-install_name,@rpath/libkinemium.dylib -Wl,-rpath,@loader_path "
+                 "-Wl,-headerpad_max_install_names -Wl,-no_fixup_chains")
     elif system == "Windows":
         library = "kinemium.dll"
         shared_directory = "bin"
@@ -159,7 +174,7 @@ def build(output):
         (output / directory).mkdir(parents=True, exist_ok=True)
     SDK_BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
-    run("python3", ROOT / "tools/generate_kinemium_runtime_loader.py", "--check")
+    run(sys.executable, ROOT / "tools/generate_kinemium_runtime_loader.py", "--check")
     shared_command = [
         "odin", "build", ROOT / "src/shared_library", "-build-mode:shared",
         f"-out:{SDK_BUILD_DIR / library}",
@@ -167,6 +182,7 @@ def build(output):
     if flags:
         shared_command.append(f"-extra-linker-flags:{flags}")
     run(*shared_command)
+    (SDK_BUILD_DIR / static_library).unlink(missing_ok=True)
     run("odin", "build", ROOT / "src/shared_library", "-build-mode:static",
         f"-out:{SDK_BUILD_DIR / static_library}")
 
@@ -193,8 +209,8 @@ def build(output):
         import_name = "libkinemium.dll.a" if import_library.name.endswith(".dll.a") else "kinemium.lib"
         shutil.copy2(import_library, output / "lib" / import_name)
 
-    for filename in ("kinemium.h", "kinemium_game.h", "kinemium_plugin.h", "kinemium_runtime.h",
-                     "kinemium_runtime_symbols.h"):
+    for filename in ("kinemium.h", "kinemium_game.h", "kinemium_plugin.h", "kinemium_plugin_host.c",
+                     "kinemium_worker_plugin.h", "kinemium_runtime.h", "kinemium_runtime_symbols.h"):
         shutil.copy2(ROOT / "include" / filename, output / "include" / filename)
     samples = {
         "main.c": "examples/kinemium_sdk/main.c",
@@ -226,10 +242,12 @@ def build(output):
         (output / "lib/pkgconfig/kinemium.pc").write_text(
             "prefix=$" + "{pcfiledir}/../..\nlibdir=$" + "{prefix}/lib\nincludedir=$" + "{prefix}/include\n"
             "\nName: kinemium\nDescription: Kinemium Unified Native C SDK ABI 2\n"
-            "Version: 2.7.0\nLibs: -L$" + "{libdir} -lkinemium\nCflags: -I$" + "{includedir}\n"
+            f"Version: {sdk_version()}\n"
+            "Libs: -L$" + "{libdir} -lkinemium\nCflags: -I$" + "{includedir}\n"
         )
-    shutil.copy2(ROOT / "examples/kinemium_sdk/KinemiumConfig.cmake",
-                 output / "lib/cmake/Kinemium/KinemiumConfig.cmake")
+    config = (ROOT / "examples/kinemium_sdk/KinemiumConfig.cmake").read_text(encoding="utf-8")
+    (output / "lib/cmake/Kinemium/KinemiumConfig.cmake").write_text(
+        re.sub(r'Kinemium_VERSION "[^"]*"', f'Kinemium_VERSION "{sdk_version()}"', config), encoding="utf-8")
 
     if system == "Windows":
         gns_root = Path(os.environ.get("KINE_GNS_INSTALLED", ""))
@@ -248,6 +266,16 @@ def build(output):
                     continue
                 shutil.copy2(candidate, output / "bin" / candidate.name)
                 copied_runtime.add(candidate.name.lower())
+        odin_root = Path(subprocess.check_output(["odin", "root"], text=True).strip())
+        for candidate in (
+            odin_root / "vendor/sdl3/SDL3.dll",
+            ROOT / "vendor/build/vendor/kine_skia/skia-src/third_party/externals/icu/common/icudtl.dat",
+        ):
+            if candidate.is_file():
+                shutil.copy2(candidate, output / "bin" / candidate.name)
+                copied_runtime.add(candidate.name.lower())
+        if "sdl3.dll" not in copied_runtime:
+            raise RuntimeError("Windows SDK packaging could not find SDL3.dll in the Odin installation")
         if "gamenetworkingsockets.dll" not in copied_runtime:
             raise RuntimeError(
                 "Windows SDK packaging could not find GameNetworkingSockets.dll. "
@@ -271,15 +299,33 @@ def build(output):
         socket = ROOT / "vendor/build/lib" / f"libGameNetworkingSockets{socket_suffix}"
         if socket.is_file():
             shutil.copy2(socket.resolve(), output / "lib" / socket.name)
+        if system == "Linux":
+            for name in ("libc++.so.1", "libc++abi.so.1"):
+                candidate = ROOT / "vendor/build/lib" / name
+                if candidate.is_file():
+                    shutil.copy2(candidate.resolve(), output / "lib" / name)
+            candidate = SDL_BUILD_DIR / "libSDL3.so.0"
+            if candidate.is_file():
+                shutil.copy2(candidate.resolve(), output / "lib" / candidate.name)
 
     shared_package_path = output / shared_directory / library
     static_package_path = output / "lib" / static_library
     if system != "Windows" and shutil.which("strip") and os.environ.get("KINEMIUM_SDK_KEEP_SYMBOLS") != "1":
-        subprocess.run(["strip", "--strip-debug", str(shared_package_path)], check=False)
+        subprocess.run(["strip", "-S", str(shared_package_path)], check=False)
+    if system == "Darwin":
+        import stage_runtime_libraries
 
-    run("python3", ROOT / "tests/sdk/verify_exports.py",
+        vulkan = os.environ.get("VULKAN_SDK")
+        search = [ROOT / "vendor/build/lib", SDL_BUILD_DIR]
+        if vulkan:
+            search.append(Path(vulkan) / "lib")
+        stage_runtime_libraries.stage_macos(output / "lib", search)
+        run("install_name_tool", "-id", "@rpath/libkinemium.dylib", shared_package_path)
+        run("codesign", "--force", "--sign", "-", "--timestamp=none", shared_package_path)
+
+    run(sys.executable, ROOT / "tests/sdk/verify_exports.py",
         output / "include/kinemium.h", shared_package_path)
-    run("python3", ROOT / "tests/sdk/verify_exports.py",
+    run(sys.executable, ROOT / "tests/sdk/verify_exports.py",
         output / "include/kinemium.h", static_package_path, "--static")
 
     link_flags = static_link_flags(flags)
@@ -351,6 +397,10 @@ def build(output):
             if candidate.suffix.lower() not in (".exe", ""):
                 continue
             shutil.copy2(candidate, output / "bin" / candidate.name)
+
+    suffix = ".exe" if system == "Windows" else ""
+    run(output / "bin" / f"kinemium_sdk_headless{suffix}")
+    run(output / "bin" / f"kinemium_sdk_dynamic{suffix}", shared_package_path)
 
     print(f"Kinemium SDK package: {output}")
 

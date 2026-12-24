@@ -1,0 +1,50 @@
+---
+title: ParticleEmitter2D
+description: Emit particles inside the interface, with optional custom shaders.
+---
+
+`ParticleEmitter2D` draws particles around its parent `GuiObject`. Use it for confetti, button sparkles, and other interface effects.
+
+```lua
+local sparkles = Instance.new("ParticleEmitter2D")
+sparkles.TextureContent = Content.fromUri("builtin://icons/ParticleEmitter2D.svg")
+sparkles.Rate = 12
+sparkles.Lifetime = NumberRange.new(0.6, 1.2)
+sparkles.Speed = NumberRange.new(20, 60)
+sparkles.SpreadAngle = 360
+sparkles.Size = NumberSequence.new(8, 0)
+sparkles.Parent = button
+```
+
+`Size` is half the width of a particle in pixels. `Emit(count)` spawns a burst and `Clear()` removes all particles.
+
+## Custom shaders
+
+`Shader` replaces the look of each particle. It works like [`ParticleEmitter.Shader`](/docs/ParticleEmitter#custom-shaders): write a `particle` function, declare uniforms at the top, and set them with `SetUniform`. An emitter with a shader doesn't need a texture.
+
+```lua
+local rings = Instance.new("ParticleEmitter2D", button)
+rings.Size = NumberSequence.new(4, 40)
+rings.Speed = NumberRange.new(0)
+rings.Shader = [[
+uniform vec3 tone;
+
+vec4 particle(Particle p) {
+    float distance = length(p.uv - 0.5) * 2.0;
+    float ring = smoothstep(0.7, 0.85, distance) * (1.0 - smoothstep(0.9, 1.0, distance));
+    return vec4(tone, ring * (1.0 - p.age));
+}
+]]
+rings:SetUniform("tone", {0.3, 0.8, 1})
+```
+
+| Property | Type | Access | Description |
+| --- | --- | --- | --- |
+| `Shader` | `string` | Read/write | Fragment code for each particle. |
+| `ShaderCompiled` | `boolean` | Read-only | Whether a compiled shader is in use. |
+| `ShaderError` | `string` | Read-only | The last problem with `Shader`, or an empty string. |
+
+- `Particle` has the same fields as in 3D. `particleColor(p)` and `sampleTexture(uv)` are available. `sceneColor` isn't.
+- The code is SkSL, which is close to GLSL. Simple shaders work in both classes.
+- `Shader` is saved with the place. Uniform values aren't.
+- Web and Android show the standard look and report it in `ShaderError`.

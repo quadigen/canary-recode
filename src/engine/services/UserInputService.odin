@@ -478,7 +478,7 @@ user_input_service_namecall :: proc(
 			return 1, true
 		}
 		width, height: i32
-		if !sdl3.GetWindowSize(window, &width, &height) || width < 1 || height < 1 {
+		if !sdl3.GetWindowSizeInPixels(window, &width, &height) || width < 1 || height < 1 {
 			vm.PushBoolean(L, false)
 			return 1, true
 		}
@@ -489,8 +489,16 @@ user_input_service_namecall :: proc(
 			vm.PushBoolean(L, false)
 			return 1, true
 		}
-		x := clamp(f32(position.X), f32(0), f32(width - 1))
-		y := clamp(f32(position.Y), f32(0), f32(height - 1))
+		x := clamp(
+			f32(position.X) * sdl3.UI_Scale + sdl3.UI_Safe_Left,
+			f32(0),
+			f32(width) - sdl3.Pixel_Density,
+		)
+		y := clamp(
+			f32(position.Y) * sdl3.UI_Scale + sdl3.UI_Safe_Top,
+			f32(0),
+			f32(height) - sdl3.Pixel_Density,
+		)
 		sdl3.WarpMouseInWindow(window, x, y)
 		vm.PushBoolean(L, true)
 		return 1, true

@@ -27,6 +27,7 @@ LogService :: struct {
 	error_count:        i64,
 	history:            [dynamic]LogEntry,
 	message_out:        ^signals.Signal,
+	firing:             bool,
 }
 
 LOG_HISTORY_LIMIT :: 4000
@@ -64,8 +65,8 @@ log_service_add_entry :: proc(service: ^LogService, message: string, log_type: s
 	}
 }
 
-log_service_fire_message_out :: proc(service: ^LogService, message: string) {
-	if service == nil || service.message_out == nil {
+log_service_fire_message_out :: proc(service: ^LogService, message, log_type: string) {
+	if service == nil || service.message_out == nil || service.firing {
 		return
 	}
 	model := service.service.data_model
@@ -76,9 +77,12 @@ log_service_fire_message_out :: proc(service: ^LogService, message: string) {
 	if L == nil {
 		return
 	}
+	service.firing = true
+	defer service.firing = false
 	vm.PushString(L, message)
-	signals.Fire(L, service.message_out, 1)
-	vm.Pop(L)
+	vm.PushString(L, log_type)
+	signals.Fire(L, service.message_out, 2)
+	vm.Pop(L, 2)
 }
 
 log_service_emit_tagged :: proc(tag, message: string) {
@@ -120,7 +124,7 @@ log_service_write_forwarded :: proc(service: ^LogService, message: string, log_t
 		service.error_count += 1
 	}
 	log_service_add_entry(service, message, log_type)
-	log_service_fire_message_out(service, message)
+	log_service_fire_message_out(service, message, log_type)
 }
 
 log_service_write :: proc(service: ^LogService, message: string, log_type: string) {
@@ -137,7 +141,7 @@ log_service_write :: proc(service: ^LogService, message: string, log_type: strin
 		service.error_count += 1
 	}
 	log_service_add_entry(service, message, log_type)
-	log_service_fire_message_out(service, message)
+	log_service_fire_message_out(service, message, log_type)
 	if target.is_playtest() {
 
 
@@ -297,10 +301,6 @@ log_service_get :: proc(
 		}
 
 	case "MessageOut":
-		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
-			_ = vm.RaiseError(L, "LogService.MessageOut requires internal Studio access")
-			return true
-		}
 		signals.Push(L, service.message_out)
 
 	case "Clear", "ClearOutput", "GetLogHistory":
@@ -450,14 +450,6 @@ Register_LogService_Class :: proc(registry: ^classes.Registry) {
 			),
 			classes.Property_Read_Security(
 				"ErrorCount",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
-			),
-			classes.Property_Read_Security(
-				"MessageOut",
-				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
-			),
-			classes.Method_Security(
-				"MessageOut",
 				vm.SecurityRequirementFromValue(PROJECT_INTERNALS_CAPABILITY),
 			),
 			classes.Method_Security(

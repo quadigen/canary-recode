@@ -464,7 +464,7 @@ script_context_start :: proc(
 		return false
 	}
 
-	if !classes.Script_Apply_Environment(thread, object) {
+	if !classes.Script_Apply_Environment(thread, object, script_context.data_model) {
 		script_context_report_error(
 			script_context,
 			object,

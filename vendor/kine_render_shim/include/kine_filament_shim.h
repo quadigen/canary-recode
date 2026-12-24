@@ -86,6 +86,7 @@ KINE_API KineFilamentShaderCompile *Kine_Filament_Shader_CompileStart(const char
 KINE_API bool Kine_Filament_Shader_CompilePoll(KineFilamentContext *ctx, KineFilamentShaderCompile *job, KineFilamentShader **shader);
 KINE_API void Kine_Filament_Shader_CompileRelease(KineFilamentShaderCompile *job);
 KINE_API KineFilamentShader *Kine_Filament_Shader_ResolveFade(KineFilamentShader *shader);
+KINE_API KineFilamentShader *Kine_Filament_Shader_Share(KineFilamentShader *source);
 KINE_API void Kine_Filament_Shader_Destroy(KineFilamentShader *shader);
 KINE_API bool Kine_Filament_Shader_SetUniform(
 	KineFilamentShader *shader, const char *name, const float *values, int valueCount);
@@ -112,6 +113,7 @@ KINE_API void Kine_Filament_ComputeTextureStats(uint64_t *out);
 #define KINE_FILAMENT_DRAW_CULLING (1u << 2)
 #define KINE_FILAMENT_DRAW_WORLD_POSITION (1u << 3)
 #define KINE_FILAMENT_DRAW_SNOW_MOVER (1u << 4)
+#define KINE_FILAMENT_DRAW_NO_GRASS (1u << 5)
 
 typedef struct KineFilamentDrawItem {
 	KineFilamentMesh *mesh;
@@ -185,6 +187,9 @@ typedef struct KineFilamentVulkanBackend {
 #define KINE_MAT_NEON_FADE 15
 #define KINE_MAT_FOLIAGE 16
 #define KINE_MAT_PARTICLE_FX 17
+#define KINE_MAT_PARTICLE_LIT 18
+#define KINE_MAT_PARTICLE_DISTORT 19
+#define KINE_MAT_DISTORTION 20
 
 #define KINE_GIZMO_AXIS_NONE 0
 #define KINE_GIZMO_AXIS_X 1
@@ -225,6 +230,8 @@ KINE_API float Kine_Filament_GetResolutionScale(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_SetAdaptiveShadowResolution(KineFilamentContext *ctx, bool enabled);
 KINE_API uint32_t Kine_Filament_GetEffectiveShadowMapSize(KineFilamentContext *ctx);
 KINE_API void Kine_Filament_ReportFrameTiming(KineFilamentContext *ctx, float seconds, float presentSeconds);
+KINE_API void Kine_Filament_SetTargetFrameRate(KineFilamentContext *ctx, float hz);
+KINE_API float Kine_Filament_GetGpuFrameSeconds(KineFilamentContext *ctx);
 KINE_API unsigned int Kine_Filament_GetColorTextureId(KineFilamentContext *ctx);
 KINE_API bool Kine_Filament_GetVulkanBackend(KineFilamentContext *ctx, KineFilamentVulkanBackend *outBackend);
 KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx);
@@ -763,6 +770,45 @@ KINE_API void Kine_Filament_DrawParticleEffects(
 	const KineFilamentParticleFxItem *items,
 	uint32_t itemCount);
 
+typedef struct KineFilamentParticleStyle {
+	KineFilamentMesh *mesh;
+	KineFilamentTex *baseTexture;
+	KineFilamentTex *detailTexture;
+	KineFilamentTex *warpTexture;
+	KineFilamentShader *shader;
+	float softness;
+	float lightInfluence;
+	float distortion;
+	int materialKind;
+} KineFilamentParticleStyle;
+
+KINE_API void Kine_Filament_DrawStyledParticles(
+	KineFilamentContext *ctx,
+	const KineFilamentParticleStyle *style,
+	const KineFilamentParticleFxItem *items,
+	uint32_t itemCount);
+
+KINE_API void Kine_Filament_DrawDistortion(
+	KineFilamentContext *ctx, KineFilamentMesh *mesh, const float *transform, const double *worldPosition,
+	const float *tint, float opacity, float strength, float noiseScale, float speed, float edgeFade, bool rounded);
+
+typedef struct KineFilamentMirrorItem {
+	uint64_t id;
+	double position[3];
+	float right[3];
+	float up[3];
+	float normal[3];
+	float size[2];
+	float tint[3];
+	float reflectivity;
+	float resolution;
+	uint32_t shadows;
+	uint32_t reserved;
+} KineFilamentMirrorItem;
+
+KINE_API void Kine_Filament_SetMirrors(KineFilamentContext *ctx, const KineFilamentMirrorItem *items, uint32_t count);
+KINE_API uint32_t Kine_Filament_GetActiveMirrorCount(KineFilamentContext *ctx);
+
 KINE_API void Kine_Filament_DrawMeshOutline(
 	KineFilamentContext *ctx,
 	KineFilamentMesh *mesh,
@@ -805,6 +851,9 @@ KINE_API int Kine_Filament_GetGizmoPlaneDragDelta(
 	float *outSecond);
 
 KINE_API void Kine_Filament_ReadPixels(KineFilamentContext *ctx, void *outPixels);
+KINE_API bool Kine_Filament_SceneCapture_Request(KineFilamentContext *ctx);
+KINE_API bool Kine_Filament_SceneCapture_Info(KineFilamentContext *ctx, int *width, int *height, uint64_t *serial);
+KINE_API bool Kine_Filament_SceneCapture_Copy(KineFilamentContext *ctx, void *output, uint64_t capacity);
 KINE_API int Kine_Filament_GetWidth(KineFilamentContext *ctx);
 KINE_API int Kine_Filament_GetHeight(KineFilamentContext *ctx);
 

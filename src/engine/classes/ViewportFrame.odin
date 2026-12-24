@@ -551,6 +551,10 @@ viewport_frame_collect :: proc(
 
 					hash^ = viewport_frame_hash(hash^, u64(uintptr(mesh)))
 
+					if Is_A_Class(child, &MeshPart_Class) {
+						hash^ = viewport_frame_hash(hash^, (cast(^MeshPart)child).native_mesh_serial)
+					}
+
 					for value in item.transform {hash^ = viewport_frame_hash(hash^, u64(transmute(u32)value))}
 
 					for value in ([4]f32{item.r, item.g, item.b, item.transmission}) {hash^ = viewport_frame_hash(hash^, u64(transmute(u32)value))}

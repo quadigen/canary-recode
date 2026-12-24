@@ -695,11 +695,26 @@ Lighting_Apply :: proc(
 		preset.ao_quality = 0
 		custom = false
 	}
+	mobile := custom && render_settings_effective_mobile(rs)
+	if mobile {
+		preset.shadow_size = min(preset.shadow_size, 1024)
+		preset.shadow_cascades = min(preset.shadow_cascades, 2)
+		preset.shadow_filter = SHADOW_FILTER_HARD
+		preset.hdr_quality = 0
+		preset.ao_quality = 0
+		preset.dynamic_resolution = true
+	}
 	shadows_off := false
 	dyn_max_scale: f32 = 1
 	bloom_ok := true
 	ao_ok := true
 	ssr_ok := true
+	upscale_quality: i32 = 2
+	if mobile {
+		ao_ok = rs != nil && rs.ambient_occlusion_set && rs.ambient_occlusion == .On
+		ssr_ok = rs != nil && rs.screen_reflections_set && rs.screen_reflections == .On
+		upscale_quality = 1
+	}
 	if rs != nil {
 		if rs.dynamic_res_set {
 			if rs.dynamic_res ==
@@ -738,10 +753,10 @@ Lighting_Apply :: proc(
 
 	if clouds := effects.clouds;
 	   !effects_fast && service.quality_preset != .Low && clouds != nil && clouds.enabled {
-		when ODIN_OS != .JS {kineffi.Kine_Filament_SetCloudResolutionScale(filament, custom ? clouds.resolution_scale : preset.cloud_scale)}
+		when ODIN_OS != .JS {kineffi.Kine_Filament_SetCloudResolutionScale(filament, mobile ? 0.25 : custom ? clouds.resolution_scale : preset.cloud_scale)}
 		kineffi.Kine_Filament_SetCloudShadowOptions(
 			filament,
-			clouds.cast_shadows,
+			clouds.cast_shadows && !mobile,
 			clouds.shadow_intensity,
 			clouds.shadow_scale,
 			clouds.shadow_speed,
@@ -780,6 +795,7 @@ Lighting_Apply :: proc(
 	fingerprint = lighting_hash_mix(fingerprint, lighting_advanced_fingerprint(service))
 	fingerprint = lighting_hash_bool(fingerprint, effects_fast)
 	fingerprint = lighting_hash_bool(fingerprint, potato)
+	fingerprint = lighting_hash_bool(fingerprint, mobile)
 	if rs != nil {
 		fingerprint = lighting_hash_mix(fingerprint, u64(transmute(u32)rs.render_scale))
 		fingerprint = lighting_hash_mix(
@@ -940,8 +956,8 @@ Lighting_Apply :: proc(
 		preset.dynamic_resolution,
 		preset.min_scale,
 		dyn_max_scale,
-		2,
-		0.0,
+		upscale_quality,
+		0.5,
 	)
 
 
@@ -978,7 +994,7 @@ Lighting_Apply :: proc(
 			f32(ao.radius),
 			f32(ao.power),
 			f32(ao.intensity),
-			custom ? i32(ao.quality) : preset.ao_quality,
+			custom && !mobile ? i32(ao.quality) : preset.ao_quality,
 			i32(ao.ao_type),
 		)
 	} else {
@@ -1039,6 +1055,7 @@ Lighting_Apply :: proc(
 		profile.direction.y > 0 &&
 		profile.intensity > 0 &&
 		!effects_fast &&
+		!mobile &&
 		service.quality_preset != .Low
 	service.sun_rays_distance = 0
 	service.rain_reach = 0
@@ -1047,6 +1064,7 @@ Lighting_Apply :: proc(
 	   weather != nil && weather.enabled && !effects_fast {
 		if weather.values[2] > 0 || weather.values[3] > 0 {service.rain_reach = 80}
 		service.snow_depth = weather.values[3] * weather.values[4]
+		if service.snow_depth > 0 {service.rain_reach = max(80, weather.values[5] + 32)}
 	}
 	service.sun_rays_animated = false
 	if rays_enabled {
@@ -1106,7 +1124,7 @@ Lighting_Apply :: proc(
 		kineffi.Kine_Filament_SetDithering(filament, false)
 	}
 
-	if custom && quality != nil && quality.enabled {
+	if custom && !mobile && quality != nil && quality.enabled {
 		kineffi.Kine_Filament_SetRenderQuality(filament, i32(quality.quality))
 	} else {
 		kineffi.Kine_Filament_SetRenderQuality(filament, preset.hdr_quality)
@@ -1148,7 +1166,7 @@ Lighting_Apply :: proc(
 	}
 
 	kineffi.Kine_Filament_SetPostProcessing(filament, !potato)
-	lighting_apply_advanced(service, filament, effects_fast)
+	lighting_apply_advanced(service, filament, effects_fast, mobile)
 	if potato {
 		kineffi.Kine_Filament_SetDynamicResolution(filament, true, 0.25, 0.25, 0, 0)
 	} else if effects_fast {

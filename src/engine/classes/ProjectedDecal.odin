@@ -130,7 +130,8 @@ projected_mesh_triangles :: proc(
 		vertices, indices, ok := registry.mesh_triangles(registry.mesh_triangles_ctx, mesh_part)
 		return {vertices, indices}, ok
 	}
-	key := fmt.aprintf("%s#%d", MeshPart_Source_Path(mesh_part), mesh_part.mesh_index)
+	source := MeshPart_Source_Path(mesh_part)
+	key := fmt.aprintf("%s#%d#%d", source, mesh_part.mesh_index, Mesh_Watch_Revision(source))
 	if cached, found := projected_mesh_cache[key]; found {
 		delete(key)
 		return cached, len(cached.indices) > 0
@@ -151,6 +152,7 @@ projected_mesh_signature :: proc(part: ^Part) -> u64 {
 	}
 	h = (h ~ u64(mesh_part.mesh_index)) * 1099511628211
 	h = (h ~ u64(mesh_part.editable_mesh_id)) * 1099511628211
+	h = (h ~ Mesh_Watch_Revision(MeshPart_Source_Path(mesh_part))) * 1099511628211
 	return h
 }
 

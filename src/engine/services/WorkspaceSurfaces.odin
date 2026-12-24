@@ -3,7 +3,7 @@ package services
 import kineffi "../bindings"
 import classes "../classes"
 import enums "../enum"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 workspace_surface_slot :: proc(surface: enums.SurfaceType) -> int {
 	#partial switch surface {

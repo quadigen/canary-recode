@@ -939,7 +939,7 @@
                                                                            
                                                                             
   const fontCache = new Map(), widthCache = new Map();
-  const fontFor = (face, id, size) => { const k = id + "|" + size; let f = fontCache.get(k); if (!f) { f = new CanvasKit.Font(face, size); fontCache.set(k, f); } return f; };
+  const fontFor = (face, id, size) => { const k = id + "|" + size; let f = fontCache.get(k); if (!f) { f = new CanvasKit.Font(face, size); f.setEdging(CanvasKit.FontEdging.AntiAlias); f.setSubpixel(true); f.setLinearMetrics(true); f.setHinting(CanvasKit.FontHinting.Slight); fontCache.set(k, f); } return f; };
   const measureCached = (face, id, size, str) => { const k = id + "|" + size + "|" + str; let w = widthCache.get(k); if (w === undefined) { w = measure(fontFor(face, id, size), str); if (widthCache.size > 20000) widthCache.clear(); widthCache.set(k, w); } return w; };
   const faceHasGlyph = (face, id, size, glyph) => {
     const ids = fontFor(face, id, size).getGlyphIDs(glyph);
@@ -1008,6 +1008,44 @@
   const surf = id => surfaces.get(id);
   const color = (r, g, b, a) => [r & 255, g & 255, b & 255, (a & 255) / 255];
   const rect = (x, y, w, h) => CanvasKit.XYWHRect(x, y, w, h);
+  const snapScale = id => {
+    const s = surf(id);
+    if (!s || s.pixelSnap === false) return null;
+    const m = s.canvas.getTotalMatrix();
+    return m[1] === 0 && m[3] === 0 && m[6] === 0 && m[7] === 0 && m[0] > 0 && m[4] > 0 ? m : null;
+  };
+  const snapAxis = (position, size, scale, translate) => {
+    const start = position * scale + translate, end = (position + size) * scale + translate;
+    const snappedStart = Math.floor(start + .5);
+    let snappedEnd = Math.floor(end + .5);
+    if (snappedEnd <= snappedStart) {
+      if (end - start < .5) return [position, size];
+      snappedEnd = snappedStart + 1;
+    }
+    return [(snappedStart - translate) / scale, (snappedEnd - snappedStart) / scale];
+  };
+  const snapRect = (id, x, y, w, h) => {
+    const m = snapScale(id);
+    if (!m) return [x, y, w, h];
+    const [sx, sw] = snapAxis(x, w, m[0], m[2]), [sy, sh] = snapAxis(y, h, m[4], m[5]);
+    return [sx, sy, sw, sh];
+  };
+  const snapBox = (id, x, y, w, h, stroke) => {
+    [x, y, w, h] = snapRect(id, x, y, w, h);
+    const m = snapScale(id);
+    if (!(stroke > 0) || !m || Math.abs(m[0] - m[4]) > .0001) return [x, y, w, h, stroke, 0];
+    const pixels = Math.max(1, Math.floor(stroke * m[0] + .001)), inset = .5 / m[0];
+    if (pixels % 2 === 0 || w <= inset * 2 || h <= inset * 2) return [x, y, w, h, pixels / m[0], 0];
+    return [x + inset, y + inset, w - inset * 2, h - inset * 2, pixels / m[0], inset];
+  };
+  const snapLine = (id, x0, y0, x1, y1, stroke) => {
+    const m = snapScale(id);
+    if (!m || (x0 === x1) === (y0 === y1)) return [x0, y0, x1, y1, stroke];
+    const vertical = x0 === x1, scale = vertical ? m[0] : m[4], translate = vertical ? m[2] : m[5];
+    const pixels = Math.max(1, Math.floor(stroke * scale + .001));
+    const center = (Math.floor((vertical ? x0 : y0) * scale + translate - pixels / 2 + .5) + pixels / 2 - translate) / scale;
+    return vertical ? [center, y0, center, y1, pixels / scale] : [x0, center, x1, center, pixels / scale];
+  };
   const roundRect = (x, y, w, h, rx, ry) => CanvasKit.RRectXY(rect(x, y, w, h), rx, ry);
   const polygonPath = (points, closed) => new CanvasKit.PathBuilder().addPolygon(points, closed).detachAndDelete();
   const squircleCornersPath = (x, y, width, height, radiusTL, radiusTR, radiusBR, radiusBL, exponent) => {
@@ -1252,12 +1290,12 @@
     },
     Kine_Skia_Surface_Flush: id => { const t = performance.now(); const s = surf(id); s?.surface.flush(); if (s) s.pixelsStale = true; stats.flushMs = performance.now() - t; },
     Kine_Skia_Surface_Clear: (id, r, g, b, a) => { const t = performance.now(); surf(id)?.canvas.clear(CanvasKit.Color(r, g, b, a)); stats.clearMs = performance.now() - t; },
-    Kine_Skia_Surface_DrawRect: (id, x, y, w, h, r, g, b, a, sw) => { stats.draws2d++; withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawRect(rect(x, y, w, h), p)); },
-    Kine_Skia_Surface_DrawRoundRect: (id, x, y, w, h, rx, ry, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawRRect(roundRect(x, y, w, h, rx, ry), p)),
+    Kine_Skia_Surface_DrawRect: (id, x, y, w, h, r, g, b, a, sw) => { [x, y, w, h, sw] = snapBox(id, x, y, w, h, sw); stats.draws2d++; withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawRect(rect(x, y, w, h), p)); },
+    Kine_Skia_Surface_DrawRoundRect: (id, x, y, w, h, rx, ry, r, g, b, a, sw) => { let inset; [x, y, w, h, sw, inset] = snapBox(id, x, y, w, h, sw); withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawRRect(roundRect(x, y, w, h, Math.max(0, rx - inset), Math.max(0, ry - inset)), p)); },
     Kine_Skia_Surface_DrawRotatedRect: (id, cx, cy, w, h, degrees, r, g, b, a, sw) => { const c = surf(id)?.canvas; if (!c) return; c.save(); c.rotate(degrees, cx, cy); withPaint(color(r, g, b, a), sw, p => c.drawRect(rect(cx - w / 2, cy - h / 2, w, h), p)); c.restore(); },
     Kine_Skia_Surface_DrawCircle: (id, cx, cy, rad, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawCircle(cx, cy, rad, p)),
-    Kine_Skia_Surface_DrawOval: (id, x, y, w, h, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawOval(rect(x, y, w, h), p)),
-    Kine_Skia_Surface_DrawLine: (id, x0, y0, x1, y1, sw, r, g, b, a) => withPaint(color(r, g, b, a), Math.max(sw, .01), p => surf(id)?.canvas.drawLine(x0, y0, x1, y1, p)),
+    Kine_Skia_Surface_DrawOval: (id, x, y, w, h, r, g, b, a, sw) => { [x, y, w, h, sw] = snapBox(id, x, y, w, h, sw); withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawOval(rect(x, y, w, h), p)); },
+    Kine_Skia_Surface_DrawLine: (id, x0, y0, x1, y1, sw, r, g, b, a) => { [x0, y0, x1, y1, sw] = snapLine(id, x0, y0, x1, y1, sw); withPaint(color(r, g, b, a), Math.max(sw, .01), p => surf(id)?.canvas.drawLine(x0, y0, x1, y1, p)); },
     Kine_Skia_Surface_DrawArc: (id, x, y, w, h, start, sweep, useCenter, r, g, b, a, sw) => withPaint(color(r, g, b, a), sw, p => surf(id)?.canvas.drawArc(rect(x, y, w, h), start, sweep, !!useCenter, p)),
     Kine_Skia_Surface_DrawPolygon: (id, ptr, count, closed, r, g, b, a, sw) => {
       const c = surf(id)?.canvas;
@@ -1265,6 +1303,13 @@
       const path = polygonPath(new Float32Array(memory.buffer, ptr, count * 2), !!closed);
       withPaint(color(r, g, b, a), sw, p => c.drawPath(path, p));
       path.delete();
+    },
+    Kine_Skia_Surface_SetPixelSnap: (id, enabled) => {
+      const s = surf(id);
+      if (!s) return false;
+      const previous = s.pixelSnap !== false;
+      s.pixelSnap = !!enabled;
+      return previous;
     },
     Kine_Skia_Surface_Save: id => surf(id)?.canvas.save(), Kine_Skia_Surface_Restore: id => surf(id)?.canvas.restore(),
     Kine_Skia_Surface_SaveLayerAlpha: (id, alpha) => {
@@ -1274,25 +1319,27 @@
       p.setAlphaf(alpha); c.saveLayer(p); p.delete();
     },
     Kine_Skia_Surface_Translate: (id, x, y) => surf(id)?.canvas.translate(x, y), Kine_Skia_Surface_Rotate: (id, d) => surf(id)?.canvas.rotate(d, 0, 0), Kine_Skia_Surface_Scale: (id, x, y) => surf(id)?.canvas.scale(x, y),
-    Kine_Skia_Surface_ClipRect: (id, x, y, w, h) => surf(id)?.canvas.clipRect(rect(x, y, w, h), CanvasKit.ClipOp.Intersect, true),
-    Kine_Skia_Surface_ClipRoundRect: (id, x, y, w, h, rx, ry) => surf(id)?.canvas.clipRRect(roundRect(x, y, w, h, rx, ry), CanvasKit.ClipOp.Intersect, true),
-    Kine_Skia_Surface_ClipSquircle: (id, x, y, w, h, rad) => surf(id)?.canvas.clipRRect(roundRect(x, y, w, h, rad, rad), CanvasKit.ClipOp.Intersect, true),
+    Kine_Skia_Surface_ClipRect: (id, x, y, w, h) => surf(id)?.canvas.clipRect(rect(...snapRect(id, x, y, w, h)), CanvasKit.ClipOp.Intersect, true),
+    Kine_Skia_Surface_ClipRoundRect: (id, x, y, w, h, rx, ry) => surf(id)?.canvas.clipRRect(roundRect(...snapRect(id, x, y, w, h), rx, ry), CanvasKit.ClipOp.Intersect, true),
+    Kine_Skia_Surface_ClipSquircle: (id, x, y, w, h, rad) => surf(id)?.canvas.clipRRect(roundRect(...snapRect(id, x, y, w, h), rad, rad), CanvasKit.ClipOp.Intersect, true),
     Kine_Skia_Surface_DrawSquircle: (id, x, y, w, h, rad, exp, r, g, b, a, sw) => skia.Kine_Skia_Surface_DrawRoundRect(id, x, y, w, h, rad, rad, r, g, b, a, sw),
     Kine_Skia_Surface_DrawSquircleCorners: (id, x, y, w, h, tl, tr, br, bl, exp, r, g, b, a, sw) => {
       const c = surf(id)?.canvas;
       if (!c || w <= 0 || h <= 0) return;
-      const path = squircleCornersPath(x, y, w, h, tl, tr, br, bl, exp);
+      let inset;
+      [x, y, w, h, sw, inset] = snapBox(id, x, y, w, h, sw);
+      const path = squircleCornersPath(x, y, w, h, ...[tl, tr, br, bl].map(radius => Math.max(0, radius - inset)), exp);
       withPaint(color(r, g, b, a), sw, p => c.drawPath(path, p));
       path.delete();
     },
     Kine_Skia_Surface_ClipSquircleCorners: (id, x, y, w, h, tl, tr, br, bl, exp) => {
       const c = surf(id)?.canvas;
       if (!c || w <= 0 || h <= 0) return;
-      const path = squircleCornersPath(x, y, w, h, tl, tr, br, bl, exp);
+      const path = squircleCornersPath(...snapRect(id, x, y, w, h), tl, tr, br, bl, exp);
       c.clipPath(path, CanvasKit.ClipOp.Intersect, true);
       path.delete();
     },
-    Kine_Skia_Surface_DrawUIShadow: (id, x, y, w, h, rad, exp, ox, oy, blur, spread, r, g, b, a) => { const p = paint(r, g, b, a / 255); p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); surf(id)?.canvas.drawRRect(roundRect(x + ox - spread, y + oy - spread, w + spread * 2, h + spread * 2, rad, rad), p); p.delete(); },
+    Kine_Skia_Surface_DrawUIShadow: (id, x, y, w, h, rad, exp, ox, oy, blur, spread, r, g, b, a) => { [x, y, w, h] = snapRect(id, x, y, w, h); const p = paint(r, g, b, a / 255); p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); surf(id)?.canvas.drawRRect(roundRect(x + ox - spread, y + oy - spread, w + spread * 2, h + spread * 2, rad, rad), p); p.delete(); },
     Kine_Skia_Surface_DrawBackdropBlurRect: (id, x, y, w, h, rx, ry, blur, alpha, r, g, b, a) => {
       const s = surf(id), c = s?.canvas;
       if (!s || !c) return;
@@ -1397,7 +1444,7 @@
     Kine_Skia_Image_LoadFromMemory: loadImageFromMemory,
     Kine_Skia_Image_Destroy: id => { images.get(id)?.delete(); images.delete(id); }, Kine_Skia_Image_GetWidth: id => images.get(id)?.width() || 0, Kine_Skia_Image_GetHeight: id => images.get(id)?.height() || 0,
     Kine_Skia_Surface_DrawImage: (id, img, x, y) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImage(i, x, y); },
-    Kine_Skia_Surface_DrawImageSized: (id, img, x, y, w, h) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
+    Kine_Skia_Surface_DrawImageSized: (id, img, x, y, w, h) => { [x, y, w, h] = snapRect(id, x, y, w, h); const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
     Kine_Skia_Surface_DrawImageBlurredSized: (id, img, x, y, w, h, blur, alpha) => {
       const c = surf(id)?.canvas, i = images.get(img);
       if (!c || !i || w <= 0 || h <= 0) return;
@@ -1411,9 +1458,10 @@
       c.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
       filter?.delete(); p.delete();
     },
-    Kine_Skia_Surface_DrawImageRect: (id, img, sx, sy, sw, sh, dx, dy, dw, dh) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(sx, sy, sw, sh), rect(dx, dy, dw, dh), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
+    Kine_Skia_Surface_DrawImageRect: (id, img, sx, sy, sw, sh, dx, dy, dw, dh) => { [dx, dy, dw, dh] = snapRect(id, dx, dy, dw, dh); const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(sx, sy, sw, sh), rect(dx, dy, dw, dh), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
     Kine_Skia_Surface_DrawImageScaled: (id, img, srcX, srcY, srcWidth, srcHeight, dstX, dstY, dstWidth, dstHeight, tileSizeX, tileSizeY, scaleType, resample, r, g, b, colorA, alpha, blendMode = 3, brightness = 1) => {
       const i = images.get(img), c = surf(id)?.canvas; if (!i || !c) return;
+      [dstX, dstY, dstWidth, dstHeight] = snapRect(id, dstX, dstY, dstWidth, dstHeight);
       stats.draws2d++;
       const sw = srcWidth > 0 ? srcWidth : i.width(), sh = srcHeight > 0 ? srcHeight : i.height();
       const filter = resample === 2 ? CanvasKit.FilterMode.Nearest : CanvasKit.FilterMode.Linear, mip = CanvasKit.MipmapMode.None;

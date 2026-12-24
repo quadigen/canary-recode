@@ -3,7 +3,7 @@ package classes
 import "core:c"
 import "core:strings"
 
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 import assetstore "../assetstore"
 import kineffi "../bindings"

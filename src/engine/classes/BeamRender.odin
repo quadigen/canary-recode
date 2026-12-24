@@ -5,7 +5,7 @@ import kineffi "../bindings"
 import datatypes "../datatypes"
 import "core:c"
 import "core:math"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 BEAM_MAX_SEGMENTS :: 100
 

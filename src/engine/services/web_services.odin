@@ -1896,3 +1896,9 @@ NativePluginLoader_Active_ID :: proc(registry: ^Registry) -> string {
 	if registry == nil {return ""}
 	return ""
 }
+
+NativePluginLoader_Has_In_Process :: proc(registry: ^Registry) -> bool {return false}
+
+NativePluginLoader_Begin_Callback :: proc(registry: ^Registry, id: string) -> bool {return false}
+
+NativePluginLoader_End_Callback :: proc(registry: ^Registry) {}

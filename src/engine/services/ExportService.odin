@@ -3,6 +3,7 @@
 package services
 // wire:service
 
+import assetstore "../assetstore"
 import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
@@ -485,16 +486,8 @@ export_service_namecall :: proc(
 			return vm.RaiseError(L, "ExportService:ImportFile has no DataModel"), true
 		}
 		extension := filepath.ext(path)
-		switch {
-		case strings.equal_fold(extension, ".fbx"),
-		     strings.equal_fold(extension, ".obj"),
-		     strings.equal_fold(extension, ".glb"),
-		     strings.equal_fold(extension, ".gltf"),
-		     strings.equal_fold(extension, ".dae"),
-		     strings.equal_fold(extension, ".blend"),
-		     strings.equal_fold(extension, ".3mf"),
-		     strings.equal_fold(extension, ".ply"),
-		     strings.equal_fold(extension, ".stl"):
+		mesh_extension := strings.to_lower(strings.trim_prefix(extension, "."), context.temp_allocator)
+		if assetstore.Is_Mesh_Extension(mesh_extension) {
 			if message := export_import_mesh_file(L, model.registry.classes, path); message != "" {
 				return vm.RaiseError(L, message), true
 			}

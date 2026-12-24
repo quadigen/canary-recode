@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from native_signatures import (CLASS_METHOD_OVERRIDES, DATATYPE_METHOD_OVERRIDES,
                                STATIC_DATATYPE_OVERRIDES, GPU_TYPES, Signature, infer_method_signature)
-from expanded_api import CLASS_METHODS as MORE_CLASS_METHODS, PROPERTY_OVERRIDES, EXTRA_TYPES
+from expanded_api import CLASS_METHODS as MORE_CLASS_METHODS, PROPERTY_OVERRIDES, EXTRA_TYPES, EXTRA_PROPERTIES, HIDDEN_PROPERTIES
 
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
 QUOTED = re.compile(r'"([A-Za-z_][A-Za-z_0-9]*)"')
@@ -515,6 +515,10 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
             output.append('--- Native GPU compute API. Use `Instance.new("GPUCompute")` to create an instance.')
         output.append(f'declare extern type {luau_name}' + (f' extends {base}' if base else '') + ' with')
         props = {field: PROPERTY_OVERRIDES.get(name, {}).get(field, typ) for field, typ in desc['props'].items()}
+        for field in HIDDEN_PROPERTIES.get(name, ()):
+            props.pop(field, None)
+        for field, typ in EXTRA_PROPERTIES.get(name, {}).items():
+            props.setdefault(field, typ)
         events = set(desc['events'])
         methods = set(desc['methods'])
         donor = HOISTED_MEMBERS.get(name)
@@ -757,7 +761,7 @@ def render(classes: dict[str, dict], datatypes: dict[str, dict], enums: dict[str
         '    Skybox: {[string]: any}, Raylib: {[string]: any}, Draw: {[string]: any},',
         '}',
         'declare script: any' if studio else 'declare script: Instance',
-        'declare plugin: Instance',
+        'declare plugin: Plugin',
         'declare Game: DataModel',
         'declare Workspace: Workspace',
         'declare shared: {[any]: any}',

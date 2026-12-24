@@ -426,29 +426,9 @@ Is_Ugc_File_Path :: proc(path: string) -> bool {
 	   strings.contains(path, "\n") {return false}
 	ext := extension_of(path)
 	defer delete(ext)
+	if Is_Texture_Extension(ext) || Is_Mesh_Extension(ext) {return true}
 	switch ext {
-	case "png",
-	     "svg",
-	     "jpeg",
-	     "jpg",
-	     "webp",
-	     "gif",
-	     "bmp",
-	     "ico",
-	     "tga",
-	     "dds",
-	     "ktx",
-	     "ktx2",
-	     "glb",
-	     "gltf",
-	     "obj",
-	     "fbx",
-	     "dae",
-	     "stl",
-	     "ply",
-	     "3ds",
-	     "blend",
-	     "3mf",
+	case "svg",
 	     "wav",
 	     "mp3",
 	     "ogg",

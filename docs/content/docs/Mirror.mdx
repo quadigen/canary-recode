@@ -1,0 +1,45 @@
+---
+title: Mirror
+description: Turn one face of a part into a flat mirror.
+---
+
+`Mirror` makes one face of its parent part reflect the scene, including things behind the camera.
+
+```lua
+local glass = Instance.new("Part", workspace)
+glass.Anchored = true
+glass.Size = Vector3.new(8, 10, 0.2)
+glass.Color = Color3.new(0.05, 0.05, 0.05)
+
+local mirror = Instance.new("Mirror")
+mirror.Face = Enum.NormalId.Front
+mirror.Parent = glass
+```
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `Enabled` | `true` | Whether the mirror renders. |
+| `Face` | `Enum.NormalId.Front` | The face that reflects. |
+| `Color` | white | Tints the reflection. |
+| `Reflectivity` | `0.95` | How much of the part's own surface the reflection covers, from `0` to `1`. |
+| `Resolution` | `0.75` | Reflection sharpness compared with the screen, from `0.1` to `1`. |
+| `Shadows` | `false` | Whether the reflection shows shadows. This is the most expensive setting. |
+| `MaxDistance` | `200` | Distance in studs after which the mirror stops rendering. `0` means no limit. |
+
+## Performance
+
+A visible mirror draws the scene a second time. The engine keeps that cost down:
+
+- Only the part of the reflection you can see is drawn.
+- Mirrors that face away or are off screen cost nothing.
+- At most four mirrors render at once. The ones that fill the most screen win, and the others show the plain part.
+
+Lower `Resolution` and keep `Shadows` off on slow computers.
+
+## Limits
+
+- The mirror is a flat rectangle the size of the face. Use it on block parts.
+- Mirrors, water, glass, clouds, and screen effects don't appear inside a reflection.
+- Mirrors don't render inside a `ViewportFrame` or in VR.
+
+For soft reflections on every shiny surface, use `ReflectionProbe`.

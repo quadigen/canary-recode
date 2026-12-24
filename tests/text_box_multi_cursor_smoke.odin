@@ -41,14 +41,11 @@ key :: proc(
 	shortcut := false,
 	alt := false,
 ) {
-	if !classes.text_box_handle_monaco_key(box, scancode, shift, shortcut, alt) {
-		classes.text_box_handle_edit_key(box, scancode, shift, shortcut)
-	}
+	classes.text_box_handle_monaco_key(box, scancode, shift, shortcut, alt)
 }
 
 type_text :: proc(box: ^classes.TextBox, text: string) {
-	value := text
-	classes.text_box_for_each_cursor(box, classes.text_box_text_op, &value)
+	classes.code_type(box, text)
 }
 
 main :: proc() {
@@ -96,7 +93,7 @@ _G.box = box
 	expect_text(box, "local ba = 1\nprint(ba)\nba = ba + 1", "backspace at 4 cursors")
 	key(box, .Z, shortcut = true)
 	expect_text(box, "local bar = 1\nprint(bar)\nbar = bar + 1", "undo backspace")
-	expect_cursors(box, 1, "undo collapses cursors")
+	expect_cursors(box, 4, "undo restores cursors")
 	key(box, .Z, shortcut = true)
 	expect_text(box, "local foo = 1\nprint(foo)\nfoo = foo + 1", "undo typing")
 	key(box, .Y, shortcut = true)
@@ -113,8 +110,8 @@ _G.box = box
 	// Ctrl+U removes the last added cursor.
 	box.cursor_byte = 0
 	box.selection_anchor = 0
-	key(box, .DOWN, shortcut = true, alt = true)
-	key(box, .DOWN, shortcut = true, alt = true)
+	classes.code_run_command(box, "editor.action.insertCursorBelow")
+	classes.code_run_command(box, "editor.action.insertCursorBelow")
 	expect_cursors(box, 3, "add cursor below x2")
 	key(box, .U, shortcut = true)
 	expect_cursors(box, 2, "cursor undo")
@@ -192,7 +189,11 @@ _G.box = box
 
 	// Column selection over three lines.
 	run_script(&script_vm, `_G.box.Text = "abcd\nabcd\nabcd"`, "multi_cursor_column")
-	classes.text_box_column_select(box, 0, 0, 2, classes.text_box_measure_text(box, "ab"))
+	box.cursor_byte, box.selection_anchor = 0, 0
+	classes.code_run_command(box, "cursorColumnSelectDown")
+	classes.code_run_command(box, "cursorColumnSelectDown")
+	classes.code_run_command(box, "cursorColumnSelectRight")
+	classes.code_run_command(box, "cursorColumnSelectRight")
 	expect_cursors(box, 3, "column select")
 	key(box, .DELETE)
 	expect_text(box, "cd\ncd\ncd", "delete column selection")

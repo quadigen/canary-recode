@@ -454,6 +454,12 @@ free :: proc(value: rawptr) {}
 
 
 UI_Scale: f32 = 1
+Pixel_Density: f32 = 1
+Set_UI_Scale :: proc(scale: f32) {UI_Scale = scale}
+Get_UI_Mouse_Position :: proc() -> (x, y: f32) {
+	_ = GetMouseState(&x, &y)
+	return (x - UI_Safe_Left) / UI_Scale, (y - UI_Safe_Top) / UI_Scale
+}
 Reset_UI_Scale :: proc() {UI_Scale = 1}
 
 UI_Safe_Left: f32 = 0

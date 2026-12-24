@@ -35,7 +35,41 @@ declare extern type DataStorePages with
     function GetCurrentPage(self): {any}
     function AdvanceToNextPageAsync(self): ()
 end
+type KinemiumPluginTheme = {
+    Name: string, BasedOn: string?,
+    Canvas: Color3?, Panel: Color3?, PanelRaised: Color3?, Surface: Color3?,
+    SurfaceAlt: Color3?, RowEven: Color3?, RowOdd: Color3?, Hover: Color3?,
+    Pressed: Color3?, Input: Color3?, Border: Color3?, BorderStrong: Color3?,
+    Text: Color3?, Subtext: Color3?, Muted: Color3?, Accent: Color3?,
+    AccentSoft: Color3?, Selection: Color3?, SelectionHover: Color3?, Focus: Color3?,
+    Warning: Color3?, Error: Color3?, Success: Color3?,
+}
+type KinemiumPluginSetting = {
+    Label: string?, Description: string?, Type: ("boolean" | "number" | "string" | "select")?,
+    Default: boolean | number | string, Options: {string}?,
+    Min: number?, Max: number?, Step: number?,
+}
 '''
+
+EXTRA_PROPERTIES: dict[str, dict[str, str]] = {
+    'PluginAction': {
+        'Text': 'string', 'ToolTip': 'string', 'StatusTip': 'string', 'Icon': 'string',
+        'Enabled': 'boolean', 'Active': 'boolean', 'Shortcut': 'string',
+        'ActionId': 'string', 'AllowBinding': 'boolean',
+        'Triggered': 'KinemiumSignal', 'Click': 'KinemiumSignal', 'Clicked': 'KinemiumSignal',
+    },
+    'PluginToolbarButton': {
+        'Text': 'string', 'ToolTip': 'string', 'StatusTip': 'string', 'Icon': 'string',
+        'Enabled': 'boolean', 'Active': 'boolean', 'Shortcut': 'string',
+        'ActionId': 'string', 'AllowBinding': 'boolean',
+        'Triggered': 'KinemiumSignal', 'Click': 'KinemiumSignal', 'Clicked': 'KinemiumSignal',
+        'ClickableWhenViewportHidden': 'boolean',
+    },
+}
+
+HIDDEN_PROPERTIES: dict[str, set[str]] = {
+    'DockWidgetPluginGui': {'Global', 'Sibling'},
+}
 
 PROPERTY_OVERRIDES: dict[str, dict[str, str]] = {
     'Instance': {
@@ -50,7 +84,7 @@ PROPERTY_OVERRIDES: dict[str, dict[str, str]] = {
     'Players': {'LocalPlayer': 'Player?'},
     'Player': {
         'Character': 'Model?', 'PlayerScripts': 'PlayerScripts', 'PlayerGui': 'PlayerGui',
-        'Backpack': 'Backpack', 'StarterGear': 'StarterGear',
+        'Backpack': 'Backpack', 'StarterGear': 'StarterGear', 'Team': 'Team?',
     },
     'Workspace': {
         'CurrentCamera': 'Camera?', 'Terrain': 'Terrain?',
@@ -64,12 +98,64 @@ PROPERTY_OVERRIDES: dict[str, dict[str, str]] = {
     },
     'Model': {'PrimaryPart': 'Part?'},
     'Camera': {'CameraSubject': 'Instance?', 'CameraType': 'EnumCameraType'},
+    'DockWidgetPluginGui': {'Name': 'string', 'ZIndexBehavior': 'EnumZIndexBehavior'},
+    'Studio': {'Theme': 'StudioTheme', 'StudioTheme': 'StudioTheme', 'ThemeChanged': 'KinemiumSignal'},
     'HttpService': {'HttpEnabled': 'boolean', 'AllowPrivateNetwork': 'boolean'},
 }
 
 # Method definitions are only applied when a class actually registers the
 # specified method; Kinemium versions without the method are unaffected.
 CLASS_METHODS: dict[str, dict[str, S]] = {
+    'Plugin': {
+        'Activate': S('exclusiveMouse: boolean?', '()'),
+        'Deactivate': S('', '()'),
+        'IsActivated': S('', 'boolean'),
+        'CreateToolbar': S('name: string', 'PluginToolbar'),
+        'CreatePluginAction': S('actionId: string, text: string?, statusTip: string?, icon: string?, allowBinding: boolean?', 'PluginAction'),
+        'CreatePluginMenu': S('id: string | number, title: string?, icon: string?', 'PluginMenu'),
+        'CreateDockWidgetPluginGui': S('id: string, info: DockWidgetPluginGuiInfo', 'DockWidgetPluginGui'),
+        'CreateDockWidgetPluginGuiAsync': S('id: string, info: DockWidgetPluginGuiInfo', 'DockWidgetPluginGui'),
+        'GetPluginActions': S('', '{PluginAction}'),
+        'FindPluginAction': S('id: string', 'PluginAction?'),
+        'GetMouse': S('', 'Mouse'),
+        'GetService': S('className: string', 'any'),
+        'GetSetting': S('key: string, default: any?', 'any'),
+        'SetSetting': S('key: string, value: boolean | number | string', '(boolean, string?)'),
+        'RegisterSetting': S('key: string, definition: KinemiumPluginSetting', '(boolean, string?)'),
+        'DefineSetting': S('key: string, definition: KinemiumPluginSetting', '(boolean, string?)'),
+        'GetSettings': S('', '{[string]: any}'),
+        'OpenScript': S('script: Instance, line: number?', '()'),
+        'SelectRibbonTool': S('tool: EnumRibbonTool', '()'),
+        'NewTheme': S('theme: KinemiumPluginTheme', '()', 'Registers an editor theme and switches to it.'),
+        'SetTheme': S('name: string', '(boolean, string?)', 'Switches the editor theme for this session.'),
+        'GetTheme': S('', 'string'),
+        'GetThemes': S('', '{string}'),
+    },
+    'PluginToolbar': {
+        'CreateButton': S('buttonId: string, tooltip: string?, icon: string?, text: string?', 'PluginToolbarButton'),
+    },
+    'PluginToolbarButton': {
+        'SetActive': S('active: boolean', '()'),
+    },
+    'PluginAction': {
+        'SetActive': S('active: boolean', '()'),
+        'Trigger': S('', '()'),
+    },
+    'PluginMenu': {
+        'AddAction': S('action: PluginAction', '()'),
+        'AddMenu': S('menu: PluginMenu', '()'),
+        'AddNewAction': S('actionId: string, text: string?, icon: string?', 'PluginAction'),
+        'AddSeparator': S('', '()'),
+        'Clear': S('', '()'),
+        'ShowAsync': S('', 'any'),
+    },
+    'DockWidgetPluginGui': {
+        'BindToClose': S('callback: (() -> ())?', '()'),
+        'Close': S('', '()'),
+    },
+    'StudioTheme': {
+        'GetColor': S('role: EnumStudioStyleGuideColor, modifier: EnumStudioStyleGuideModifier?', 'Color3'),
+    },
     'Players': {
         'GetPlayers': S('', '{Player}', 'Returns accessible Players service children.'),
         'GetPlayerByUserId': S('userId: number', 'Player?'),

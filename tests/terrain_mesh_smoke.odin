@@ -64,7 +64,28 @@ assert(Terrain:CountCells() > 0, "the fill must create cells")
 
 	vertex_count := len(vertex_data) / 8
 	assert(vertex_count > 0, "the mesh must have vertices")
-	assert(len(material_weights) == vertex_count * 8, "one weight block per vertex")
+	assert(len(material_weights) == vertex_count * 16, "one weight block per vertex")
+	for lod in 1 ..= 2 {
+		job := services.Terrain_Mesh_Job {
+			lod = u8(lod),
+		}
+		append(&job.vertex_data, ..vertex_data[:])
+		append(&job.material_weights, ..material_weights[:])
+		append(&job.indices, ..indices[:])
+		services.terrain_simplify_lod(terrain, &job)
+		simplified := len(job.vertex_data) / 8
+		assert(simplified < vertex_count, "a lower detail level must drop vertices")
+		assert(len(job.material_weights) == simplified * 16, "simplified weights must stay aligned")
+		for vertex in 0 ..< simplified {
+			assert(
+				job.material_weights[vertex * 16 + 2] > 0.99,
+				"a simplified vertex must keep its material",
+			)
+		}
+		delete(job.vertex_data)
+		delete(job.material_weights)
+		delete(job.indices)
+	}
 	assert(len(indices) > 0, "the mesh must have triangles")
 	assert(len(indices) % 3 == 0, "indices must be whole triangles")
 

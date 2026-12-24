@@ -11,6 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ENGINE_ROOT = HERE.parents[1]
 OUTPUT = ENGINE_ROOT / "src" / "engine" / "assets" / "monaco-kinemium.js"
+WORDS_OUTPUT = ENGINE_ROOT / "src" / "engine" / "classes" / "CodeEditorWords.odin"
 
 GLOBALS = [
     "_G", "_VERSION", "game", "workspace", "script", "plugin", "shared",
@@ -1011,6 +1012,22 @@ TEMPLATE = r"""window.__kineRegisterKinemiumLanguage = function (monaco) {
 """
 
 
+def write_word_tables(global_names, types) -> None:
+    chunks = ["package classes\n"]
+    for name, words in (("CODE_KINEMIUM_GLOBALS", global_names), ("CODE_KINEMIUM_TYPES", types)):
+        lines = []
+        line = "\t"
+        for word in sorted(words):
+            piece = f'"{word}",'
+            if len(line) + len(piece) + 4 > 100:
+                lines.append(line.rstrip())
+                line = "\t"
+            line += piece + " "
+        lines.append(line.rstrip())
+        chunks.append(name + " := [?]string {\n" + "\n".join(lines) + "\n}\n")
+    WORDS_OUTPUT.write_text("\n".join(chunks), encoding="utf-8")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         definitions = Path(tmp) / "kinemiumTypes.d.luau"
@@ -1059,6 +1076,7 @@ def main() -> int:
     output = output.replace("__ENUM_MEMBERS__", json.dumps(enum_members, separators=(",", ":")))
 
     OUTPUT.write_text(output, encoding="utf-8")
+    write_word_tables(global_names, types)
     print(
         f"{OUTPUT}: creatable={len(creatable)} services={len(services)} "
         f"types={len(types)} enums={len(enums)} member_types={len(members)}"

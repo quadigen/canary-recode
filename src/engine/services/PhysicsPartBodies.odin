@@ -428,24 +428,16 @@ physics_hook_billboard_occluded :: proc(
 	if workspace == nil {return false}
 	direction := datatypes.Vec3_Subtract(target, origin)
 	if datatypes.Vec3_Magnitude(direction) < 0.001 {return false}
-	params := datatypes.RaycastParams {
-		FilterType        = .Exclude,
-		BruteForceAllSlow = true,
-		ExcludeFilterSet  = true,
-	}
-	defer delete(params.ExcludeInstances)
-	append(&params.ExcludeInstances, datatypes.Raycast_Instance_Reference{object = rawptr(part)})
-
-	for body in physics.bodies {
-		object := body.object
-		if object != nil && (cast(^classes.Part)object).transparency >= 0.99 {
-			append(
-				&params.ExcludeInstances,
-				datatypes.Raycast_Instance_Reference{object = rawptr(object)},
-			)
+	accept :: proc(candidate: ^classes.Part, data: rawptr) -> bool {
+		for object := &candidate.object; object != nil; object = object.parent {
+			if object == cast(^classes.Object)data {return false}
+			if classes.Is_A_Class(object, &classes.Part_Class) &&
+			   (cast(^classes.Part)object).part_index >= 0 &&
+			   (cast(^classes.Part)object).transparency >= 0.99 {return false}
 		}
+		return true
 	}
-	_, hit := Physics_Raycast(physics, workspace, origin, direction, &params, false)
+	_, hit := physics_cast_filtered_ray(physics, origin, direction, accept, part)
 	return hit
 }
 

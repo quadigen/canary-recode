@@ -4,12 +4,13 @@ material {
     blending : masked,
     maskThreshold : 0.5,
     culling : none,
-    variables : [ snowOffset, snowShape ],
+    variables : [ snowOffset, snowShape, snowSheet ],
     parameters : [
-        { type : float2[3], name : levelOrigin, precision : high },
+        { type : float2[5], name : levelOrigin, precision : high },
         { type : float2, name : fieldOrigin, precision : high },
         { type : float2, name : noiseOrigin, precision : high },
         { type : float, name : depth },
+        { type : float, name : distance },
         { type : float3, name : coverRight, precision : high },
         { type : float3, name : coverUp, precision : high },
         { type : float3, name : coverDirection, precision : high },
@@ -23,6 +24,7 @@ material {
 
 vertex {
     #include "kine_cover.glsl"
+    #include "kine_snow_field.glsl"
     float snowHash(highp vec2 p) {
         highp vec3 q = fract(vec3(p.xyx) * 0.1031);
         q += dot(q, q.yzx + 33.33);
@@ -36,38 +38,157 @@ vertex {
                 mix(snowHash(cell + vec2(0.0, 1.0)), snowHash(cell + vec2(1.0)), f.x), f.y);
     }
     highp float groundAt(highp vec2 p) { return -coverDistance(vec3(p.x, 0.0, p.y)); }
+    highp float smoothGround(highp vec2 p) {
+        highp float texel = 1.0 / (length(materialParams.coverRight) * float(textureSize(materialParams_cover, 0).x));
+        highp vec2 cell = coverUV(vec3(p.x, 0.0, p.y)) * vec2(textureSize(materialParams_cover, 0)) - 0.5;
+        ivec2 first = ivec2(floor(cell));
+        vec2 blend = vec2(cell - floor(cell));
+        ivec2 last = textureSize(materialParams_cover, 0) - 1;
+        highp vec4 depth;
+        for (int i = 0; i < 4; ++i)
+            depth[i] = texelFetch(materialParams_cover, clamp(first + ivec2(i & 1, i >> 1), ivec2(0), last), 0).r;
+        highp float low = min(min(depth.x, depth.y), min(depth.z, depth.w));
+        highp float high = max(max(depth.x, depth.y), max(depth.z, depth.w));
+        if (low <= 0.0 || (high - low) / materialParams.coverDepthRange.y > texel * 4.5) return groundAt(p);
+        highp float blocker = mix(mix(depth.x, depth.y, blend.x), mix(depth.z, depth.w, blend.x), blend.y);
+        highp float level = materialParams.coverDepthRange.x +
+                dot(vec3(p.x, 0.0, p.y), materialParams.coverDirection) * materialParams.coverDepthRange.y;
+        return (blocker - level) / materialParams.coverDepthRange.y;
+    }
+    bool onScreen(highp vec3 offset) {
+        highp mat4 clip = getClipFromWorldMatrix();
+        highp vec4 world = mulMat4x4Float3(getWorldFromModelMatrix(), offset);
+        highp vec4 rowX = vec4(clip[0].x, clip[1].x, clip[2].x, clip[3].x);
+        highp vec4 rowY = vec4(clip[0].y, clip[1].y, clip[2].y, clip[3].y);
+        highp vec4 rowW = vec4(clip[0].w, clip[1].w, clip[2].w, clip[3].w);
+        for (int i = 0; i < 4; ++i) {
+            highp vec4 plane = rowW + (i < 2 ? rowX : rowY) * ((i & 1) == 0 ? 1.0 : -1.0);
+            if (dot(plane, world) < -8.0 * length(plane.xyz)) return false;
+        }
+        return true;
+    }
+    bool dropsAway(highp vec2 p, highp float ground, vec2 slope, vec2 direction, float reach) {
+        return ground + dot(slope, direction) * reach - groundAt(p + direction * reach) > 0.3 * reach + 0.12;
+    }
     void materialVertex(inout MaterialVertexInputs material) {
         highp vec3 corner = getPosition().xyz;
-        int level = int(corner.z + 0.5);
-        float cell = level == 0 ? 0.25 : (level == 1 ? 0.5 : 1.0);
+        int layer = int(corner.z + 0.5);
+        bool lower = layer >= 5;
+        int level = lower ? layer - 5 : layer;
+        float cell = 0.25 * float(1 << level);
         highp vec2 p = materialParams.levelOrigin[level] + corner.xy * cell;
-        highp float ground = groundAt(p);
         float range = length(p);
-        float thickness = 1.0 - smoothstep(40.0, 47.0, range);
-        bool present = ground > -1.0e5 && thickness > 0.0;
-        vec2 slope = vec2(0.0);
-        if (present) {
-            present = textureLod(materialParams_coverKind, coverUV(vec3(p.x, 0.0, p.y)), 0.0).a > 0.5;
-            for (int axis = 0; axis < 2; ++axis) {
-                vec2 direction = axis == 0 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-                highp float ahead = groundAt(p + direction * 0.65) - ground;
-                highp float behind = ground - groundAt(p - direction * 0.65);
-                if (ahead < -1.1 || behind > 1.1) thickness *= 0.55;
-                if (groundAt(p + direction * 0.3) - ground < -0.7 || ground - groundAt(p - direction * 0.3) > 0.7)
-                    thickness = 0.0;
-                slope[axis] = (abs(ahead) < abs(behind) ? ahead : behind) / 0.65;
+
+        highp float here = groundAt(p);
+        highp float chosen = here;
+        highp vec2 anchor = p;
+        float jump = cell * 1.8 + 0.1;
+        float split = 0.0;
+        float buried = 3.0 * cell;
+        for (int i = 0; i < 8; ++i) {
+            float angle = float(i) * 0.78539816;
+            vec2 direction = vec2(cos(angle), sin(angle)) * ((i & 1) == 1 ? 1.41421356 : 1.0);
+            highp vec2 q = p + direction * cell;
+            highp float other = groundAt(q);
+            float inside = 0.0;
+            float outside = 1.0;
+            if (lower && other >= here - jump) {
+                if (other > here + jump) split = 1.0;
+                q = p + direction * cell * 2.0;
+                other = groundAt(q);
+                inside = 1.0;
+                outside = 2.0;
             }
-            thickness *= 1.0 - smoothstep(1.0, 1.8, length(slope));
+            if (abs(other - here) <= jump) continue;
+            split = 1.0;
+            if (lower) {
+                if (other >= here - jump) continue;
+                for (int halving = 0; halving < 4; ++halving) {
+                    float middle = (inside + outside) * 0.5;
+                    if (groundAt(p + direction * cell * middle) < here - jump) outside = middle;
+                    else inside = middle;
+                }
+                buried = min(buried, outside * length(direction) * cell);
+            }
+            if (lower ? other < chosen : other > chosen) {
+                chosen = other;
+                anchor = q;
+            }
+        }
+        bool moved = chosen != here;
+        bool needed = range < materialParams.distance && onScreen(vec3(p.x, chosen, p.y));
+        if (needed && lower && split == 0.0) {
+            for (int i = 0; i < 8 && split == 0.0; ++i) {
+                vec2 knight = (i & 4) == 0 ? vec2(1.0, 2.0) : vec2(2.0, 1.0);
+                vec2 side = vec2((i & 1) == 0 ? 1.0 : -1.0, (i & 2) == 0 ? 1.0 : -1.0);
+                if (abs(groundAt(p + knight * side * cell) - here) > jump) split = 1.0;
+            }
+            needed = split > 0.0;
+        }
+        highp float ground = needed ? smoothGround(anchor) : -1.0e6;
+        bool present = needed && ground > -1.0e5 &&
+                textureLod(materialParams_coverKind, coverUV(vec3(anchor.x, 0.0, anchor.y)), 0.0).a > 0.5;
+
+        vec2 slope = vec2(0.0);
+        vec2 lean = vec2(0.0);
+        float support = 1.0;
+        float hold = 1.0 - smoothstep(materialParams.distance - 8.0, materialParams.distance - 1.0, range);
+        float reach = clamp(materialParams.depth / 0.35, 0.6, 6.0);
+        if (present) {
+            for (int axis = 0; axis < 2; ++axis) {
+                vec2 direction = axis == 0 ? vec2(0.25, 0.0) : vec2(0.0, 0.25);
+                float ahead = float(smoothGround(anchor + direction) - ground) * 4.0;
+                float behind = float(ground - smoothGround(anchor - direction)) * 4.0;
+                if (ahead > 0.0 && behind < 0.0) continue;
+                float gentle = abs(ahead) < abs(behind) ? ahead : behind;
+                slope[axis] = clamp(mix((ahead + behind) * 0.5, gentle, smoothstep(0.8, 2.0, abs(ahead - behind))), -8.0, 8.0);
+            }
+            hold *= clamp((1.5 - length(slope)) / 1.1, 0.0, 1.0);
+            for (int i = 0; i < 8; ++i) {
+                float angle = float(i) * 0.78539816;
+                vec2 direction = vec2(cos(angle), sin(angle));
+                float inside = 0.0;
+                float outside = reach / 3.0;
+                if (!dropsAway(anchor, ground, slope, direction, outside)) {
+                    inside = outside;
+                    outside = reach;
+                    if (!dropsAway(anchor, ground, slope, direction, outside)) continue;
+                }
+                for (int halving = 0; halving < 4; ++halving) {
+                    float middle = (inside + outside) * 0.5;
+                    if (dropsAway(anchor, ground, slope, direction, middle)) outside = middle;
+                    else inside = middle;
+                }
+                float edge = (inside + outside) * 0.5 / reach;
+                support = min(support, edge);
+                lean += direction * (1.0 - edge);
+            }
+        }
+        if (!lower && moved && present) {
+            float steep = length(slope);
+            float bend = 0.0;
+            if (steep > 0.05) {
+                vec2 uphill = slope / steep * 0.35;
+                bend = abs(float(ground + smoothGround(anchor + uphill * 2.0) - 2.0 * smoothGround(anchor + uphill))) / 0.35;
+            }
+            float planar = 1.0 - smoothstep(0.1, 0.25, bend);
+            hold *= planar;
+            support = max(support - length(vec2(p - anchor)) / reach, 0.0);
+            ground = mix(here, ground + dot(slope, vec2(p - anchor)), planar);
         }
         float drift = 0.86 + 0.28 * snowNoise((p + materialParams.noiseOrigin) * 0.22);
-        float height = textureLod(materialParams_field, p / 128.0 + materialParams.fieldOrigin, 0.0).r;
-        highp float raised = height * thickness * drift;
-        float inner = level == 0 ? 0.0 : (level == 1 ? 19.0 : 38.0);
+        float height = fieldAt(p);
+        float thickness = support * hold * drift;
+        highp float raised = height * thickness + 0.03 * hold - (0.15 + cell * 0.8) * (1.0 - hold) * (1.0 - hold);
+        if (lower && moved) raised = mix(raised, -0.1, smoothstep(1.0, 1.8, buried / cell));
+        float inner = level == 0 ? 0.0 : 9.5 * float(1 << level);
         if (max(abs(p.x), abs(p.y)) < inner) raised -= 0.06;
-        present = present && raised > -0.05;
+        if (support < 1.0 && length(lean) > 0.01)
+            slope -= normalize(lean) * min(length(lean), 1.0) * height * hold / reach;
         highp vec3 offset = vec3(p.x, present ? ground + raised : -1.0e4, p.y);
         material.snowOffset = vec4(offset, present ? ground : -1.0e4);
-        material.snowShape = vec4(slope, thickness * drift, cell);
+        material.snowShape = vec4(slope, thickness, cell);
+        material.snowSheet = vec4(lower ? 1.0 : 0.0, split, 0.0, 0.0);
         material.worldPosition = mulMat4x4Float3(getWorldFromModelMatrix(), offset);
         material.worldNormal = vec3(0.0, 1.0, 0.0);
     }
@@ -75,9 +196,7 @@ vertex {
 
 fragment {
     #include "kine_cover.glsl"
-    float fieldAt(highp vec2 p) {
-        return textureLod(materialParams_field, p / 128.0 + materialParams.fieldOrigin, 0.0).r;
-    }
+    #include "kine_snow_field.glsl"
     float grainHash(highp vec2 p) {
         highp vec3 q = fract(vec3(p.xyx) * 0.1031);
         q += dot(q, q.yzx + 33.33);
@@ -88,6 +207,14 @@ fragment {
         vec4 shape = variable_snowShape;
         highp vec2 p = offset.xz;
         float range = length(offset);
+        bool lower = variable_snowSheet.x > 0.5;
+        highp vec3 face = cross(dFdx(offset), dFdy(offset));
+        highp float ground = -coverDistance(vec3(p.x, 0.0, p.y));
+        highp float above = variable_snowOffset.w - ground;
+        float tolerance = (shape.w * 1.8 + 0.1) * 0.7;
+        bool hidden = above > tolerance || (!lower && above < -tolerance) ||
+                abs(face.y) < 0.4 * length(face) || (lower && variable_snowSheet.y <= 0.0);
+        if (hidden) discard;
         const float reach = 0.2;
         vec2 rise = vec2(fieldAt(p + vec2(reach, 0.0)) - fieldAt(p - vec2(reach, 0.0)),
                 fieldAt(p + vec2(0.0, reach)) - fieldAt(p - vec2(0.0, reach))) / (2.0 * reach);
@@ -98,11 +225,9 @@ fragment {
                 -(shape.y + rise.y * shape.z + rough.y)));
         material.normal = normalize(normal * getWorldTangentFrame());
         prepareMaterial(material);
-        highp float ground = -coverDistance(vec3(p.x, 0.0, p.y));
-        bool stretched = abs(variable_snowOffset.w - ground) > 0.7 + shape.w * 0.6;
         float left = clamp(fieldAt(p) / max(materialParams.depth, 0.01), 0.0, 1.0);
         vec3 color = mix(vec3(0.42, 0.50, 0.62), vec3(0.66, 0.70, 0.76), left);
-        material.baseColor = vec4(color, stretched || shape.z < 0.01 ? 0.0 : 1.0);
+        material.baseColor = vec4(color, 1.0);
         material.roughness = 0.82;
         material.reflectance = 0.35;
         material.ambientOcclusion = mix(0.7, 1.0, left);

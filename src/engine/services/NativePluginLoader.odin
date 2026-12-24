@@ -118,6 +118,9 @@ NativePluginLoader :: struct {
 	active_plugin_id:       string,
 	active_plugin_settings: []Native_Plugin_Setting,
 	plugins:                [dynamic]Native_Plugin,
+	project_extensions:     [dynamic]Native_Project_Extension,
+	project_settings_error: string,
+	safe_mode:              bool,
 }
 
 native_plugin_json_string :: proc(value: json.Value) -> string {
@@ -956,7 +959,10 @@ native_plugin_loader_resolve_archive :: proc(input: string) -> (string, bool, st
 		}
 		return strings.clone(input), true, ""
 	}
+	return native_plugin_resolve_installed(input)
+}
 
+native_plugin_resolve_installed :: proc(input: string) -> (string, bool, string) {
 	root, root_ok := native_plugin_extensions_directory()
 	if !root_ok {
 		return "", false, native_plugin_owned_error(
@@ -1485,6 +1491,18 @@ native_plugin_project_save_enabled_ids :: proc(project_path: string, ids: []stri
 	object := make(json.Object, context.temp_allocator)
 	object["schemaVersion"] = json.Integer(1)
 	object["enabled"] = values
+	previous_packages := native_extension_project_packages(project_path)
+	packages := make(json.Object, context.temp_allocator)
+	for id in ids {
+		reference := native_plugin_loader_marketplace_package(id)
+		if reference != "" {
+			packages[id] = json.String(strings.clone(reference, context.temp_allocator))
+			delete(reference)
+		} else if previous := native_plugin_json_string(previous_packages[id]); previous != "" {
+			packages[id] = json.String(previous)
+		}
+	}
+	if len(packages) > 0 {object["packages"] = packages}
 	encoded, marshal_err := json.marshal(
 		json.Value(object),
 		{spec = .JSON},
@@ -1536,84 +1554,6 @@ native_plugin_active_project_path :: proc(registry: ^Registry) -> string {
 	project := Project_Get_Active(project_service)
 	if project == nil {return ""}
 	return strings.clone(project.path)
-}
-
-NativePluginLoader_Apply_Project :: proc(
-	registry: ^Registry,
-	project_path: string,
-) -> (
-	bool,
-	string,
-) {
-	if registry == nil || (project_path != "" && !os.is_directory(project_path)) {
-		return false, native_plugin_owned_error("the requested project folder is unavailable")
-	}
-	ids, settings_ok := native_plugin_project_enabled_ids(project_path)
-	if !settings_ok {return false, native_plugin_owned_error("project native extension settings are invalid or unreadable")}
-	defer {
-		for id in ids {delete(id)}
-		delete(ids)
-	}
-	object := Ensure_Service(registry, "NativePluginLoader")
-	if object ==
-	   nil {return false, native_plugin_owned_error("NativePluginLoader service is unavailable")}
-	service := cast(^NativePluginLoader)object
-
-	for index := len(service.plugins) - 1; index >= 0; index -= 1 {
-		if !native_plugin_loader_unload_at(service, index) {
-			return false, native_plugin_owned_error(
-				"a previously loaded native extension could not be unloaded",
-			)
-		}
-	}
-	for id in ids {
-		archive_path, resolved, resolve_error := native_plugin_loader_resolve_archive(id)
-		if !resolved {
-			for index := len(service.plugins) - 1;
-			    index >= 0;
-			    index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
-			message := fmt.aprintf("project extension %s is not installed: %s", id, resolve_error)
-			delete(resolve_error)
-			return false, message
-		}
-		defer delete(archive_path)
-		manifest, manifest_ok, manifest_error := native_plugin_package_manifest(archive_path)
-		if !manifest_ok {
-			for index := len(service.plugins) - 1;
-			    index >= 0;
-			    index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
-			message := fmt.aprintf(
-				"project extension %s has an invalid manifest: %s",
-				id,
-				manifest_error,
-			)
-			delete(manifest_error)
-			return false, message
-		}
-		if manifest_error != "" {delete(manifest_error)}
-		warning := native_plugin_archive_warning(archive_path, manifest)
-		native_plugin_manifest_destroy(&manifest)
-		if warning != "" {
-			for index := len(service.plugins) - 1;
-			    index >= 0;
-			    index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
-			message := fmt.aprintf("project extension %s cannot load: %s", id, warning)
-			delete(warning)
-			return false, message
-		}
-		delete(warning)
-		loaded, load_error := native_plugin_loader_load(service, archive_path)
-		if !loaded {
-			for index := len(service.plugins) - 1;
-			    index >= 0;
-			    index -= 1 {_ = native_plugin_loader_unload_at(service, index)}
-			message := fmt.aprintf("project extension %s failed to load: %s", id, load_error)
-			delete(load_error)
-			return false, message
-		}
-		if load_error != "" {delete(load_error)}
-	}
-	return true, ""
 }
 
 native_plugin_remove_cached_library :: proc(library_path: string) {
@@ -3143,6 +3083,7 @@ native_plugin_loader_load :: proc(
 		message := fmt.aprintf("native plugin %q failed to start", plugin_name)
 		if service.data_model != nil {
 			_ = Native_Physics_Backend_Clear_Owner(service.data_model.registry, manifest.id)
+			native_plugin_release_owner(service, manifest.id)
 		}
 		native_plugin_cleanup_failed_load(library, library_path, library_is_temporary)
 		return false, message
@@ -3184,6 +3125,49 @@ NativePluginLoader_Active_ID :: proc(registry: ^Registry) -> string {
 	return service.active_plugin_id
 }
 
+native_plugin_loader_service :: proc(registry: ^Registry) -> ^NativePluginLoader {
+	descriptor := Find_Service(registry, "NativePluginLoader")
+	if descriptor == nil {return nil}
+	return cast(^NativePluginLoader)descriptor.object
+}
+
+native_plugin_release_owner :: proc(service: ^NativePluginLoader, id: string) {
+	if service.data_model == nil || service.data_model.registry == nil {return}
+	registry := service.data_model.registry
+	if registry.native_plugin_released != nil {
+		registry.native_plugin_released(registry.native_context, id)
+	}
+}
+
+NativePluginLoader_Has_In_Process :: proc(registry: ^Registry) -> bool {
+	service := native_plugin_loader_service(registry)
+	if service == nil {return false}
+	for plugin in service.plugins {if plugin.desc != nil {return true}}
+	return false
+}
+
+NativePluginLoader_Begin_Callback :: proc(registry: ^Registry, id: string) -> bool {
+	service := native_plugin_loader_service(registry)
+	if service == nil || service.callback_active {return false}
+	for &plugin in service.plugins {
+		if plugin.id != id || plugin.stopped {continue}
+		service.active_plugin_id = strings.clone(plugin.id)
+		service.active_plugin_settings = plugin.settings[:]
+		service.callback_active = true
+		return true
+	}
+	return false
+}
+
+NativePluginLoader_End_Callback :: proc(registry: ^Registry) {
+	service := native_plugin_loader_service(registry)
+	if service == nil {return}
+	service.callback_active = false
+	delete(service.active_plugin_id)
+	service.active_plugin_id = ""
+	service.active_plugin_settings = nil
+}
+
 native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int) -> bool {
 	if service == nil ||
 	   service.callback_active ||
@@ -3205,6 +3189,7 @@ native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int)
 	}
 	// Remove backend callbacks before unloading the code that owns them.
 	_ = Native_Physics_Backend_Clear_Owner(plugin.service_registry, plugin.id)
+	native_plugin_release_owner(service, plugin.id)
 	if plugin.library != nil && !dynlib.unload_library(plugin.library) {
 		fmt.eprintln("NativePluginLoader: failed to unload ", plugin.id, ": ", dynlib.last_error())
 		return false
@@ -3458,6 +3443,8 @@ native_plugin_loader_destroy :: proc(object: ^classes.Object, renderer: ^classes
 	for index := len(service.plugins) - 1; index >= 0; index -= 1 {
 		_ = native_plugin_loader_unload_at(service, index)
 	}
+	native_extension_clear_status(service)
+	delete(service.project_extensions)
 	delete(service.plugins)
 	classes.Object_Destroy(object)
 	free(service)
@@ -3577,7 +3564,7 @@ native_plugin_loader_push_plugin_list :: proc(L: ^vm.State, service: ^NativePlug
 	project_path := native_plugin_active_project_path(registry)
 	defer if project_path != "" {delete(project_path)}
 	project_ids, project_ids_ok := native_plugin_project_enabled_ids(project_path)
-	if !project_ids_ok {return false}
+	_ = project_ids_ok
 	defer {
 		for id in project_ids {delete(id)}
 		delete(project_ids)
@@ -3645,6 +3632,11 @@ native_plugin_loader_get :: proc(
 	     "GetNativePlugins",
 	     "GetExtensionDirectory",
 	     "SetProjectPluginEnabled",
+	     "GetProjectStatus",
+	     "ReviewPlugin",
+	     "ApproveProjectPlugin",
+	     "RetryProjectPlugin",
+	     "UninstallPlugin",
 	     "GetPluginSetting",
 	     "SetPluginSetting":
 		vm.PushUserdataMethod(L, key)
@@ -3739,68 +3731,49 @@ native_plugin_loader_namecall :: proc(
 				),
 				true
 		}
-		project_path := native_plugin_active_project_path(service.service.data_model.registry)
-		if project_path ==
-		   "" {return vm.RaiseError(L, "open a project before changing its native extensions"), true}
-		defer delete(project_path)
-		ids, ids_ok := native_plugin_project_enabled_ids(project_path)
-		if !ids_ok {return vm.RaiseError(L, "could not read this project's native extension settings"), true}
-		defer {
-			for id in ids {delete(id)}
-			delete(ids)
-		}
-		original_ids: [dynamic]string
-		for id in ids {append(&original_ids, strings.clone(id))}
-		defer {
-			for id in original_ids {delete(id)}
-			delete(original_ids)
-		}
-		enabled := vm.ArgBoolean(L, 3)
-		present := native_plugin_project_id_contains(ids[:], plugin_id)
-		if enabled && !present {
-			archive_path, resolved, resolve_error := native_plugin_loader_resolve_archive(
-				plugin_id,
-			)
-			if !resolved {
-				vm.PushBoolean(L, false)
-				vm.PushString(L, resolve_error)
-				delete(resolve_error)
-				return 2, true
-			}
-			delete(archive_path)
-			append(&ids, strings.clone(plugin_id))
-		} else if !enabled && present {
-			for index := len(ids) - 1; index >= 0; index -= 1 {
-				if ids[index] == plugin_id {
-					delete(ids[index])
-					ordered_remove(&ids, index)
-				}
-			}
-		}
-		if !native_plugin_project_save_enabled_ids(project_path, ids[:]) {
-			vm.PushBoolean(L, false)
-			vm.PushString(L, "could not save this project's native extension settings")
-			return 2, true
-		}
-		applied, apply_error := NativePluginLoader_Apply_Project(
-			service.service.data_model.registry,
-			project_path,
+		message := native_extension_set_project_enabled(
+			service,
+			L,
+			plugin_id,
+			vm.ArgBoolean(L, 3),
+			vm.ArgOptionalString(L, 4, ""),
 		)
-		if !applied {
-			_ = native_plugin_project_save_enabled_ids(project_path, original_ids[:])
-			_, rollback_error := NativePluginLoader_Apply_Project(
-				service.service.data_model.registry,
-				project_path,
-			)
-			if rollback_error != "" {delete(rollback_error)}
-			vm.PushBoolean(L, false)
-			vm.PushString(L, apply_error)
-			delete(apply_error)
+		vm.PushBoolean(L, message == "")
+		vm.PushString(L, message)
+		return 2, true
+	case "GetProjectStatus":
+		native_extension_push_status(L, service)
+		return 1, true
+	case "ReviewPlugin":
+		if message := native_extension_push_review(L, service, vm.ArgString(L, 2)); message != "" {
+			vm.PushNil(L)
+			vm.PushString(L, message)
 			return 2, true
 		}
-		if apply_error != "" {delete(apply_error)}
-		vm.PushBoolean(L, true)
-		vm.PushString(L, "")
+		return 1, true
+	case "ApproveProjectPlugin", "RetryProjectPlugin":
+		plugin_id := vm.ArgString(L, 2)
+		project_path := native_plugin_active_project_path(service.service.data_model.registry)
+		defer delete(project_path)
+		message := ""
+		if native_extension_find(service, plugin_id) < 0 {
+			message = "This project doesn't use that extension."
+		} else if method == "ApproveProjectPlugin" {
+			message = native_extension_approve(
+				service,
+				project_path,
+				plugin_id,
+				vm.ArgString(L, 3),
+			)
+		}
+		if message == "" {message = native_extension_run(service, L, project_path, plugin_id)}
+		vm.PushBoolean(L, message == "")
+		vm.PushString(L, message)
+		return 2, true
+	case "UninstallPlugin":
+		message := native_extension_uninstall(service, vm.ArgString(L, 2))
+		vm.PushBoolean(L, message == "")
+		vm.PushString(L, message)
 		return 2, true
 	case "GetPluginSetting", "SetPluginSetting":
 		plugin_id := vm.ArgString(L, 2)
@@ -3867,6 +3840,11 @@ Register_NativePluginLoader_Class :: proc(registry: ^classes.Registry) {
 			"GetNativePlugins",
 			"GetExtensionDirectory",
 			"SetProjectPluginEnabled",
+			"GetProjectStatus",
+			"ReviewPlugin",
+			"ApproveProjectPlugin",
+			"RetryProjectPlugin",
+			"UninstallPlugin",
 			"GetPluginSetting",
 			"SetPluginSetting",
 		},

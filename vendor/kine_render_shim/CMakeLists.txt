@@ -312,13 +312,17 @@ if(KINE_WITH_FILAMENT)
     kine_add_material(kine_epipolar "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_sun_occlusion.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_epipolar.glsl")
     kine_add_material(kine_night_sky)
     kine_add_material(kine_rain "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cover.glsl")
-    kine_add_material(kine_snow "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cover.glsl")
+    kine_add_material(kine_snow "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_cover.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_snow_field.glsl")
     kine_add_material(kine_rain_cover)
     kine_add_material(kine_decal)
     kine_add_material(kine_outline)
     kine_add_material(kine_gizmo)
-    kine_add_material(kine_particle)
-    kine_add_material(kine_particle_fx)
+    kine_add_material(kine_particle "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_soft.glsl")
+    kine_add_material(kine_particle_fx "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_soft.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_fx.glsl")
+    kine_add_material(kine_particle_lit "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_soft.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_fx.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_lit.glsl")
+    kine_add_material(kine_particle_distort "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_soft.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_fx.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_scene_color.glsl")
+    kine_add_material(kine_distortion "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_scene_color.glsl")
+    kine_add_material(kine_mirror)
     kine_add_material(kine_terrain)
     kine_add_material(kine_terrain_raymarch)
                                                                               
@@ -372,6 +376,12 @@ if(KINE_WITH_FILAMENT)
             set(ASSIMP_BUILD_OBJ_IMPORTER ON CACHE BOOL "" FORCE)
             set(ASSIMP_BUILD_PLY_IMPORTER ON CACHE BOOL "" FORCE)
             set(ASSIMP_BUILD_STL_IMPORTER ON CACHE BOOL "" FORCE)
+            foreach(_kine_mesh_format IN ITEMS
+                    3DS AC AMF ASE B3D COB DXF IQM LWO MD2 MD3 MD5 MDL MS3D NFF OFF OPENGEX SMD X X3D)
+                set(ASSIMP_BUILD_${_kine_mesh_format}_IMPORTER ON CACHE BOOL "" FORCE)
+            endforeach()
+            set(ASSIMP_BUILD_DRACO ON CACHE BOOL "" FORCE)
+            set(ASSIMP_BUILD_DRACO_STATIC ON CACHE BOOL "" FORCE)
             FetchContent_Declare(
                 assimp
                 GIT_REPOSITORY https://github.com/assimp/assimp.git
@@ -384,6 +394,10 @@ if(KINE_WITH_FILAMENT)
                 # <ostream>; newer libc++ (Emscripten) no longer provides it
                 # transitively.
                 target_compile_options(assimp PRIVATE "SHELL:$<$<COMPILE_LANGUAGE:CXX>:-include ostream>")
+            endif()
+            if(TARGET assimp)
+                include(cmake/bundle_draco.cmake)
+                kine_bundle_draco(assimp "${assimp_SOURCE_DIR}/contrib/draco")
             endif()
             if(MSVC AND TARGET assimp)
                                                                           
@@ -401,6 +415,16 @@ if(KINE_WITH_FILAMENT)
 
     add_library(kine_filament_shim
         src/kine_filament_shim.cpp
+        src/kine_image_basis.cpp
+        src/kine_image_codec.cpp
+        src/kine_image_common.cpp
+        src/kine_image_dds.cpp
+        src/kine_image_exr.cpp
+        src/kine_image_ktx.cpp
+        src/kine_image_simple.cpp
+        src/kine_image_surface.cpp
+        src/kine_image_webp.cpp
+        $<$<BOOL:${KINE_ASSIMP_TARGET}>:src/kine_mesh_import.cpp>
         ${kine_default_GEN_CPP}
         ${kine_default_fade_GEN_CPP}
         ${kine_neon_fade_GEN_CPP}
@@ -422,6 +446,10 @@ if(KINE_WITH_FILAMENT)
         ${kine_gizmo_GEN_CPP}
         ${kine_particle_GEN_CPP}
         ${kine_particle_fx_GEN_CPP}
+        ${kine_particle_lit_GEN_CPP}
+        ${kine_particle_distort_GEN_CPP}
+        ${kine_distortion_GEN_CPP}
+        ${kine_mirror_GEN_CPP}
         ${kine_terrain_GEN_CPP}
         ${kine_terrain_raymarch_GEN_CPP}
         ${kine_hl_outline_GEN_CPP}

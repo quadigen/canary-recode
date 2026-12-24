@@ -206,6 +206,8 @@ BillboardGui_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	ctx.cache_gui = false
 	ctx.gui_dynamic = true
 	defer {ctx.gui_transform = previous; ctx.cache_gui = previous_cache}
+	previous_snap := guilib.setPixelSnap(ctx.renderer.SkiaSurface, false)
+	defer guilib.setPixelSnap(ctx.renderer.SkiaSurface, previous_snap)
 	if g.clips_descendants {
 		guilib.save(ctx.renderer.SkiaSurface)
 		guilib.clipRect(ctx.renderer.SkiaSurface, {x = x, y = y, width = w, height = h})

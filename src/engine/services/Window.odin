@@ -88,7 +88,7 @@ Window_namecall :: proc(
 	case "SetUIScale":
 		scale := vm.ArgNumber(L, 2)
 		if scale >= 0.75 && scale <= 2 {
-			platform.UI_Scale = f32(scale)
+			platform.Set_UI_Scale(f32(scale))
 			classes.Gui_Layout_Mark_Dirty()
 			ok = true
 		}

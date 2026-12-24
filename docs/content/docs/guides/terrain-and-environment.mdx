@@ -298,6 +298,8 @@ Only the last `Atmosphere` and last `Clouds` child of `Lighting` are used. Cloud
 - Wait for `QueuedChunkCount` to drain before reading or editing generated cells.
 - Avoid `FillRegion()` and `ReadVoxels()` over huge areas every frame.
 - Changing `VoxelSize`, `IsoLevel`, or `FlatShading` invalidates all terrain meshes and rebuilds them. Treat those as setup-time settings.
+- For worlds players can walk across without reaching an edge, use [`StartStreaming()`](/docs/services/Terrain#endless-worlds) instead of generating one large area.
+- To cover streamed terrain with trees or rocks, use a [`ScatterModel`](/docs/ScatterModel) with `OnTerrain` on.
 - `Clear()` removes every cell; use it in a controlled reset path, not as routine cleanup.
 - Check `MaxExtents` before building outside the world.
 

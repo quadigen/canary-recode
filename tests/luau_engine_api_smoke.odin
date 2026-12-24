@@ -97,6 +97,15 @@ local smooth: boolean = t.SmoothCaret]=], 0)
 check([=[local storage: ReplicatedStorage = game.ReplicatedStorage
 local material: Enum.Material = Enum.Material.SmoothPlastic]=], 0)
 check([=[local material: Enum.Material = Enum.PartType.Block]=], 1)
+check([=[plugin:NewTheme({ Name = "Ocean", BasedOn = "Dark", Accent = Color3.fromRGB(0, 120, 200) })
+local changed: boolean, message: string? = plugin:SetTheme("Light")
+local current: string = plugin:GetTheme()
+local names: {string} = plugin:GetThemes()
+local button: PluginToolbarButton = plugin:CreateToolbar("Tools"):CreateButton("run", "Run")
+button.Click:Connect(function() end)
+local menu = plugin:CreatePluginMenu("menu", "Menu")
+menu:AddAction(plugin:CreatePluginAction("action", "Action"))]=], 0)
+check([=[plugin:SetTheme(1)]=], 1)
 local CodeEditor = require("@internal/code_editor")
 local function candidate(source, member, expected)
 	local editor = setmetatable({TextBox = {Text = source, CursorPosition = #source + 1}}, CodeEditor)
@@ -125,6 +134,27 @@ candidate("local v: Vector3\nv.", "X", "number")
 candidate("local t: TextBox\nt.", "SmoothCaret", "boolean")
 candidate("local c: GPUCompute\nc:", "GetCapabilities")
 candidate("Classes.", "define")
+candidate("plug", "plugin")
+candidate("plugin:", "SetTheme", "-> (boolean, string?)")
+candidate("plugin.", "ThemeChanged")
+candidate("local plugin = game:GetService('Plugin')\nplugin:", "CreateToolbar", "-> PluginToolbar")
+candidate("local bar = plugin:CreateToolbar('Tools')\nbar:", "CreateButton", "-> PluginToolbarButton")
+candidate("local button = plugin:CreateToolbar('Tools'):CreateButton('a')\nbutton.", "Click", "KinemiumSignal")
+candidate("local action = plugin:CreatePluginAction('a')\naction.", "Shortcut", "string")
+candidate("local menu = plugin:CreatePluginMenu('a')\nmenu:", "AddAction")
+candidate("local info: DockWidgetPluginGuiInfo\nlocal dock = plugin:CreateDockWidgetPluginGui('a', info)\ndock:", "BindToClose")
+local function themeNames(source)
+	local editor = setmetatable({TextBox = {Text = source, CursorPosition = #source + 1}}, CodeEditor)
+	local info = editor:stringArgumentAt(true)
+	local shown = {}
+	editor.showRanked = function(_, ranked)
+		for _, entry in ipairs(ranked) do shown[entry.name] = true end
+	end
+	if info then editor:showStringList(info) end
+	return shown
+end
+assert(themeNames('plugin:SetTheme("')["Catppuccin Mocha"], "SetTheme does not complete theme names")
+assert(not themeNames('game:GetService("StudioThemeService"):SetTheme("')["Dark"], "theme names leaked to another SetTheme")
 candidate(
 	'Classes.define("AnalyzerDoor", { Extends = "Model", Properties = { Open = { Type = "boolean", Default = false } } })\nlocal door = Instance.new("AnalyzerDoor")\ndoor.',
 	"Open",

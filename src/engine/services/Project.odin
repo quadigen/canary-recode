@@ -1663,6 +1663,7 @@ project_is_method :: proc(method: string) -> bool {
 	     "KeepEditorSceneHelper",
 	     "GetProjectEntries",
 	     "GetProjectEntriesAsync",
+	     "GetSaveBlock",
 	     "GetGameSettings",
 	     "SetGameSettings",
 	     "PathExists",
@@ -1720,6 +1721,7 @@ Project_New_Window_With_Project :: proc(
 	service: ^ProjectService,
 	L: ^vm.State,
 	projectPath: string,
+	safe_mode := false,
 ) -> (
 	i32,
 	bool,
@@ -1737,6 +1739,9 @@ Project_New_Window_With_Project :: proc(
 			command = []string{"/bin/setsid", executable, "--project", projectPath}
 		}
 	}
+	arguments := make([dynamic]string, context.temp_allocator)
+	append(&arguments, ..command)
+	if safe_mode {append(&arguments, "--no-native-extensions")}
 	child_stdin := os.stdin
 	child_stdout := os.stdout
 	child_stderr := os.stderr
@@ -1754,7 +1759,7 @@ Project_New_Window_With_Project :: proc(
 	}
 	_, spawn_error := os.process_start(
 		os.Process_Desc {
-			command = command,
+			command = arguments[:],
 			stdin = child_stdin,
 			stdout = child_stdout,
 			stderr = child_stderr,
@@ -1813,7 +1818,12 @@ Project_namecall :: proc(
 			)
 		case "OpenProjectWindow":
 			path := vm.ArgString(L, 2)
-			return Project_New_Window_With_Project(service, L, path)
+			return Project_New_Window_With_Project(
+				service,
+				L,
+				path,
+				vm.ArgOptionalBoolean(L, 3, false),
+			)
 		case "GetProject":
 			path := vm.ArgString(L, 2)
 			project := Project_Get_By_Path(service, path)
@@ -1906,6 +1916,9 @@ Project_namecall :: proc(
 		return 1, true
 	case "GetActiveProject":
 		Project_push_project(L, Project_Get_Active(service))
+		return 1, true
+	case "GetSaveBlock":
+		vm.PushString(L, Project_Save_Block(service.data_model.registry))
 		return 1, true
 	case "GetGameSettings":
 		Project_push_game_settings(L, service)
@@ -2063,7 +2076,7 @@ project_open_impl :: proc(service: ^ProjectService, L: ^vm.State, path: string) 
 	plugins_applied := false
 	project_opened := false
 	if descriptor := Find_Service(service.data_model.registry, "NativePluginLoader");
-	   descriptor != nil && descriptor.object != nil {
+	   descriptor != nil {
 		applied, apply_error := NativePluginLoader_Apply_Project(
 			service.data_model.registry,
 			target,
@@ -2097,34 +2110,55 @@ project_open_impl :: proc(service: ^ProjectService, L: ^vm.State, path: string) 
 		delete(previous_project_path)
 	}
 
-	snapshot := fmt.tprintf("%s/autosave.kine", normalized)
-	if os.exists(snapshot) {
-		if !project_file_size_bounded(snapshot, serializer.KINE_MAX_STREAM_BYTES) {
-			fmt.eprintf(
-				"[Project] open failed: snapshot is not a bounded regular file: %q\n",
-				snapshot,
-			)
-			return false
-		}
-		data, read_err := os.read_entire_file(snapshot, context.allocator)
-		if read_err != nil {
-			fmt.eprintf("[Project] open failed: reading %q: %v\n", snapshot, read_err)
-			return false
-		}
-		defer delete(data)
-		assetstore.Set_Project_Root(target)
-		if !Restore_Map(service.data_model.registry, L, data, snapshot, clear_assets = false) {
-			assetstore.Set_Project_Root(service.active_project_path)
-			return false
-		}
-	} else {
-		project_clear_map_impl(service, L)
-	}
+	if !project_restore_snapshot(service, L, target) {return false}
 	opened := Project_Activate(service, index)
 	project_opened = opened
 	return opened
 }
 
+
+project_restore_snapshot :: proc(service: ^ProjectService, L: ^vm.State, path: string) -> bool {
+	registry := service.data_model.registry
+	Registry_Clear_Missing_Map_Classes(registry)
+	snapshot := fmt.tprintf("%s/autosave.kine", path)
+	if !os.exists(snapshot) {
+		project_clear_map_impl(service, L)
+		return true
+	}
+	if !project_file_size_bounded(snapshot, serializer.KINE_MAX_STREAM_BYTES) {
+		fmt.eprintf(
+			"[Project] open failed: snapshot is not a bounded regular file: %q\n",
+			snapshot,
+		)
+		return false
+	}
+	data, read_err := os.read_entire_file(snapshot, context.allocator)
+	if read_err != nil {
+		fmt.eprintf("[Project] open failed: reading %q: %v\n", snapshot, read_err)
+		return false
+	}
+	defer delete(data)
+	assetstore.Set_Project_Root(path)
+	if !Restore_Map(registry, L, data, snapshot, clear_assets = false) {
+		assetstore.Set_Project_Root(service.active_project_path)
+		return false
+	}
+	return true
+}
+
+project_reload_map :: proc(service: ^ProjectService, L: ^vm.State) -> bool {
+	project := Project_Get_Active(service)
+	if project == nil || L == nil {return false}
+	project_cancel_autosave(service)
+	_ = project_finish_autosave(service, true)
+	path := strings.clone(project.path)
+	defer delete(path)
+	if !project_restore_snapshot(service, L, path) {return false}
+	scene_reset_history(service.data_model.registry)
+	service.autosave_elapsed = 0
+	service.autosave_suspended = false
+	return true
+}
 
 Project_Save_To_File :: proc(service: ^ProjectService) -> bool {
 	return project_save_to_file_impl(service, Project_Resolve_State(service))
@@ -2139,6 +2173,10 @@ project_save_to_file_impl :: proc(service: ^ProjectService, L: ^vm.State) -> boo
 	if service == nil || L == nil {return false}
 	current := Project_Get_Active(service)
 	if current == nil {return false}
+	if message := Project_Save_Block(service.data_model.registry); message != "" {
+		fmt.eprintf("[Project] save failed: %s\n", message)
+		return false
+	}
 	_ = project_finish_autosave(service, true)
 	data, ok := project_snapshot(service, L)
 	if !ok {return false}

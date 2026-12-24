@@ -452,6 +452,7 @@ replication_reset_peer_streams :: proc(connection: ^Replication_Peer, holding: m
 	clear(&connection.metadata_revisions)
 	clear(&connection.appearance_states)
 	replication_clear_script_send(&connection.script_send)
+	replication_clear_scatter_sends(connection)
 	replication_clear_metadata_send(&connection.metadata_send)
 	clear(&connection.join_batch)
 	connection.gravity_sent = false
@@ -536,6 +537,7 @@ replication_reset_peer_for_scene :: proc(service: ^ReplicatorService, connection
 	connection.terrain_snapshot_offset = 0
 	connection.terrain_snapshot_batches = 0
 	connection.terrain_initial_sent = false
+	connection.terrain_stream_sent = false
 	connection.terrain_cursor = 0
 	connection.terrain_epoch = 0
 	delete(connection.terrain_snapshot_cells)

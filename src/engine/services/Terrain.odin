@@ -16,7 +16,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 TERRAIN_CACHE_PAD :: 2
 TERRAIN_CACHE_DIM :: TERRAIN_CHUNK_SIZE + 1 + 2 * TERRAIN_CACHE_PAD
@@ -26,7 +26,8 @@ TERRAIN_CHUNK_DATA_DIM :: TERRAIN_CHUNK_SIZE + 2 * TERRAIN_CACHE_PAD
 TERRAIN_CHUNK_VOXELS :: TERRAIN_CHUNK_SIZE * TERRAIN_CHUNK_SIZE * TERRAIN_CHUNK_SIZE
 
 TERRAIN_REBUILDS_PER_FRAME :: 8
-TERRAIN_UPLOADS_PER_FRAME :: 2
+TERRAIN_UPLOADS_PER_FRAME :: 8
+TERRAIN_MESH_BATCH_LIMIT :: 3
 TERRAIN_MAX_VERTICES_PER_MESH :: 65532
 TERRAIN_STREAM_ID :: u64(0x5445525241494E)
 
@@ -52,12 +53,22 @@ Terrain_Max_Extents :: datatypes.Region3int16 {
 }
 
 
+TERRAIN_STREAM_CELL_LIMIT :: 8_000_000
+
+Terrain_Cell_Point :: struct {
+	X, Y, Z: int,
+}
+
+Terrain_Cell_Box :: struct {
+	Min, Max: Terrain_Cell_Point,
+}
+
 terrain_sdf_bounds :: proc(
 	service: ^Terrain,
 	shape: Terrain_SDF_Shape,
 	padding: f32,
 ) -> (
-	datatypes.Region3int16,
+	Terrain_Cell_Box,
 	bool,
 ) {
 	min_x: int
@@ -117,18 +128,22 @@ terrain_sdf_bounds :: proc(
 	}
 
 
+	limit := TERRAIN_STREAM_CELL_LIMIT if service.stream != nil else int(max(i16))
 	if shape.kind == .Box &&
-	   (min_x < int(min(i16)) ||
-			   max_x > int(max(i16)) ||
-			   min_y < int(min(i16)) ||
-			   max_y > int(max(i16)) ||
-			   min_z < int(min(i16)) ||
-			   max_z > int(max(i16))) {
+	   (min(min_x, min_y, min_z) < -limit || max(max_x, max_y, max_z) > limit) {
 		return {}, false
 	}
-	return datatypes.Region3int16 {
-			Min = datatypes.Vector3int16{i16(min_x), i16(min_y), i16(min_z)},
-			Max = datatypes.Vector3int16{i16(max_x), i16(max_y), i16(max_z)},
+	return Terrain_Cell_Box {
+			Min = {
+				clamp(min_x, -limit, limit),
+				clamp(min_y, -limit, limit),
+				clamp(min_z, -limit, limit),
+			},
+			Max = {
+				clamp(max_x, -limit, limit),
+				clamp(max_y, -limit, limit),
+				clamp(max_z, -limit, limit),
+			},
 		},
 		true
 }
@@ -173,11 +188,13 @@ Terrain_Cell :: struct {
 Terrain_Chunk_Data :: struct {
 	occupancy: [TERRAIN_CHUNK_VOXELS]f32,
 	water:     [TERRAIN_CHUNK_VOXELS]f32,
-	material:  [TERRAIN_CHUNK_VOXELS]enums.Material,
+	material:  [TERRAIN_CHUNK_VOXELS]u8,
 	variant:   [TERRAIN_CHUNK_VOXELS]u8,
 	present:   int,
 	solid:     int,
 	surface:   int,
+	full:      bool,
+	sharers:   int,
 }
 
 Terrain_Chunk :: struct {
@@ -185,6 +202,9 @@ Terrain_Chunk :: struct {
 	key:             Terrain_Chunk_Key,
 	dirty:           bool,
 	collision_dirty: bool,
+	stream_pending:  bool,
+	deferred:        bool,
+	lod_index:       int,
 	meshes:          [dynamic]^kineffi.KineFilamentMesh,
 	surface_meshes:  [Terrain_Surface_Kind]^kineffi.KineFilamentMesh,
 	data:            ^Terrain_Chunk_Data,
@@ -246,7 +266,8 @@ Terrain :: struct {
 	dirty_head:            int,
 	preparing:             bool,
 	mesh_batch:            ^Terrain_Mesh_Batch,
-	mesh_worker:           ^thread.Thread,
+	mesh_batch_count:      int,
+	stream:                ^Terrain_Stream,
 	generation:            ^Terrain_Generation,
 	generation_worker:     ^thread.Thread,
 	generation_cursor:     int,
@@ -329,7 +350,9 @@ terrain_get_or_create_chunk :: proc(service: ^Terrain, key: Terrain_Chunk_Key) -
 	chunk.collision_dirty = true
 	chunk.meshes = make([dynamic]^kineffi.KineFilamentMesh)
 	service.chunks[key] = chunk
+	chunk.lod_index = len(service.lod_keys)
 	append(&service.lod_keys, key)
+	terrain_stream_note_chunk(service, key)
 	return chunk
 }
 
@@ -625,6 +648,53 @@ terrain_chunk_data_at :: proc(
 	return chunk.data, terrain_chunk_local_index(x, y, z, key), true
 }
 
+terrain_chunk_data_release :: proc(data: ^Terrain_Chunk_Data) {
+	if data == nil {return}
+	if sync.atomic_sub(&data.sharers, 1) == 0 {free(data)}
+}
+
+terrain_chunk_writable :: proc(chunk: ^Terrain_Chunk) -> ^Terrain_Chunk_Data {
+	data := chunk.data
+	if sync.atomic_load(&data.sharers) > 0 {
+		copy := new(Terrain_Chunk_Data)
+		copy^ = data^
+		copy.sharers = 0
+		terrain_chunk_data_release(data)
+		chunk.data = copy
+		data = copy
+	}
+	data.full = false
+	return data
+}
+
+terrain_snapshot_neighborhood :: proc(service, snapshot: ^Terrain, center: Terrain_Chunk_Key) {
+	for dx in -1 ..= 1 {
+		for dy in -1 ..= 1 {
+			for dz in -1 ..= 1 {
+				key := Terrain_Chunk_Key{center.x + dx, center.y + dy, center.z + dz}
+				if key in snapshot.chunks {continue}
+				source := service.chunks[key]
+				if source == nil || source.data == nil {continue}
+				chunk := new(Terrain_Chunk)
+				chunk.data = source.data
+				sync.atomic_add(&source.data.sharers, 1)
+				snapshot.chunks[key] = chunk
+			}
+		}
+	}
+}
+
+terrain_release_snapshot :: proc(snapshot: ^Terrain) {
+	for _, chunk in snapshot.chunks {
+		terrain_chunk_data_release(chunk.data)
+		free(chunk)
+	}
+	delete(snapshot.chunks)
+	delete(snapshot.material_colors)
+	snapshot.chunks = nil
+	snapshot.material_colors = nil
+}
+
 terrain_get_cell :: proc(service: ^Terrain, x, y, z: int) -> (Terrain_Cell, bool) {
 	data, index, _ := terrain_chunk_data_at(service, x, y, z, false)
 	if data == nil {
@@ -638,7 +708,7 @@ terrain_get_cell :: proc(service: ^Terrain, x, y, z: int) -> (Terrain_Cell, bool
 	return Terrain_Cell {
 			occupancy = occ,
 			water = wat,
-			material = data.material[index],
+			material = enums.Material(data.material[index]),
 			variant = data.variant[index],
 		},
 		true
@@ -674,7 +744,8 @@ terrain_erase_cell_data :: proc(service: ^Terrain, x, y, z: int) -> bool {
 	if data.occupancy[index] <= 0 && data.water[index] <= 0 {
 		return false
 	}
-	if terrain_cell_has_surface(data.water[index], data.material[index]) {
+	data = terrain_chunk_writable(service.chunks[terrain_chunk_key_for_voxel(x, y, z)])
+	if terrain_cell_has_surface(data.water[index], enums.Material(data.material[index])) {
 		data.surface -= 1
 	}
 	if data.occupancy[index] > 0 {
@@ -682,7 +753,7 @@ terrain_erase_cell_data :: proc(service: ^Terrain, x, y, z: int) -> bool {
 	}
 	data.occupancy[index] = 0
 	data.water[index] = 0
-	data.material[index] = .Air
+	data.material[index] = u8(enums.Material.Air)
 	data.variant[index] = 0
 	data.present -= 1
 	return true
@@ -712,6 +783,11 @@ terrain_store_cell :: proc(
 		occ = 0
 	}
 
+	if service.stream != nil && !terrain_stream_has_column(service, x, z) {
+		terrain_note_change(service, x, y, z, occ, wat, material, variant)
+		return false
+	}
+
 	if occ <= 0 && wat <= 0 {
 		if !terrain_erase_cell_data(service, x, y, z) {
 			return false
@@ -726,17 +802,18 @@ terrain_store_cell :: proc(
 	}
 	if data.occupancy[index] == occ &&
 	   data.water[index] == wat &&
-	   data.material[index] == material &&
+	   data.material[index] == u8(material) &&
 	   data.variant[index] == variant {
 		return false
 	}
+	data = terrain_chunk_writable(service.chunks[terrain_chunk_key_for_voxel(x, y, z)])
 
 	was_present := data.occupancy[index] > 0 || data.water[index] > 0
 	was_solid := data.occupancy[index] > 0
-	was_surface := terrain_cell_has_surface(data.water[index], data.material[index])
+	was_surface := terrain_cell_has_surface(data.water[index], enums.Material(data.material[index]))
 	data.occupancy[index] = occ
 	data.water[index] = wat
-	data.material[index] = material
+	data.material[index] = u8(material)
 	data.variant[index] = variant
 	if !was_present {
 		data.present += 1
@@ -848,7 +925,7 @@ Terrain_Collect_Cells :: proc(service: ^Terrain) -> [dynamic]Terrain_Cell_Entry 
 							cell = Terrain_Cell {
 								occupancy = occ,
 								water = wat,
-								material = data.material[index],
+								material = enums.Material(data.material[index]),
 								variant = data.variant[index],
 							},
 						},
@@ -868,6 +945,7 @@ terrain_note_change :: proc(
 	material: enums.Material,
 	variant: u8 = 0,
 ) {
+	if terrain_stream_note_edit(service, x, y, z, occupancy, water, material, variant) {return}
 	if !service.dirty_tracking {return}
 	service.change_serial += 1
 	service.replication_dirty[Terrain_Voxel_Key{x, y, z}] = Terrain_Dirty_Cell {
@@ -889,6 +967,7 @@ terrain_note_change :: proc(
 }
 
 terrain_set_water :: proc(service: ^Terrain, x, y, z: int, water: f32) {
+	terrain_stream_require_voxels(service, x, z, x, z)
 	occurred, ok := terrain_get_cell(service, x, y, z)
 	material := enums.Material.Water
 	if ok {
@@ -985,7 +1064,7 @@ terrain_fill_cache :: proc(
 					lz := wz - kz * TERRAIN_CHUNK_SIZE
 					idx := (lx * TERRAIN_CHUNK_SIZE + ly) * TERRAIN_CHUNK_SIZE + lz
 					variant_id = cur_data.variant[idx]
-					mat := cur_data.material[idx]
+					mat := enums.Material(cur_data.material[idx])
 					if !terrain_material_is_liquid(mat) {
 						v = cur_data.occupancy[idx]
 						if v > 0 {
@@ -1670,6 +1749,8 @@ Terrain_Mesh_Batch :: struct {
 	snapshot:           Terrain,
 	jobs:               [TERRAIN_REBUILDS_PER_FRAME]Terrain_Mesh_Job,
 	count, next_upload: int,
+	worker:             ^thread.Thread,
+	next:               ^Terrain_Mesh_Batch,
 }
 
 terrain_mesh_batch_run :: proc(t: ^thread.Thread) {
@@ -1711,45 +1792,31 @@ terrain_start_mesh_batch :: proc(service: ^Terrain, jobs: []Terrain_Mesh_Job) ->
 		batch.jobs[batch.count] = job
 		batch.count += 1
 		service.chunks[job.key].dirty = false
-		for dx in -1 ..= 1 {
-			for dy in -1 ..= 1 {
-				for dz in -1 ..= 1 {
-					key := Terrain_Chunk_Key{job.key.x + dx, job.key.y + dy, job.key.z + dz}
-					if key in batch.snapshot.chunks {continue}
-					source := service.chunks[key]
-					if source == nil || source.data == nil {continue}
-					chunk := new(Terrain_Chunk)
-					chunk.data = new(Terrain_Chunk_Data)
-					chunk.data^ = source.data^
-					batch.snapshot.chunks[key] = chunk
-				}
-			}
-		}
+		terrain_snapshot_neighborhood(service, &batch.snapshot, job.key)
 	}
+	batch.next = service.mesh_batch
 	service.mesh_batch = batch
-	service.mesh_worker = worker
+	service.mesh_batch_count += 1
+	batch.worker = worker
 	worker.data = batch
 	thread.start(worker)
 	return true
 }
 
-terrain_release_mesh_batch :: proc(service: ^Terrain) {
-	if batch := service.mesh_batch; batch != nil {
-		for &job in batch.jobs[:batch.count] {sync.atomic_store(&job.cancel, 1)}
+terrain_destroy_mesh_batch :: proc(service: ^Terrain, batch: ^Terrain_Mesh_Batch) {
+	for &job in batch.jobs[:batch.count] {sync.atomic_store(&job.cancel, 1)}
+	if batch.worker != nil {
+		thread.join(batch.worker)
+		thread.destroy(batch.worker)
+		batch.worker = nil
 	}
-	if worker := service.mesh_worker; worker != nil {
-		thread.join(worker)
-		thread.destroy(worker)
-		service.mesh_worker = nil
+	link := &service.mesh_batch
+	for link^ != nil && link^ != batch {link = &link^.next}
+	if link^ == batch {
+		link^ = batch.next
+		service.mesh_batch_count -= 1
 	}
-	batch := service.mesh_batch
-	if batch == nil {return}
-	for _, chunk in batch.snapshot.chunks {
-		free(chunk.data)
-		free(chunk)
-	}
-	delete(batch.snapshot.chunks)
-	delete(batch.snapshot.material_colors)
+	terrain_release_snapshot(&batch.snapshot)
 	for job in batch.jobs[:batch.count] {
 		delete(job.vertex_data)
 		delete(job.material_weights)
@@ -1762,33 +1829,42 @@ terrain_release_mesh_batch :: proc(service: ^Terrain) {
 		}
 	}
 	free(batch)
-	service.mesh_batch = nil
+}
+
+terrain_release_mesh_batch :: proc(service: ^Terrain) {
+	for batch := service.mesh_batch; batch != nil; batch = batch.next {
+		for &job in batch.jobs[:batch.count] {sync.atomic_store(&job.cancel, 1)}
+	}
+	for service.mesh_batch != nil {terrain_destroy_mesh_batch(service, service.mesh_batch)}
 }
 
 terrain_poll_mesh_batch :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object) -> bool {
-	batch := service.mesh_batch
-	if batch == nil {return false}
-	if worker := service.mesh_worker; worker != nil {
-		if !thread.is_done(worker) {return true}
-		thread.join(worker)
-		thread.destroy(worker)
-		service.mesh_worker = nil
-	}
-
 	tracy.ZoneNC("Terrain Mesh Upload", 0xB48EAD)
-
-	end := min(batch.next_upload + TERRAIN_UPLOADS_PER_FRAME, batch.count)
-	for batch.next_upload < end && terrain_frame_has_budget(service) {
-		job := &batch.jobs[batch.next_upload]
-		service.frame_work.mesh_cpu_ms += job.cpu_ms
-		if chunk := service.chunks[job.key];
-		   chunk != nil && !chunk.dirty && sync.atomic_load(&job.cancel) == 0 {
-			terrain_commit_job(service, job, renderer)
-		} else {service.frame_work.cancelled_jobs += 1}
-		batch.next_upload += 1
+	uploads := 0
+	next: ^Terrain_Mesh_Batch
+	for batch := service.mesh_batch; batch != nil; batch = next {
+		next = batch.next
+		if batch.worker != nil {
+			if !thread.is_done(batch.worker) {continue}
+			thread.join(batch.worker)
+			thread.destroy(batch.worker)
+			batch.worker = nil
+		}
+		for batch.next_upload < batch.count &&
+		    uploads < TERRAIN_UPLOADS_PER_FRAME &&
+		    (uploads == 0 || terrain_frame_has_budget(service)) {
+			job := &batch.jobs[batch.next_upload]
+			batch.next_upload += 1
+			service.frame_work.mesh_cpu_ms += job.cpu_ms
+			if chunk := service.chunks[job.key];
+			   chunk != nil && !chunk.dirty && sync.atomic_load(&job.cancel) == 0 {
+				if len(job.indices) > 0 {uploads += 1}
+				terrain_commit_job(service, job, renderer)
+			} else {service.frame_work.cancelled_jobs += 1}
+		}
+		if batch.next_upload == batch.count {terrain_destroy_mesh_batch(service, batch)}
 	}
-	if batch.next_upload == batch.count {terrain_release_mesh_batch(service)}
-	return true
+	return service.mesh_batch_count >= TERRAIN_MESH_BATCH_LIMIT
 }
 
 terrain_build_job :: proc(service: ^Terrain, job: ^Terrain_Mesh_Job) {
@@ -1852,7 +1928,9 @@ terrain_commit_job :: proc(
 			terrain_destroy_chunk_meshes(chunk, renderer)
 			chunk.meshes, chunk.surface_meshes = replacement.meshes, replacement.surface_meshes
 			chunk.mesh_lod = job.lod
+			chunk.deferred = false
 			chunk.dirty = false
+			terrain_stream_chunk_meshed(service, chunk)
 		} else {
 			terrain_destroy_chunk_meshes(&replacement, renderer)
 			chunk.dirty = true
@@ -2035,6 +2113,7 @@ terrain_refresh_draw_items :: proc(service: ^Terrain) {
 		if chunk == nil {
 			continue
 		}
+		if !terrain_stream_chunk_visible(service, chunk.key) {continue}
 		origin := terrain_chunk_world_origin(service, chunk.key)
 		terrain_append_chunk_surfaces(service, chunk, identity, origin)
 		for mesh in chunk.meshes {
@@ -2066,6 +2145,8 @@ terrain_refresh_draw_items :: proc(service: ^Terrain) {
 			)
 		}
 	}
+
+	terrain_far_append_draw_items(service)
 
 	service.draw_version += 1
 	service.draw_dirty = false
@@ -2121,7 +2202,7 @@ Terrain_Prepare_3D :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object
 	}
 	_ = terrain_poll_generation(service)
 	_ = terrain_poll_chunk_generation(service)
-	if !terrain_frame_has_budget(service) {return}
+	terrain_stream_step(service, renderer)
 	if terrain_poll_mesh_batch(service, renderer) {return}
 
 
@@ -2135,7 +2216,7 @@ Terrain_Prepare_3D :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object
 
 		if chunk, ok := service.chunks[key]; ok && chunk != nil && chunk.dirty {
 			processed += 1
-			if terrain_uses_raymarching(service) {terrain_queue_raymarch_neighbors(service, chunk)}
+			if terrain_uses_raymarching(service) && service.stream == nil {terrain_queue_raymarch_neighbors(service, chunk)}
 			has_special_surface := chunk.data != nil && chunk.data.surface > 0
 			if !has_special_surface && !terrain_cache_neighborhood_has_solids(service, key) {
 				empty := Terrain_Mesh_Job {
@@ -2507,6 +2588,7 @@ terrain_sdf_apply :: proc(
 		depth := max(i64(bounds.Max.Z) - i64(bounds.Min.Z) + 1, 0)
 		if width * height * depth > serializer.KINE_TERRAIN_MAX_CELLS {return false}
 	}
+	terrain_stream_require_voxels(service, bounds.Min.X, bounds.Min.Z, bounds.Max.X, bounds.Max.Z)
 	world_to_local := datatypes.CFrame_Inverse(shape.cframe)
 
 	changed := false
@@ -2689,6 +2771,15 @@ terrain_replace_material :: proc(
 	if !ok {
 		return
 	}
+	first_x, _, first_z := terrain_cell_from_world(
+		service,
+		terrain_region_cell_center(cells, 0, 0, 0),
+	)
+	last_x, _, last_z := terrain_cell_from_world(
+		service,
+		terrain_region_cell_center(cells, cells.count_x - 1, 0, cells.count_z - 1),
+	)
+	terrain_stream_require_voxels(service, first_x, first_z, last_x, last_z)
 	for x in 0 ..< cells.count_x {
 		for y in 0 ..< cells.count_y {
 			for z in 0 ..< cells.count_z {
@@ -3242,6 +3333,7 @@ terrain_push_material_grid :: proc(
 
 
 terrain_clear :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object) {
+	terrain_stream_release(service, renderer)
 	terrain_release_mesh_batch(service)
 	clear(&service.lod_keys)
 	service.lod_cursor = 0
@@ -3252,9 +3344,7 @@ terrain_clear :: proc(service: ^Terrain, renderer: ^classes.Renderer_Object) {
 			continue
 		}
 		terrain_destroy_chunk_meshes(chunk, renderer)
-		if chunk.data != nil {
-			free(chunk.data)
-		}
+		terrain_chunk_data_release(chunk.data)
 		free(chunk)
 	}
 
@@ -3411,7 +3501,7 @@ Terrain_Read_Kine_Table :: proc(
 			((x - base_x) * TERRAIN_CHUNK_SIZE + (y - base_y)) * TERRAIN_CHUNK_SIZE + (z - base_z)
 		if occ <= 0 && wat <= 0 {
 			if data.occupancy[index] > 0 || data.water[index] > 0 {
-				if terrain_cell_has_surface(data.water[index], data.material[index]) {
+				if terrain_cell_has_surface(data.water[index], enums.Material(data.material[index])) {
 					data.surface -= 1
 				}
 				if data.occupancy[index] > 0 {
@@ -3419,7 +3509,7 @@ Terrain_Read_Kine_Table :: proc(
 				}
 				data.occupancy[index] = 0
 				data.water[index] = 0
-				data.material[index] = .Air
+				data.material[index] = u8(enums.Material.Air)
 				data.variant[index] = 0
 				data.present -= 1
 			}
@@ -3427,16 +3517,16 @@ Terrain_Read_Kine_Table :: proc(
 		}
 		if data.occupancy[index] == occ &&
 		   data.water[index] == wat &&
-		   data.material[index] == material &&
+		   data.material[index] == u8(material) &&
 		   data.variant[index] == variant {
 			continue
 		}
 		was_present := data.occupancy[index] > 0 || data.water[index] > 0
 		was_solid := data.occupancy[index] > 0
-		was_surface := terrain_cell_has_surface(data.water[index], data.material[index])
+		was_surface := terrain_cell_has_surface(data.water[index], enums.Material(data.material[index]))
 		data.occupancy[index] = occ
 		data.water[index] = wat
-		data.material[index] = material
+		data.material[index] = u8(material)
 		data.variant[index] = variant
 		if !was_present {
 			data.present += 1
@@ -3627,7 +3717,19 @@ terrain_service_get :: proc(
 	case "MeshLODDistance":
 		vm.PushNumber(L, service.mesh_lod_distance)
 	case "QueuedChunkCount":
-		vm.PushNumber(L, f64(max(0, len(service.dirty_queue) - service.dirty_head)))
+		vm.PushNumber(
+			L,
+			f64(
+				max(0, len(service.dirty_queue) - service.dirty_head) +
+				terrain_stream_queued(service),
+			),
+		)
+	case "IsStreaming":
+		vm.PushBoolean(L, service.stream != nil)
+	case "StreamingRadius":
+		vm.PushNumber(L, service.stream.config.radius if service.stream != nil else 0)
+	case "ViewDistance":
+		vm.PushNumber(L, service.stream.config.view_distance if service.stream != nil else 0)
 	case "SetVoxel", "GetVoxel", "Fill", "Clear", "GenerateMesh":
 		vm.PushUserdataMethod(L, key)
 	case:
@@ -3654,6 +3756,19 @@ terrain_service_set :: proc(
 		}
 		if key ==
 		   "FrameBudgetMs" {service.frame_work.budget_ms = clamp(value, 0.1, 16)} else {service.mesh_lod_distance = clamp(value, 16, 1000000)}
+	case "StreamingRadius", "ViewDistance":
+		value := vm.ArgNumber(L, value_index)
+		if math.is_nan(value) || math.is_inf(value) || value < 0 {
+			_ = vm.RaiseError(L, "terrain streaming distances must be finite and not negative")
+			return true
+		}
+		if service.stream == nil {
+			_ = vm.RaiseError(L, "call Terrain:StartStreaming() before changing its distances")
+			return true
+		}
+		config := service.stream.config
+		if key == "StreamingRadius" {config.radius = value} else {config.view_distance = value}
+		terrain_stream_set_distances(service, config)
 	case "MeshLODEnabled":
 		service.mesh_lod_enabled = vm.ArgBoolean(L, value_index)
 	case "MaterialVariant":
@@ -3714,6 +3829,12 @@ terrain_service_set :: proc(
 			return true
 		}
 		if value != service.voxel_size {
+			if service.stream != nil {
+				config := service.stream.config
+				config.gen.voxel_size = value
+				Terrain_Start_Streaming(service, config)
+				return true
+			}
 			service.voxel_size = value
 			terrain_mark_all_dirty(service)
 		}
@@ -3774,6 +3895,27 @@ terrain_service_namecall :: proc(
 			options,
 		)
 		return 0, true
+
+	case "StartStreaming":
+		Terrain_Start_Streaming(service, terrain_read_stream_config(L, 2, enum_registry))
+		return 0, true
+
+	case "StopStreaming":
+		Terrain_Stop_Streaming(service)
+		return 0, true
+
+	case "IsStreamReady":
+		vm.PushBoolean(L, Terrain_Stream_Is_Ready(service, datatypes.Arg_Vector3(L, 2)))
+		return 1, true
+
+	case "GetStreamHeight":
+		height, streaming := Terrain_Stream_Height(
+			service,
+			f32(vm.ArgNumber(L, 2)),
+			f32(vm.ArgNumber(L, 3)),
+		)
+		if streaming {vm.PushNumber(L, f64(height))} else {vm.PushNil(L)}
+		return 1, true
 
 	case "Clear":
 		terrain_clear(service, service.renderer)
@@ -4407,6 +4549,10 @@ Register_Terrain_Class :: proc(registry: ^classes.Registry) {
 		methods = []string {
 			"GenerateChunk",
 			"GenerateArea",
+			"StartStreaming",
+			"StopStreaming",
+			"IsStreamReady",
+			"GetStreamHeight",
 			"CreateHeightfield",
 			"Clear",
 			"CountCells",
@@ -4460,6 +4606,9 @@ Register_Terrain_Class :: proc(registry: ^classes.Registry) {
 			"IsoLevel",
 			"ChunkSize",
 			"QueuedChunkCount",
+			"IsStreaming",
+			"StreamingRadius",
+			"ViewDistance",
 			"FrameBudgetMs",
 			"LastPrepareMs",
 			"MeshCPUTimeMs",

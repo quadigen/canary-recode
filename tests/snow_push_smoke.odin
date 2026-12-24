@@ -115,6 +115,11 @@ model.Parent = workspace
 weather = Instance.new("WeatherEffect")
 assert(math.abs(weather.SnowDepth - 0.8) < 0.001)
 weather.SnowDepth = 9; assert(weather.SnowDepth == 4)
+assert(weather.SnowDistance == 48)
+weather.SnowDistance = 1; assert(weather.SnowDistance == 16)
+weather.SnowDistance = 9999; assert(weather.SnowDistance == 256)
+assert(weather:Clone().SnowDistance == 256)
+weather.SnowDistance = 48
 weather.Wetness = 0; weather.Puddles = 0; weather.Rain = 0; weather.Snow = 0.25
 assert(weather:Clone().SnowDepth == 4)
 weather.Parent = lighting

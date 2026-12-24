@@ -5,7 +5,7 @@ description: Write structured log messages and read them back, including output 
 
 `LogService` collects the game's log output. Everything written through `print()`, `warn()`, or the service's own methods is stored in a bounded history and broadcast to `MessageOut` listeners.
 
-**Security:** Writing log messages is available to game code. `MessageOut`, runtime-wide counters, log-history reads, and history clearing require `Internal Studio` access so one script cannot inspect or erase another script's logs.
+**Security:** Writing log messages and listening to `MessageOut` are available to game code. Runtime-wide counters, log-history reads, and history clearing require `Internal Studio` access. Any game script can see new log output through `MessageOut`, so don't log passwords, tokens, or other secrets.
 
 Use it for studio-style diagnostics: an in-game console, an error overlay, or a test harness that asserts on log output.
 
@@ -14,7 +14,6 @@ Use it for studio-style diagnostics: an in-game console, an error overlay, or a 
 ```lua
 local LogService = game:GetService("LogService")
 
--- Internal Studio only.
 LogService.MessageOut:Connect(function(message, messageType)
     print("[" .. messageType .. "]", message)
 end)
@@ -22,7 +21,7 @@ end)
 LogService:Info("Scene loaded")
 ```
 
-`MessageOut` fires for every message, including ones produced by `print()` and `warn()`, so a single listener can capture the whole output stream.
+`MessageOut` fires for every message, including ones produced by `print()` and `warn()`, so a single listener can capture the whole output stream. Messages logged while a `MessageOut` handler is running are still written to the log, but they don't fire `MessageOut` again. This lets a handler call `print()` without looping. The exception is a handler that yields: anything it logs after resuming fires the event as usual.
 
 ## Properties
 
@@ -33,7 +32,7 @@ LogService:Info("Scene loaded")
 | `WarningCount` | `number` | Read-only; Internal Studio | Messages written with the `Warn` type. |
 | `ErrorCount` | `number` | Read-only; Internal Studio | Messages written with the `Error` type. |
 | `HistoryGeneration` | `number` | Read-only; Internal Studio | Incremented each time the history is cleared. |
-| `MessageOut` | signal | Read-only; Internal Studio | Fires with `(message: string, messageType: string)` for each message. |
+| `MessageOut` | signal | Read-only | Fires with `(message: string, messageType: string)` for each message. |
 
 The type string is one of `"Log"`, `"Info"`, `"Warn"`, or `"Error"`. Messages from `print()` are typed `"Log"` and messages from `warn()` are typed `"Warn"`.
 

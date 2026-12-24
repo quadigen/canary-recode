@@ -87,6 +87,7 @@ GuiObject :: struct {
 	draw_picture:                ^kineffi.KineSkiaPicture,
 	draw_picture_revision:       u64,
 	draw_picture_icon_revision:  u64,
+	draw_picture_scale:          f32,
 	draw_picture_rect:           [4]f32,
 	draw_observed_revision:      u64,
 	draw_observed:               bool,
@@ -1521,6 +1522,19 @@ GuiObject_cursor_for_pointer :: proc(
 		}
 	}
 
+	if hit.target != nil {
+		for node := &hit.target.object; node != nil; node = node.parent {
+			if !Is_A_Class(node, &TextBox_Class) {continue}
+			box := cast(^TextBox)node
+			if box.code_editor &&
+			   box.interactable &&
+			   box.mouse_cursor == .DEFAULT &&
+			   hit.target == &box.gui_object {
+				return code_cursor_kind(box, hit.x, hit.y)
+			}
+			break
+		}
+	}
 	return GuiObject_cursor_for_hit(hit.target)
 }
 
@@ -1911,8 +1925,7 @@ GuiObject_Handle_Event :: proc(
 		}
 
 	case .MOUSE_WHEEL:
-		mouse_x, mouse_y: f32
-		_ = sdl3.GetMouseState(&mouse_x, &mouse_y)
+		mouse_x, mouse_y := sdl3.Get_UI_Mouse_Position()
 		hit := GuiObject_hit_test(registry, mouse_x, mouse_y)
 		if hit.target == nil {return}
 		gui := hit.target

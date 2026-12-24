@@ -7,7 +7,7 @@ import vm "../vm"
 import "core:math"
 import "core:strconv"
 import "core:strings"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 ColorLUTEffect_Class := Class_Info {
 	name   = "ColorLUTEffect",

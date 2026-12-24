@@ -1,0 +1,29 @@
+material {
+    name : "KineMirror",
+    shadingModel : unlit,
+    blending : transparent,
+    depthWrite : false,
+    parameters : [
+        { type : sampler2d, name : reflection },
+        { type : mat4, name : clipFromWorld, precision : high },
+        { type : float2, name : uvScale },
+        { type : float2, name : texel },
+        { type : float3, name : tint },
+        { type : float, name : reflectivity },
+        { type : float3, name : eye, precision : high }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp mat4 userFromWorld = getUserWorldFromWorldMatrix();
+        highp vec3 eye = (userFromWorld * vec4(getWorldCameraPosition(), 1.0)).xyz;
+        if (distance(eye, materialParams.eye) > 0.25) discard;
+        highp vec4 clip = materialParams.clipFromWorld * vec4((userFromWorld * vec4(getWorldPosition(), 1.0)).xyz - materialParams.eye, 1.0);
+        if (clip.w <= 0.0) discard;
+        vec2 uv = clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0) * materialParams.uvScale;
+        uv = clamp(uv, materialParams.texel, materialParams.uvScale - materialParams.texel);
+        vec3 color = textureLod(materialParams_reflection, uvToRenderTargetUV(uv), 0.0).rgb;
+        material.baseColor = vec4(color * materialParams.tint, 1.0) * materialParams.reflectivity;
+    }
+}

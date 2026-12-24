@@ -180,6 +180,15 @@ wave.ClipName = "Wave"
 
 At authoring time these are project or built-in references. When the map is exported, the project files are carried along; when a plain file is embedded, its property becomes `kineasset://` and the bytes live inside the map.
 
+## Supported file formats
+
+| Kind | Extensions |
+| --- | --- |
+| Images and textures | `png`, `jpg`, `jpeg`, `bmp`, `gif`, `webp`, `tga`, `ico`, `dds`, `ktx`, `ktx2`, `exr`, `hdr`, `qoi`, `psd`, `ppm`, `pgm`, `pnm` |
+| Meshes | `glb`, `gltf`, `fbx`, `obj`, `dae`, `blend`, `3mf`, `ply`, `stl`, `3ds`, `x`, `x3d`, `lwo`, `ase`, `ac`, `amf`, `b3d`, `cob`, `dxf`, `nff`, `off`, `ogex`, `md2`, `md3`, `md5mesh`, `mdl`, `smd`, `ms3d`, `iqm` |
+
+glTF files can use Draco-compressed geometry and WebP or KTX2 textures. Prefer `glb` for new work: it keeps geometry, materials, and textures in one file.
+
 ## Which scheme should I use?
 
 | Situation | Use |

@@ -1,0 +1,111 @@
+---
+title: ScatterModel
+description: Draw thousands of copies of a tree, rock, or any other model.
+---
+
+`ScatterModel` extends [`Model`](/docs/Model). Put one or more templates inside it, then say where the copies go. The copies aren't Instances, so a forest of thousands costs far less than thousands of cloned models.
+
+Use it for trees, rocks, bushes, fences, lamp posts, or anything else that repeats and stays still.
+
+## Getting started
+
+```lua
+local forest = Instance.new("ScatterModel")
+forest.Name = "Forest"
+
+local tree = game:GetService("ReplicatedStorage").Tree:Clone()
+tree.Parent = forest
+forest.Parent = workspace
+
+local id = forest:AddInstance(CFrame.new(20, 0, 0))
+forest:AddInstance(CFrame.new(40, 0, 10) * CFrame.Angles(0, 1, 0), 1.5)
+```
+
+A placement is where the bottom center of the template goes. The template's own position in the world doesn't matter.
+
+## Templates
+
+Each direct child that is a `Model`, `Folder`, `Part`, or `MeshPart` is one variant. With several variants, each copy picks one at random, or you can choose it by number when you add the copy.
+
+To use a cheaper version in the distance, add a child named `Far` inside a variant. Copies further away than `FarDistance` draw `Far`; closer copies draw everything else. Build `Far` in the same place as the full version so they line up. This is the most effective way to make a large forest faster.
+
+Templates are hidden while the game runs. Turn on `ShowTemplates` to see and edit them.
+
+Only parts and meshes are copied. Scripts, lights, particles, and joints inside a template do nothing for the copies.
+
+## Filling endless terrain
+
+With `OnTerrain` on, copies are placed automatically on terrain created by [`Terrain:StartStreaming()`](/docs/services/Terrain#endless-worlds), out to `RenderDistance`.
+
+```lua
+forest.OnTerrain = true
+forest.Density = 14
+forest.Clumping = 0.8
+forest.MaxSlope = 40
+forest.RenderDistance = 6000
+```
+
+The same settings and `Seed` always give the same forest, on the server and on every client. Copies are never placed underwater, and digging out the ground under one removes it. `OnTerrain` does nothing on terrain that wasn't created with `StartStreaming()`.
+
+## Chopping trees down
+
+A raycast that hits a copy returns the template part it was made from. Use `FindInstances()` to get the copy itself.
+
+```lua
+local hit = workspace:Raycast(origin, direction)
+if hit and hit.Instance and hit.Instance:IsDescendantOf(forest) then
+    local id = forest:FindInstances(hit.Position, 2)[1]
+    if id then
+        forest:RemoveInstance(id)
+    end
+end
+```
+
+This works for copies you added and for copies placed on terrain. Do it on the server so every client sees it. Removals are saved with the model.
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `RenderDistance` | number | `2048` | How far away copies are drawn, up to 16384. |
+| `FarDistance` | number | `400` | Distance past which the `Far` version is used. |
+| `ShadowDistance` | number | `256` | Distance past which copies stop casting shadows. |
+| `CollisionDistance` | number | `96` | Copies this close to a player or the camera are solid. `0` turns collision off. |
+| `ShowTemplates` | boolean | `false` | Draws the templates themselves. |
+| `InstanceCount` | number | `0` | Number of copies you added. Read-only; doesn't count terrain copies. |
+| `PlacementData` | string | `""` | Added copies and removed terrain copies, packed for saving. |
+
+These control `OnTerrain`:
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `OnTerrain` | boolean | `false` | Fills streamed terrain automatically. |
+| `Density` | number | `4` | Copies per 100 × 100 studs before the other rules, up to 500. At most 4096 copies are placed per 256 × 256 studs. |
+| `Seed` | number | `1` | Changes the layout. |
+| `Clumping` | number | `0.5` | `0` spreads copies evenly; `1` gathers them into patches with clearings. |
+| `Surfaces` | string | `"Grass, LeafyGrass"` | Materials copies may stand on, separated by commas. Empty allows any. |
+| `MinHeight`, `MaxHeight` | number | `-8192`, `8192` | Allowed ground height. |
+| `MaxSlope` | number | `35` | Steepest ground allowed, in degrees. |
+| `MinScale`, `MaxScale` | number | `0.8`, `1.3` | Random size range. |
+| `AlignToSlope` | boolean | `false` | Tilts copies with the ground. Useful for rocks. |
+| `Sink` | number | `0.5` | How far copies are pushed into the ground, in studs. |
+
+## Methods
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `AddInstance(place, scale?, variant?)` | id | Adds a copy at a `CFrame` or position. |
+| `AddInstances(places, scale?, variant?)` | array of ids | Adds many copies at once. |
+| `SetInstance(id, place, scale?)` | boolean | Moves a copy you added. |
+| `GetInstance(id)` | `CFrame`, scale, variant | Returns `nil` if the copy doesn't exist or isn't loaded. |
+| `RemoveInstance(id)` | boolean | Removes a copy. |
+| `RemoveInstances(position, radius)` | number | Removes every copy within `radius` and returns how many. |
+| `FindInstances(position, radius)` | array of ids | Finds copies within `radius` (up to 1024), nearest first. |
+| `ClearInstances()` | | Removes every copy you added and brings back removed terrain copies. |
+
+## Limits
+
+- Copies can't move, fall, or be unanchored. To fell a tree, remove the copy and put a normal model in its place.
+- Only copies near a player or the camera are solid. A raycast far from every player passes through them.
+- Copies don't fire `Touched`, and `PathfindingService` and overlap queries such as `GetPartBoundsInBox()` ignore them.
+- Every copy shares the template's colors and materials.

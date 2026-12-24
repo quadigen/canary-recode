@@ -112,7 +112,7 @@ For non-GUI tests use `examples/kinemium_sdk/headless.c` or `build/sdk-example/k
 
 To verify windowed rendering, build the CMake examples above and launch `kinemium_sdk_example` in a desktop session. The offscreen GPUCompute example is also included in the packaged SDK.
 
-The Kinemium shared library exposes the engine, instance tree, Luau runtime, physics, rendering, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2`; the header records ABI minor version `13` for SDK/API tracking.
+The Kinemium shared library exposes the engine, instance tree, Luau runtime, physics, rendering, and networking to C and C++ applications. All functions are prefixed `Kinemium_`. The public header is `include/kinemium.h`, and `Kinemium_GetABIVersion()` reports major version `2`; the header records ABI minor version `14` for SDK/API tracking.
 
 `Kinemium_Value` carries nil, boolean, double, exact 64-bit integer, string, Vector3, Color3, and Instance values. `Color3` uses the `vector` triple as RGB; `Integer` uses the `integer` member. The generic `Kinemium_HandleGetValue` / `Kinemium_HandleSetValue` functions support typed property access, with a caller-owned buffer for copied string results.
 
@@ -133,6 +133,8 @@ The generated `dist/kinemium/` contains:
 - `include/kinemium.h`
 - `include/kinemium_game.h` (optional native game-library entry point)
 - `include/kinemium_plugin.h` (native plugin ABI for `NativePluginLoader`)
+- `include/kinemium_plugin_host.c` (compile into native plugins; needed on Windows)
+- `include/kinemium_worker_plugin.h` (isolated worker plugin ABI)
 - `include/kinemium_runtime.h` and `include/kinemium_runtime_symbols.h`
 - Linux: `lib/libkinemium.so`, `lib/libkinemium_static.a`, and `lib/libGameNetworkingSockets.so`.
 - macOS: `lib/libkinemium.dylib` and `lib/libkinemium_static.a`, with `lib/libGameNetworkingSockets.dylib` when present.

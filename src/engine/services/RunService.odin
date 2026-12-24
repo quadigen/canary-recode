@@ -22,6 +22,7 @@ Render_Binding :: struct {
 	callback_ref: i32,
 	capabilities: vm.Thread_Security_Capabilities,
 	session:      u32,
+	plugin_id:    string,
 }
 
 RunService :: struct {
@@ -178,6 +179,8 @@ run_service_namecall :: proc(
 			service.callbacks[existing].callback_ref = callback_ref
 			service.callbacks[existing].capabilities = vm.GetThreadSecurityCapabilities(L)
 			service.callbacks[existing].session = Scene_Thread_Session(service.data_model, L)
+			delete(service.callbacks[existing].plugin_id)
+			service.callbacks[existing].plugin_id = strings.clone(vm.ThreadPluginContext(L))
 		} else {
 			append(
 				&service.callbacks,
@@ -187,6 +190,7 @@ run_service_namecall :: proc(
 					callback_ref = callback_ref,
 					capabilities = vm.GetThreadSecurityCapabilities(L),
 					session = Scene_Thread_Session(service.data_model, L),
+					plugin_id = strings.clone(vm.ThreadPluginContext(L)),
 				},
 			)
 		}
@@ -197,6 +201,7 @@ run_service_namecall :: proc(
 		if index >= 0 {
 			vm.ReleaseValue(L, service.callbacks[index].callback_ref)
 			delete(service.callbacks[index].name)
+			delete(service.callbacks[index].plugin_id)
 			ordered_remove(&service.callbacks, index)
 		}
 		return 0, true
@@ -359,6 +364,7 @@ run_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 		}
 
 		delete(callback.name)
+		delete(callback.plugin_id)
 	}
 
 	if L != nil {

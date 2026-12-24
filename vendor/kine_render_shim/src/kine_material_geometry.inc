@@ -15,6 +15,7 @@ static KineMesh *kine_refine_material_mesh(KineFilamentContext *ctx, KineMesh *s
     refined->indices = source->indices;
     refined->vertexColors = source->vertexColors;
     refined->terrainWeights = source->terrainWeights;
+    refined->compactTerrain = source->compactTerrain;
     refined->doubleSided = source->doubleSided;
     refined->ownedTex = source->ownedTex;
     refined->ownsTexture = false;

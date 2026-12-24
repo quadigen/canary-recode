@@ -43,12 +43,9 @@ The current platform library is written to `build/native/`:
 | macOS | `libkinemium_extension_template.dylib` |
 | Linux | `libkinemium_extension_template.so` |
 
-On Windows, also provide the Kinemium SDK import library when CMake cannot find
-it automatically:
-
-```sh
-cmake -S . -B build -DKINEMIUM_SDK_ROOT=C:/SDK/Kinemium -DKINEMIUM_LIBRARY=C:/SDK/Kinemium/lib/kinemium.lib
-```
+The build also compiles `kinemium_plugin_host.c` from the SDK. On Windows it
+connects the extension to the program that loads it, so no import library is
+needed. On macOS and Linux it does nothing.
 
 Build each desktop platform binary with its native toolchain. A single
 platform build does not produce binaries for the other operating systems.

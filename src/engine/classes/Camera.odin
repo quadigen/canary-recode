@@ -33,6 +33,7 @@ Camera :: struct {
 	field_of_view:     f32,
 	near_plane:        f64,
 	far_plane:         f64,
+	minimum_far_plane: f64,
 	viewport_width:    f32,
 	viewport_height:   f32,
 	viewport_x:        f32,
@@ -48,7 +49,7 @@ CAMERA_MAX_FAR_PLANE :: 1.0e12
 
 Camera_Clip_Planes :: proc(camera: ^Camera) -> (f64, f64) {
 	near := clamp(camera.near_plane, CAMERA_MIN_NEAR_PLANE, CAMERA_MAX_FAR_PLANE)
-	far := clamp(camera.far_plane, near * 1.0001, CAMERA_MAX_FAR_PLANE * 1.0001)
+	far := clamp(max(camera.far_plane, camera.minimum_far_plane), near * 1.0001, CAMERA_MAX_FAR_PLANE * 1.0001)
 	return near, far
 }
 
@@ -571,9 +572,6 @@ Camera_Update_World_To_View :: proc(camera: ^Camera, renderer: ^Renderer_Object)
 	if renderer.Filament != nil {
 		look := datatypes.CFrame_LookVector(camera.CFrame)
 		up := datatypes.CFrame_UpVector(camera.CFrame)
-		if kineffi.Kine_Filament_IsOpenGL(renderer.Filament) {
-			up = datatypes.Vec3_Negate(up)
-		}
 
 		kineffi.Kine_Filament_SetCameraPose(
 			renderer.Filament,

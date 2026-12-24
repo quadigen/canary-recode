@@ -49,6 +49,9 @@ Generation runs in the background. Large areas take time to appear, and the serv
 | `IsoLevel` | `number` | Read/write | `0.5` | Surface threshold, clamped between `0.001` and `0.999`. |
 | `ChunkSize` | `number` | Read-only | `16` | Cells per chunk edge. |
 | `QueuedChunkCount` | `number` | Read-only | `0` | Chunks waiting to be processed. |
+| `IsStreaming` | `boolean` | Read-only | `false` | Whether an endless streamed world is active. |
+| `StreamingRadius` | `number` | Read/write | `512` while streaming | Studs of editable voxel terrain kept around each focus. Can only be set while streaming. |
+| `ViewDistance` | `number` | Read/write | `8192` while streaming | Studs of distant terrain drawn past the voxels. `0` turns it off. Can only be set while streaming. |
 
 Changing `VoxelSize`, `IsoLevel`, `FlatShading`, or `Raymarching` queues a terrain rebuild. `FlatShading` and a resolved custom material variant select mesh rendering. `WaterWaveSize` and `WaterWaveSpeed` control the water surface.
 
@@ -117,6 +120,53 @@ Starts generation for a rectangular volume. The position defaults to `0, 0, 0`; 
 | `workers` | `4` | Worker count. |
 
 The `detail` presets set a voxel size and flat shading before explicit fields are applied. `lowpoly` also disables caves and overhangs.
+
+## Endless worlds
+
+### StartStreaming
+
+`StartStreaming()` replaces the current terrain with a world that has no edges. Full voxel terrain is kept around the camera and player characters, and simplified terrain is drawn out to `viewDistance`.
+
+```lua
+local Terrain = game:GetService("Terrain")
+
+Terrain:StartStreaming({
+    seed = 12,
+    mountainHeight = 620,
+    maxY = 1100,
+    featureScale = 0.4,
+    radius = 512,
+    viewDistance = 8192,
+})
+```
+
+It accepts every generation option above, plus:
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `radius` | 128 voxels | Voxel terrain radius in studs. The upper limit is 512 voxels. |
+| `viewDistance` | `8192`, or four times `radius` if larger | Distant terrain radius in studs, up to `131072`. |
+| `collisionRadius` | `192` | Studs around each focus that have collision. Never larger than `radius`. |
+
+The camera's far plane is extended automatically while streaming.
+
+### Streaming methods
+
+| Method | Result |
+| --- | --- |
+| `StopStreaming()` | Stops streaming and keeps the voxels that are loaded. |
+| `IsStreamReady(position)` | `true` when voxels are loaded at a world position. |
+| `GetStreamHeight(x, z)` | Generated surface height in studs, or `nil` when not streaming. Works at any distance. |
+
+Wait for `IsStreamReady()` before you place a character or read cells somewhere new.
+
+### Streaming limits
+
+- Edits are remembered when an area unloads and come back when it loads again. Distant terrain is drawn from the generator, so edits don't show until voxels load there.
+- Distant terrain has no caves or overhangs.
+- Parts outside `collisionRadius` have no terrain to land on.
+- Saving a `.kine` map stores only the voxels that are loaded.
+- In multiplayer, the server sends the generation options and the edits, and each client generates the terrain itself.
 
 ## Editing voxels
 

@@ -395,6 +395,7 @@ Registry :: struct {
 	custom_class_defined_ctx:   rawptr,
 	custom_class_undefined:     proc(ctx: rawptr, name: string),
 	custom_class_undefined_ctx: rawptr,
+	retired_classes: [dynamic]^Class_Descriptor,
 }
 
 Mesh_Triangles_Proc :: proc(
@@ -1157,7 +1158,13 @@ Unregister_Class :: proc(registry: ^Registry, descriptor: ^Class_Descriptor) {
 	delete(descriptor.events)
 	delete(descriptor.member_security)
 	delete(descriptor.exports)
-	free(descriptor)
+	binding := descriptor.binding
+	descriptor^ = Class_Descriptor {
+		info     = &Object_Class,
+		registry = registry,
+		binding  = binding,
+	}
+	append(&registry.retired_classes, descriptor)
 }
 
 Class_Count :: proc(registry: ^Registry) -> int {
@@ -1853,7 +1860,7 @@ require_script_body :: proc(L: ^vm.State, registry: ^Registry) -> i32 {
 		return vm.RaiseOwnedError(L, &err)
 	}
 
-	if !Script_Apply_Environment(L, object) {
+	if !Script_Apply_Environment(L, object, registry.data_model) {
 		common.module_state = .Unloaded
 		return vm.RaiseError(L, "require: failed to create the ModuleScript environment")
 	}
@@ -2026,6 +2033,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_CylinderHandleAdornment(registry)
 	Register_CylindricalConstraint(registry)
 	Register_Decal(registry)
+	Register_Distortion(registry)
 	Register_DistortionSoundEffect(registry)
 	Register_DoubleConstrainedValue(registry)
 	Register_EchoSoundEffect(registry)
@@ -2064,6 +2072,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_LocalScript(registry)
 	Register_MaterialVariant(registry)
 	Register_MeshPart(registry)
+	Register_Mirror(registry)
 	Register_Model(registry)
 	Register_Model2D(registry)
 	Register_ModuleScript(registry)
@@ -2100,6 +2109,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_RopeConstraint(registry)
 	Register_RopeConstraint2D(registry)
 	Register_RotationController(registry)
+	Register_ScatterModel(registry)
 	Register_Scene_Lighting_Effects(registry)
 	Register_ScreenGui(registry)
 	Register_Script(registry)
@@ -2183,6 +2193,16 @@ Registry_Destroy :: proc(registry: ^Registry) {
 		Gui_Layout_Mark_Dirty()
 	}
 
+	for _, stack in registry.require_frames {
+		if stack == nil {continue}
+		for object in stack.items[:stack.depth] {
+			if common := Script_Common_Of(object);
+			   common != nil && common.require_frame_stack == stack {
+				common.require_frame_stack = nil
+			}
+		}
+	}
+
 	delete(registry.classes_by_name)
 	delete(registry.render_static.dirty)
 	registry.classes_by_name = nil
@@ -2193,6 +2213,10 @@ Registry_Destroy :: proc(registry: ^Registry) {
 		delete(descriptor.member_security)
 		free(descriptor)
 	}
+
+	for descriptor in registry.retired_classes {free(descriptor)}
+	delete(registry.retired_classes)
+	registry.retired_classes = nil
 
 	delete(registry.classes)
 	delete(registry.tagged_objects)

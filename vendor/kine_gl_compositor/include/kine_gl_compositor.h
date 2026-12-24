@@ -89,6 +89,9 @@ KINE_GL_COMPOSITOR_API int
 Kine_GL_Compositor_EndFrame(KineGLCompositor* compositor);
 
 
+KINE_GL_COMPOSITOR_API void
+Kine_GL_Compositor_SetFrameRate(KineGLCompositor* compositor, float fps);
+
 KINE_GL_COMPOSITOR_API void*
 Kine_GL_Compositor_GetSkiaContext(KineGLCompositor* compositor);
 

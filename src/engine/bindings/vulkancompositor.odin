@@ -159,22 +159,6 @@ KineVulkanWsiBackend :: struct {
 	asynchronous: u32,
 }
 
-KineVulkanSharedImage :: struct {
-	image:          rawptr,
-	memory:         rawptr,
-	semaphore:      rawptr,
-	allocationSize: u64,
-	memoryFd:       i32,
-	semaphoreFd:    i32,
-	width:          u32,
-	height:         u32,
-	format:         u32,
-	layout:         u32,
-	usage:          u32,
-	deviceUUID:     [16]u8,
-	driverUUID:     [16]u8,
-}
-
 KineVulkanCompositorInfo :: struct {
 	instance:                 rawptr,
 	surface:                  rawptr,
@@ -250,23 +234,4 @@ foreign lib {
 	Kine_VulkanCompositor_GetPrefetchStats :: proc(compositor: ^KineVulkanCompositor, hits, misses: ^u64) ---
 	Kine_VulkanCompositor_GetPresentWaitNs :: proc(compositor: ^KineVulkanCompositor) -> u64 ---
 	Kine_VulkanCompositor_EndFrame :: proc(compositor: ^KineVulkanCompositor) -> i32 ---
-}
-
-when ODIN_OS == .JS || #config(KINE_ANDROID, false) {
-	Kine_VulkanCompositor_CreateSharedImage :: proc(
-		compositor: ^KineVulkanCompositor,
-		width: u32,
-		height: u32,
-		outImage: ^KineVulkanSharedImage,
-	) -> i32 {return 0}
-	Kine_VulkanCompositor_DestroySharedImage :: proc(
-		compositor: ^KineVulkanCompositor,
-		image: ^KineVulkanSharedImage,
-	) {}
-} else {
-	@(default_calling_convention = "c")
-	foreign lib {
-		Kine_VulkanCompositor_CreateSharedImage :: proc(compositor: ^KineVulkanCompositor, width: u32, height: u32, outImage: ^KineVulkanSharedImage) -> i32 ---
-		Kine_VulkanCompositor_DestroySharedImage :: proc(compositor: ^KineVulkanCompositor, image: ^KineVulkanSharedImage) ---
-	}
 }

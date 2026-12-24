@@ -119,6 +119,7 @@ Environment_Init :: proc(
 		mode,
 	)
 	environment.services.native_context = &environment.native_context
+	environment.services.native_plugin_released = native_api.Scene_Release_Owner
 }
 
 
@@ -369,6 +370,12 @@ Environment_Render_3D :: proc(environment: ^Environment, vm_state: ^vm.VM, delta
 		tracy.ZoneNC("Services Render 3D", 0x8FB1DF)
 		z := profiling.Begin("Services Render 3D", 0x8FB1DF)
 		services.Render_3D(&environment.services, vm_state.L, environment.renderer, delta_time)
+	}
+
+	{
+		tracy.ZoneNC("Native Scene Render", 0xC792EA)
+		z := profiling.Begin("Native Scene Render", 0xC792EA)
+		native_api.Scene_Render(&environment.native_context, f64(delta_time))
 	}
 
 	{

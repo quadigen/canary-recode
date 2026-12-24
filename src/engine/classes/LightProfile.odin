@@ -5,7 +5,7 @@ import datatypes "../datatypes"
 import "core:math"
 import "core:strconv"
 import "core:strings"
-import image "vendor:stb/image"
+import image "../imagecodec"
 
 LIGHT_PROFILE_SIZE :: 64
 

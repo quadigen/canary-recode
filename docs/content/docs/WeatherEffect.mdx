@@ -8,7 +8,7 @@ description: Wet surfaces, puddles with rain ripples, falling rain, and snow tha
 - **Wetness** darkens surfaces and gives them a glossy sky sheen, strongest on upward-facing ground.
 - **Puddles** collect on flat ground in noise-shaped patches. They mirror the scene using screen-space reflections, fall back to the visible sky, and ripple where raindrops land.
 - **Rain** falls through the scene in 3D: drops pass in front of and behind objects, stay out from under roofs, and splash where they land.
-- **Snow** falls in 3D and lies on the ground as a real layer. Characters with a `CharacterController` and moving parts plough through it: they leave a trail in their own shape, and the snow they push piles up ahead of them and to the sides. A part that comes to rest slowly gathers snow again. Snowfall slowly fills trails in again. Roofs keep the ground below them clear.
+- **Snow** falls in 3D and lies on the ground as a real layer. Characters with a `CharacterController` and moving parts plough through it: they leave a trail in their own shape, and the snow they push piles up ahead of them and to the sides. A part that comes to rest slowly gathers snow again. Snowfall slowly fills trails in again. Roofs keep the ground below them clear. Small, rounded and steep surfaces hold less snow than open ground: a ball gets a thin cap, and its sides stay bare.
 
 ## Example
 
@@ -31,10 +31,12 @@ weather.Parent = game:GetService("Lighting")
 | `Rain` | number | 0.6 | 0–1 | Rainfall: number of drops and splashes, and puddle ripples. |
 | `Snow` | number | 0 | 0–1 | Number of falling flakes, and how much of `SnowDepth` lies on the ground. |
 | `SnowDepth` | number | 0.8 | 0–4 | Depth of the snow in studs when `Snow` is 1. `0` colors surfaces white without adding a layer. |
+| `SnowDistance` | number | 48 | 16–256 | How far from the camera the snow layer is drawn, in studs. Higher values cost more GPU time. |
 
 **Current limitations:**
 
-- Rain, flakes and the snow layer are drawn up to about 50 studs around the camera. Farther surfaces are only colored white. Parts more than about 80 studs from the camera do not block rain or snow unless they are in view.
+- Rain and flakes are drawn up to about 50 studs around the camera, and the snow layer up to `SnowDistance`. Farther surfaces are only colored white. The layer gets coarser with distance.
+- Parts more than about 80 studs from the camera, or `SnowDistance` + 32 when that is more, do not block rain or snow unless they are in view.
 - Glass and water also stop rain and snow, as boxes: the 64 closest pieces at least one stud square count. Snow does not settle on water.
 - Rain and snow stop falling while the camera is underwater.
 - The snow layer is visual. It does not slow characters or parts down, and scripts cannot read it.

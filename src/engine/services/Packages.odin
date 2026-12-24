@@ -1502,7 +1502,7 @@ packages_push_downloaded_entry :: proc(
 	}
 
 	info, info_ok := packages_metadata_plugin_info(value)
-	if info_ok {defer package_plugin_metadata_destroy(&info)}
+	defer if info_ok {package_plugin_metadata_destroy(&info)}
 	is_plugin := info_ok && info.is_plugin
 	is_native_plugin := info_ok && info.is_native
 	plugin_id := ""
@@ -1521,7 +1521,7 @@ packages_push_downloaded_entry :: proc(
 		plugin_loaded = service != nil && service.loaded_plugins[plugin_key]
 	}
 
-	vm.NewTable(L, 0, 14)
+	vm.NewTable(L, 0, 15)
 	vm.PushString(L, version_dir)
 	vm.SetField(L, -2, "path")
 	vm.PushString(L, packages_json_string(metadata["name"]))
@@ -1546,6 +1546,9 @@ packages_push_downloaded_entry :: proc(
 	vm.SetField(L, -2, "enabled")
 	vm.PushBoolean(L, plugin_loaded)
 	vm.SetField(L, -2, "loaded")
+	is_local, _ := metadata["local"].(json.Boolean)
+	vm.PushBoolean(L, bool(is_local))
+	vm.SetField(L, -2, "isLocal")
 	if plugin_id != "" {delete(plugin_id)}
 
 	if package_data, has_data := metadata["packageData"]; has_data {
@@ -1683,7 +1686,7 @@ Packages_get :: proc(
 	     "GetDownloadedPackages":
 		vm.PushUserdataMethod(L, key)
 		return true
-	case "SetPluginEnabled":
+	case "SetPluginEnabled", "CreateLocalPlugin", "DeletePlugin":
 		if !vm.ThreadHasSecurityCapability(
 			L,
 			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
@@ -2040,6 +2043,43 @@ Packages_namecall :: proc(
 
 	case "ListDownloadedPackages", "GetDownloadedPackages":
 		return packages_list_downloaded(L, service), true
+
+	case "CreateLocalPlugin":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			return vm.RaiseError(
+					L,
+					"Luau plugin management requires Internal security capability",
+				),
+				true
+		}
+		message := packages_create_local_plugin(
+			service,
+			L,
+			export_object_from_argument(L, 2),
+			vm.ArgString(L, 3),
+		)
+		vm.PushBoolean(L, message == "")
+		if message == "" {vm.PushNil(L)} else {vm.PushString(L, message)}
+		return 2, true
+
+	case "DeletePlugin":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SECURITY_ADMIN,
+		) {
+			return vm.RaiseError(
+					L,
+					"Luau plugin management requires Internal security capability",
+				),
+				true
+		}
+		message := packages_delete_plugin(service, vm.ArgString(L, 2), vm.ArgString(L, 3))
+		vm.PushBoolean(L, message == "")
+		if message == "" {vm.PushNil(L)} else {vm.PushString(L, message)}
+		return 2, true
 
 	case "SetPluginEnabled":
 		if !vm.ThreadHasSecurityCapability(
