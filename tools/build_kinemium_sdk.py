@@ -332,6 +332,8 @@ def build(output):
         output / "include/kinemium.h", static_package_path, "--static")
 
     link_flags = static_link_flags(flags)
+    if system == "Linux" and "-lc++abi" not in link_flags:
+        link_flags.append("-lc++abi")
     write_static_dependency_metadata(output, link_flags)
 
     if system == "Linux":

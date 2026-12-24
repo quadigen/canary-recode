@@ -382,6 +382,9 @@ if(KINE_WITH_FILAMENT)
             endforeach()
             set(ASSIMP_BUILD_DRACO ON CACHE BOOL "" FORCE)
             set(ASSIMP_BUILD_DRACO_STATIC ON CACHE BOOL "" FORCE)
+            if(EMSCRIPTEN AND NOT EXISTS "$ENV{EMSCRIPTEN}")
+                set(ENV{EMSCRIPTEN} "${EMSCRIPTEN_ROOT_PATH}")
+            endif()
             FetchContent_Declare(
                 assimp
                 GIT_REPOSITORY https://github.com/assimp/assimp.git

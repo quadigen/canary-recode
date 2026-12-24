@@ -51,20 +51,16 @@ ZoneNC :: #force_inline proc(
 	ctx: ZoneCtx,
 ) {when TRACY_ENABLE {ctx = ZoneBegin(active, depth, name, color, loc)}; return}
 
-@(disabled = !TRACY_ENABLE)
-ZoneText :: #force_inline proc(ctx: ZoneCtx, text: string) {___tracy_emit_zone_text(
+ZoneText :: #force_inline proc(ctx: ZoneCtx, text: string) {when TRACY_ENABLE {___tracy_emit_zone_text(
 		ctx,
 		_sl(text),
-	)}
-@(disabled = !TRACY_ENABLE)
-ZoneName :: #force_inline proc(ctx: ZoneCtx, name: string) {___tracy_emit_zone_name(
+	)}}
+ZoneName :: #force_inline proc(ctx: ZoneCtx, name: string) {when TRACY_ENABLE {___tracy_emit_zone_name(
 		ctx,
 		_sl(name),
-	)}
-@(disabled = !TRACY_ENABLE)
-ZoneColor :: #force_inline proc(ctx: ZoneCtx, color: u32) {___tracy_emit_zone_color(ctx, color)}
-@(disabled = !TRACY_ENABLE)
-ZoneValue :: #force_inline proc(ctx: ZoneCtx, value: u64) {___tracy_emit_zone_value(ctx, value)}
+	)}}
+ZoneColor :: #force_inline proc(ctx: ZoneCtx, color: u32) {when TRACY_ENABLE {___tracy_emit_zone_color(ctx, color)}}
+ZoneValue :: #force_inline proc(ctx: ZoneCtx, value: u64) {when TRACY_ENABLE {___tracy_emit_zone_value(ctx, value)}}
 
 // NOTE: scoped Zone*() procs also exists, no need of calling this directly.
 ZoneBegin :: proc(
@@ -97,9 +93,7 @@ ZoneBegin :: proc(
 }
 
 // NOTE: scoped Zone*() procs also exists, no need of calling this directly.
-@(disabled = !TRACY_ENABLE)
 ZoneEnd :: #force_inline proc(ctx: ZoneCtx) {
-	// deferred_out can emit this procedure even when it is disabled.
 	when TRACY_ENABLE {
 		___tracy_emit_zone_end(ctx)
 	}
@@ -107,80 +101,63 @@ ZoneEnd :: #force_inline proc(ctx: ZoneCtx) {
 
 // Memory profiling
 // (See allocator.odin for an implementation of an Odin custom allocator using memory profiling.)
-@(disabled = !TRACY_ENABLE)
 Alloc :: #force_inline proc(
 	ptr: rawptr,
 	size: c.size_t,
 	depth: i32 = TRACY_CALLSTACK,
-) {___tracy_emit_memory_alloc_callstack(ptr, size, depth)}
-@(disabled = !TRACY_ENABLE)
+) {when TRACY_ENABLE {___tracy_emit_memory_alloc_callstack(ptr, size, depth)}}
 Free :: #force_inline proc(
 	ptr: rawptr,
 	depth: i32 = TRACY_CALLSTACK,
-) {___tracy_emit_memory_free_callstack(ptr, depth)}
-@(disabled = !TRACY_ENABLE)
-MemoryDiscard :: #force_inline proc(name: cstring) {___tracy_emit_memory_discard(name)}
-@(disabled = !TRACY_ENABLE)
+) {when TRACY_ENABLE {___tracy_emit_memory_free_callstack(ptr, depth)}}
+MemoryDiscard :: #force_inline proc(name: cstring) {when TRACY_ENABLE {___tracy_emit_memory_discard(name)}}
 AllocN :: #force_inline proc(
 	ptr: rawptr,
 	size: c.size_t,
 	name: cstring,
 	depth: i32 = TRACY_CALLSTACK,
-) {___tracy_emit_memory_alloc_callstack_named(ptr, size, depth, name)}
-@(disabled = !TRACY_ENABLE)
+) {when TRACY_ENABLE {___tracy_emit_memory_alloc_callstack_named(ptr, size, depth, name)}}
 FreeN :: #force_inline proc(
 	ptr: rawptr,
 	name: cstring,
 	depth: i32 = TRACY_CALLSTACK,
-) {___tracy_emit_memory_free_callstack_named(ptr, depth, name)}
+) {when TRACY_ENABLE {___tracy_emit_memory_free_callstack_named(ptr, depth, name)}}
 
 // Frame markup
-@(disabled = !TRACY_ENABLE)
-FrameMark :: #force_inline proc(name: cstring = nil) {___tracy_emit_frame_mark(name)}
-@(disabled = !TRACY_ENABLE)
-FrameMarkStart :: #force_inline proc(name: cstring) {___tracy_emit_frame_mark_start(name)}
-@(disabled = !TRACY_ENABLE)
-FrameMarkEnd :: #force_inline proc(name: cstring) {___tracy_emit_frame_mark_end(name)}
-@(disabled = !TRACY_ENABLE)
+FrameMark :: #force_inline proc(name: cstring = nil) {when TRACY_ENABLE {___tracy_emit_frame_mark(name)}}
+FrameMarkStart :: #force_inline proc(name: cstring) {when TRACY_ENABLE {___tracy_emit_frame_mark_start(name)}}
+FrameMarkEnd :: #force_inline proc(name: cstring) {when TRACY_ENABLE {___tracy_emit_frame_mark_end(name)}}
 FrameImage :: #force_inline proc(
 	image: rawptr,
 	w, h: u16,
 	offset: u8,
 	flip: b32,
-) {___tracy_emit_frame_image(image, w, h, offset, flip)}
+) {when TRACY_ENABLE {___tracy_emit_frame_image(image, w, h, offset, flip)}}
 
 // Plots
-@(disabled = !TRACY_ENABLE)
-Plot :: #force_inline proc(name: cstring, value: f64) {___tracy_emit_plot(name, value)}
-@(disabled = !TRACY_ENABLE)
-PlotF :: #force_inline proc(name: cstring, value: f32) {___tracy_emit_plot_float(name, value)}
-@(disabled = !TRACY_ENABLE)
-PlotI :: #force_inline proc(name: cstring, value: i64) {___tracy_emit_plot_int(name, value)}
-@(disabled = !TRACY_ENABLE)
+Plot :: #force_inline proc(name: cstring, value: f64) {when TRACY_ENABLE {___tracy_emit_plot(name, value)}}
+PlotF :: #force_inline proc(name: cstring, value: f32) {when TRACY_ENABLE {___tracy_emit_plot_float(name, value)}}
+PlotI :: #force_inline proc(name: cstring, value: i64) {when TRACY_ENABLE {___tracy_emit_plot_int(name, value)}}
 PlotConfig :: #force_inline proc(
 	name: cstring,
 	type: TracyPlotFormatEnum,
 	step, fill: b32,
 	color: u32,
-) {___tracy_emit_plot_config(name, type, step, fill, color)}
-@(disabled = !TRACY_ENABLE)
-AppInfo :: #force_inline proc(name: string) {___tracy_emit_message_appinfo(_sl(name))}
+) {when TRACY_ENABLE {___tracy_emit_plot_config(name, type, step, fill, color)}}
+AppInfo :: #force_inline proc(name: string) {when TRACY_ENABLE {___tracy_emit_message_appinfo(_sl(name))}}
 
 // Messages
-@(disabled = !TRACY_ENABLE)
 MessageS :: #force_inline proc(
 	txt: string,
 	depth: i32 = TRACY_CALLSTACK,
-) {___tracy_emit_logString(.Info, 0, depth, _ls(txt))}
-@(disabled = !TRACY_ENABLE)
+) {when TRACY_ENABLE {___tracy_emit_logString(.Info, 0, depth, _ls(txt))}}
 MessageCS :: #force_inline proc(
 	txt: string,
 	color: u32 = 0,
 	depth: i32 = TRACY_CALLSTACK,
-) {___tracy_emit_logString(.Info, i32(color), depth, _ls(txt))}
+) {when TRACY_ENABLE {___tracy_emit_logString(.Info, i32(color), depth, _ls(txt))}}
 
-@(disabled = !TRACY_ENABLE)
-SetThreadName :: #force_inline proc(name: cstring) {___tracy_set_thread_name(name)}
+SetThreadName :: #force_inline proc(name: cstring) {when TRACY_ENABLE {___tracy_set_thread_name(name)}}
 
 // Connection status
 IsConnected :: #force_inline proc() -> bool {return(
@@ -189,10 +166,8 @@ IsConnected :: #force_inline proc() -> bool {return(
 
 // Fibers
 when TRACY_FIBERS {
-	@(disabled = !TRACY_ENABLE)
-	FiberEnter :: #force_inline proc(name: cstring) {___tracy_fiber_enter(name)}
-	@(disabled = !TRACY_ENABLE)
-	FiberLeave :: #force_inline proc() {___tracy_fiber_leave()}
+	FiberEnter :: #force_inline proc(name: cstring) {when TRACY_ENABLE {___tracy_fiber_enter(name)}}
+	FiberLeave :: #force_inline proc() {when TRACY_ENABLE {___tracy_fiber_leave()}}
 }
 
 // These are also available but no higher level wrapper provided at this time.
