@@ -57,6 +57,12 @@ def package(source: Path, output: Path, commit: str, ref: str):
             continue
         produced.extend(platform_files)
         available.append(folder)
+    for arch, folder in (("x86_64", "linux_x86-64-packages"), ("arm64", "linux_arm64-packages")):
+        for extension, label in (("AppImage", "AppImage"), ("flatpak", "Flatpak")):
+            package_file = source / folder / f"kinemium-linux-{arch}.{extension}"
+            if package_file.is_file() and package_file.stat().st_size:
+                produced.append(Path(shutil.copy2(package_file, output / package_file.name)))
+                available.append(f"Linux {arch} {label}")
     web = source / "web"
     if web.is_dir() and (web / "kinemium_engine.wasm").is_file():
         target = output / "kinemium-web.zip"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kinemium
+Comment=Kinemium game engine editor
+Exec=kinemium
+Icon=@ID@
+Terminal=false
+Categories=Development;
+StartupNotify=true
+StartupWMClass=@WMCLASS@

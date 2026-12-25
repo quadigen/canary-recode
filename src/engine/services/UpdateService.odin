@@ -211,7 +211,7 @@ update_service_enabled :: proc() -> bool {
 	for argument in os.args[min(1, len(os.args)):] {
 		if argument == "--no-update" {return false}
 	}
-	if target.is_server() {
+	if target.is_server() || Linux_Package_Current() != .None {
 		return false
 	} else {
 		return len(globals.RUNTIME_GIT_COMMIT) > 0 && len(globals.RUNTIME_UPDATE_URL) > 0

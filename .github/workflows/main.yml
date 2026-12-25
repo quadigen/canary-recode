@@ -1341,12 +1341,111 @@ jobs:
           name: android
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+  linux-packages:
+    if: ${{ !cancelled() && github.ref != 'refs/heads/release' }}
+    name: Linux packages (${{ matrix.arch }})
+    needs: [build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+            folder: linux_x86-64
+          - arch: arm64
+            os: ubuntu-24.04-arm
+            folder: linux_arm64
+    env:
+      KINEMIUM_SENTRY_DSN: ''
+    steps:
+      - name: Checkout packaging scripts
+        uses: actions/checkout@v6
+      - name: Find the engine build
+        id: engine
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          names="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')"
+          if grep -Fxq '${{ matrix.folder }}' <<< "$names"; then
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name '${{ matrix.folder }}' --dir engine
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No ${{ matrix.folder }} build is available; skipping its AppImage and Flatpak"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install packaging dependencies
+        if: steps.engine.outputs.found == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream dbus-daemon desktop-file-utils file flatpak \
+            libegl1 libfontconfig1 libfreetype6 libgl1 libgtk-3-0t64 libwebkit2gtk-4.1-0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build AppImage and Flatpak
+        if: steps.engine.outputs.found == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(printf '1.19.5-dev.%010d' "$GITHUB_RUN_NUMBER")"
+          fi
+          pids=()
+          for format in appimage flatpak; do
+            python3 tools/package_linux.py --source engine --output "dist-packages/$format" \
+              --arch '${{ matrix.arch }}' --version "$version" --format "$format" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          mv dist-packages/*/kinemium-linux-* dist-packages/
+          rmdir dist-packages/appimage dist-packages/flatpak
+      - name: Test AppImage
+        if: steps.engine.outputs.found == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$PWD/dist-packages/kinemium-linux-${{ matrix.arch }}.AppImage"
+          (cd "$RUNNER_TEMP" && "$package" --appimage-extract >/dev/null)
+          desktop-file-validate "$RUNNER_TEMP"/squashfs-root/*.desktop
+          appstreamcli validate --no-net "$RUNNER_TEMP"/squashfs-root/usr/share/metainfo/*.xml
+          version="$("$package" --appimage-extract-and-run --version)"
+          echo "$version"
+          test -n "$version"
+      - name: Test Flatpak
+        if: steps.engine.outputs.found == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dbus-run-session -- flatpak --user install -y --noninteractive \
+            "dist-packages/kinemium-linux-${{ matrix.arch }}.flatpak"
+          version="$(dbus-run-session -- flatpak --user run --env=KINEMIUM_SENTRY_DSN= com.quadigen.Kinemium --version)"
+          echo "$version"
+          test -n "$version"
+      - name: Upload Linux packages
+        if: steps.engine.outputs.found == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.folder }}-packages
+          path: dist-packages
+          compression-level: 0
+          if-no-files-found: error
   release:
     name: Publish available builds
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
-    needs: [build, web, android]
+    needs: [build, linux-packages, web, android]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -1361,7 +1460,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          for folder in windows_x86-64 linux_x86-64 linux_arm64 macos_arm64 macos_x86-64 web web-client android; do
+          for folder in windows_x86-64 linux_x86-64 linux_arm64 linux_x86-64-packages linux_arm64-packages macos_arm64 macos_x86-64 web web-client android; do
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
               --jq '.artifacts[].name' | grep -Fxq "$folder"; then
               mkdir -p "release/$folder"
@@ -1406,7 +1505,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          assets=(release/archives/*.zip release/archives/*.apk)
+          assets=(release/archives/*.zip release/archives/*.apk release/archives/*.AppImage release/archives/*.flatpak)
           latest_flag=--latest
           if [[ "$GITHUB_REF" == refs/heads/master ]]; then
             current_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)

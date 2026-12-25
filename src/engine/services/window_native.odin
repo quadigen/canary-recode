@@ -18,6 +18,7 @@ when ODIN_OS == .Linux {
 	desktop_icon_file :: "kinemium.png"
 
 	install_desktop_integration :: proc() {
+		if Linux_Package_Current() == .Flatpak {return}
 		data_home := os.get_env("XDG_DATA_HOME", context.temp_allocator)
 		if data_home == "" {
 			home := os.get_env("HOME", context.temp_allocator)
@@ -28,7 +29,7 @@ when ODIN_OS == .Linux {
 			data_home, _ = filepath.join({home, ".local", "share"}, context.temp_allocator)
 		}
 
-		executable, executable_err := os.get_executable_path(context.temp_allocator)
+		executable, executable_err := Engine_Launch_Path(context.temp_allocator)
 		if executable_err != nil {
 			fmt.eprintln("[Window] desktop entry: cannot resolve the executable: ", executable_err)
 			return

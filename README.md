@@ -13,6 +13,14 @@ Kinemium Engine is a performant game engine written in Odin with Luau scripting,
 
 You can download the engine using the [github artifacts](https://github.com/quadigen/canary-recode/actions), Simply download one of the ready artifacts (based on your OS) and run the executable.
 
+### Linux packages
+[Releases](https://github.com/quadigen/canary-recode/releases) also include an AppImage and a Flatpak for x86_64 and arm64.
+
+- **AppImage**: `chmod +x kinemium-linux-x86_64.AppImage && ./kinemium-linux-x86_64.AppImage`. It needs glibc 2.38 or newer, plus GTK 3 and WebKitGTK 4.1 from your distribution.
+- **Flatpak**: `flatpak install --user ./kinemium-linux-x86_64.flatpak`, then `flatpak run com.quadigen.Kinemium`. Git features use the Git installed on your system.
+
+Neither package updates itself; download a newer one to update.
+
 ## Previews
 <img width="1535" height="813" alt="image" src="https://github.com/user-attachments/assets/11400841-a857-47c5-9ad5-9fa6e7884a3e" />
 <img width="1535" height="813" alt="image" src="https://github.com/user-attachments/assets/39a27297-53cf-4523-a884-4575ada276b9" />

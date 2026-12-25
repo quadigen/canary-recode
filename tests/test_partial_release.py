@@ -50,6 +50,20 @@ class PartialReleaseTests(unittest.TestCase):
                 self.assertIn("kinemium.exe", archive.namelist())
                 self.assertIn("SDL3.dll", archive.namelist())
 
+    def test_linux_packages_are_released(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            packages = root / "artifacts" / "linux_x86-64-packages"
+            packages.mkdir(parents=True)
+            names = {"kinemium-linux-x86_64.AppImage", "kinemium-linux-x86_64.flatpak"}
+            for name in names:
+                (packages / name).write_bytes(name.encode())
+            produced = partial_release.package(root / "artifacts", root / "dist", "a" * 40, "master")
+            self.assertEqual({p.name for p in produced}, names)
+            notes = (root / "dist" / "notes.md").read_text()
+            self.assertIn("Linux x86_64 AppImage", notes)
+            self.assertIn("Linux x86_64 Flatpak", notes)
+
     def test_empty_artifacts_create_no_release(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

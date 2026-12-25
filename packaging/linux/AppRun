@@ -1,0 +1,19 @@
+#!/bin/sh
+APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+export APPDIR
+engine="$APPDIR/usr/lib/kinemium/kinemium"
+missing="$(ldd "$engine" 2>/dev/null | awk '/not found/ { print $1 }' | sort -u | tr '\n' ' ')"
+if [ -n "$missing" ]; then
+    message="Kinemium needs system libraries that are not installed: $missing
+Install WebKitGTK 4.1 and GTK 3 from your distribution (Debian/Ubuntu: libwebkit2gtk-4.1-0, Fedora: webkit2gtk4.1, Arch: webkit2gtk-4.1), or use the Flatpak build."
+    printf '%s\n' "$message" >&2
+    if [ ! -t 2 ]; then
+        if command -v zenity >/dev/null 2>&1; then
+            zenity --error --title=Kinemium --text="$message"
+        elif command -v kdialog >/dev/null 2>&1; then
+            kdialog --title Kinemium --error "$message"
+        fi
+    fi
+    exit 127
+fi
+exec "$engine" "$@"

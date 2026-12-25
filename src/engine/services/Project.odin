@@ -1726,7 +1726,7 @@ Project_New_Window_With_Project :: proc(
 	i32,
 	bool,
 ) {
-	executable, executable_err := os.get_executable_path(context.temp_allocator)
+	executable, executable_err := Engine_Launch_Path(context.temp_allocator)
 	if executable_err != nil {
 		vm.PushBoolean(L, false)
 		return 1, true

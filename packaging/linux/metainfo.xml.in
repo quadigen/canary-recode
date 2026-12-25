@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.quadigen.Kinemium</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Kinemium</name>
+  <summary>Game engine and editor with Luau scripting</summary>
+  <developer id="com.quadigen">
+    <name>quadigen</name>
+  </developer>
+  <description>
+    <p>Kinemium is a game engine written in Odin with Luau scripting, a native editor, modern rendering, and support for building standalone singleplayer or multiplayer games.</p>
+  </description>
+  <launchable type="desktop-id">com.quadigen.Kinemium.desktop</launchable>
+  <url type="homepage">https://github.com/quadigen/canary-recode</url>
+  <url type="help">https://kinemium.docs.quadigen.com</url>
+  <url type="bugtracker">https://github.com/quadigen/canary-recode/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
