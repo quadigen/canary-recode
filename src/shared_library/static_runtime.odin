@@ -2,6 +2,18 @@ package shared_library
 
 import odin_runtime "base:runtime"
 
+runtime_started := runtime_mark_started()
+
+runtime_mark_started :: proc "contextless" () -> bool {
+	return true
+}
+
+ensure_runtime :: proc "contextless" () {
+	if runtime_started {return}
+	context = odin_runtime.default_context()
+	odin_runtime._startup_runtime()
+}
+
 when ODIN_BUILD_MODE == .Static {
 	static_runtime_initialized: bool
 

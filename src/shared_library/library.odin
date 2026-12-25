@@ -64,6 +64,7 @@ create_owned :: proc(
 
 @(export)
 Kinemium_Create :: proc "c" () -> ^Context {
+	ensure_runtime()
 	context = odin_runtime.default_context()
 	return create_owned(target.current_mode)
 }

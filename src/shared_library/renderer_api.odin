@@ -12,6 +12,7 @@ import "core:os"
 
 @(export)
 Kinemium_CreateHeadlessRenderer :: proc "c" (width, height: i32, mode: i32) -> ^Context {
+	ensure_runtime()
 	context = odin_runtime.default_context()
 	if width < 1 || height < 1 || width > 8192 || height > 8192 {return nil}
 	if mode < i32(target.Mode.Editor) || mode > i32(target.Mode.Singleplayer) {return nil}
@@ -592,6 +593,7 @@ Kinemium_CopyHeadlessPixels :: proc "c" (
 
 @(export)
 Kinemium_CreateForSDLWindow :: proc "c" (window: rawptr, width, height, mode: i32) -> ^Context {
+	ensure_runtime()
 	context = odin_runtime.default_context()
 	if window == nil || width < 1 || height < 1 || width > 8192 || height > 8192 {return nil}
 	if mode < i32(target.Mode.Editor) || mode > i32(target.Mode.Singleplayer) {return nil}

@@ -34,6 +34,14 @@ write_extension_zip :: proc(path, library_source, manifest: string) -> bool {
 	return ok && closed
 }
 
+make_resolved_temp_directory :: proc(pattern: string) -> (string, bool) {
+	created, create_err := os.make_directory_temp("", pattern, context.allocator)
+	if create_err != nil {return "", false}
+	defer delete(created)
+	resolved, resolve_err := os.get_absolute_path(created, context.allocator)
+	return resolved, resolve_err == nil
+}
+
 write_regular_package_zip :: proc(path: string) -> bool {
 	archive, opened := kineffi.Zip_Create(path)
 	if !opened {return false}
@@ -335,12 +343,8 @@ assert(native_plugin_setting_stop_success == 1, "native plugin settings API fail
 
 	// Exported games and playtests use this same directory loader before map
 	// deserialization so custom classes are registered before instances load.
-	bundle_dir, bundle_dir_err := os.make_directory_temp(
-		"",
-		"kinemium-native-bundle-smoke-*",
-		context.allocator,
-	)
-	expect(bundle_dir_err == nil, "could not create the bundled extension directory fixture")
+	bundle_dir, bundle_dir_ok := make_resolved_temp_directory("kinemium-native-bundle-smoke-*")
+	expect(bundle_dir_ok, "could not create the bundled extension directory fixture")
 	defer {
 		_ = os.remove_all(bundle_dir)
 		delete(bundle_dir)
@@ -426,12 +430,8 @@ assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "bundled class metadata
 
 	// Embedded exports keep extension.json in the executable payload and only
 	// place the selected platform library beside the executable.
-	embedded_bundle_dir, embedded_bundle_err := os.make_directory_temp(
-		"",
-		"kinemium-native-embedded-smoke-*",
-		context.allocator,
-	)
-	expect(embedded_bundle_err == nil, "could not create the embedded extension directory fixture")
+	embedded_bundle_dir, embedded_bundle_ok := make_resolved_temp_directory("kinemium-native-embedded-smoke-*")
+	expect(embedded_bundle_ok, "could not create the embedded extension directory fixture")
 	defer {
 		_ = os.remove_all(embedded_bundle_dir)
 		delete(embedded_bundle_dir)

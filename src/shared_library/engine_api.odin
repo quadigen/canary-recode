@@ -6,6 +6,7 @@ import odin_runtime "base:runtime"
 
 @(export)
 Kinemium_CreateWithMode :: proc "c" (mode: i32) -> ^Context {
+	ensure_runtime()
 	context = odin_runtime.default_context()
 	if mode < i32(target.Mode.Editor) || mode > i32(target.Mode.Singleplayer) {return nil}
 	return create_owned(target.Mode(mode))
