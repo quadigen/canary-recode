@@ -33,13 +33,17 @@ def split_command(text, windows):
     return shlex.split(text)
 
 
+def shared_linker_arguments(system):
+    return ["-linker:msvc"] if system == "Windows" else []
+
+
 def static_link_flags(extra_flags):
     system = platform.system()
     suffix = ".dll" if system == "Windows" else ".dylib" if system == "Darwin" else ".so"
     probe = SDK_BUILD_DIR / f"kinemium_static_link_probe{suffix}"
     command = [
         "odin", "build", ROOT / "src/shared_library", "-build-mode:shared",
-        f"-out:{probe}", "-print-linker-flags",
+        f"-out:{probe}", "-print-linker-flags", *shared_linker_arguments(system),
     ]
     if extra_flags:
         command.insert(-1, f"-extra-linker-flags:{extra_flags}")
@@ -186,7 +190,7 @@ def build(output):
     run(sys.executable, ROOT / "tools/generate_kinemium_runtime_loader.py", "--check")
     shared_command = [
         "odin", "build", ROOT / "src/shared_library", "-build-mode:shared",
-        f"-out:{SDK_BUILD_DIR / library}",
+        f"-out:{SDK_BUILD_DIR / library}", *shared_linker_arguments(system),
     ]
     if flags:
         shared_command.append(f"-extra-linker-flags:{flags}")

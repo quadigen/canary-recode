@@ -12,6 +12,11 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 
+PLUGIN_LIBRARY_EXTENSION :: ".dll" when ODIN_OS == .Windows else ".dylib" when ODIN_OS == .Darwin else ".so"
+PLUGIN_LIBRARY_NAME :: "plugin" + PLUGIN_LIBRARY_EXTENSION
+PLUGIN_LIBRARY_PATH :: "native/" + PLUGIN_LIBRARY_NAME
+PLUGIN_PLATFORM :: "windows" when ODIN_OS == .Windows else "macos" when ODIN_OS == .Darwin else "linux"
+
 expect :: proc(ok: bool, message: string) {
 	if !ok {panic(message)}
 }
@@ -20,9 +25,9 @@ write_extension_zip :: proc(path, library_source, manifest: string) -> bool {
 	archive, opened := kineffi.Zip_Create(path)
 	if !opened {return false}
 	ok := kineffi.Zip_Add_String(archive, "extension.json", manifest)
-	ok = ok && kineffi.Zip_Add_File(archive, "native/plugin.dll", library_source)
-	ok = ok && kineffi.Zip_Add_File(archive, "native/plugin.dylib", library_source)
-	if !strings.contains(manifest, "native/missing.so") {
+	if !strings.contains(manifest, "native/missing") {
+		ok = ok && kineffi.Zip_Add_File(archive, "native/plugin.dll", library_source)
+		ok = ok && kineffi.Zip_Add_File(archive, "native/plugin.dylib", library_source)
 		ok = ok && kineffi.Zip_Add_File(archive, "native/plugin.so", library_source)
 	}
 	closed := kineffi.Zip_Close(archive)
@@ -67,7 +72,7 @@ main :: proc() {
 	}
 
 	manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-smoke","name":"Native Loader Smoke","version":"1.0.0","description":"Native plugin loader integration test","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"capabilities":["native-test"],"settings":[{"key":"smoke_enabled","label":"Smoke enabled","type":"boolean","default":true}],"classes":["NativeLoaderSmokeClass"]}`
-	missing_manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-missing","name":"Native Loader Missing Platform","version":"1.0.0","description":"Missing platform binary test","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/missing.so"}}`
+	missing_manifest := `{"schemaVersion":1,"id":"quadigen.native-loader-missing","name":"Native Loader Missing Platform","version":"1.0.0","description":"Missing platform binary test","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/missing.dll","macos":"native/missing.dylib","linux":"native/missing.so"}}`
 	expect(
 		write_extension_zip(extension_zip, plugin_source, manifest),
 		"could not create the native plugin ZIP fixture",
@@ -183,7 +188,7 @@ main :: proc() {
 	)
 	defer delete(marketplace_installed_manifest)
 	marketplace_installed_library, marketplace_installed_library_err := filepath.join(
-		[]string{marketplace_installed_dir, "native", "plugin.so"},
+		[]string{marketplace_installed_dir, "native", PLUGIN_LIBRARY_NAME},
 		context.allocator,
 	)
 	expect(
@@ -238,7 +243,7 @@ for _, plugin in loader:GetNativePlugins() do
     if plugin.Id == "quadigen.marketplace-native-smoke" then marketplace = plugin end
 end
 assert(found ~= nil and found.Warning == "", "the complete ZIP extension was not discovered")
-assert(found.Library == "native/plugin.so", "the Linux library was not selected")
+assert(found.Library == "` + PLUGIN_LIBRARY_PATH + `", "the current platform library was not selected")
 assert(missing ~= nil and missing.Warning ~= "", "missing current-platform library did not produce a warning")
 assert(missing.MissingLibrary == true, "MissingLibrary was not set")
 assert(marketplace ~= nil and marketplace.Warning == "", "Marketplace native archive was not discovered after staging")
@@ -281,7 +286,7 @@ assert(#loaded == 1 and loaded[1].Id == "quadigen.native-loader-smoke", "loaded 
 assert(loaded[1].Name == "Native Loader Smoke", "manifest name was not retained")
 assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "provided class metadata was not retained")
 local missing_ok, missing_error = loader:LoadNativePlugin("quadigen.native-loader-missing")
-assert(not missing_ok and string.find(missing_error, "linux", 1, true), "missing platform library did not fail with a platform warning")
+assert(not missing_ok and string.find(missing_error, "` + PLUGIN_PLATFORM + `", 1, true), "missing platform library did not fail with a platform warning")
 local installed
 for _, plugin in loader:GetNativePlugins() do
     if plugin.Id == "quadigen.native-loader-smoke" then installed = plugin end
@@ -372,7 +377,7 @@ assert(native_plugin_setting_stop_success == 1, "native plugin settings API fail
 	_ = kineffi.Zip_Close(bundle_source_archive)
 	expect(bundle_extracted, "could not extract unpacked native package fixture")
 	bundle_library_path, bundle_library_err := filepath.join(
-		[]string{bundle_package_dir, "native", "plugin.so"},
+		[]string{bundle_package_dir, "native", PLUGIN_LIBRARY_NAME},
 		context.allocator,
 	)
 	expect(
@@ -393,7 +398,7 @@ assert(native_plugin_setting_stop_success == 1, "native plugin settings API fail
 assert(#loaded == 1, "bundled directory loader did not load exactly one extension")
 assert(loaded[1].Id == "quadigen.native-loader-smoke", "bundled directory loader loaded the wrong extension")
 assert(loaded[1].Path == %q, "unpacked plugin did not load from its directory")
-assert(loaded[1].Library == "native/plugin.so", "the direct Linux library path was not retained")
+assert(loaded[1].Library == "` + PLUGIN_LIBRARY_PATH + `", "the direct library path was not retained")
 assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "bundled class metadata was not available before map loading")`,
 		bundle_package_dir,
 		allocator = context.allocator,
@@ -431,7 +436,7 @@ assert(loaded[1].Classes[1] == "NativeLoaderSmokeClass", "bundled class metadata
 		_ = os.remove_all(embedded_bundle_dir)
 		delete(embedded_bundle_dir)
 	}
-	embedded_library_name := "libquadigen.native-loader-smoke.so"
+	embedded_library_name := "libquadigen.native-loader-smoke" + PLUGIN_LIBRARY_EXTENSION
 	embedded_library_path, embedded_library_err := filepath.join(
 		[]string{embedded_bundle_dir, embedded_library_name},
 		context.allocator,
