@@ -217,8 +217,8 @@ main :: proc() {
 				delete(data)
 			}
 			fmt.printf("PASS v%d closed=%v\n", version, closed)
-			engine_runtime.Environment_Destroy(&env)
 			vm.Close(&script_vm)
+			engine_runtime.Environment_Destroy(&env)
 		}
 	}
 
@@ -277,7 +277,7 @@ assert(copies[1]:GetAttribute("Other"):Get() == copies[2], "handles between copi
 	}
 	fmt.printf("PASS damaged files: %d rejected, %d loaded, no crash\n", rejected, accepted)
 	delete(saved)
-	engine_runtime.Environment_Destroy(&env)
 	vm.Close(&script_vm)
+	engine_runtime.Environment_Destroy(&env)
 	fmt.println("KINE_REFERENCES_PASSED")
 }

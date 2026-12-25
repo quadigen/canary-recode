@@ -137,8 +137,8 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm, nil, .Editor)
 	defer {
-		engine_runtime.Environment_Destroy(&environment)
 		vm.Close(&script_vm)
+		engine_runtime.Environment_Destroy(&environment)
 	}
 
 	packages_object := services.Ensure_Service(&environment.services, "Packages")

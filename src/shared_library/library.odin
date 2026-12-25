@@ -73,8 +73,12 @@ Kinemium_Destroy :: proc "c" (ctx: ^Context) {
 	context = odin_runtime.default_context()
 	owned := owned_context(ctx)
 	if owned == nil {return}
-	engine_runtime.Environment_Destroy(&owned.environment)
+	when ODIN_OS != .JS {
+		services.NativePluginLoader_Unload_All(&owned.environment.services)
+	}
+	engine_runtime.Game_Unload(&owned.environment.game_library)
 	vm.Close(&owned.script_vm)
+	engine_runtime.Environment_Destroy(&owned.environment)
 	if owned.headless_surface != nil {
 		kineffi.Kine_Skia_Surface_Destroy(owned.headless_surface)
 		owned.headless_surface = nil
