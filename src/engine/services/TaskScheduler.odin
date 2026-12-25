@@ -204,6 +204,7 @@ task_scheduler_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rende
 		if registry.signal_registry != nil {
 			registry.signal_registry.schedule_callback = nil
 			registry.signal_registry.schedule_ctx = nil
+			registry.signal_registry.report_error = nil
 		}
 		if registry.datatypes != nil && registry.datatypes.instance_handle_wait_ctx == scheduler {
 			registry.datatypes.instance_handle_wait = nil
@@ -542,12 +543,26 @@ schedule_wait_for_child :: proc(
 	return vm.YieldThread(L)
 }
 
+reporting_signal_error: bool
+
+report_signal_error :: proc(ctx: rawptr, message: string) {
+	if reporting_signal_error {
+		fmt.eprintln(message)
+		return
+	}
+	reporting_signal_error = true
+	defer reporting_signal_error = false
+	scheduler := cast(^TaskScheduler)ctx
+	log_service_report_runtime_error(&scheduler.service, message)
+}
+
 Install_Task_Library :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 	scheduler.L = vm_state.L
 	scheduler.signal_registry.require_schedule_retry = schedule_require_retry
 	scheduler.signal_registry.require_retry_ctx = scheduler
 	scheduler.signal_registry.signal_registry.schedule_callback = schedule_signal_callback
 	scheduler.signal_registry.signal_registry.schedule_ctx = scheduler
+	scheduler.signal_registry.signal_registry.report_error = report_signal_error
 	if scheduler.signal_registry.datatypes != nil {
 		scheduler.signal_registry.datatypes.instance_handle_wait = schedule_instance_handle_wait
 		scheduler.signal_registry.datatypes.instance_handle_wait_ctx = scheduler

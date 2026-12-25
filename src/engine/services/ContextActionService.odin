@@ -492,7 +492,10 @@ context_action_dispatch :: proc(
 			vm.SetThreadSecurityCapabilities(L, previous)
 			defer delete(err)
 			if !ok {
-				fmt.eprintf("Context action callback failed: %s\n", err)
+				log_service_report_runtime_error(
+					&service.service,
+					fmt.tprintf("Context action callback failed: %s", err),
+				)
 				break
 			}
 			pass := false

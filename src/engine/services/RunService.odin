@@ -260,7 +260,13 @@ Run_Service_Render_Step :: proc(service: ^RunService, L: ^vm.State, delta_time: 
 				ok, err := vm.ProtectedCall(L, 1)
 				vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 				vm.SetStackTop(L, top + count)
-				if !ok {fmt.eprintf("Render step callback failed: %s\n", err); delete(err)}
+				if !ok {
+					log_service_report_runtime_error(
+						&service.service,
+						fmt.tprintf("Render step callback failed: %s", err),
+					)
+					delete(err)
+				}
 			}
 			vm.SetStackTop(L, top)
 		} else {
@@ -283,7 +289,13 @@ Run_Service_Render_Step :: proc(service: ^RunService, L: ^vm.State, delta_time: 
 				ok, err := vm.ProtectedCall(L, 1)
 				vm.SetThreadSecurityCapabilities(L, previous_capabilities)
 				vm.SetStackTop(L, top)
-				if !ok {fmt.eprintf("Render step callback failed: %s\n", err); delete(err)}
+				if !ok {
+					log_service_report_runtime_error(
+						&service.service,
+						fmt.tprintf("Render step callback failed: %s", err),
+					)
+					delete(err)
+				}
 			}
 			for callback_ref in callback_refs {vm.ReleaseValue(L, callback_ref)}
 		}

@@ -13,6 +13,26 @@ TextChatService_Class := classes.Class_Info {
 	parent = &Service_Class,
 }
 
+ChatWindowConfiguration_Class := classes.Class_Info {
+	name   = "ChatWindowConfiguration",
+	parent = &classes.Object_Class,
+}
+
+ChatInputBarConfiguration_Class := classes.Class_Info {
+	name   = "ChatInputBarConfiguration",
+	parent = &classes.Object_Class,
+}
+
+ChannelTabsConfiguration_Class := classes.Class_Info {
+	name   = "ChannelTabsConfiguration",
+	parent = &classes.Object_Class,
+}
+
+Chat_Configuration :: struct {
+	using object: classes.Object,
+	enabled:      bool,
+}
+
 Chat_Message_Status :: enum i32 {
 	Unknown                       = 1,
 	Success                       = 2,
@@ -79,6 +99,102 @@ TextChatService :: struct {
 	create_default_commands:      bool,
 	create_default_text_channels: bool,
 	chat_translation_enabled:     bool,
+	window_configuration:         ^classes.Object,
+	input_bar_configuration:      ^classes.Object,
+	channel_tabs_configuration:   ^classes.Object,
+}
+
+chat_configuration_new :: proc(class: ^classes.Class_Info) -> ^classes.Object {
+	configuration := new(Chat_Configuration)
+	configuration.object = classes.Object_Init(class, class.name)
+	configuration.enabled = true
+	return &configuration.object
+}
+
+chat_window_configuration_construct :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: rawptr,
+) -> ^classes.Object {
+	return chat_configuration_new(&ChatWindowConfiguration_Class)
+}
+
+chat_input_bar_configuration_construct :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: rawptr,
+) -> ^classes.Object {
+	return chat_configuration_new(&ChatInputBarConfiguration_Class)
+}
+
+channel_tabs_configuration_construct :: proc(
+	renderer: ^classes.Renderer_Object,
+	data_model: rawptr,
+) -> ^classes.Object {
+	return chat_configuration_new(&ChannelTabsConfiguration_Class)
+}
+
+chat_configuration_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
+	model := cast(^DataModel)object.signal_registry.data_model
+	if model != nil && model.registry != nil {
+		descriptor := Find_Service(model.registry, "TextChatService")
+		if descriptor != nil && descriptor.object != nil {
+			service := cast(^TextChatService)descriptor.object
+			if service.window_configuration == object {service.window_configuration = nil}
+			if service.input_bar_configuration == object {service.input_bar_configuration = nil}
+			if service.channel_tabs_configuration ==
+			   object {service.channel_tabs_configuration = nil}
+		}
+	}
+	configuration := cast(^Chat_Configuration)object
+	classes.Object_Destroy(object)
+	free(configuration)
+}
+
+chat_configuration_get :: proc(
+	L: ^vm.State,
+	object: ^classes.Object,
+	dt: ^datatypes.Registry,
+	en: ^enums.Registry,
+	key: string,
+) -> bool {
+	if key != "Enabled" {return false}
+	vm.PushBoolean(L, (cast(^Chat_Configuration)object).enabled)
+	return true
+}
+
+chat_configuration_set :: proc(
+	L: ^vm.State,
+	object: ^classes.Object,
+	dt: ^datatypes.Registry,
+	en: ^enums.Registry,
+	key: string,
+	value_index: int,
+) -> bool {
+	if key != "Enabled" {return false}
+	(cast(^Chat_Configuration)object).enabled = vm.ArgBoolean(L, value_index)
+	return true
+}
+
+text_chat_push_configuration :: proc(
+	L: ^vm.State,
+	service: ^TextChatService,
+	slot: ^^classes.Object,
+	class_name: string,
+) -> bool {
+	if slot^ == nil || slot^.destroyed {
+		model := service.data_model
+		if model == nil || model.registry == nil || model.registry.vm_state == nil {return false}
+		object, ok := classes.Push_New(
+			model.registry.classes,
+			model.registry.vm_state,
+			class_name,
+			false,
+		)
+		if !ok || object == nil {return false}
+		vm.Pop(model.registry.vm_state.L)
+		slot^ = object
+	}
+	classes.Push_Object(L, slot^)
+	return true
 }
 
 text_chat_service_construct :: proc(
@@ -368,6 +484,12 @@ text_chat_service_get :: proc(
 ) -> bool {
 	service := cast(^TextChatService)object
 	switch key {
+	case "ChatWindowConfiguration":
+		return text_chat_push_configuration(L, service, &service.window_configuration, key)
+	case "ChatInputBarConfiguration":
+		return text_chat_push_configuration(L, service, &service.input_bar_configuration, key)
+	case "ChannelTabsConfiguration":
+		return text_chat_push_configuration(L, service, &service.channel_tabs_configuration, key)
 	case "CreateDefaultCommands":
 		vm.PushBoolean(L, service.create_default_commands)
 		return true
@@ -433,6 +555,36 @@ text_chat_service_namecall :: proc(
 }
 
 Register_TextChatService_Class :: proc(registry: ^classes.Registry) {
+	classes.Register_Class(
+		registry,
+		&ChatWindowConfiguration_Class,
+		chat_window_configuration_construct,
+		chat_configuration_destroy,
+		creatable = false,
+		get = chat_configuration_get,
+		set = chat_configuration_set,
+		properties = []string{"Enabled"},
+	)
+	classes.Register_Class(
+		registry,
+		&ChatInputBarConfiguration_Class,
+		chat_input_bar_configuration_construct,
+		chat_configuration_destroy,
+		creatable = false,
+		get = chat_configuration_get,
+		set = chat_configuration_set,
+		properties = []string{"Enabled"},
+	)
+	classes.Register_Class(
+		registry,
+		&ChannelTabsConfiguration_Class,
+		channel_tabs_configuration_construct,
+		chat_configuration_destroy,
+		creatable = false,
+		get = chat_configuration_get,
+		set = chat_configuration_set,
+		properties = []string{"Enabled"},
+	)
 	classes.Register_Class(
 		registry,
 		&TextChatService_Class,

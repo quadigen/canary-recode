@@ -19,6 +19,8 @@ print(ok and allowed == true)
 
 All properties below are read-only.
 
+`ChatWindowConfiguration`, `ChatInputBarConfiguration` and `ChannelTabsConfiguration` each return an object with a writable `Enabled` boolean (default true). They let scripts written for Roblox save and restore chat visibility. The engine has no built-in chat UI, so changing `Enabled` has no visual effect.
+
 | Property | Type | Default |
 | --- | --- | --- |
 | `CreateDefaultCommands` | boolean | true |

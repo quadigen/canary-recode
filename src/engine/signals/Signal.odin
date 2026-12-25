@@ -78,8 +78,18 @@ Registry :: struct {
 		parallel: bool,
 	),
 	schedule_ctx:       rawptr,
+	report_error:       proc(ctx: rawptr, message: string),
 	session:            u32,
 	plugin_generations: map[string]u32,
+}
+
+report_callback_error :: proc(registry: ^Registry, label, err: string) {
+	message := fmt.tprintf("%s callback failed: %s", label, err)
+	if registry != nil && registry.report_error != nil {
+		registry.report_error(registry.schedule_ctx, message)
+	} else {
+		fmt.eprintln(message)
+	}
 }
 
 Thread_Session :: proc(registry: ^Registry, L: ^vm.State) -> u32 {
@@ -349,7 +359,7 @@ fire_callback :: proc(
 	}
 	_, _, err := vm.ResumeThread(thread, L, argument_count)
 	if err != "" {
-		fmt.eprintf("Signal callback failed: %s\n", err)
+		report_callback_error(registry, "Signal", err)
 		delete(err)
 	}
 }
@@ -551,7 +561,7 @@ Fire_Handler :: proc(
 	_, _, err := vm.ResumeThread(thread, registry.L, argument_count)
 	vm.ReleaseValue(registry.L, thread_ref)
 	if err != "" {
-		fmt.eprintf("Handler callback failed: %s\n", err)
+		report_callback_error(registry, "Handler", err)
 		delete(err)
 	}
 }
