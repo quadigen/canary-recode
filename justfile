@@ -222,6 +222,7 @@ tests_gui := '''
     native_sdk_gui_render_smoke
     player_gui_smoke
     gl_backend_smoke
+    vulkan_compositor_failure_smoke
     viewport_frame_smoke
     viewport_selection_actions_smoke
     gui_hit_smoke

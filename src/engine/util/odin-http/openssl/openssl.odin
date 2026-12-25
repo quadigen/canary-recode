@@ -58,6 +58,7 @@ foreign lib {
 	SSL_CTX_new :: proc(method: ^SSL_METHOD) -> ^SSL_CTX ---
 	SSL_new :: proc(ctx: ^SSL_CTX) -> ^SSL ---
 	SSL_CTX_set_default_verify_paths :: proc(ctx: ^SSL_CTX) -> c.int ---
+	SSL_CTX_load_verify_locations :: proc(ctx: ^SSL_CTX, ca_file, ca_path: cstring) -> c.int ---
 	SSL_CTX_set_verify :: proc(ctx: ^SSL_CTX, mode: c.int, callback: rawptr) ---
 	SSL_CTX_get_cert_store :: proc(ctx: ^SSL_CTX) -> ^X509_STORE ---
 	X509_STORE_add_cert :: proc(store: ^X509_STORE, cert: ^X509) -> c.int ---

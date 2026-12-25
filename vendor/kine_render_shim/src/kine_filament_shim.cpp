@@ -1693,7 +1693,6 @@ class KineFilamentCompositorVulkanPlatform final : public KineFilamentVulkanPlat
 						error && error[0] ? error : "unknown error");
 				Kine_VulkanCompositor_Destroy(mCompositor);
 				mCompositor = nullptr;
-				return nullptr;
 			}
 		} else if (mCompositor &&
 				   !Kine_VulkanCompositor_Resize(mCompositor, mWidth, mHeight)) {
@@ -4488,7 +4487,10 @@ static Box kine_compute_batch_bounds(
 		bounds.halfExtent += math::float3{shader->boundsPadding};
 	bounds.halfExtent += math::float3{displacementPadding};
 	if (!kine_bounds_valid(bounds)) {
-		bounds = Box{transforms[0][3].xyz, {1.0f, 1.0f, 1.0f}};
+		math::float3 center = transforms[0][3].xyz;
+		if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z))
+			center = math::float3{0.0f};
+		bounds = Box{center, {1.0f, 1.0f, 1.0f}};
 	}
 	return bounds;
 }
@@ -6960,6 +6962,11 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 		if (ctx->vulkanPlatform) {
 			auto *platform = static_cast<KineFilamentCompositorVulkanPlatform *>(ctx->vulkanPlatform.get());
 			ctx->vulkanCompositor = platform->compositor();
+		}
+		if (!ctx->vulkanCompositor) {
+			fprintf(stderr, "[Kine] Vulkan compositor unavailable; abandoning the Vulkan engine\n");
+			Kine_Filament_Destroy(ctx);
+			return nullptr;
 		}
 #endif
 	} else if (ctx->renderToSwapChain && ctx->nativeWindow) {
