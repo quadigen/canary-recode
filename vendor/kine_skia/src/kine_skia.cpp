@@ -2892,8 +2892,27 @@ static KineSkiaShapedText kine_skia_shape_text(const char *text, const SkFont &f
     return {runs.builder.make(), runs.width};
 }
 
+static bool kine_skia_repair_utf8(const char *text, std::string &repaired) {
+    const char *end = text + strlen(text);
+    const char *valid = text;
+    bool changed = false;
+    for (const char *p = text; p < end;) {
+        const char *start = p;
+        if (kine_skia_next_utf8(&p, end) >= 0) continue;
+        repaired.append(valid, start);
+        repaired += "\xef\xbf\xbd";
+        p = start + 1;
+        valid = p;
+        changed = true;
+    }
+    if (changed) repaired.append(valid, end);
+    return changed;
+}
+
 static sk_sp<SkTextBlob> kine_skia_text_blob(const char *text, const SkFont &font) {
+    std::string repaired;
     if (!kine_skia_simple_text(text)) {
+        if (kine_skia_repair_utf8(text, repaired)) text = repaired.c_str();
         auto shaped = kine_skia_shape_text(text, font);
         if (shaped.blob) return shaped.blob;
     }
@@ -2901,7 +2920,9 @@ static sk_sp<SkTextBlob> kine_skia_text_blob(const char *text, const SkFont &fon
 }
 
 static float kine_skia_text_width(const char *text, const SkFont &font) {
+    std::string repaired;
     if (!kine_skia_simple_text(text)) {
+        if (kine_skia_repair_utf8(text, repaired)) text = repaired.c_str();
         auto shaped = kine_skia_shape_text(text, font);
         if (shaped.blob) return shaped.width;
     }

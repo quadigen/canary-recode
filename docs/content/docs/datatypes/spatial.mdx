@@ -59,6 +59,13 @@ local rubber = PhysicalProperties.new(0.7, 0.9, 0.8, 1, 1)
 part.CustomPhysicalProperties = rubber
 ```
 
+`BasePart.CurrentPhysicalProperties` is read-only and always returns the values physics is using: `CustomPhysicalProperties` when it is set, otherwise the defaults of the part's `Material`.
+
+```lua
+part.CustomPhysicalProperties = nil
+print(part.CurrentPhysicalProperties.Friction)
+```
+
 | Argument | Default | Description |
 | --- | --- | --- |
 | `density` | Required | Mass per unit volume. |

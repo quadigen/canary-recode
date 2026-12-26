@@ -59,9 +59,10 @@ struct KinemiumClassLookup final : Luau::MagicFunction
 {
     std::span<const std::string_view> names;
     bool optional;
+    bool customClasses;
 
-    KinemiumClassLookup(std::span<const std::string_view> names, bool optional = false)
-        : names(names), optional(optional)
+    KinemiumClassLookup(std::span<const std::string_view> names, bool optional = false, bool customClasses = false)
+        : names(names), optional(optional), customClasses(customClasses)
     {
     }
 
@@ -79,6 +80,11 @@ struct KinemiumClassLookup final : Luau::MagicFunction
         if (!literal)
             return false;
         const std::string_view name(literal->value.data, literal->value.size);
+        if (customClasses && !context.solver->rootScope->lookupType(std::string(name)))
+        {
+            asMutable(context.result)->ty.emplace<Luau::BoundTypePack>(context.solver->arena->addTypePack({context.solver->builtinTypes->anyType}));
+            return true;
+        }
         if (!names.empty() && std::find(names.begin(), names.end(), name) == names.end())
             return false;
         auto type = context.solver->rootScope->lookupType(name == "Animated" && !names.empty() ? "AnimatedImageInstance" : std::string(name));
@@ -193,7 +199,7 @@ bool loadKinemiumApi(Luau::Frontend& frontend)
     if (auto binding = Luau::tryGetGlobalBinding(frontend.globals, "Instance"))
         if (const auto* table = Luau::get<Luau::TableType>(binding->typeId))
             if (auto it = table->props.find("new"); it != table->props.end() && it->second.readTy)
-                Luau::attachMagicFunction(*it->second.readTy, std::make_shared<KinemiumClassLookup>(CREATABLE_INSTANCES));
+                Luau::attachMagicFunction(*it->second.readTy, std::make_shared<KinemiumClassLookup>(CREATABLE_INSTANCES, false, true));
     auto& globals = frontend.globals;
     if (auto model = globals.globalScope->lookupType("DataModel"))
         if (auto* external = Luau::getMutable<Luau::ExternType>(model->type))

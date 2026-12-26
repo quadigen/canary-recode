@@ -176,6 +176,19 @@ part_get :: proc(
 		} else {
 			vm.PushNil(L)
 		}
+	case "CurrentPhysicalProperties":
+		properties := Part_Material_Properties(part)
+		datatypes.Push_PhysicalProperties(
+			L,
+			datatype_registry,
+			datatypes.PhysicalProperties {
+				Density = properties.density,
+				Friction = properties.friction,
+				Elasticity = properties.restitution,
+				FrictionWeight = properties.friction_weight,
+				ElasticityWeight = properties.restitution_weight,
+			},
+		)
 	case "RightSurface",
 	     "TopSurface",
 	     "BackSurface",
@@ -315,6 +328,9 @@ part_set :: proc(
 			part.custom_physical_properties = value
 			part.has_custom_physical_properties = true
 		}
+	case "CurrentPhysicalProperties":
+		_ = vm.RaiseError(L, "CurrentPhysicalProperties is read-only")
+		return true
 	case "RightSurface",
 	     "TopSurface",
 	     "BackSurface",
@@ -553,6 +569,7 @@ part_parallel_get :: proc(
 	     "CanTouch",
 	     "CollisionGroup",
 	     "CustomPhysicalProperties",
+	     "CurrentPhysicalProperties",
 	     "MaterialVariant",
 	     "Material",
 	     "Transparency",
@@ -590,6 +607,28 @@ part_parallel_namecall :: proc(
 	return part_namecall(L, object, d, e, method)
 }
 
+Part_Material_Properties :: proc(part: ^Part) -> enums.Material_Properties {
+	properties := enums.Material_Properties {
+		density            = 1,
+		friction           = 0.3,
+		restitution        = 0.1,
+		friction_weight    = 1,
+		restitution_weight = 1,
+	}
+	if enums.Material_Is_Valid(int(part.material)) {
+		properties = enums.Material_Physical_Properties[part.material]
+	}
+	if part.has_custom_physical_properties {
+		custom := part.custom_physical_properties
+		properties.density = custom.Density
+		properties.friction = custom.Friction
+		properties.restitution = custom.Elasticity
+		properties.friction_weight = custom.FrictionWeight
+		properties.restitution_weight = custom.ElasticityWeight
+	}
+	return properties
+}
+
 Register_Part :: proc(registry: ^Registry) {
 	Register_Class(
 		registry,
@@ -613,6 +652,7 @@ Register_Part :: proc(registry: ^Registry) {
 			"Shape",
 			"CollisionGroup",
 			"CustomPhysicalProperties",
+			"CurrentPhysicalProperties",
 			"CanQuery",
 			"CanTouch",
 			"Transparency",

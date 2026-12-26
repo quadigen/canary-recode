@@ -355,7 +355,7 @@ physics_hook_get_mass :: proc(ctx: rawptr, object: ^classes.Object) -> f64 {
 	shape := physics_shape_for_part(physics, part)
 	if shape == nil {return 0}
 	defer kineffi.JPH_Shape_Destroy(shape)
-	properties := physics_part_material_properties(part)
+	properties := classes.Part_Material_Properties(part)
 	return f64(kineffi.JPH_Shape_GetVolume(shape)) * f64(properties.density)
 }
 

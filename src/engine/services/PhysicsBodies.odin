@@ -674,30 +674,6 @@ physics_remote_owned :: proc(
 }
 
 
-physics_part_material_properties :: proc(part: ^classes.Part) -> enums.Material_Properties {
-
-
-	properties := enums.Material_Properties {
-		density            = 1,
-		friction           = 0.3,
-		restitution        = 0.1,
-		friction_weight    = 1,
-		restitution_weight = 1,
-	}
-	if enums.Material_Is_Valid(int(part.material)) {
-		properties = enums.Material_Physical_Properties[part.material]
-	}
-	if part.has_custom_physical_properties {
-		custom := part.custom_physical_properties
-		properties.density = custom.Density
-		properties.friction = custom.Friction
-		properties.restitution = custom.Elasticity
-		properties.friction_weight = custom.FrictionWeight
-		properties.restitution_weight = custom.ElasticityWeight
-	}
-	return properties
-}
-
 physics_create_body :: proc(
 	service: ^Physics,
 	part: ^classes.Part,
@@ -757,7 +733,7 @@ physics_create_body :: proc(
 	}
 	defer kineffi.JPH_BodyCreationSettings_Destroy(settings)
 
-	properties := physics_part_material_properties(part)
+	properties := classes.Part_Material_Properties(part)
 	kineffi.JPH_BodyCreationSettings_SetMaterialProperties(
 		settings,
 		properties.density,
@@ -884,7 +860,7 @@ physics_update_body_material :: proc(service: ^Physics, body: ^Physics_Body, par
 		body.has_custom_physical_properties != part.has_custom_physical_properties ||
 		body.custom_physical_properties != part.custom_physical_properties
 	if body.material == part.material && !custom_changed {return}
-	properties := physics_part_material_properties(part)
+	properties := classes.Part_Material_Properties(part)
 	kineffi.JPH_PhysicsSystem_SetBodyMaterialProperties(
 		service.system.handle,
 		body.body_id,

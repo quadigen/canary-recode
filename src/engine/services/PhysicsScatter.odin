@@ -165,7 +165,7 @@ physics_scatter_create :: proc(
 		)
 		if settings == nil {continue}
 		defer kineffi.JPH_BodyCreationSettings_Destroy(settings)
-		properties := physics_part_material_properties(part)
+		properties := classes.Part_Material_Properties(part)
 		kineffi.JPH_BodyCreationSettings_SetFriction(settings, properties.friction)
 		kineffi.JPH_BodyCreationSettings_SetRestitution(settings, properties.restitution)
 		body := kineffi.JPH_BodyInterface_CreateBody(service.system.body_interface, settings)

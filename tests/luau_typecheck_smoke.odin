@@ -101,6 +101,8 @@ check("local lighting = game:GetService(\"Lighting\")\nlighting.FogColor = 5", 1
 check("local part = workspace.Spawn\nprint(part.Name)", 0)
 check("local vision = game.ReplicatedStorage.Vision\nprint(vision)", 0)
 check("workspace.Enable3D = false", 1)
+check('local armor = Instance.new("Armor", workspace)\narmor.Health = 100\narmor:TakeDamage(5)', 0)
+check('local part = Instance.new("Part")\npart.Anchored = 5', 1)
 check("local cf = CFrame.lookAt(Vector3.new(0, 0, 0), Vector3.new(0, 0, 1))\nprint(cf)", 0)
 
 sourceOfModule = 'return require(script.Parent["Inner (test)"]).value'
