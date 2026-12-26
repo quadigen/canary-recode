@@ -35,7 +35,10 @@ def run(*command: str, directory: Path | None = None) -> str:
 
 def download(url: str, path: Path, sha256: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    run("curl", "--fail", "--location", "--retry", "3", "--silent", "--show-error", url, "--output", str(path))
+    run(
+        "curl", "--fail", "--location", "--retry", "8", "--retry-all-errors", "--retry-max-time", "300",
+        "--connect-timeout", "20", "--silent", "--show-error", url, "--output", str(path),
+    )
     if hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
         raise RuntimeError(f"SHA-256 mismatch for {url}")
 
