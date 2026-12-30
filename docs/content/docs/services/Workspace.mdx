@@ -22,7 +22,8 @@ end
 
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
-| `SimulatePhysics` | `boolean` | Read/write | `true` | Whether the world simulates. `AutoSimulate` is an alias. |
+| `SimulatePhysics` | `boolean` | Read/write | `true` | Whether the world simulates in playtests and in the finished game. `AutoSimulate` is an alias. |
+| `IsSimulating` | `boolean` | Read-only | `false` in the editor | Whether the world simulates right now. |
 | `GlobalWind` | `Vector3` | Read/write | `Vector3.new(0, 0, 0)` | Wind force applied to cloth and other affected objects. |
 | `FluidForces` | `boolean` | Read/write | `false` | Compatibility alias for `Aerodynamics.Enabled`. |
 | `FallenPartsDestroyHeight` | `number` | Read/write | `-500` | Y position below which parts are destroyed. Clamped to -50000 through 50000. |
@@ -43,6 +44,8 @@ end
 `GlobalWind` must contain finite components; setting it to a vector with `nan` or `inf` raises an error. `MaxDrawDistance` and `LODDistance` clamp negative values to `0`. `FallenPartsDestroyHeight` is clamped to its range rather than rejected, so a smaller value silently becomes `-50000`.
 
 Turning `SimulatePhysics` off stops the simulation but keeps the world rendered. Cloth objects on screen switch to their preview pose while simulation is off, and switching it back on resumes from the current configuration.
+
+The editor never simulates, so parts stay where you put them. The setting is saved with the project and takes effect when you playtest or export. Projects saved by older versions start with physics on: those versions saved the setting as off for every project, whatever you had chosen.
 
 ### Instance streaming
 

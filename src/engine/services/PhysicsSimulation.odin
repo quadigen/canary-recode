@@ -229,14 +229,20 @@ physics_apply_part_gravity :: proc(service: ^Physics) {
 	}
 }
 
+// Advances physics once by delta_time. In a running game Simulation_Advance
+// calls this with a fixed step; results change with the step length.
 Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 	if service == nil {return}
 	registry: ^Registry
 	if service.data_model != nil {registry = service.data_model.registry}
+	sim := simulation_of(service.data_model)
+	// Simulation_Advance has already applied the clamp to the whole frame.
+	clamp_time := service.step_clamp > 0 ? service.step_clamp : f32(0.1)
+	if sim != nil && sim.stepping {clamp_time = max(clamp_time, delta_time)}
 	if Native_Physics_Backend_Active(registry) {
 		workspace := cast(^Workspace)Service_Get_Service(&service.service, "Workspace")
-		if workspace == nil || !workspace.simulate_physics {return}
-		step_time := clamp(delta_time, 0, service.step_clamp > 0 ? service.step_clamp : f32(0.1))
+		if !Workspace_Simulates(workspace) {return}
+		step_time := clamp(delta_time, 0, clamp_time)
 		backend := &registry.native_physics_backend
 		workspace_handle := backend.register_handle(
 			backend.backend_context,
@@ -266,9 +272,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 	if !service.initialized {return}
 	workspace := cast(^Workspace)Service_Get_Service(&service.service, "Workspace")
 
-	if workspace == nil {return}
-
-	if !workspace.simulate_physics {return}
+	if !Workspace_Simulates(workspace) {return}
 
 	tracy.ZoneNC("Jolt Synchronize", 0xE06C75)
 	Physics_Synchronize(service, workspace)
@@ -292,7 +296,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 		)
 		body.last_cframe = part.cframe
 	}
-	step_time := min(delta_time, service.step_clamp > 0 ? service.step_clamp : f32(0.1))
+	step_time := min(delta_time, clamp_time)
 	physics_collect_character_capsules(service, workspace)
 	physics_prepare_softbodies(service, workspace, step_time)
 
@@ -400,6 +404,7 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 			continue
 		}
 		part.position = datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z}
+		simulation_record(sim, part, body.last_cframe)
 		body.last_cframe = part.cframe
 		transform_written = true
 		if workspace_service.fall_height_enabled &&

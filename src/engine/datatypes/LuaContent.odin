@@ -22,6 +22,11 @@ Arg_Content :: proc(L: ^vm.State, index: int, registry: ^Registry) -> Content {
 	return (cast(^Content)vm.UserdataValue(L, index))^
 }
 
+Arg_Content_Or_Uri :: proc(L: ^vm.State, index: int, registry: ^Registry) -> Content {
+	if vm.TypeOf(L, index) == .String {return Content{uri = vm.ArgString(L, index)}}
+	return Arg_Content(L, index, registry)
+}
+
 content_from_asset_id :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	id := vm.ArgNumber(L, 1)

@@ -49,6 +49,7 @@ ScrollingFrame :: struct {
 	dragging_vertical:      bool,
 	dragging_horizontal:    bool,
 	dragging_content:       bool,
+	drag_pending:           bool,
 	drag_mouse_start:       f32,
 	edge_fade_size:         f32,
 	drag_canvas_start:      f32,
@@ -280,7 +281,10 @@ ScrollingFrame_update_animation :: proc(
 	dt := clamp(delta_time, f32(0), f32(0.1))
 	old_position := frame.canvas_position
 
-	if frame.smooth_scrolling {
+	if frame.drag_pending {
+		frame.drag_pending = false
+		frame.canvas_position = frame.target_position
+	} else if frame.smooth_scrolling {
 		t := min(dt * max(frame.smoothness, f32(0)), f32(1))
 
 		frame.canvas_position.X += (frame.target_position.X - frame.canvas_position.X) * t
@@ -1153,8 +1157,7 @@ ScrollingFrame_Handle_Event :: proc(registry: ^Registry, event: sdl3.Event) {
 
 			frame.target_position.X = target_x
 			frame.target_position.Y = target_y
-			frame.canvas_position.X = target_x
-			frame.canvas_position.Y = target_y
+			frame.drag_pending = true
 
 			scrolling_frame_interact(frame)
 			return
@@ -1181,8 +1184,7 @@ ScrollingFrame_Handle_Event :: proc(registry: ^Registry, event: sdl3.Event) {
 
 			frame.target_position.Y = target_y
 
-
-			frame.canvas_position.Y = target_y
+			frame.drag_pending = true
 
 			scrolling_frame_interact(frame)
 			return
@@ -1208,8 +1210,7 @@ ScrollingFrame_Handle_Event :: proc(registry: ^Registry, event: sdl3.Event) {
 			target_x := clamp(frame.drag_canvas_start + canvas_delta, f32(0), frame.max_scroll_x)
 
 			frame.target_position.X = target_x
-
-			frame.canvas_position.X = target_x
+			frame.drag_pending = true
 
 			scrolling_frame_interact(frame)
 			return

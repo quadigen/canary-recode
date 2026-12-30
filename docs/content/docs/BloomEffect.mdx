@@ -7,6 +7,8 @@ description: Add a soft glow around bright parts of the scene.
 
 `BloomEffect` inherits from `LightingEffect`, so it has `Enabled`. It only does something while it's a child of `Lighting`; putting it under a part or a folder has no visual effect.
 
+In a 2D scene, parent it to the [Camera2D](/docs/Camera2D#effects) instead.
+
 ## Getting started
 
 A new `Lighting` already contains a `BloomEffect` named `BloomEffect`, but you can add your own and tune it:

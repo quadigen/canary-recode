@@ -102,7 +102,7 @@ random_next_integer :: proc(L: ^vm.State, random: ^Random) -> i32 {
 		return vm.RaiseError(L, "minimum cannot be greater than maximum")
 	}
 
-	vm.PushInteger(L, Random_Next_Integer(random, minimum, maximum))
+	vm.PushNumber(L, f64(Random_Next_Integer(random, minimum, maximum)))
 
 	return 1
 }

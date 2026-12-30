@@ -1,6 +1,7 @@
 package services
 // wire:service
 
+import kineffi "../bindings"
 import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
@@ -387,7 +388,7 @@ Workspace2D_Step :: proc(
 		classes.Camera2D_Update_View(camera, &ctx)
 	}
 	defer workspace2d_update_touches(ws, L)
-	if !workspace.simulate_physics {
+	if !Workspace_Simulates(workspace) {
 		ws.accumulator = 0
 		return
 	}
@@ -560,14 +561,50 @@ Render_2D :: proc(
 	guilib.save(r.SkiaSurface)
 	defer guilib.restore(r.SkiaSurface)
 	guilib.clipRect(r.SkiaSurface, viewport)
-	guilib.translate(r.SkiaSurface, viewport.x, viewport.y)
 	camera: ^classes.Camera2D
 	if world_object != nil {
 		camera = workspace2d_active_camera(cast(^Workspace2D)world_object, ws)
 	} else {
 		workspace2d_find_camera(&ws.object, &camera)
 	}
-	if camera != nil {classes.Camera2D_Apply(camera, &ctx)}
+	effects: World2D_Effects
+	workspace2d_gather_effects(world_object, &effects)
+	effects_camera := workspace2d_effects_camera(camera, ws, cast(^Workspace2D)world_object)
+	effects_object: ^classes.Object
+	if effects_camera != nil {
+		effects_object = &effects_camera.object
+		workspace2d_gather_effects(effects_object, &effects)
+	}
+	ws.post_process2d_time += f64(dt)
+	passes := workspace2d_gather_passes(registry.classes, &ws.object, world_object, effects_object)
+	view := classes.PostProcess2D_View {
+		position    = {viewport.x, viewport.y},
+		size        = {viewport.width, viewport.height},
+		camera_zoom = 1,
+		time        = f32(ws.post_process2d_time),
+		delta       = dt,
+	}
+	passes_started :=
+		passes.count > 0 && kineffi.Kine_Skia_Surface_BeginShaderPasses2D(r.SkiaSurface)
+	defer if passes_started {workspace2d_end_passes(r.SkiaSurface, &passes, &view)}
+	post, needed := workspace2d_post_process(effects, viewport.width, viewport.height)
+	post_started := needed && kineffi.Kine_Skia_Surface_BeginPostProcess2D(r.SkiaSurface)
+	defer if post_started {workspace2d_end_post_process(r.SkiaSurface, &post)}
+
+	guilib.save(r.SkiaSurface)
+	defer guilib.restore(r.SkiaSurface)
+	guilib.translate(r.SkiaSurface, viewport.x, viewport.y)
+	if camera != nil {
+		classes.Camera2D_Apply(camera, &ctx)
+		view.camera_position = camera.view_center
+		view.camera_zoom = camera.zoom
+		view.camera_rotation = camera.view_rotation
+	}
+
+	lights: [dynamic]classes.World2D_Light
+	defer delete(lights)
+	classes.PointLights2D_Collect(&ws.object, world_object, &ctx, &lights)
+	ctx.world2d_lights = lights[:]
 	workspace2d_render_roots(&ws.object, world_object, &ctx)
 }
 

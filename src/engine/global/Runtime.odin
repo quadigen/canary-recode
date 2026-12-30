@@ -47,13 +47,13 @@ runtime_set_optional_string :: proc(L: ^vm.State, table_index: int, name: string
 runtime_push_semantic_version :: proc(L: ^vm.State) {
 	vm.NewTable(L, 0, 5)
 
-	vm.PushInteger(L, i64(RUNTIME_SEMANTIC_MAJOR))
+	vm.PushNumber(L, f64(RUNTIME_SEMANTIC_MAJOR))
 	vm.SetField(L, -2, "major")
 
-	vm.PushInteger(L, i64(RUNTIME_SEMANTIC_MINOR))
+	vm.PushNumber(L, f64(RUNTIME_SEMANTIC_MINOR))
 	vm.SetField(L, -2, "minor")
 
-	vm.PushInteger(L, i64(RUNTIME_SEMANTIC_PATCH))
+	vm.PushNumber(L, f64(RUNTIME_SEMANTIC_PATCH))
 	vm.SetField(L, -2, "patch")
 
 	runtime_set_optional_string(L, -2, "prerelease", RUNTIME_SEMANTIC_PRERELEASE)
@@ -140,10 +140,10 @@ runtime_install_luau_global :: proc(vm_state: ^vm.VM) {
 	vm.PushString(L, LUAU_VERSION_DISPLAY)
 	vm.SetField(L, -2, "display")
 
-	vm.PushInteger(L, LUAU_VERSION_MAJOR)
+	vm.PushNumber(L, f64(LUAU_VERSION_MAJOR))
 	vm.SetField(L, -2, "major")
 
-	vm.PushInteger(L, LUAU_VERSION_MINOR)
+	vm.PushNumber(L, f64(LUAU_VERSION_MINOR))
 	vm.SetField(L, -2, "minor")
 
 	vm.SetReadOnly(L, -1)

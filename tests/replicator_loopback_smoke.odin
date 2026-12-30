@@ -4,6 +4,7 @@ import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -21,6 +22,7 @@ step_network :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.VM
 		script_vm.L,
 		1.0 / 60.0,
 	)
+	time.sleep(2 * time.Millisecond)
 }
 
 main :: proc() {
@@ -68,6 +70,15 @@ local hidden = Instance.new("Part")
 hidden.Name = "ManualPart"
 hidden.ReplicationMode = Enum.ReplicationMode.Manual
 hidden.Parent = game:GetService("Workspace")
+local sparks = Instance.new("ParticleEmitter2D")
+sparks.Name = "Sparks"
+sparks.TextureContent = Content.fromUri("builtin://icons/ParticleEmitter2D.svg")
+sparks.Lifetime = NumberRange.new(3, 4)
+sparks.Parent = game:GetService("ReplicatedStorage")
+local curve = Instance.new("Path2D")
+curve.Name = "Curve"
+curve:SetControlPoints({Path2DControlPoint.new(UDim2.fromScale(0, 1), UDim2.new(), UDim2.fromOffset(60, 0)), Path2DControlPoint.new(UDim2.fromScale(1, 0))})
+curve.Parent = game:GetService("ReplicatedStorage")
 local score = Instance.new("NumberValue")
 score.Name = "Score"
 score.Value = 17
@@ -129,6 +140,9 @@ end)
 	for _ in 0 ..< 180 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 
 	run_script(
@@ -150,6 +164,11 @@ assert(game:GetService("Workspace"):FindFirstChild("OwnedPart") == nil)
 -- relevancy exists to prevent.
 assert(game:GetService("Workspace"):FindFirstChild("DistantPart") == nil, "a part 2000 studs out must not replicate through a 1024 stud sphere")
 assert(game:GetService("ReplicatedStorage"):FindFirstChild("Score").Value == 17)
+local sparks = game:GetService("ReplicatedStorage"):FindFirstChild("Sparks")
+assert(sparks and sparks.TextureContent.Uri == "builtin://icons/ParticleEmitter2D.svg", "2D particle textures must replicate")
+assert(sparks.Lifetime == NumberRange.new(3, 4), "2D particle ranges must replicate")
+local curve = game:GetService("ReplicatedStorage"):FindFirstChild("Curve")
+assert(curve and #curve:GetControlPoints() == 2 and curve:GetControlPoint(1).RightTangent == UDim2.fromOffset(60, 0), "2D path points must replicate")
 local bootstrap = game:GetService("ReplicatedFirst"):FindFirstChild("Bootstrap")
 assert(bootstrap and bootstrap:FindFirstChild("Ready").Value == true)
 assert(game:GetService("ServerStorage"):FindFirstChild("ServerSecret") == nil)
@@ -191,6 +210,29 @@ assert(game:GetService("Physics").Gravity == 85,
 `,
 		"client_applies_gravity",
 	)
+	for dimension, index in ([]string{"D2", "D3"}) {
+		run_script(
+			&server_vm,
+			fmt.tprintf(
+				"workspace.Dimension = Enum.Dimension.%s game:GetService('ReplicatedStorage').Curve:InsertControlPoint(1, Path2DControlPoint.new(UDim2.new()))",
+				dimension,
+			),
+			"server_changes_dimension",
+		)
+		for _ in 0 ..< 60 {
+			step_network(&server, &server_vm)
+			step_network(&client, &client_vm)
+		}
+		run_script(
+			&client_vm,
+			fmt.tprintf(
+				"assert(workspace.Dimension == Enum.Dimension.%s, 'a client must draw the dimension of the server') assert(#game:GetService('ReplicatedStorage').Curve:GetControlPoints() == %d, 'a client must receive new path points')",
+				dimension,
+				index + 3,
+			),
+			"client_applies_dimension",
+		)
+	}
 	run_script(
 		&server_vm,
 		`
@@ -210,22 +252,26 @@ game:GetService("Workspace"):FindFirstChild("ReplicatedPart").CFrame = CFrame.ne
 	)
 
 
-	for _ in 0 ..< 3 {
+	// The update crosses a real socket, so the frame it lands on varies. Some frame
+	// must show the part on its way, because a jump would go from 4 straight to 6.
+	run_script(&client_vm, `blendFrames = 0`, "replicator_client_interpolation_prepare")
+	for _ in 0 ..< 40 {
 		step_network(&server, &server_vm)
 		step_network(&client, &client_vm)
+		run_script(
+			&client_vm,
+			`
+local x = game:GetService("Workspace"):FindFirstChild("ReplicatedPart").CFrame.Position.X
+if x > 4 and x < 6 then blendFrames += 1 end
+`,
+			"replicator_client_interpolation_sample",
+		)
 	}
 	run_script(
 		&client_vm,
-		`
-local x = game:GetService("Workspace"):FindFirstChild("ReplicatedPart").CFrame.Position.X
-assert(x > 4 and x < 6, "expected buffered interpolation, got " .. tostring(x))
-`,
+		`assert(blendFrames > 0, "expected buffered interpolation, the part jumped to its new place")`,
 		"replicator_client_interpolation",
 	)
-	for _ in 0 ..< 20 {
-		step_network(&server, &server_vm)
-		step_network(&client, &client_vm)
-	}
 	run_script(
 		&client_vm,
 		`
@@ -247,6 +293,9 @@ game:GetService("Workspace"):FindFirstChild("ReplicatedPart").CFrame = CFrame.ne
 	for _ in 0 ..< 20 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 
 	run_script(
@@ -394,6 +443,9 @@ assert(r:Unregister(workspace:FindFirstChild("NetworkFolder"):FindFirstChild("Mo
 	for _ in 0 ..< 40 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 
 	run_script(

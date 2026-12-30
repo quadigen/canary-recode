@@ -78,6 +78,16 @@ print("Fits in", size.X, size.Y, size.Z)
 
 Only parts contribute to the bounding box. Attachments, values, and other non-part children are ignored, and an empty model returns a zero size.
 
+`Size` is a scale for an imported `MeshPart`, so for those the box can differ from what you see. Use [`MeshPart:GetMeshBounds()`](/docs/MeshPart) for the visible box of one part.
+
+### PreviewPose
+
+```lua
+PreviewPose(root: BasePart?, parts: {BasePart}?, frames: {CFrame}?): ()
+```
+
+Shows parts of the model somewhere else, for editor tools that pose it. Saving, copying and playtests still use the place where each part rests, measured from `root`. Call it without arguments to put everything back. In a game, use [`Motor6D`](/docs/Motor6D) or an [`Animator`](/docs/Animator) instead.
+
 ### GetScale and ScaleTo
 
 ```lua

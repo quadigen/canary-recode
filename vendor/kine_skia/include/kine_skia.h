@@ -144,6 +144,22 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawRuntimeShaderRect(
 	KineSkiaSurface *surface, KineSkiaRuntimeShader *shader,
 	float x, float y, float width, float height);
 KINE_SKIA_API const char *Kine_Skia_RuntimeShader_GetLastError(void);
+KINE_SKIA_API bool Kine_Skia_Surface_DrawImageShader(
+	KineSkiaSurface *surface, KineSkiaRuntimeShader *shader,
+	KineSkiaImage *const *images, int imageCount, int resample,
+	float x, float y, float width, float height, float extentWidth, float extentHeight);
+KINE_SKIA_API bool Kine_Skia_Surface_BeginPostProcess2D(KineSkiaSurface *surface);
+KINE_SKIA_API void Kine_Skia_Surface_EndPostProcess2D(
+	KineSkiaSurface *surface, const float *values, int valueCount);
+KINE_SKIA_API KineSkiaRuntimeShader *Kine_Skia_ShaderPass_Create(const char *sksl);
+KINE_SKIA_API const char *Kine_Skia_ShaderPass_GetInputName(KineSkiaRuntimeShader *shader, int index);
+KINE_SKIA_API bool Kine_Skia_Surface_BeginShaderPasses2D(KineSkiaSurface *surface);
+KINE_SKIA_API bool Kine_Skia_Surface_DrawShaderPass2D(
+	KineSkiaSurface *surface, KineSkiaRuntimeShader *shader,
+	const int *inputs, KineSkiaImage *const *images, int inputCount,
+	float x, float y, bool last);
+KINE_SKIA_API void Kine_Skia_Surface_EndShaderPasses2D(KineSkiaSurface *surface);
+KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_CreateFromPixels(const uint8_t *pixels, int width, int height);
 
 KINE_SKIA_API bool Kine_Skia_Surface_BeginUIShaderScaled(
 	KineSkiaSurface *surface, KineSkiaRuntimeShader *shader,
@@ -326,6 +342,16 @@ KINE_SKIA_API KineSkiaTypeface *
 Kine_Skia_Typeface_LoadFromMemory(
 	const uint8_t *data,
 	size_t size);
+
+KINE_SKIA_API KineSkiaTypeface *Kine_Skia_Typeface_LoadStatic(
+	const uint8_t *data,
+	size_t size,
+	const uint32_t *axisTags,
+	const float *axisValues,
+	int axisCount);
+
+KINE_SKIA_API void Kine_Skia_SetPictureRasterCache(int mode);
+KINE_SKIA_API int Kine_Skia_GetPictureRasterCount(void);
 
 KINE_SKIA_API KineSkiaTypeface *
 Kine_Skia_Typeface_LoadFromMemoryWithVariation(
@@ -557,7 +583,9 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaledEx(
 	uint8_t r, uint8_t g, uint8_t b, uint8_t colorA,
 	uint8_t alpha,
 	int blendMode,
-	float brightness);
+	float brightness,
+	float tileOffsetX,
+	float tileOffsetY);
 
 KINE_SKIA_API void Kine_Skia_Surface_DrawParticleBatch(
 	KineSkiaSurface *surface,

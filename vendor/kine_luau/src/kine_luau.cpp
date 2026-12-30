@@ -1,6 +1,9 @@
 #include "lua.h"
 #include "lualib.h"
 #include "luacode.h"
+#include "lapi.h"
+#include "lstate.h"
+#include "lobject.h"
 #include "Luau/Lexer.h"
 #include "Luau/Parser.h"
 
@@ -145,6 +148,16 @@ struct CallDiagnostics : Luau::AstVisitor
 };
 }
 
+static bool kine_proto_contains(const Proto* outer, const Proto* wanted)
+{
+    if (outer == wanted)
+        return true;
+    for (int index = 0; index < outer->sizep; index++)
+        if (kine_proto_contains(outer->p[index], wanted))
+            return true;
+    return false;
+}
+
 extern "C" {
 
 char* kine_luau_diagnose_calls(lua_State* L, const char* text, size_t size, unsigned* line)
@@ -220,6 +233,8 @@ void kine_lua_setreadonly(lua_State* L, int index, int enabled) { lua_setreadonl
 void kine_lua_setsafeenv(lua_State* L, int index, int enabled) { lua_setsafeenv(L, index, enabled); }
 int kine_lua_getreadonly(lua_State* L, int index) { return lua_getreadonly(L, index); }
 int kine_lua_next(lua_State* L, int index) { return lua_next(L, index); }
+int kine_lua_gettable(lua_State* L, int index) { return lua_gettable(L, index); }
+void kine_lua_settable(lua_State* L, int index) { lua_settable(L, index); }
 int kine_lua_getfield(lua_State* L, int index, const char* key) { return lua_getfield(L, index, key); }
 void kine_lua_rawset(lua_State* L, int index) { lua_rawset(L, index); }
 void kine_lua_rawseti(lua_State* L, int index, int arrayIndex) { lua_rawseti(L, index, arrayIndex); }
@@ -380,6 +395,21 @@ kine_luau_token kine_luau_lexer_next(void* handle)
         token.begin++;
 
     return token;
+}
+
+int kine_luau_caller_is_within(lua_State* L, int function)
+{
+    const TValue* value = luaA_toobject(L, function);
+    if (!value || !isLfunction(value))
+        return 0;
+
+    const CallInfo* call = L->ci;
+    if (call > L->base_ci && ttisfunction(call->func) && clvalue(call->func)->isC)
+        call--;
+    if (call <= L->base_ci || !isLfunction(call->func))
+        return 0;
+
+    return kine_proto_contains(clvalue(value)->l.p, clvalue(call->func)->l.p) ? 1 : 0;
 }
 
 }

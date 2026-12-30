@@ -364,6 +364,27 @@ Sound_Editable_Source :: proc(sound: ^Sound) -> ^EditableSound {
 	return EditableSound_Of_Handle(sound.content.object_id)
 }
 
+// Audio_Load_Asset loads a sound file. The web build has no filesystem, so it
+// hands the embedded bytes to the browser.
+Audio_Load_Asset :: proc(sound: ^audio.Sound, path, subject: string) -> bool {
+	when ODIN_OS == .JS {
+		data, found := assetstore.Resolve_Bytes(path)
+		if !found {
+			assetstore.Report_Missing_Asset(path, subject)
+			return false
+		}
+		return audio.load_sound_bytes(sound, data)
+	} else {
+		resolved := assetstore.Resolve_Path(path)
+		defer delete(resolved)
+		if resolved == "" {
+			assetstore.Report_Missing_Asset(path, subject)
+			return false
+		}
+		return audio.load_sound(sound, resolved)
+	}
+}
+
 Sound_Load_Source :: proc(sound: ^Sound) -> bool {
 	if sound.sound_path == "" && sound.content.object_kind == 2 {
 		source := Sound_Editable_Source(sound)
@@ -389,13 +410,7 @@ Sound_Load_Source :: proc(sound: ^Sound) -> bool {
 	path := sound.sound_path
 	if path == "" {path = sound.content.uri}
 	if path == "" {return false}
-	resolved := assetstore.Resolve_Path(path)
-	defer delete(resolved)
-	if resolved == "" {
-		assetstore.Report_Missing_Asset(path, "Sound")
-		return false
-	}
-	if !audio.load_sound(&sound.sound, resolved) {
+	if !Audio_Load_Asset(&sound.sound, path, "Sound") {
 		fmt.println("Failed to load sound:", path)
 		return false
 	}

@@ -35,38 +35,36 @@ beam_load_texture :: proc(beam: ^Beam, ctx: ^kineffi.KineFilamentContext) {
 		beam.texture_context = ctx
 	}
 	if beam.native_texture != nil {return}
-	when ODIN_OS != .JS {
-		width, height, channels: c.int
-		pixels: [^]u8
-		if data, found := Texture_Resolve_Bytes(beam.texture); found && len(data) > 0 {
-			if len(data) <= 2147483647 {
-				pixels = image.load_from_memory(
-					raw_data(data),
-					c.int(len(data)),
-					&width,
-					&height,
-					&channels,
-					4,
-				)
-			}
-		} else {
-			path := assetstore.Resolve_C_Path(beam.texture)
-			defer delete(path)
-			if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
+	width, height, channels: c.int
+	pixels: [^]u8
+	if data, found := Texture_Resolve_Bytes(beam.texture); found && len(data) > 0 {
+		if len(data) <= 2147483647 {
+			pixels = image.load_from_memory(
+				raw_data(data),
+				c.int(len(data)),
+				&width,
+				&height,
+				&channels,
+				4,
+			)
 		}
-		if pixels == nil {
-			assetstore.Report_Missing_Asset(beam.texture, "Beam texture")
-			return
-		}
-		defer image.image_free(pixels)
-		beam.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(
-			ctx,
-			i32(width),
-			i32(height),
-			i32(width) * 4,
-			pixels,
-		)
+	} else {
+		path := assetstore.Resolve_C_Path(beam.texture)
+		defer delete(path)
+		if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
 	}
+	if pixels == nil {
+		assetstore.Report_Missing_Asset(beam.texture, "Beam texture")
+		return
+	}
+	defer image.image_free(pixels)
+	beam.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(
+		ctx,
+		i32(width),
+		i32(height),
+		i32(width) * 4,
+		pixels,
+	)
 }
 
 beam_finite_vector :: proc(value: datatypes.Vector3) -> bool {

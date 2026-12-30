@@ -60,6 +60,8 @@ Physics :: struct {
 	removed_contact_bodies:       map[kineffi.JPH_BodyID]^classes.Part,
 	gravity:                      f32,
 	mesh_shape_cache:             map[Physics_Shape_Cache_Key]kineffi.JPH_ShapeRef,
+	mesh_base_cache:              map[Physics_Shape_Cache_Key]Physics_Mesh_Base,
+	decompositions:               [dynamic]^Physics_Decomposition_Job,
 	primitive_shape_cache:        []Physics_Primitive_Shape_Entry,
 	terrain_valid:                bool,
 	terrain_bodies:               map[Terrain_Chunk_Key]kineffi.JPH_BodyID,
@@ -178,6 +180,7 @@ physics_construct :: proc(
 	classes.humanoid_floor_probe = humanoid_floor_probe
 	service.gravity = 196.2
 	service.mesh_shape_cache = make(map[Physics_Shape_Cache_Key]kineffi.JPH_ShapeRef)
+	service.mesh_base_cache = make(map[Physics_Shape_Cache_Key]Physics_Mesh_Base)
 	service.terrain_bodies = make(map[Terrain_Chunk_Key]kineffi.JPH_BodyID)
 	service.terrain_chunk_triangles = make(map[Terrain_Chunk_Key]int)
 	service.terrain_body_ids = make(map[kineffi.JPH_BodyID]bool)
@@ -214,6 +217,7 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 
 	physics_scatter_destroy(service)
 	physics_release_terrain_job(service)
+	physics_release_decompositions(service)
 	physics_destroy_terrain_body(service)
 	delete(service.terrain_bodies)
 	delete(service.terrain_chunk_triangles)
@@ -238,11 +242,13 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	delete(service.applied_excluded_pairs)
 	delete(service.scratch_ray_candidates)
 	delete(service.scratch_sweep_candidates)
-	for key, shape in service.mesh_shape_cache {
-		delete(key.mesh_id)
-		kineffi.JPH_Shape_Destroy(shape)
-	}
+	physics_clear_mesh_shape_cache(service)
 	delete(service.mesh_shape_cache)
+	for key, base in service.mesh_base_cache {
+		delete(key.mesh_id)
+		physics_mesh_base_destroy(base)
+	}
+	delete(service.mesh_base_cache)
 	for entry in service.primitive_shape_cache {
 		if entry.shape != nil {kineffi.JPH_Shape_Destroy(entry.shape)}
 	}

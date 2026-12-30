@@ -532,6 +532,14 @@ viewport_frame_collect :: proc(
 					   params.kind ==
 						   kineffi.KINE_MAT_DEFAULT {item.param3 = f32(max(1, max(size.x, max(size.y, size.z)) / 4))}
 
+					if Is_A_Class(child, &MeshPart_Class) &&
+					   MeshPart_Shows_Texture(cast(^MeshPart)child, params.kind) {
+						if texture := MeshPart_Texture(cast(^MeshPart)child, ctx); texture != nil {
+							item.tex = texture
+							if params.kind == kineffi.KINE_MAT_DEFAULT {item.param3 = 1}
+						}
+					}
+
 					hash^ = viewport_frame_hash(hash^, u64(uintptr(item.tex)))
 
 					hash^ = viewport_frame_hash(hash^, u64(item.materialKind))

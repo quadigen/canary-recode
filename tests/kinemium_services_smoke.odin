@@ -14,7 +14,7 @@ import services "../src/engine/services"
 import vm "../src/engine/vm"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
-	ok, err := vm.Run(script_vm, source, name)
+	ok, err := vm.RunInternal(script_vm, source, name)
 	if !ok {
 		fmt.eprintln(err)
 		delete(err)
@@ -394,8 +394,13 @@ StopSyncFn()
 	)
 
 	// Shut the server down and join the thread before inspecting requests.
-	net.close(test_server.listener)
+	// Closing a socket does not wake a thread waiting in accept on Linux, so
+	// connect once to let it see the flag.
+	test_server.stopped = true
+	if wake, err := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = port});
+	   err == nil {net.close(wake)}
 	thread.join(server_thread)
+	net.close(test_server.listener)
 	thread.destroy(server_thread)
 
 	sync.mutex_lock(&test_server.mutex)

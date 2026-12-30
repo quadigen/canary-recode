@@ -222,7 +222,7 @@ def build(output):
         import_name = "libkinemium.dll.a" if import_library.name.endswith(".dll.a") else "kinemium.lib"
         shutil.copy2(import_library, output / "lib" / import_name)
 
-    for filename in ("kinemium.h", "kinemium_game.h", "kinemium_plugin.h", "kinemium_plugin_host.c",
+    for filename in ("kinemium.h", "kinemium_game.h", "kinemium_language.h", "kinemium_plugin.h", "kinemium_plugin_host.c",
                      "kinemium_worker_plugin.h", "kinemium_runtime.h", "kinemium_runtime_symbols.h"):
         shutil.copy2(ROOT / "include" / filename, output / "include" / filename)
     samples = {

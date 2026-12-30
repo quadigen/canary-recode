@@ -4284,8 +4284,16 @@ TextBox_namecall :: proc(
 		return 0, true
 
 	case "SetEditorLanguage":
-		language := code_language_from_name(vm.ArgString(L, 2))
+		name := vm.ArgString(L, 2)
+		language := code_language_from_name(name)
 		box.code.language_set = true
+		if language == .Plain && name != "plaintext" {
+			code_syntax_select(&box.code, name)
+			gui_invalidate_draw(&box.object)
+			return 0, true
+		}
+		delete(box.code.syntax_name)
+		box.code.syntax_name = ""
 		if box.code.language != language {
 			box.code.language = language
 			gui_invalidate_draw(&box.object)

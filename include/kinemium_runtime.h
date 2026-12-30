@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include "kinemium.h"
+#include "kinemium_language.h"
 #include "kinemium_runtime_symbols.h"
 
 #ifdef __cplusplus

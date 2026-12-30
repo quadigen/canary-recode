@@ -8,6 +8,7 @@ import classes "../classes"
 import datatypes "../datatypes"
 import enums "../enum"
 import profiling "../profiling"
+import signals "../signals"
 import target "../target"
 import tracy "../util/odin-tracy"
 import vm "../vm"
@@ -240,7 +241,7 @@ script_context_should_run :: proc(
 	}
 	if mode == .Editor {return false}
 	if ClientScripts_In_Template(object) ||
-	   !PlayerGui_Can_Display(object, script_context.service.data_model) {
+	   !PlayerGui_Can_Run_Script(object, script_context.service.data_model) {
 		return false
 	}
 	if kind == .Script {
@@ -296,6 +297,20 @@ script_context_restart_script :: proc(
 	common.execution_state = .NotStarted
 }
 
+// Stops everything that the script started: its event handlers, its waiting threads and its
+// scheduled tasks.
+script_context_end_run :: proc(script_context: ^ScriptContext, common: ^classes.Script_Common) {
+	run := common.script_run
+	if run == nil {return}
+	common.script_run = nil
+	signals.End_Script_Run(run)
+	if scheduler := script_context_task_scheduler(script_context);
+	   scheduler != nil && !vm.Is_Closing() {
+		task_scheduler_cancel_run(scheduler, run)
+	}
+	vm.ScriptRun_Release(run)
+}
+
 ScriptContext_Forget_Script :: proc(script_context: ^ScriptContext, object: ^classes.Object) {
 	if script_context == nil || object == nil {
 		return
@@ -306,6 +321,8 @@ ScriptContext_Forget_Script :: proc(script_context: ^ScriptContext, object: ^cla
 		script_context_forget_thread(script_context, object)
 		return
 	}
+	script_context_end_run(script_context, common)
+	classes.Script_Language_Stop(common)
 
 	thread := common.thread
 	thread_ref := common.thread_ref
@@ -320,12 +337,22 @@ ScriptContext_Forget_Script :: proc(script_context: ^ScriptContext, object: ^cla
 	if vm.Is_Closing() {
 		classes.Require_Forget_Thread(script_context.object_registry, thread)
 	} else if script_context.vm_state != nil && script_context.vm_state.L != nil {
-		L := script_context.vm_state.L
 		vm.Debugger_ForgetThread(thread)
 		classes.Require_Forget_Thread(script_context.object_registry, thread)
-		vm.ReleaseValue(L, thread_ref)
+		vm.ReleaseThread(thread, thread_ref)
 	}
 	script_context_forget_thread(script_context, object)
+}
+
+// Lets go of the scripts that run in a VM that is about to close.
+ScriptContext_Forget_VM :: proc(script_context: ^ScriptContext, L: ^vm.State) {
+	for index := len(script_context.threads) - 1; index >= 0; index -= 1 {
+		if index >= len(script_context.threads) {continue}
+		entry := script_context.threads[index]
+		if vm.MainThread(entry.thread) == L {
+			ScriptContext_Forget_Script(script_context, entry.object)
+		}
+	}
 }
 
 ScriptContext_Stop_All :: proc(script_context: ^ScriptContext) {
@@ -345,6 +372,21 @@ ScriptContext_Stop_All :: proc(script_context: ^ScriptContext) {
 	clear(&script_context.threads)
 	clear(&script_context.thread_descriptions)
 	clear(&script_context.thread_objects)
+
+	// Scripts whose code already finished can still have handlers.
+	if script_context.object_registry != nil {
+		for descriptor in script_context.object_registry.classes {
+			if descriptor == nil ||
+			   (!classes.Is_Class_A(descriptor.info, &classes.Script_Class) &&
+					   !classes.Is_Class_A(descriptor.info, &classes.LocalScript_Class)) {continue}
+			for instance in descriptor.instances {
+				if common := classes.Script_Common_Of(instance);
+				   common != nil && !instance.destroyed {
+					script_context_end_run(script_context, common)
+				}
+			}
+		}
+	}
 
 	for entry in entries {
 		if scheduler != nil {
@@ -412,6 +454,7 @@ script_context_stop_script :: proc(
 	if scheduler != nil {
 		TaskScheduler_Cancel_Thread(scheduler, common.thread)
 	}
+	script_context_end_run(script_context, common)
 	script_context_finish_script(script_context, object, common)
 }
 
@@ -423,7 +466,25 @@ script_context_start :: proc(
 	tracy.ZoneNC("Script Run", 0x98C379)
 	z := profiling.Begin("Script Run", 0x98C379)
 
-	main_thread := script_context.vm_state.L
+	vm_state := script_context.vm_state
+	actor_id := classes.Actor_Ancestor_ID(object)
+	if common.language != "" && actor_id != 0 {
+		script_context_report_error(
+			script_context,
+			object,
+			fmt.tprintf("%s scripts can't run inside an Actor", common.language),
+			"",
+		)
+		common.execution_state = .Errored
+		return false
+	}
+	if scheduler := script_context_task_scheduler(script_context); scheduler != nil {
+		if actor := Actor_VM_For(&scheduler.actors, actor_id); actor != nil {
+			actor.state.compile_options = vm_state.compile_options
+			vm_state = &actor.state
+		}
+	}
+	main_thread := vm_state.L
 
 	common.execution_state = .Started
 
@@ -443,14 +504,33 @@ script_context_start :: proc(
 	capabilities.bits_low |= common.security_capabilities.bits_low
 	capabilities.bits_high |= common.security_capabilities.bits_high
 	vm.SetThreadSecurityCapabilities(thread, capabilities)
-	vm.SetThreadActorPhase(thread, classes.Actor_Ancestor_ID(object), false)
+	vm.SetThreadActorPhase(thread, actor_id, false)
 	vm.SetThreadPluginContext(thread, common.plugin_id)
+	script_context_end_run(script_context, common)
+	common.script_run = vm.ScriptRun_New()
+	vm.SetThreadScriptRun(thread, common.script_run)
 	script_context_remember_thread(script_context, object, thread)
+
+	if common.language != "" {
+		started, start_error := classes.Script_Language_Start(
+			script_context.object_registry,
+			object,
+			common,
+		)
+		if started {return true}
+		if start_error != "" {
+			script_context_report_error(script_context, object, start_error, "")
+			delete(start_error)
+		}
+		script_context_end_run(script_context, common)
+		script_context_fail_script(script_context, object, common)
+		return false
+	}
 
 	chunk_name := classes.Get_Full_Name(object)
 
 	ok, load_error := classes.Script_Common_Load(
-		script_context.vm_state,
+		vm_state,
 		thread,
 		common,
 		chunk_name,
@@ -475,7 +555,9 @@ script_context_start :: proc(
 		return false
 	}
 
-	classes.Require_Frame_Push(script_context.object_registry, thread, common, object)
+	if vm.ActorHost(thread) == nil {
+		classes.Require_Frame_Push(script_context.object_registry, thread, common, object)
+	}
 	finished, yielded, resume_error, traceback := vm.ResumeThreadTraceback(thread, main_thread, 0)
 	if resume_error != "" {
 		classes.Require_Frame_Pop(script_context.object_registry, thread)
@@ -559,6 +641,47 @@ ScriptContext_Run_Source :: proc(
 	}
 
 	return finished
+}
+
+ScriptContext_Service :: proc(registry: ^Registry) -> ^ScriptContext {
+	descriptor := Find_Service(registry, "ScriptContext")
+	if descriptor == nil {return nil}
+	return cast(^ScriptContext)descriptor.object
+}
+
+ScriptContext_Report_Language_Error :: proc(
+	registry: ^Registry,
+	object: ^classes.Object,
+	message: string,
+	line, column: int,
+) {
+	script_context := ScriptContext_Service(registry)
+	if script_context == nil {return}
+	detail := message
+	if line > 0 {
+		name := classes.Get_Full_Name(object)
+		if column > 0 {
+			detail = fmt.tprintf("%s:%d:%d: %s", name, line, column, message)
+		} else {
+			detail = fmt.tprintf("%s:%d: %s", name, line, message)
+		}
+	}
+	script_context_report_error(script_context, object, detail, "")
+}
+
+ScriptContext_Language_Changed :: proc(registry: ^Registry, name: string) {
+	if registry == nil || registry.classes == nil {return}
+	for descriptor in registry.classes.classes {
+		if descriptor == nil ||
+		   (!classes.Is_Class_A(descriptor.info, &classes.Script_Class) &&
+				   !classes.Is_Class_A(descriptor.info, &classes.LocalScript_Class)) {continue}
+		for instance in descriptor.instances {
+			common := classes.Script_Common_Of(instance)
+			if common != nil && common.language == name && common.execution_state == .Errored {
+				common.execution_state = .NotStarted
+			}
+		}
+	}
 }
 
 SINGLEPLAYER_SCRIPT_MODE_ENUM :: "SingleplayerScriptMode"
@@ -703,7 +826,7 @@ script_context_resume_script :: proc(
 	common: ^classes.Script_Common,
 ) {
 	L := script_context.vm_state.L
-	if common.thread == nil {
+	if common.thread == nil || common.language != "" {
 		return
 	}
 
@@ -768,6 +891,8 @@ ScriptContext_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Con
 			if !script_context_should_run(script_context, mode, instance) {
 				if common.execution_state == .Started {
 					script_context_restart_script(script_context, instance, common)
+				} else if !common.enabled {
+					script_context_end_run(script_context, common)
 				}
 				continue
 			}
@@ -776,6 +901,8 @@ ScriptContext_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Con
 				common.restart_requested = false
 				if common.execution_state == .Started {
 					script_context_stop_script(script_context, instance, common)
+				} else {
+					script_context_end_run(script_context, common)
 				}
 				continue
 			}
@@ -783,6 +910,7 @@ ScriptContext_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Con
 			if common.restart_requested {
 				common.restart_requested = false
 				script_context_restart_script(script_context, instance, common)
+				script_context_end_run(script_context, common)
 				if classes.Script_Common_Has_Code(common) && script_context_is_active(instance) {
 					script_context_start(script_context, instance, common)
 				}
@@ -792,6 +920,7 @@ ScriptContext_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Con
 			switch common.execution_state {
 			case .NotStarted:
 				if !classes.Script_Common_Has_Code(common) || !script_context_is_active(instance) {
+					script_context_end_run(script_context, common)
 					continue
 				}
 				script_context_start(script_context, instance, common)

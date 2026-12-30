@@ -346,6 +346,30 @@ static void *kine_get_current_gl_context() { return (void *)eglGetCurrentContext
 #include <GL/gl.h>
 #include <GL/glx.h>
 static void *kine_get_current_gl_context() { return (void *)glXGetCurrentContext(); }
+
+// Filament asks for OpenGL 4.6 first and works down to 4.1. A driver that stops
+// at 4.5 answers with GLXBadFBConfig, and Xlib's default handler exits the
+// process on it. Filament's shader threads ask again later, so this handler stays
+// installed. It only drops that one error and passes every other one on.
+static int kine_glx_bad_fb_config = -1;
+static XErrorHandler kine_previous_x_error_handler = nullptr;
+
+static int kine_handle_x_error(Display *display, XErrorEvent *event) {
+	if (event->error_code == kine_glx_bad_fb_config) { return 0; }
+	return kine_previous_x_error_handler ? kine_previous_x_error_handler(display, event) : 0;
+}
+
+static void kine_install_x_error_handler() {
+	if (kine_glx_bad_fb_config >= 0) { return; }
+	Display *display = XOpenDisplay(nullptr);
+	if (!display) { return; }
+	int error_base = 0, event_base = 0;
+	if (glXQueryExtension(display, &error_base, &event_base)) {
+		kine_glx_bad_fb_config = error_base + 9; // GLXBadFBConfig
+		kine_previous_x_error_handler = XSetErrorHandler(kine_handle_x_error);
+	}
+	XCloseDisplay(display);
+}
 #endif
 
 #ifndef GL_CLAMP_TO_EDGE
@@ -6867,6 +6891,9 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 		kine_capture_host_context(ctx);
 		kine_release_current_gl_context();
 		Engine::Config engineConfig = kine_engine_config();
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+		kine_install_x_error_handler();
+#endif
 		ctx->engine = Engine::create(backend::Backend::OPENGL, nullptr, sharedGLContext, &engineConfig);
 		if (!ctx->engine) {
 			fprintf(stderr, "[Kine] OpenGL engine creation failed\n");

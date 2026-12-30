@@ -433,7 +433,7 @@ export_service_namecall :: proc(
 			service,
 			L,
 			path,
-			vm.ArgString(L, 3),
+			"" if vm.IsNoneOrNil(L, 3) else vm.ArgString(L, 3),
 			export_service_exported_arg(L),
 		)
 		if !serializer.Error_Is_None(err) {
@@ -451,7 +451,7 @@ export_service_namecall :: proc(
 			service,
 			L,
 			path,
-			vm.ArgString(L, 3),
+			"" if vm.IsNoneOrNil(L, 3) else vm.ArgString(L, 3),
 			export_service_exported_arg(L),
 		)
 		if !serializer.Error_Is_None(err) {
@@ -504,6 +504,27 @@ export_service_namecall :: proc(
 	return 0, false
 }
 
+// A skinned character is often split into one mesh per material. Every piece
+// carries the whole skeleton, so separate MeshParts would each need the same
+// animation. Such a file becomes one MeshPart (MeshIndex 0 is the whole file).
+export_meshes_share_skeleton :: proc(registry: ^classes.Registry, path: cstring) -> bool {
+	if registry == nil || registry.renderer == nil {return false}
+	ctx := registry.renderer.Filament
+	if ctx == nil {return false}
+	bundle := kineffi.Kine_Filament_CreateMeshBundleFromPath(ctx, path)
+	if bundle == nil {return false}
+	defer kineffi.Kine_Filament_DestroyMeshBundle(ctx, bundle)
+	count := kineffi.Kine_Filament_GetMeshBundleCount(bundle)
+	for index in 1 ..= count {
+		mesh := kineffi.Kine_Filament_TakeMeshBundleMesh(ctx, bundle, u32(index))
+		if mesh == nil {return false}
+		bones := kineffi.Kine_Filament_GetMeshBoneCount(mesh)
+		kineffi.Kine_Filament_DestroyMesh(ctx, mesh)
+		if bones <= 0 {return false}
+	}
+	return count > 1
+}
+
 export_import_mesh_file :: proc(
 	L: ^vm.State,
 	registry: ^classes.Registry,
@@ -529,7 +550,11 @@ export_import_mesh_file :: proc(
 	name := filepath.base(path)
 	classes.Set_Name(model, name[:len(name) - len(filepath.ext(name))])
 	count := kineffi.Kine_Filament_GetMeshListCount(meshes)
-	for index in 1 ..= count {
+	first := i32(1)
+	if count > 1 && export_meshes_share_skeleton(registry, c_path) {
+		first, count = 0, 0
+	}
+	for index in first ..= count {
 		object, part_ok := classes.Push_New(registry, &vm.VM{L = L}, "MeshPart", false)
 		if !part_ok || object == nil {
 			classes.Destroy_Hierarchy(model)
@@ -541,7 +566,12 @@ export_import_mesh_file :: proc(
 		part.mesh_index = u32(index)
 
 		part.size = datatypes.Vector3{2, 2, 2}
-		mesh_name := string(kineffi.Kine_Filament_GetMeshListName(meshes, u32(index)))
+		mesh_name: string
+		if index == 0 {
+			mesh_name = classes.Get_Name(model)
+		} else {
+			mesh_name = string(kineffi.Kine_Filament_GetMeshListName(meshes, u32(index)))
+		}
 		if mesh_name == "" {
 			mesh_name = fmt.tprintf("MeshPart %d", index)
 		}

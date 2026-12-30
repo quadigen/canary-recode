@@ -1,0 +1,37 @@
+---
+title: PointLight2D
+description: Light sprites that have a normal, height or depth map.
+---
+
+A PointLight2D shines on nearby [Sprite2D](/docs/Sprite2D) objects that have a `NormalMap`, `HeightMap` or `DepthMap`. The light itself is invisible.
+
+```lua
+local wall = Instance.new("Sprite2D", workspace)
+wall.Size = UDim2.fromOffset(256, 256)
+wall.Image = "project://sprites/bricks.png"
+wall.NormalMap = "project://sprites/bricks_normal.png"
+
+local lamp = Instance.new("PointLight2D", workspace)
+lamp.Position = UDim2.fromOffset(80, 60)
+lamp.Color = Color3.fromRGB(255, 190, 120)
+lamp.Range = 220
+```
+
+Sprites without a map, and every other 2D object, keep their normal colors. If a scene has no enabled light, sprites with maps do too.
+
+## Properties
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Position` | UDim2 | 0 | Where the light is. Inherited. |
+| `Enabled` | boolean | true | Turns the light on or off. `Visible = false` also turns it off. |
+| `Color` | Color3 | White | Color of the light. |
+| `Brightness` | number | 1 | Strength of the light. |
+| `Range` | number | 200 | How far the light reaches, in pixels. It fades to nothing at this distance. |
+| `Height` | number | 60 | How far the light is in front of the scene, in pixels. Low lights bring out more surface detail. |
+
+Parent a light to another 2D object to make it move along.
+
+`World2D.Ambient` sets the light level where no light reaches. Sprites outside a World2D use the default level.
+
+Each sprite uses the 16 nearest lights that reach it. Lights don't cast shadows.

@@ -45,6 +45,7 @@ ImageLabel :: struct {
 	slice_center:       datatypes.Rect,
 	slice_scale:        f32,
 	tile_size:          datatypes.UDim2,
+	tile_offset:        datatypes.Vector2,
 }
 ImageLabel_Init :: proc() -> ImageLabel {
 	gui := GuiObject_Init()
@@ -375,6 +376,9 @@ ImageLabel_get :: proc(
 	case "TileSize":
 		if datatype_registry == nil {return false}
 		datatypes.Push_UDim2(L, datatype_registry, image_label.tile_size)
+	case "TileOffset":
+		if datatype_registry == nil {return false}
+		datatypes.Push_Vector2(L, datatype_registry, image_label.tile_offset)
 	case:
 		return GuiObject_get(L, object, datatype_registry, enum_registry, key)
 	}
@@ -450,6 +454,14 @@ ImageLabel_set :: proc(
 	case "TileSize":
 		if datatype_registry == nil {return false}
 		image_label.tile_size = datatypes.Arg_UDim2(L, value_index, datatype_registry)
+	case "TileOffset":
+		if datatype_registry == nil {return false}
+		v := datatypes.Arg_Vector2(L, value_index, datatype_registry)
+		if !part2d_finite(v.X) || !part2d_finite(v.Y) {
+			_ = vm.RaiseError(L, "TileOffset must be finite")
+			return true
+		}
+		image_label.tile_offset = v
 	case:
 		return GuiObject_set(L, object, datatype_registry, enum_registry, key, value_index)
 	}
@@ -698,25 +710,44 @@ ImageLabel_render :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 				},
 				rect.height,
 			)
-			guilib.drawImageScaled(
-				ctx.renderer.SkiaSurface,
-				image_label.stored_image,
-				f32(src_offset.X),
-				f32(src_offset.Y),
-				f32(src_size.X),
-				f32(src_size.Y),
-				rect.x,
-				rect.y,
-				rect.width,
-				rect.height,
-				tile_x,
-				tile_y,
-				i32(enums.ScaleType.Stretch) if image_label.scale_type == .Slice else i32(image_label.scale_type),
-				i32(image_label.resample_mode),
-				color,
-				has_color,
-				image_label.image_transparency,
-			)
+			lit :=
+				len(ctx.world2d_lights) > 0 &&
+				Is_A_Class(object, &Sprite2D_Class) &&
+				Sprite2D_Draw_Lit(
+					cast(^Sprite2D)object,
+					ctx,
+					rect.x,
+					rect.y,
+					rect.width,
+					rect.height,
+					tile_x,
+					tile_y,
+				)
+			if !lit {
+				guilib.drawImageScaled(
+					ctx.renderer.SkiaSurface,
+					image_label.stored_image,
+					f32(src_offset.X),
+					f32(src_offset.Y),
+					f32(src_size.X),
+					f32(src_size.Y),
+					rect.x,
+					rect.y,
+					rect.width,
+					rect.height,
+					tile_x,
+					tile_y,
+					i32(enums.ScaleType.Stretch) if image_label.scale_type == .Slice else i32(image_label.scale_type),
+					i32(image_label.resample_mode),
+					color,
+					has_color,
+					image_label.image_transparency,
+					3,
+					1,
+					image_label.tile_offset.X,
+					image_label.tile_offset.Y,
+				)
+			}
 		}
 		if motion_blur_active {
 			guilib.endMotionBlur(ctx.renderer.SkiaSurface)
@@ -741,6 +772,7 @@ ImageLabel_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.slice_center = src.slice_center
 	dst.slice_scale = src.slice_scale
 	dst.tile_size = src.tile_size
+	dst.tile_offset = src.tile_offset
 	ImageLabel_Load_Image(dst, dst.image)
 	if src.editable_image != nil {
 		ImageLabel_Set_Editable(dst, src.editable_image)
@@ -768,6 +800,7 @@ Register_ImageLabel :: proc(registry: ^Registry) {
 			"SliceCenter",
 			"SliceScale",
 			"TileSize",
+			"TileOffset",
 		},
 	)
 }

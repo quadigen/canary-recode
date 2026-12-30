@@ -27,7 +27,9 @@ jobs:
           repository: quadigen/kinemium-editor
           ref: main
           path: kinemium-editor
-          sparse-checkout: internal/viewport_selection_actions.luau
+          sparse-checkout: |
+            internal/viewport_selection_actions.luau
+            internal/topbar_model.luau
           sparse-checkout-cone-mode: false
 
       - name: Set up Python

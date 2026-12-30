@@ -101,6 +101,7 @@ Class_Step_Context :: struct {
 	gui_dynamic:              bool,
 	gui_recording:            bool,
 	world2d_scene:            bool,
+	world2d_lights:           []World2D_Light,
 }
 
 Class_Step :: proc(object: ^Object, ctx: ^Class_Step_Context)
@@ -360,9 +361,15 @@ Registry :: struct {
 	schema_generation:          u64,
 	render_static:              Render_Static_State,
 	pending_destroy:            [dynamic]Pending_Destroy,
+	collectable_handles_ref:    i32,
+	actor_handles_detach:       proc(ctx: rawptr, object: ^Object),
+	actor_handles_rebind:       proc(ctx: rawptr, object: ^Object),
+	actor_handles_ctx:          rawptr,
+	collectable_handle_count:   int,
 	step_snapshot:              class_step_snapshot,
 	tagged_objects:             map[^Object]bool,
 	unique_id_map:              map[Unique_Id_Key]^Object,
+	pose_previews:              map[^Part]Pose_Preview,
 	tag_added_signals:          map[string]^signals.Signal,
 	tag_removed_signals:        map[string]^signals.Signal,
 	destroy_hook:               Destroy_Hook,
@@ -395,6 +402,8 @@ Registry :: struct {
 	custom_class_undefined:     proc(ctx: rawptr, name: string),
 	custom_class_undefined_ctx: rawptr,
 	retired_classes:            [dynamic]^Class_Descriptor,
+	script_languages:           [dynamic]^Script_Language,
+	shipped_scripts:         map[[32]u8]string,
 	datatypes:                  ^datatypes.Registry,
 }
 
@@ -534,6 +543,19 @@ parallel_base_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool
 }
 
 descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
+	return descriptor_read(L, value, ctx, key, false)
+}
+
+descriptor_script_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
+	return descriptor_read(L, value, ctx, key, true)
+}
+
+descriptor_read :: proc(
+	L: ^vm.State,
+	value, ctx: rawptr,
+	key: string,
+	from_script: bool,
+) -> bool {
 	descriptor := cast(^Class_Descriptor)ctx
 	object := cast(^Object)value
 
@@ -570,6 +592,12 @@ descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	}
 
 	if Custom_Hook_Get(L, object, key) {return true}
+	if from_script {
+		if owner := custom_private_denied(L, object, key); owner != nil {
+			custom_raise_private(L, owner, key)
+			return true
+		}
+	}
 
 	if descriptor != nil &&
 	   descriptor.get != nil &&
@@ -578,20 +606,48 @@ descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	}
 
 	if imported_property_get(L, descriptor, object, key) {return true}
-	return Object_Get_Property(L, value, ctx, key)
+	if Object_Get_Property(L, value, ctx, key) {return true}
+	if descriptor != nil && descriptor.namecall != nil {
+		for method in descriptor.methods {
+			if method == key {
+				vm.PushUserdataMethod(L, key)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_index: int) -> bool {
+	return descriptor_write(L, value, ctx, key, value_index, false)
+}
+
+descriptor_script_set :: proc(
+	L: ^vm.State,
+	value, ctx: rawptr,
+	key: string,
+	value_index: int,
+) -> bool {
+	return descriptor_write(L, value, ctx, key, value_index, true)
+}
+
+descriptor_write :: proc(
+	L: ^vm.State,
+	value, ctx: rawptr,
+	key: string,
+	value_index: int,
+	from_script: bool,
+) -> bool {
 	object := cast(^Object)value
 	if !custom_hooks_enabled ||
 	   object == nil ||
 	   vm.ThreadIsParallel(L) ||
 	   !Object_Is_Accessible(L, object) ||
 	   !Can_Access_Member(L, cast(^Class_Descriptor)ctx, key, .Write) {
-		return descriptor_set_apply(L, value, ctx, key, value_index)
+		return descriptor_set_apply(L, value, ctx, key, value_index, from_script)
 	}
 	if Custom_Hook_Set(L, object, key, value_index) {return true}
-	if !descriptor_set_apply(L, value, ctx, key, value_index) {return false}
+	if !descriptor_set_apply(L, value, ctx, key, value_index, from_script) {return false}
 	Custom_Hook_Changed(L, object, key)
 	return true
 }
@@ -601,6 +657,7 @@ descriptor_set_apply :: proc(
 	value, ctx: rawptr,
 	key: string,
 	value_index: int,
+	from_script: bool,
 ) -> bool {
 	descriptor := cast(^Class_Descriptor)ctx
 	object := cast(^Object)value
@@ -635,6 +692,14 @@ descriptor_set_apply :: proc(
 		}
 		_ = vm.RaiseError(L, "Instance writes require task.synchronize()")
 		return true
+	}
+
+	private := custom_find_private(object, key) != nil
+	if private && from_script {
+		if owner := custom_private_denied(L, object, key); owner != nil {
+			custom_raise_private(L, owner, key)
+			return true
+		}
 	}
 
 
@@ -712,7 +777,7 @@ descriptor_set_apply :: proc(
 			Render_3D_Mark_Object_Dirty(object)
 		}
 
-		Object_Fire_Property_Changed(object, key, L)
+		if !private {Object_Fire_Property_Changed(object, key, L)}
 		return true
 	}
 
@@ -977,6 +1042,13 @@ descriptor_destroy :: proc(value, ctx: rawptr) {
 	descriptor := cast(^Class_Descriptor)ctx
 	object := cast(^Object)value
 
+	if object.collectable != 0 && descriptor != nil && descriptor.registry != nil {
+		// The garbage collector is running, so destroying has to wait for the next step.
+		object.destroyed = true
+		append(&descriptor.registry.pending_destroy, Pending_Destroy{object, descriptor})
+		return
+	}
+
 	if descriptor != nil {
 		for instance, index in descriptor.instances {
 			if instance == object {
@@ -1086,8 +1158,8 @@ Register_Class :: proc(
 	descriptor.binding = vm.Userdata_Binding {
 		name     = "Instance",
 		ctx      = descriptor,
-		get      = descriptor_get,
-		set      = descriptor_set,
+		get      = descriptor_script_get,
+		set      = descriptor_script_set,
 		namecall = descriptor_namecall,
 		string   = descriptor_string,
 		destroy  = descriptor_destroy,
@@ -1250,6 +1322,7 @@ Push_New :: proc(
 	object.signal_registry = registry
 
 	vm.PushUserdata(vm_state, object, &descriptor.binding)
+	object.handle_binding = &descriptor.binding
 	object.lua_ref = vm.RetainValue(vm_state.L)
 	append(&descriptor.instances, object)
 	registry.unique_id_map[object.unique_id] = object
@@ -1610,7 +1683,10 @@ Require_Forget_Thread :: proc(registry: ^Registry, thread: ^vm.State) {
 		if common := Script_Common_Of(object);
 		   common != nil && common.require_frame_stack == stack {
 			common.require_frame_stack = nil
-			if common.module_state == .Loading {common.module_state = .Unloaded}
+			if common.module_state == .Loading {
+				common.module_state = .Unloaded
+				Script_Language_Stop(common)
+			}
 		}
 		Require_Frame_Pop_Stack(stack)
 	}
@@ -1725,9 +1801,11 @@ require_continuation :: proc "c" (L: ^vm.State, status: i32) -> i32 {
 	}
 
 	Require_Frame_Pop_Owned(common, object)
+	Script_Run_Return(L, &common.loader_run)
 
 	if status != 0 {
 		common.module_state = .Unloaded
+		Script_Language_Stop(common)
 		return vm.Reraise(L)
 	}
 
@@ -1735,6 +1813,7 @@ require_continuation :: proc "c" (L: ^vm.State, status: i32) -> i32 {
 	result_count := vm.StackTop(L) - 1
 	if result_count != 1 {
 		common.module_state = .Unloaded
+		Script_Language_Stop(common)
 		return vm.RaiseError(
 			L,
 			strings.concatenate({REQUIRE_RESULT_COUNT_ERROR, ": ", Get_Full_Name(object)}),
@@ -1744,7 +1823,7 @@ require_continuation :: proc "c" (L: ^vm.State, status: i32) -> i32 {
 
 	common.module_ref = vm.RetainValue(L)
 	common.module_state = .Loaded
-	return 1
+	return Script_Run_Ended_Return(L)
 }
 
 require_script :: proc "c" (L: ^vm.State) -> i32 {
@@ -1868,19 +1947,26 @@ require_script_body :: proc(L: ^vm.State, registry: ^Registry) -> i32 {
 
 	chunk_name := Get_Full_Name(object)
 
-	ok, err := Script_Common_Load(registry.vm_state, L, common, chunk_name)
+	ok: bool
+	err: string
+	if common.language != "" {
+		ok, err = Script_Language_Push_Module(registry, L, object, common)
+	} else {
+		ok, err = Script_Common_Load(registry.vm_state, L, common, chunk_name)
+	}
 	if !ok {
 		common.module_state = .Unloaded
 		return vm.RaiseOwnedError(L, &err)
 	}
 
-	if !Script_Apply_Environment(L, object, registry.data_model) {
+	if common.language == "" && !Script_Apply_Environment(L, object, registry.data_model) {
 		common.module_state = .Unloaded
 		return vm.RaiseError(L, "require: failed to create the ModuleScript environment")
 	}
 
 
 	Require_Frame_Push(registry, L, common, object)
+	Script_Run_Leave(L, &common.loader_run)
 	return vm.CallYieldableProtected(L, 0, vm.MULTIPLE_RESULTS)
 }
 
@@ -2021,6 +2107,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_BrickColorValue(registry)
 	Register_Camera(registry)
 	Register_Camera2D(registry)
+	Register_PointLight2D(registry)
 	Register_CanvasGroup(registry)
 	Register_CFrameValue(registry)
 	Register_CharacterAnimator(registry)
@@ -2106,6 +2193,7 @@ Register_Default_Classes :: proc(registry: ^Registry) {
 	Register_PlaneConstraint(registry)
 	Register_PointLight(registry)
 	Register_PostProcess(registry)
+	Register_PostProcess2D(registry)
 	Register_PrismaticConstraint(registry)
 	Register_PrismaticConstraint2D(registry)
 	Register_ProjectedDecal(registry)
@@ -2215,7 +2303,11 @@ Registry_Destroy :: proc(registry: ^Registry) {
 		}
 	}
 
+	delete(registry.script_languages)
+	for _, source in registry.shipped_scripts {delete(source)}
+	delete(registry.shipped_scripts)
 	delete(registry.classes_by_name)
+	delete(registry.pose_previews)
 	delete(registry.render_static.dirty)
 	registry.classes_by_name = nil
 	for descriptor in registry.classes {

@@ -143,39 +143,37 @@ Sky_set :: proc(
 	return true
 }
 Sky_Upload :: proc(sky: ^Sky, ctx: ^kineffi.KineFilamentContext) -> bool {
-	when ODIN_OS == .JS {return false} else {
-		if sky == nil || ctx == nil {return false}
-		for path in sky.faces {if path == "" {return false}}
-		combined: []u8
-		defer delete(combined)
-		size: i32
-		for path, i in sky.faces {
-			w, h, ch: c.int
-			pixels: [^]u8
-			if data, found := Texture_Resolve_Bytes(path); found && len(data) > 0 {
-				pixels = image.load_from_memory(raw_data(data), c.int(len(data)), &w, &h, &ch, 4)
-			} else {
-				resolved := assetstore.Resolve_C_Path(path)
-				defer delete(resolved)
-				if resolved != nil {pixels = image.load(resolved, &w, &h, &ch, 4)}
-			}
-			if pixels == nil {assetstore.Report_Missing_Asset(path, "Sky face"); return false}
-			defer image.image_free(pixels)
-			if w <= 0 || w != h || w > 4096 || (i > 0 && i32(w) != size) {return false}
-			if i == 0 {size = i32(w); combined = make([]u8, int(size) * int(size) * 4 * 6)}
-			face_size := int(size) * int(size) * 4
-			copy(combined[i * face_size:(i + 1) * face_size], pixels[:face_size])
+	if sky == nil || ctx == nil {return false}
+	for path in sky.faces {if path == "" {return false}}
+	combined: []u8
+	defer delete(combined)
+	size: i32
+	for path, i in sky.faces {
+		w, h, ch: c.int
+		pixels: [^]u8
+		if data, found := Texture_Resolve_Bytes(path); found && len(data) > 0 {
+			pixels = image.load_from_memory(raw_data(data), c.int(len(data)), &w, &h, &ch, 4)
+		} else {
+			resolved := assetstore.Resolve_C_Path(path)
+			defer delete(resolved)
+			if resolved != nil {pixels = image.load(resolved, &w, &h, &ch, 4)}
 		}
-		return(
-			kineffi.Kine_Filament_CreateSkyboxPixels(
-				ctx,
-				size,
-				raw_data(combined),
-				sky.celestial_bodies_shown,
-			) !=
-			0 \
-		)
+		if pixels == nil {assetstore.Report_Missing_Asset(path, "Sky face"); return false}
+		defer image.image_free(pixels)
+		if w <= 0 || w != h || w > 4096 || (i > 0 && i32(w) != size) {return false}
+		if i == 0 {size = i32(w); combined = make([]u8, int(size) * int(size) * 4 * 6)}
+		face_size := int(size) * int(size) * 4
+		copy(combined[i * face_size:(i + 1) * face_size], pixels[:face_size])
 	}
+	return(
+		kineffi.Kine_Filament_CreateSkyboxPixels(
+			ctx,
+			size,
+			raw_data(combined),
+			sky.celestial_bodies_shown,
+		) !=
+		0 \
+	)
 }
 Register_Sky :: proc(registry: ^Registry) {
 	Register_Class(

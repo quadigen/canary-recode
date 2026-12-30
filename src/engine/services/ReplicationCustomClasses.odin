@@ -40,7 +40,7 @@ replication_send_custom_class :: proc(
 		replication_put_string(&bytes, property.name)
 		replication_put_string(&bytes, property.type_name)
 		replication_put_string(&bytes, property.class_filter)
-		append(&bytes, 1 if property.replicate else 0)
+		append(&bytes, (1 if property.replicate else 0) | (2 if property.private else 0))
 		vm.PushRegistryReference(L, property.default_ref)
 		encoded := vm.IsNil(L, -1)
 		if encoded {
@@ -100,8 +100,10 @@ replication_receive_class_schema :: proc(
 			name         = strings.clone(replication_read_string(reader)),
 			type_name    = strings.clone(replication_read_string(reader)),
 			class_filter = strings.clone(replication_read_string(reader)),
-			replicate    = replication_read_u8(reader) != 0,
 		}
+		flags := replication_read_u8(reader)
+		property.replicate = flags & 1 != 0
+		property.private = flags & 2 != 0
 		if replication_read_u8(reader) != 0 {
 			replication_decode_value(
 				L,

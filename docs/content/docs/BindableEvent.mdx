@@ -50,7 +50,7 @@ Because the object has to be visible to both scripts for them to share it, `Repl
 - Listeners run when `Fire()` is called, in connection order, on the calling thread.
 - Arguments aren't copied or serialized; they're passed as-is to the same runtime.
 - Cloning the event creates an independent event with no connections.
-- Destroying the event disconnects nothing automatically; listeners on the old object stop receiving fires because there's nothing left to fire.
+- Destroying the event disconnects its listeners and frees them. Code that still holds the old `Event` can connect to it or wait for it without an error, but it never fires again.
 - There's no way to inspect how many listeners are connected.
 
 ## See also

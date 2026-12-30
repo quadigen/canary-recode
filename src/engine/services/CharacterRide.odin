@@ -249,19 +249,16 @@ character_ride_follow :: proc(cc: ^classes.CharacterController, physics: ^Physic
 	cc.ride.moved = datatypes.Vec3_Add(cc.ride.moved, moved)
 	character_set_root_frame(root, frame)
 	cc.last_position = root.position
-	character_ride_shift_animation(cc, moved)
+	character_ride_shift_solver(cc, moved)
 }
 
-character_ride_shift_animation :: proc(
+character_ride_shift_solver :: proc(
 	cc: ^classes.CharacterController,
 	moved: datatypes.Vector3,
 ) {
 	for child in cc.children {
 		if child == nil || child.destroyed {continue}
-		if classes.Is_A_Class(child, &classes.CharacterAnimator_Class) {
-			animator := cast(^classes.CharacterAnimator)child
-			animator.last_position = datatypes.Vec3_Add(animator.last_position, moved)
-		} else if classes.Is_A_Class(child, &classes.CharacterPhysicsSolver_Class) {
+		if classes.Is_A_Class(child, &classes.CharacterPhysicsSolver_Class) {
 			solver := cast(^classes.CharacterPhysicsSolver)child
 			solver.last_root = datatypes.Vec3_Add(solver.last_root, moved)
 		}
@@ -306,7 +303,7 @@ character_ride_observe :: proc(
 	if part := character_ride_part(cc, physics); part != nil && part.cframe != cc.ride.frame {
 		delta := datatypes.CFrame_Mul_CFrame(part.cframe, datatypes.CFrame_Inverse(cc.ride.frame))
 		cc.ride.frame = part.cframe
-		character_ride_shift_animation(
+		character_ride_shift_solver(
 			cc,
 			datatypes.Vec3_Subtract(
 				datatypes.CFrame_PointToWorldSpace(delta, cc.last_position),
@@ -370,11 +367,63 @@ Character_Rides_Step :: proc(registry: ^Registry, dt: f32) {
 					players.local_player == nil ||
 					players.local_player.character == nil ||
 					object.parent != &players.local_player.character.object)
-		if remote {
-			character_ride_observe(registry.data_model, cc, physics)
-		} else {
-			character_ride_follow(cc, physics, dt)
+		if !remote {character_ride_follow(cc, physics, dt)}
+	}
+}
+
+// Notices which part each remote character stands on. Runs every frame, because
+// their poses arrive between steps.
+Character_Rides_Observe :: proc(registry: ^Registry) {
+	if registry == nil || registry.data_model == nil || registry.mode != .Client {return}
+	descriptor := classes.Find_Class(registry.classes, "CharacterController")
+	if descriptor == nil || len(descriptor.instances) == 0 {return}
+	entry := Find_Service(registry, "Physics")
+	if entry == nil || entry.object == nil {return}
+	physics := cast(^Physics)entry.object
+	if !physics.initialized {return}
+	players := cast(^Players)DataModel_Get_Service(registry.data_model, "Players")
+	local_character: ^classes.Object
+	if players != nil && players.local_player != nil && players.local_player.character != nil {
+		local_character = &players.local_player.character.object
+	}
+	for object in descriptor.instances {
+		if object == nil || object.destroyed {continue}
+		cc := cast(^classes.CharacterController)object
+		if cc.ragdoll || (local_character != nil && object.parent == local_character) {continue}
+		character_ride_observe(registry.data_model, cc, physics)
+	}
+}
+
+// Walk animations follow the distance covered on screen. Take out what the
+// ground covered, so standing on a moving platform isn't walking.
+Character_Rides_Carry_Animation :: proc(registry: ^Registry) {
+	if registry == nil || registry.data_model == nil {return}
+	descriptor := classes.Find_Class(registry.classes, "CharacterAnimator")
+	if descriptor == nil || len(descriptor.instances) == 0 {return}
+	entry := Find_Service(registry, "Physics")
+	if entry == nil || entry.object == nil {return}
+	physics := cast(^Physics)entry.object
+	for object in descriptor.instances {
+		if object == nil ||
+		   object.destroyed ||
+		   object.parent == nil ||
+		   !classes.Is_A_Class(object.parent, &classes.CharacterController_Class) {continue}
+		animator := cast(^classes.CharacterAnimator)object
+		cc := cast(^classes.CharacterController)object.parent
+		part := character_ride_part(cc, physics)
+		if part == nil {continue}
+		if cc.ride.shown_valid && cc.ride.shown != part.cframe {
+			delta := datatypes.CFrame_Mul_CFrame(
+				part.cframe,
+				datatypes.CFrame_Inverse(cc.ride.shown),
+			)
+			animator.last_position = datatypes.CFrame_PointToWorldSpace(
+				delta,
+				animator.last_position,
+			)
 		}
+		cc.ride.shown = part.cframe
+		cc.ride.shown_valid = true
 	}
 }
 
@@ -424,7 +473,17 @@ character_send_ride :: proc(
 	if ground == nil {return}
 	platform := replication_entity(service, ground)
 	if platform == nil {return}
-	relative := datatypes.CFrame_Mul_CFrame(datatypes.CFrame_Inverse(cc.ride.frame), part.cframe)
+	relative, shown := simulation_shown_on_ground(
+		simulation_of(service.data_model),
+		part,
+		cc.ride.body,
+	)
+	if !shown {
+		relative = datatypes.CFrame_Mul_CFrame(
+			datatypes.CFrame_Inverse(cc.ride.frame),
+			part.cframe,
+		)
+	}
 	bytes: [dynamic]u8
 	defer delete(bytes)
 	replication_put_u32(&bytes, entity.id)
@@ -453,6 +512,14 @@ character_rides :: proc(part: ^classes.Part) -> bool {
 	return character_riding(
 		classes.CharacterController_From_Model(cast(^classes.CharacterModel)part.parent),
 	)
+}
+
+// Whether character_keeps_ride would ignore the next plain position.
+character_stays_on_ride :: proc(part: ^classes.Part) -> bool {
+	if part.parent == nil || !classes.Is_A(part.parent, "CharacterModel") {return false}
+	cc := classes.CharacterController_From_Model(cast(^classes.CharacterModel)part.parent)
+	return character_riding(cc) &&
+		(classes.CharacterController_Root(cc) != part || !cc.ride.unconfirmed)
 }
 
 character_keeps_ride :: proc(part: ^classes.Part) -> bool {
@@ -537,6 +604,14 @@ character_receive_ride :: proc(
 		   ) >
 		   part.size.y * 0.5 + CHARACTER_RIDE_REACH {return}
 	}
+	position := datatypes.CFrame_Position(frame)
+	if !character_speed_seated_on(part, ground) &&
+	   !character_speed_allowed(service, entity, part, position, accepted_ms, riding = true) {
+		service.owned_states_rejected += 1
+		replication_send_owned_correction(service, connection, id, part.cframe)
+		return
+	}
+	character_speed_note_ride(entity, position, accepted_ms)
 	character_set_root_frame(part, frame)
 	character_ride_attach(cc, physics, body)
 	cc.ride.accepted_ms = accepted_ms

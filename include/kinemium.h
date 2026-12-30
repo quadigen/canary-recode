@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #define KINEMIUM_ABI_MAJOR 2u
-#define KINEMIUM_ABI_MINOR 14u
+#define KINEMIUM_ABI_MINOR 15u
 #ifdef __cplusplus
 extern "C" {
 #endif

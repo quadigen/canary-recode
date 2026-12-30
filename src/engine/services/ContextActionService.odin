@@ -29,6 +29,7 @@ Context_Action :: struct {
 	priority:       f64,
 	capabilities:   vm.Thread_Security_Capabilities,
 	session:        u32,
+	script_run:     ^vm.Script_Run,
 }
 
 ContextActionService :: struct {
@@ -51,6 +52,16 @@ context_action_release :: proc(L: ^vm.State, action: Context_Action) {
 	delete(action.name)
 	delete(action.inputs)
 	delete(action.default_inputs)
+	vm.ScriptRun_Release(action.script_run)
+}
+
+// Lets go of the actions of scripts that were destroyed or disabled.
+context_action_drop_stopped :: proc(L: ^vm.State, service: ^ContextActionService) {
+	for index := len(service.actions) - 1; index >= 0; index -= 1 {
+		if !vm.ScriptRun_Ended(service.actions[index].script_run) {continue}
+		context_action_release(L, service.actions[index])
+		ordered_remove(&service.actions, index)
+	}
 }
 
 context_action_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
@@ -315,6 +326,7 @@ context_action_namecall :: proc(
 	bool,
 ) {
 	service := cast(^ContextActionService)object
+	context_action_drop_stopped(L, service)
 	switch method {
 	case "SetActionBindings":
 		return context_action_set_bindings(L, service, en), true
@@ -391,6 +403,7 @@ context_action_namecall :: proc(
 				priority = priority,
 				capabilities = vm.GetThreadSecurityCapabilities(L),
 				session = Scene_Thread_Session(service.data_model, L),
+				script_run = vm.ScriptRun_Retain(vm.ThreadScriptRun(L)),
 			},
 		)
 		for i := len(service.actions) - 1;
@@ -464,6 +477,7 @@ context_action_dispatch :: proc(
 	descriptor := Find_Service(model.registry, "ContextActionService")
 	if descriptor == nil || descriptor.object == nil {return false}
 	service := cast(^ContextActionService)descriptor.object
+	context_action_drop_stopped(L, service)
 	if len(service.actions) == 0 {return false}
 	en := model.registry.classes.enums
 
@@ -481,14 +495,16 @@ context_action_dispatch :: proc(
 
 	for id in matches {
 		for action in service.actions {
-			if action.id != id {continue}
+			if action.id != id || vm.ScriptRun_Ended(action.script_run) {continue}
 			vm.PushRegistryReference(L, action.callback_ref)
 			vm.PushString(L, action.name)
 			_ = enums.Push_Item_By_Value(L, en, "UserInputState", i64(input.UserInputState))
 			vm.PushValue(L, input_index)
 			previous := vm.GetThreadSecurityCapabilities(L)
 			vm.SetThreadSecurityCapabilities(L, action.capabilities)
+			vm.SetThreadScriptRun(L, action.script_run)
 			ok, err := vm.ProtectedCall(L, 3, 1)
+			vm.SetThreadScriptRun(L, nil)
 			vm.SetThreadSecurityCapabilities(L, previous)
 			defer delete(err)
 			if !ok {

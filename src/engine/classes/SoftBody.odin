@@ -49,6 +49,13 @@ SoftBody :: struct {
 	mesh:                                   ^kineffi.KineFilamentMesh,
 	mesh_context:                           ^kineffi.KineFilamentContext,
 	revision, mesh_revision:                u64,
+
+	// Pose around the latest simulation step.
+	step_start, step_end:                   []kineffi.JPH_Vec3,
+	step_start_cframe, step_end_cframe:     datatypes.CFrame,
+	step_positions:                         rawptr,
+	step:                                   u64,
+	showing:                                bool,
 }
 
 softbody_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -119,6 +126,8 @@ softbody_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	body := cast(^SoftBody)object
 	handles_forget_softbody(object)
 	SoftBody_Clear_Geometry(body)
+	delete(body.step_start)
+	delete(body.step_end)
 	delete(body.mesh_id)
 	delete(body.mesh_content.uri)
 	delete(body.material_variant)

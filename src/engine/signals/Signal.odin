@@ -27,6 +27,7 @@ Listener :: struct {
 	native_ctx:        rawptr,
 	connection:        ^KinemiumConnection,
 	session:           u32,
+	script_run:        ^vm.Script_Run,
 }
 
 Waiter :: struct {
@@ -38,6 +39,7 @@ Waiter :: struct {
 	plugin_context_id: string,
 	plugin_generation: u32,
 	session:           u32,
+	script_run:        ^vm.Script_Run,
 }
 
 Pending_Callback :: struct {
@@ -47,6 +49,7 @@ Pending_Callback :: struct {
 	actor_id:          u64,
 	parallel:          bool,
 	plugin_context_id: string,
+	script_run:        ^vm.Script_Run,
 }
 
 Signal :: struct {
@@ -56,6 +59,9 @@ Signal :: struct {
 	next_id:        u64,
 	destroyed:      bool,
 	external_owner: bool,
+	// Lua handles and connections that point here. A destroyed signal is used again for another
+	// object only once there are none, so a script that holds an old event never reaches a new one.
+	handles:        int,
 }
 
 KinemiumConnection :: struct {
@@ -63,6 +69,8 @@ KinemiumConnection :: struct {
 	signal:      ^Signal,
 	listener_id: u64,
 	signal_ref:  i32,
+	// Counted in signal.handles. The signals that Lua owns are kept by signal_ref instead.
+	counted:     bool,
 }
 
 Registry :: struct {
@@ -147,6 +155,62 @@ find_listener :: proc(signal: ^Signal, id: u64) -> ^Listener {
 	return nil
 }
 
+attach_script_run :: proc(signal: ^Signal, run: ^vm.Script_Run) -> ^vm.Script_Run {
+	if run != nil {run.signals[signal] += 1}
+	return vm.ScriptRun_Retain(run)
+}
+
+detach_script_run :: proc(signal: ^Signal, run: ^vm.Script_Run) {
+	if run == nil {return}
+	if count := run.signals[signal]; count > 1 {
+		run.signals[signal] = count - 1
+	} else {
+		delete_key(&run.signals, signal)
+	}
+	vm.ScriptRun_Release(run)
+}
+
+release_waiter :: proc(signal: ^Signal, waiter: Waiter) {
+	if signal.registry != nil && signal.registry.L != nil {
+		vm.ReleaseValue(signal.registry.L, waiter.thread_ref)
+	}
+	delete(waiter.plugin_context_id)
+	detach_script_run(signal, waiter.script_run)
+}
+
+// Disconnects every handler of the run and drops its threads that wait for a signal.
+End_Script_Run :: proc(run: ^vm.Script_Run) {
+	if run == nil || run.ended {return}
+	run.ended = true
+	_ = vm.ScriptRun_Retain(run)
+	defer vm.ScriptRun_Release(run)
+	held := make([dynamic]^Signal, 0, len(run.signals))
+	defer delete(held)
+	for signal in run.signals {append(&held, cast(^Signal)signal)}
+	for signal in held {
+		write := 0
+		for listener in signal.listeners {
+			if listener.script_run == run {
+				detach_listener(signal, listener)
+			} else {
+				signal.listeners[write] = listener
+				write += 1
+			}
+		}
+		resize(&signal.listeners, write)
+		write = 0
+		for waiter in signal.waiters {
+			if waiter.script_run == run {
+				release_waiter(signal, waiter)
+			} else {
+				signal.waiters[write] = waiter
+				write += 1
+			}
+		}
+		resize(&signal.waiters, write)
+	}
+}
+
 detach_listener :: proc(signal: ^Signal, listener: Listener) {
 	if listener.native == nil && signal.registry != nil && signal.registry.L != nil {
 		vm.ReleaseValue(signal.registry.L, listener.callback_ref)
@@ -155,6 +219,7 @@ detach_listener :: proc(signal: ^Signal, listener: Listener) {
 		listener.connection.signal = nil
 	}
 	delete(listener.plugin_context_id)
+	detach_script_run(signal, listener.script_run)
 }
 
 disconnect_matching_listeners :: proc(signal: ^Signal, once_only: bool) {
@@ -205,16 +270,25 @@ disconnect_listener :: proc(signal: ^Signal, id: u64) {
 	}
 }
 
+// Lets the connection's signal go, so that it can be freed.
+connection_release_signal :: proc(connection: ^KinemiumConnection) {
+	if connection.counted {
+		connection.counted = false
+		signal_end_handle(connection.signal)
+	}
+	if connection.registry != nil && connection.registry.L != nil && connection.signal_ref > 0 {
+		vm.ReleaseValue(connection.registry.L, connection.signal_ref)
+	}
+	connection.signal = nil
+	connection.signal_ref = -1
+}
+
 connection_disconnect :: proc(connection: ^KinemiumConnection) {
 	if connection == nil {return}
 	if connection.signal != nil {
 		disconnect_listener(connection.signal, connection.listener_id)
 	}
-	if connection.registry != nil && connection.registry.L != nil && connection.signal_ref >= 0 {
-		vm.ReleaseValue(connection.registry.L, connection.signal_ref)
-	}
-	connection.signal = nil
-	connection.signal_ref = -1
+	connection_release_signal(connection)
 }
 
 connection_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
@@ -245,7 +319,7 @@ connection_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) ->
 
 connection_destroy :: proc(value, ctx: rawptr) {
 	connection := cast(^KinemiumConnection)value
-
+	connection_release_signal(connection)
 	free(connection)
 }
 
@@ -275,7 +349,7 @@ Connect_Lua :: proc(
 	parallel := false,
 	callback_index := 2,
 ) -> i32 {
-	if signal == nil || signal.destroyed {return vm.RaiseError(L, "Signal is destroyed")}
+	if signal == nil {return vm.RaiseError(L, "Signal is destroyed")}
 	if vm.ThreadIsParallel(
 		L,
 	) {return vm.RaiseError(L, "connect must be called in the serial phase")}
@@ -283,6 +357,13 @@ Connect_Lua :: proc(
 	   vm.ThreadActor(L) ==
 		   0 {return vm.RaiseError(L, "ConnectParallel requires a script under an Actor")}
 	if !vm.IsFunction(L, callback_index) {return vm.RaiseError(L, "Connect expects a function")}
+	if signal.destroyed {
+		// The object is gone, so its event never fires again.
+		connection := new(KinemiumConnection)
+		connection^ = {registry = signal.registry, signal_ref = -1}
+		vm.PushUserdata(&vm.VM{L = L}, connection, &signal.registry.connection_binding)
+		return 1
+	}
 	vm.PushValue(L, callback_index)
 	callback_ref := vm.RetainValue(L)
 	vm.Pop(L)
@@ -302,6 +383,7 @@ Connect_Lua :: proc(
 			plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
 			plugin_generation = Plugin_Generation(signal.registry, vm.ThreadPluginContext(L)),
 			session = Thread_Session(signal.registry, L),
+			script_run = attach_script_run(signal, vm.ThreadScriptRun(L)),
 		},
 	)
 
@@ -310,11 +392,19 @@ Connect_Lua :: proc(
 		registry    = signal.registry,
 		signal      = signal,
 		listener_id = signal.next_id,
+		signal_ref  = -1,
 	}
-	vm.PushValue(L, 1)
-	connection.signal_ref = vm.RetainValue(L)
-	vm.Pop(L)
+	if signal.external_owner {
+		signal.handles += 1
+		connection.counted = true
+	} else {
+		vm.PushValue(L, 1)
+		connection.signal_ref = vm.RetainValue(L)
+		vm.Pop(L)
+	}
 	vm.PushUserdata(&vm.VM{L = L}, connection, &signal.registry.connection_binding)
+	// A script that is already destroyed gets a connection that is no longer connected.
+	if vm.ScriptRun_Ended(vm.ThreadScriptRun(L)) {disconnect_listener(signal, connection.listener_id)}
 	return 1
 }
 
@@ -329,8 +419,9 @@ fire_callback :: proc(
 	actor_id: u64,
 	parallel, deferred: bool,
 	plugin_context_id: string,
+	script_run: ^vm.Script_Run,
 ) {
-	if vm.CapabilitiesRevoked(capabilities) {return}
+	if vm.CapabilitiesRevoked(capabilities) || vm.ScriptRun_Ended(script_run) {return}
 	top := vm.StackTop(L)
 	if !vm.CheckStack(L, 8) {return}
 	defer vm.SetStackTop(L, top)
@@ -340,6 +431,7 @@ fire_callback :: proc(
 	vm.SetThreadSecurityCapabilities(thread, capabilities)
 	vm.SetThreadActorPhase(thread, actor_id, parallel)
 	vm.SetThreadPluginContext(thread, plugin_context_id)
+	vm.SetThreadScriptRun(thread, script_run)
 	vm.CopyValueToThread(L, thread, callback_index)
 	for offset := 0; offset < argument_count; offset += 1 {
 		vm.CopyValueToThread(L, thread, first_argument + offset)
@@ -431,6 +523,7 @@ signal_fire_arguments :: proc(
 			actor_id          = listener.actor_id,
 			parallel          = listener.parallel,
 			plugin_context_id = strings.clone(listener.plugin_context_id),
+			script_run        = vm.ScriptRun_Retain(listener.script_run),
 		}
 		ci += 1
 	}
@@ -440,6 +533,7 @@ signal_fire_arguments :: proc(
 
 	waiters := signal.waiters
 	signal.waiters = nil
+	for waiter in waiters {detach_script_run(signal, waiter.script_run)}
 	for waiter in waiters {
 		for offset := 0; offset < argument_count; offset += 1 {
 			vm.CopyValueToThread(L, waiter.thread, argument_start + offset)
@@ -496,8 +590,10 @@ signal_fire_arguments :: proc(
 			callback.parallel,
 			deferred,
 			callback.plugin_context_id,
+			callback.script_run,
 		)
 		delete(callback.plugin_context_id)
+		vm.ScriptRun_Release(callback.script_run)
 		if !stack_snapshot {
 			vm.Pop(L)
 			vm.ReleaseValue(registry.L, callback.callback_ref)
@@ -580,6 +676,8 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		if !vm.IsYieldable(
 			L,
 		) {return vm.RaiseError(L, "Signal:Wait must be called from a coroutine"), true}
+		// Nothing may wake a script that is already destroyed, and a destroyed event never fires.
+		if signal.destroyed || vm.ScriptRun_Ended(vm.ThreadScriptRun(L)) {return vm.YieldThread(L), true}
 		vm.PushCurrentThread(L)
 		thread_ref := vm.RetainValue(L)
 		vm.Pop(L)
@@ -594,6 +692,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 				plugin_context_id = strings.clone(vm.ThreadPluginContext(L)),
 				plugin_generation = Plugin_Generation(signal.registry, vm.ThreadPluginContext(L)),
 				session = Thread_Session(signal.registry, L),
+				script_run = attach_script_run(signal, vm.ThreadScriptRun(L)),
 			},
 		)
 		return vm.YieldThread(L), true
@@ -618,17 +717,28 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 	return 0, false
 }
 
+signal_end_handle :: proc(signal: ^Signal) {
+	signal.handles -= 1
+	if signal.destroyed && signal.handles == 0 {signal_recycle(signal)}
+}
+
+signal_recycle :: proc(signal: ^Signal) {
+	if vm.Is_Closing() || signal.registry == nil {
+		free(signal)
+	} else {
+		append(&signal.registry.free_signals, signal)
+	}
+}
+
 signal_destroy :: proc(value, ctx: rawptr) {
 	signal := cast(^Signal)value
 	if signal.external_owner {
+		signal_end_handle(signal)
 		return
 	}
 	signal.destroyed = true
 	disconnect_matching_listeners(signal, false)
-	if signal.registry != nil && signal.registry.L != nil {
-		for waiter in signal.waiters {vm.ReleaseValue(signal.registry.L, waiter.thread_ref)}
-	}
-	for waiter in signal.waiters {delete(waiter.plugin_context_id)}
+	for waiter in signal.waiters {release_waiter(signal, waiter)}
 	delete(signal.listeners)
 	delete(signal.waiters)
 	free(signal)
@@ -641,15 +751,11 @@ Destroy :: proc(signal: ^Signal) {
 	}
 	signal.destroyed = true
 	disconnect_matching_listeners(signal, false)
-	if signal.registry != nil && signal.registry.L != nil {
-		for waiter in signal.waiters {vm.ReleaseValue(signal.registry.L, waiter.thread_ref)}
-	}
-	for waiter in signal.waiters {delete(waiter.plugin_context_id)}
+	for waiter in signal.waiters {release_waiter(signal, waiter)}
 	delete(signal.listeners)
 	delete(signal.waiters)
-	if signal.external_owner && signal.registry != nil {
-		append(&signal.registry.free_signals, signal)
-	}
+	signal.listeners, signal.waiters = nil, nil
+	if signal.external_owner && signal.handles == 0 {signal_recycle(signal)}
 }
 
 signal_string :: proc(value, ctx: rawptr) -> string {
@@ -688,6 +794,7 @@ Push :: proc(L: ^vm.State, signal: ^Signal) {
 		vm.PushNil(L)
 		return
 	}
+	if signal.external_owner {signal.handles += 1}
 	vm.PushUserdata(&vm.VM{L = L}, signal, &signal.registry.signal_binding)
 }
 

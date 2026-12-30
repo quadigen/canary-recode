@@ -1,0 +1,127 @@
+---
+title: PostProcess2D
+description: Apply your own screen-space shader to the rendered 2D world.
+---
+
+`PostProcess2D` changes how the whole 2D world looks after it has been drawn. Use it for effects such as pixelation, scanlines, waves or custom color grading. It works like [PostProcess](/docs/PostProcess), but for games with `workspace.Dimension` set to `D2`. ScreenGui elements aren't affected.
+
+Shaders are written in SkSL, the same language as [UIShader](/docs/UIShader). A shader made for `PostProcess` has to be rewritten.
+
+`PostProcess2D` inherits from `Instance`.
+
+## Your first effect
+
+This turns the view into large pixels:
+
+```lua
+local effect = Instance.new("PostProcess2D")
+effect.Source = [[
+    uniform shader inputTexture;
+    uniform float blockSize;
+
+    half4 main(float2 p) {
+        return inputTexture.eval((floor(p / blockSize) + 0.5) * blockSize);
+    }
+]]
+effect:SetUniform("blockSize", 6)
+effect.Parent = workspace.Camera2D
+```
+
+`main` runs for every pixel of the view. `p` is the position from the top left corner, from zero to `resolution`. Return red, green, blue and alpha from 0 to 1, with the colors multiplied by alpha.
+
+## Where to put it
+
+| Parent | When it applies |
+| --- | --- |
+| A `Camera2D`, or something inside it | While that camera is the current one |
+| Anywhere else in `workspace` | Always |
+| The `Workspace2D` service | Always, but it isn't saved with the project |
+
+An effect anywhere else does nothing. An effect inside a disabled `World2D` is off too.
+
+## Inputs
+
+Declare the ones you need, with exactly these types. The engine fills them in, and `SetUniform()` and `SetTexture()` don't accept their names.
+
+| Declaration | Meaning |
+| --- | --- |
+| `uniform shader inputTexture;` | The result of the previous pass, or the 2D world for the first pass. |
+| `uniform shader sceneTexture;` | The 2D world before any pass. |
+| `uniform shader pass0Texture;` to `pass6Texture` | The result of an earlier pass, counted from zero. |
+| `uniform float time;` | Seconds the 2D world has been drawing. |
+| `uniform float deltaTime;` | Seconds since the last frame. |
+| `uniform float2 resolution;` | Width and height of the view, in the same units as `p`. |
+| `uniform float2 texelSize;` | `1 / resolution`. |
+| `uniform float2 cameraPosition;` | The world position at the center of the view. |
+| `uniform float cameraZoom;` | The camera's zoom. |
+| `uniform float cameraRotation;` | The camera's rotation in degrees. |
+
+Read a texture with `inputTexture.eval(position)`. Positions outside the view return the color at its nearest edge. Where nothing was drawn, the color is transparent.
+
+Without a camera, `cameraPosition` and `cameraRotation` are zero and `cameraZoom` is 1.
+
+## Use several effects
+
+Up to eight enabled effects run one after another, lowest `Priority` first. Effects with the same priority run in the order they were created. An effect whose shader doesn't compile is left out, and the others still run.
+
+`BlurEffect`, `BloomEffect`, `ColorCorrectionEffect` and `VignetteEffect` on the camera are applied first, so `sceneTexture` already includes them.
+
+## Properties
+
+| Property | Type | Default | Access | Description |
+| --- | --- | --- | --- | --- |
+| `Source` | `string` | `""` | Read/write | The SkSL code. An effect without code does nothing. |
+| `Enabled` | `boolean` | `true` | Read/write | Turns the effect on or off. |
+| `Priority` | `number` | `0` | Read/write | A whole number that sets the order, lowest first. |
+| `Compiled` | `boolean` | `false` | Read-only | Whether the shader compiled. It compiles the first time the effect is drawn. |
+| `LastError` | `string` | `""` | Read-only | What is wrong with the shader, a uniform or a texture. |
+
+## Methods
+
+### SetUniform
+
+```lua
+SetUniform(name: string, value: number | {number} | Vector2 | Vector3 | Color3): ()
+```
+
+Sets a value the shader declares. Pass one to four numbers for `float` to `float4`, or 9 or 16 numbers for `float3x3` and `float4x4`, column by column.
+
+### GetUniform
+
+```lua
+GetUniform(name: string): number | {number} | nil
+```
+
+Returns a value you set, or `nil`.
+
+### GetUniforms
+
+```lua
+GetUniforms(): {[string]: number | {number}}
+```
+
+Returns every value you set.
+
+### RemoveUniform
+
+```lua
+RemoveUniform(name: string): boolean
+```
+
+Removes a value you set and returns whether it existed.
+
+### SetTexture
+
+```lua
+SetTexture(name: string, image: Image): ()
+```
+
+Gives the shader a copy of an image. Declare it as `uniform shader name;`. Positions are in pixels of the image, and the image repeats. Call the method again after changing the image. An effect can have up to 16 textures.
+
+Uniforms and textures aren't saved with the project, so set them from a script.
+
+## Good to know
+
+- Each pass covers the whole view, so keep the chain short, especially on phones.
+- Change uniforms to animate an effect. Changing `Source` compiles the shader again.
+- Effects change only the picture, not physics or the position of clicks.

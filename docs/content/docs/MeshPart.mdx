@@ -25,7 +25,7 @@ The part's `Size` still defines its physics box. The mesh is visual geometry unl
 | `MeshId` | `string` | Read/write | `""` | Asset path of the mesh. Assigning it clears inline mesh content. |
 | `MeshIndex` | `number` | Read/write | `0` | Index of the mesh inside a multi-mesh asset. Negative values are ignored. |
 | `MeshContent` | `Content` | Read/write | Empty | Inline mesh content, used instead of an asset path. |
-| `TextureId` | `string` | Read/write | `""` | Asset path of the texture. `TextureID` is an alias. |
+| `TextureId` | `string` | Read/write | `""` | Asset path of an image to draw on the mesh. `TextureID` is an alias. See [Texture](#texture). |
 | `CollisionFidelity` | `Enum.CollisionFidelity` | Read/write | `Default` | How closely the collision shape follows the mesh. |
 | `RenderFidelity` | `Enum.RenderFidelity` | Read/write | `Automatic` | How aggressively the mesh is simplified for rendering. |
 
@@ -44,6 +44,20 @@ meshPart.MeshContent = someContent
 
 When several `MeshPart`s point at different objects of the same multi-object asset, for example one `MeshPart` per object after importing the file, the asset is parsed once and each part takes only its own object out of that single parse.
 
+### Texture
+
+`TextureId` draws one image over the whole mesh, using the mesh's own UVs. It replaces the textures and material colors that the model file brings along. With an empty `TextureId`, the model's own textures show.
+
+```lua
+meshPart.TextureId = "project://assets/textures/crate.png"
+```
+
+- `Color` tints the image, so keep it white to see the image's own colors.
+- `Transparency` fades the whole part. Transparent pixels in the image are drawn solid. For leaves or fences, use a [SurfaceAppearance](/docs/SurfaceAppearance) with `AlphaMode` set to `Transparency`.
+- The image replaces the pattern of materials like `Wood`. `Glass`, `Neon` and `Water` don't show it.
+- A `SurfaceAppearance` child or a [MaterialVariant](/docs/MaterialVariant) takes the place of `TextureId`.
+- Parts with the same `TextureId` share one copy in memory. In the editor, saving the image file updates the parts that use it.
+
 ### Collision fidelity
 
 `CollisionFidelity` decides whether the part collides as its box or as its mesh:
@@ -53,12 +67,15 @@ When several `MeshPart`s point at different objects of the same multi-object ass
 
 Changing fidelity rebuilds the part's collision geometry, so set it when you create the part rather than every frame.
 
+Working out `PreciseConvexDecomposition` for a mesh with more than 2,000 triangles can take several seconds. The engine does it in the background, and the part collides with a rougher version of its shape until the precise one is ready. On web, the game waits instead.
+
 ## Methods
 
 | Signature | Description |
 | --- | --- |
 | `GetMeshContent(): Content` | Returns the inline mesh content. |
 | `SetMeshContent(content: Content): ()` | Replaces the inline mesh content. |
+| `GetMeshBounds(): (CFrame, Vector3)` | Returns the box around the loaded mesh in world space. An imported mesh keeps the offset it had in its file, which `CFrame` and `Size` don't include. Before the mesh has loaded, it returns `CFrame` and `Size`. |
 | `GetBoneNames(): {string}` | Returns the bone names of a rigged mesh, or an empty table for a static mesh. |
 | `GetBoneWorldCFrame(boneName: string): CFrame?` | Returns the bone's world-space CFrame, or `nil` if the bone does not exist. |
 | `GetBoneTransform(boneName: string): CFrame?` | Returns the bone's local transform, relative to its parent bone. |

@@ -39,6 +39,8 @@ Context :: struct {
 	gpu_device:             ^gpu.Device,
 	last_error:             string,
 	handle_slots:           [dynamic]Handle_Slot,
+	handle_index:           map[rawptr]u32,
+	handle_free:            [dynamic]u32,
 	native_callbacks:       [dynamic]^Native_Registration,
 	native_classes:         [dynamic]^Native_Class_Registration,
 	native_datatypes:       [dynamic]^Native_Datatype_Registration,
@@ -46,6 +48,7 @@ Context :: struct {
 	all_connections:        [dynamic]^Native_Connection,
 	all_retained_callbacks: [dynamic]^Native_Retained_Callback,
 	scene:                  Scene_State,
+	languages:              Language_State,
 	previous_destroy_ctx:   rawptr,
 }
 
@@ -91,6 +94,7 @@ Context_Disable :: proc(ctx: ^Context) {
 Context_Destroy :: proc(ctx: ^Context) {
 	if ctx == nil {return}
 	_ = services.Native_Physics_Backend_Clear_Context(ctx.services, rawptr(ctx))
+	languages_destroy(ctx)
 	ClearOwnerConnections(ctx)
 	ClearOwnerCallbacks(ctx)
 	UnregisterOwnerDatatypes(ctx)
@@ -102,6 +106,8 @@ Context_Destroy :: proc(ctx: ^Context) {
 		ctx.classes.destroy_hook_ctx = ctx.previous_destroy_ctx
 	}
 	delete(ctx.handle_slots)
+	delete(ctx.handle_index)
+	delete(ctx.handle_free)
 	for registration in ctx.retired_datatypes {free(registration)}
 	delete(ctx.retired_datatypes)
 	delete(ctx.last_error)
@@ -122,7 +128,7 @@ Kinemium_GetABIVersion :: proc "c" () -> u32 {
 Kinemium_GetABIMajor :: proc "c" () -> u32 {return 2}
 
 @(export)
-Kinemium_GetABIMinor :: proc "c" () -> u32 {return 14}
+Kinemium_GetABIMinor :: proc "c" () -> u32 {return 15}
 
 @(export)
 Kinemium_RunLuau :: proc "c" (ctx: ^Context, source: cstring) -> bool {
@@ -217,75 +223,66 @@ find_object_descriptor :: proc(
 	object: ^classes.Object,
 ) -> ^classes.Class_Descriptor {
 	if ctx == nil || object == nil {return nil}
-	for descriptor in ctx.classes.classes {
-		for instance in descriptor.instances {
-			if instance == object {return descriptor}
+	for same_class in ([2]bool{true, false}) {
+		for descriptor in ctx.classes.classes {
+			if (descriptor.info == object.class) != same_class {continue}
+			for instance in descriptor.instances {
+				if instance == object {return descriptor}
+			}
 		}
 	}
 	return nil
 }
 
+clear_handle_slot :: proc(ctx: ^Context, index: u32) {
+	slot := &ctx.handle_slots[index]
+	delete_key(&ctx.handle_index, slot.object)
+	slot.object = nil
+	slot.descriptor = nil
+	slot.generation = next_generation()
+	append(&ctx.handle_free, index)
+}
+
 invalidate_destroyed_object :: proc(object: ^classes.Object, opaque: rawptr) {
 	ctx := cast(^Context)opaque
 	if ctx == nil || !ctx.active {return}
-	for &slot in ctx.handle_slots {
-		if slot.object == object {
-			slot.object = nil
-			slot.descriptor = nil
-			slot.generation = next_generation()
-		}
-	}
+	if index, found := ctx.handle_index[object]; found {clear_handle_slot(ctx, index)}
 	if ctx.previous_destroy_hook != nil && ctx.previous_destroy_ctx != ctx {
 		ctx.previous_destroy_hook(object, ctx.previous_destroy_ctx)
 	}
 }
 
 register_handle :: proc(ctx: ^Context, object: ^classes.Object) -> u64 {
-	if ctx == nil || !ctx.active || object == nil {return 0}
+	if ctx == nil || !ctx.active || object == nil || object.destroyed {return 0}
+	if index, found := ctx.handle_index[object]; found {
+		return (u64(ctx.handle_slots[index].generation) << 32) | u64(index + 1)
+	}
 	descriptor := find_object_descriptor(ctx, object)
-	if descriptor == nil || object.destroyed {return 0}
-	for slot, i in ctx.handle_slots {
-		if slot.object == object && slot.descriptor == descriptor {
-			return (u64(slot.generation) << 32) | u64(u32(i) + 1)
-		}
+	if descriptor == nil {return 0}
+	slot := Handle_Slot {
+		object     = object,
+		descriptor = descriptor,
+		generation = next_generation(),
 	}
-	for i in 0 ..< len(ctx.handle_slots) {
-		if ctx.handle_slots[i].object == nil {
-			ctx.handle_slots[i].object = object
-			ctx.handle_slots[i].descriptor = descriptor
-			ctx.handle_slots[i].generation = next_generation()
-			return (u64(ctx.handle_slots[i].generation) << 32) | u64(u32(i) + 1)
-		}
+	index: u32
+	if len(ctx.handle_free) > 0 {
+		index = pop(&ctx.handle_free)
+		ctx.handle_slots[index] = slot
+	} else {
+		index = u32(len(ctx.handle_slots))
+		append(&ctx.handle_slots, slot)
 	}
-	generation := next_generation()
-	append(
-		&ctx.handle_slots,
-		Handle_Slot{object = object, descriptor = descriptor, generation = generation},
-	)
-	return (u64(generation) << 32) | u64(len(ctx.handle_slots))
+	ctx.handle_index[object] = index
+	return (u64(slot.generation) << 32) | u64(index + 1)
 }
 
 resolve_handle :: proc(ctx: ^Context, handle: u64) -> ^classes.Object {
-	if ctx == nil || !ctx.active || !ctx.active || handle == 0 {return nil}
+	if ctx == nil || !ctx.active || handle == 0 {return nil}
 	index := u32(handle & 0xffffffff)
 	generation := u32(handle >> 32)
 	if index == 0 || u64(index) > u64(len(ctx.handle_slots)) {return nil}
-	slot := &ctx.handle_slots[int(index) - 1]
-	if slot.object == nil || slot.descriptor == nil || slot.generation != generation {return nil}
-	found := false
-	for candidate in slot.descriptor.instances {
-		if candidate == slot.object {
-			found = true
-			break
-		}
-	}
-	if !found {
-		slot.object = nil
-		slot.descriptor = nil
-		slot.generation = next_generation()
-		return nil
-	}
-	if slot.object.destroyed {return nil}
+	slot := ctx.handle_slots[index - 1]
+	if slot.object == nil || slot.generation != generation || slot.object.destroyed {return nil}
 	return slot.object
 }
 
@@ -376,9 +373,7 @@ Kinemium_HandleRelease :: proc "c" (ctx: ^Context, handle: u64) -> bool {
 	if index == 0 || u64(index) > u64(len(ctx.handle_slots)) {return false}
 	slot := &ctx.handle_slots[int(index) - 1]
 	if slot.object == nil || slot.generation != generation {return false}
-	slot.object = nil
-	slot.descriptor = nil
-	slot.generation = next_generation()
+	clear_handle_slot(ctx, index - 1)
 	return true
 }
 

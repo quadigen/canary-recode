@@ -179,7 +179,7 @@ Restore_Map :: proc(
 		}
 	}
 
-	fmt.printf(
+	fmt.eprintf(
 		"Loaded .kine DataModel %s (%d services, %d instances, %d terrain cells)\n",
 		name,
 		service_count,

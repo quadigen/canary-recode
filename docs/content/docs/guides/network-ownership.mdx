@@ -105,7 +105,7 @@ The rules are:
 
 The two distances form a hysteresis band: assignment happens at 50 studs, release at 80, so a part sitting near the boundary doesn't bounce between owners every step.
 
-Parts connected by `BallSocketConstraint`, `HingeConstraint`, `PrismaticConstraint`, `RodConstraint`, `RopeConstraint`, `SpringConstraint`, or `WeldConstraint` form one ownership group. The server uses the group's center for distance checks and transfers the whole group at once, so a welded assembly or a hinged door always has a single owner.
+Parts connected by `BallSocketConstraint`, `HingeConstraint`, `PrismaticConstraint`, `RodConstraint`, `RopeConstraint`, `SpringConstraint`, `Weld`, `WeldConstraint`, or `Motor6D` form one ownership group. The server uses the group's center for distance checks and transfers the whole group at once, so a welded assembly or a hinged door always has a single owner.
 
 Character parts belong to the player who owns the character. That's why a player's own body simulates locally without any explicit `SetNetworkOwner()` call.
 

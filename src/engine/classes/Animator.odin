@@ -24,6 +24,7 @@ Animator :: struct {
 	tracks:             [dynamic]^AnimationTrack,
 	animation_played:   ^signals.Signal,
 	prefer_lod_enabled: bool,
+	rig:                Joint_Rig,
 }
 
 animator_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -42,6 +43,7 @@ Animation_Animator_Release :: proc(a: ^Animator) {
 animator_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	a := cast(^Animator)object
 	Animation_Animator_Release(a)
+	Animation_Joints_Release(a)
 	for t in a.tracks {
 		if t != nil {
 			t.owner = nil
@@ -56,6 +58,7 @@ animator_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 }
 animator_clone :: proc(source, target: ^Object) {
 	(cast(^Animator)target).prefer_lod_enabled = (cast(^Animator)source).prefer_lod_enabled
+	(cast(^Animator)target).mesh_part = (cast(^Animator)source).mesh_part
 }
 animator_get :: proc(
 	L: ^vm.State,
@@ -106,18 +109,56 @@ animator_set :: proc(
 	return true
 }
 
+Animation_Load_Joint_Track :: proc(L: ^vm.State, a: ^Animator, source: ^Object) -> (i32, bool) {
+	registry := a.object.signal_registry
+	sequence := cast(^KeyframeSequence)Animation_Sequence(cast(^Animation)source)
+	playback := Joint_Playback_Compile(sequence)
+	if playback == nil {
+		return vm.RaiseError(L, "animation clip not found or source KeyframeSequence is empty"),
+			true
+	}
+	if registry.vm_state == nil {
+		joint_playback_destroy(playback)
+		return vm.RaiseError(L, "class registry is not initialized"), true
+	}
+	object, ok := Push_New(registry, registry.vm_state, "AnimationTrack", false)
+	if !ok {
+		joint_playback_destroy(playback)
+		return vm.RaiseError(L, "AnimationTrack class not registered"), true
+	}
+	vm.Pop(registry.vm_state.L)
+	playback.looped = sequence.looped
+	playback.priority = sequence.priority
+	track := cast(^AnimationTrack)object
+	track.owner = a
+	track.animation = source
+	track.joints = playback
+	track.clip_index = -1
+	append(&a.tracks, track)
+	a.rig.built = false
+	Push_Object(L, object)
+	return 1, true
+}
+
 Animation_Load_Track :: proc(L: ^vm.State, a: ^Animator, source: ^Object) -> (i32, bool) {
 	if source == nil || !Is_A_Class(source, &Animation_Class) {
 		return vm.RaiseError(L, "Animator:LoadAnimation expects an Animation Instance"), true
 	}
-	if !Animation_Animator_Ready(a) {
-		return vm.RaiseError(
-				L,
-				"Animator has no ready rigged MeshPart (or mesh is controlled by another Animator)",
-			),
-			true
-	}
 	anim := cast(^Animation)source
+	registry := a.object.signal_registry
+	sequence := Animation_Sequence(anim)
+	if sequence != nil &&
+	   !Animation_Sequence_Moves_Bones(a, sequence) &&
+	   Animation_Joints_Match(a, sequence) {
+		return Animation_Load_Joint_Track(L, a, source)
+	}
+	if !Animation_Animator_Ready(a) {
+		message := "Animator has no ready rigged MeshPart (or mesh is controlled by another Animator)"
+		if len(a.rig.joints) > 0 {
+			message = "The animation has no pose named after a part that a Motor6D of this model moves"
+		}
+		return vm.RaiseError(L, message), true
+	}
 	clip_index := Animation_Resolve_Clip(a, anim)
 	if clip_index < 0 {
 		return vm.RaiseError(L, "animation clip not found or source KeyframeSequence is empty"),
@@ -125,7 +166,6 @@ Animation_Load_Track :: proc(L: ^vm.State, a: ^Animator, source: ^Object) -> (i3
 	}
 	native := kineffi.Kine_Filament_AnimatorLoadAnimation(a.native_animator, clip_index)
 	if native == nil {return vm.RaiseError(L, "failed to load native animation track"), true}
-	registry := a.object.signal_registry
 	if registry == nil || registry.vm_state == nil {
 		kineffi.Kine_Filament_AnimationTrackDestroy(native)
 		return vm.RaiseError(L, "class registry is not initialized"), true
@@ -142,8 +182,8 @@ Animation_Load_Track :: proc(L: ^vm.State, a: ^Animator, source: ^Object) -> (i3
 	track.native_track = native
 	track.clip_index = clip_index
 	track.cached_state = {}
-	if Animation_Is_Live(registry, "KeyframeSequence", anim.sequence) {
-		seq := cast(^KeyframeSequence)anim.sequence
+	if sequence != nil {
+		seq := cast(^KeyframeSequence)sequence
 		_ = kineffi.Kine_Filament_AnimationTrackSetLooped(native, seq.looped)
 		_ = kineffi.Kine_Filament_AnimationTrackSetPriority(native, seq.priority)
 	} else {
@@ -171,7 +211,7 @@ animator_namecall :: proc(
 	case "GetTrackByAnimationId":
 		id := vm.ArgString(L, 2)
 		for t in a.tracks {
-			if t == nil || t.object.destroyed || t.native_track == nil {continue}
+			if t == nil || t.object.destroyed || (t.native_track == nil && t.joints == nil) {continue}
 			if Animation_Is_Live(object.signal_registry, "Animation", t.animation) &&
 			   (cast(^Animation)t.animation).animation_id == id {
 				Push_Object(L, &t.object)
@@ -184,10 +224,16 @@ animator_namecall :: proc(
 		Animation_Push_Track_Array(L, a)
 		return 1, true
 	case "StepAnimations":
+		dt := f32(vm.ArgNumber(L, 2))
+		if !Animation_Animator_Valid(a) && Animation_Joints_Refresh(a) {
+			if !joint_finite(dt) || dt < 0 {return vm.RaiseError(L, "animation stepping failed"), true}
+			a.rig.manual = true
+			Animation_Joints_Step(a, dt)
+			return 0, true
+		}
 		if !Animation_Animator_Ready(
 			a,
 		) {return vm.RaiseError(L, "Animator has no ready mesh"), true}
-		dt := f32(vm.ArgNumber(L, 2))
 		kineffi.Kine_Filament_SetAnimationAutoStep(a.native_context, false)
 		if !kineffi.Kine_Filament_AnimatorStep(
 			a.native_animator,
@@ -200,6 +246,7 @@ animator_namecall :: proc(
 }
 animator_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	a := cast(^Animator)object
+	if !a.rig.manual {Animation_Joints_Step(a, ctx.delta_time)}
 	if !Animation_Animator_Valid(a) {return}
 	for t in a.tracks {
 		if t == nil || t.object.destroyed || t.native_track == nil {continue}

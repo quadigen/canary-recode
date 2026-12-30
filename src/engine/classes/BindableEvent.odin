@@ -1,6 +1,5 @@
 package classes
 
-import "core:strings"
 
 import datatypes "../datatypes"
 import enums "../enum"
@@ -77,6 +76,7 @@ bindable_event_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr)
 }
 
 bindable_event_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
+	signals.Destroy((cast(^BindableEvent)object).event)
 	Object_Destroy(object)
 	free(cast(^BindableEvent)object)
 }
@@ -94,7 +94,6 @@ BindableFunction_Class := Class_Info {
 BindableFunction :: struct {
 	using object:           Object,
 	function:               ^signals.Signal,
-	event_name:             string,
 	returns_event:          bool,
 	on_invoke:              i32,
 	on_invoke_capabilities: vm.Thread_Security_Capabilities,
@@ -128,9 +127,6 @@ bindable_function_get :: proc(
 		}
 		signals.Push(L, function.function)
 		return true
-	case "Name":
-		vm.PushString(L, function.event_name)
-		return true
 	case "OnInvoke":
 		if function.on_invoke == BINDABLE_FUNCTION_NO_HANDLER {
 			vm.PushNil(L)
@@ -152,11 +148,6 @@ bindable_function_set :: proc(
 ) -> bool {
 	function := cast(^BindableFunction)object
 	switch key {
-	case "Name":
-		replacement := strings.clone(vm.ArgString(L, value_index))
-		delete(function.event_name)
-		function.event_name = replacement
-		return true
 	case "OnInvoke":
 		if function.on_invoke != BINDABLE_FUNCTION_NO_HANDLER {
 			vm.ReleaseValue(L, function.on_invoke)
@@ -224,7 +215,6 @@ bindable_function_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 		vm.ReleaseValue(function.signal_registry.vm_state.L, function.on_invoke)
 	}
 	if function.function != nil {signals.Destroy(function.function)}
-	delete(function.event_name)
 	Object_Destroy(object)
 	free(function)
 }
@@ -232,7 +222,6 @@ bindable_function_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 bindable_function_clone :: proc(source: ^Object, destination: ^Object) {
 	src := cast(^BindableFunction)source
 	dst := cast(^BindableFunction)destination
-	dst.event_name = strings.clone(src.event_name)
 	dst.returns_event = src.returns_event
 }
 

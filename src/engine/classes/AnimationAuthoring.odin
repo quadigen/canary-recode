@@ -361,8 +361,9 @@ animation_marker_set :: proc(
 	switch key {
 	case "Value":
 		marker := cast(^KeyframeMarker)object
+		replacement := strings.clone(vm.ArgString(L, index))
 		delete(marker.value)
-		marker.value = strings.clone(vm.ArgString(L, index))
+		marker.value = replacement
 	case:
 		return false
 	}

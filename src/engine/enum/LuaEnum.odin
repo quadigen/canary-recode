@@ -12,7 +12,6 @@ Enum_Type :: struct {
 	name:         string,
 	display_name: string,
 	items:        [dynamic]^Enum_Item,
-	lua_ref:      i32,
 }
 
 Enum_Item :: struct {
@@ -20,7 +19,6 @@ Enum_Item :: struct {
 	name:         string,
 	display_name: string,
 	value:        i64,
-	lua_ref:      i32,
 }
 
 Registry :: struct {
@@ -69,12 +67,7 @@ push_enum_type :: proc(L: ^vm.State, registry: ^Registry, enum_type: ^Enum_Type)
 		vm.PushNil(L)
 		return
 	}
-	if enum_type.lua_ref > 0 {
-		vm.PushRegistryReference(L, enum_type.lua_ref)
-		return
-	}
-	vm.PushUserdata(&vm.VM{L = L}, enum_type, &registry.enum_binding)
-	enum_type.lua_ref = vm.RetainValue(L)
+	push_cached(L, enum_type, &registry.enum_binding)
 }
 
 push_enum_item :: proc(L: ^vm.State, registry: ^Registry, item: ^Enum_Item) {
@@ -82,12 +75,16 @@ push_enum_item :: proc(L: ^vm.State, registry: ^Registry, item: ^Enum_Item) {
 		vm.PushNil(L)
 		return
 	}
-	if item.lua_ref > 0 {
-		vm.PushRegistryReference(L, item.lua_ref)
-		return
-	}
-	vm.PushUserdata(&vm.VM{L = L}, item, &registry.item_binding)
-	item.lua_ref = vm.RetainValue(L)
+	push_cached(L, item, &registry.item_binding)
+}
+
+// The registry is shared by the main VM and the VMs of the Actors, so each VM keeps its own handle.
+push_cached :: proc(L: ^vm.State, value: rawptr, binding: ^vm.Userdata_Binding) {
+	if vm.PushRegistryPointer(L, value) == .Userdata {return}
+	vm.Pop(L)
+	vm.PushUserdata(&vm.VM{L = L}, value, binding)
+	vm.PushValue(L, -1)
+	vm.SetRegistryPointer(L, value)
 }
 
 enum_type_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
@@ -366,11 +363,48 @@ enum_table_get_enums :: proc "c" (L: ^vm.State) -> i32 {
 	return 1
 }
 
-Install :: proc(registry: ^Registry, vm_state: ^vm.VM) {
-	vm.NewTable(vm_state.L, 0, len(registry.types))
+enum_table_index :: proc "c" (L: ^vm.State) -> i32 {
+	context = tracy.DefaultContext()
+	registry := cast(^Registry)vm.UpvaluePointer(L)
+	name, _ := vm.ToString(L, 2)
+	push_enum_type(L, registry, find_type(registry, name))
+	return 1
+}
+
+enum_table_iterate :: proc "c" (L: ^vm.State) -> i32 {
+	context = tracy.DefaultContext()
+	registry := cast(^Registry)vm.UpvaluePointer(L)
+	_ = vm.GetGlobal(L, "next")
+	vm.NewTable(L, 0, len(registry.types) + 1)
+	push_enum_types(L, registry)
+	_ = vm.GetField(L, 1, "GetEnums")
+	vm.SetField(L, -2, "GetEnums")
+	return 2
+}
+
+push_enum_types :: proc(L: ^vm.State, registry: ^Registry) {
 	for enum_type in registry.types {
-		push_enum_type(vm_state.L, registry, enum_type)
-		vm.SetField(vm_state.L, -2, enum_type.name)
+		push_enum_type(L, registry, enum_type)
+		vm.SetField(L, -2, enum_type.name)
+	}
+}
+
+// With `on_demand` an enum gets its handle when a script first asks for it, which keeps the VM of
+// an Actor small and quick to make.
+Install :: proc(registry: ^Registry, vm_state: ^vm.VM, on_demand := false) {
+	vm.NewTable(vm_state.L, 0, on_demand ? 1 : len(registry.types))
+	if on_demand {
+		vm.NewTable(vm_state.L, 0, 2)
+		vm.PushLightUserdata(vm_state.L, registry)
+		vm.PushFunction(vm_state.L, "Enum.__index", enum_table_index, 1)
+		vm.SetField(vm_state.L, -2, "__index")
+		vm.PushLightUserdata(vm_state.L, registry)
+		vm.PushFunction(vm_state.L, "Enum.__iter", enum_table_iterate, 1)
+		vm.SetField(vm_state.L, -2, "__iter")
+		vm.SetReadOnly(vm_state.L, -1)
+		_ = vm.SetMetatable(vm_state.L, -2)
+	} else {
+		push_enum_types(vm_state.L, registry)
 	}
 	vm.PushLightUserdata(vm_state.L, registry)
 	vm.PushFunction(vm_state.L, "GetEnums", enum_table_get_enums, 1)

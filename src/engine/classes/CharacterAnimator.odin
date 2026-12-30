@@ -153,8 +153,9 @@ character_animator_set :: proc(
 		a.enabled = vm.ArgBoolean(L, index)
 		if !a.enabled {CharacterAnimator_Release(a); a.status = "Disabled"}
 	case "RigMeshName":
+		replacement := strings.clone(vm.ArgString(L, index))
 		CharacterAnimator_Release(a); delete(a.rig_name)
-		a.rig_name = strings.clone(vm.ArgString(L, index))
+		a.rig_name = replacement
 	case "FadeTime", "WalkAnimationSpeed", "RunAnimationSpeed", "SprintAnimationSpeed":
 		value := f32(vm.ArgNumber(L, index))
 		if math.is_nan(value) || math.is_inf(value) {return false}
@@ -171,9 +172,10 @@ character_animator_set :: proc(
 	case:
 		for property, i in CHARACTER_ANIMATION_PROPERTIES {
 			if key == property {
-				CharacterAnimator_Release(
-					a,
-				); delete(a.clips[i]); a.clips[i] = strings.clone(vm.ArgString(L, index)); return true
+				replacement := strings.clone(vm.ArgString(L, index))
+				CharacterAnimator_Release(a); delete(a.clips[i])
+				a.clips[i] = replacement
+				return true
 			}
 		}
 		return false

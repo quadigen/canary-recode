@@ -27,6 +27,7 @@
     "MessagingService",
     "ModService",
     "PathfindingService",
+    "PathfindingService2D",
     "Physics",
     "PhysicsService",
     "Players",

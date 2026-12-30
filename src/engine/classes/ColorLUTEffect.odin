@@ -118,29 +118,25 @@ color_lut_load :: proc(value: ^ColorLUTEffect) {
 		   strings.contains(text, "LUT_3D_SIZE") || strings.contains(text, "LUT_1D_SIZE") {
 			value.size, problem = Color_LUT_Parse_Cube(string(data), &value.values)
 		} else {
-			when ODIN_OS != .JS {
-				width, height, channels: i32
-				pixels := image.load_from_memory(
-					raw_data(data),
-					i32(len(data)),
-					&width,
-					&height,
-					&channels,
-					4,
-				)
-				if pixels == nil {
-					problem = "the file is not a .cube table or an image"
-				} else {
-					defer image.image_free(pixels)
-					value.size, problem = Color_LUT_From_Strip(
-						pixels,
-						int(width),
-						int(height),
-						&value.values,
-					)
-				}
+			width, height, channels: i32
+			pixels := image.load_from_memory(
+				raw_data(data),
+				i32(len(data)),
+				&width,
+				&height,
+				&channels,
+				4,
+			)
+			if pixels == nil {
+				problem = "the file is not a .cube table or an image"
 			} else {
-				problem = "image tables are not available in web builds"
+				defer image.image_free(pixels)
+				value.size, problem = Color_LUT_From_Strip(
+					pixels,
+					int(width),
+					int(height),
+					&value.values,
+				)
 			}
 		}
 	}

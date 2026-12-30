@@ -1394,6 +1394,7 @@ handles_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.Adornee = src.Adornee
 	dst.Color3 = src.Color3
 	dst.Faces = src.Faces
+	dst.snap = src.snap
 	dst.Style = src.Style
 	dst.Visible = src.Visible
 }
@@ -1403,6 +1404,7 @@ arc_handles_clone :: proc(source: ^Object, destination: ^Object) {
 	dst := cast(^ArcHandles)destination
 	dst.Adornee = src.Adornee
 	dst.Axes = src.Axes
+	dst.snap = src.snap
 	dst.Color3 = src.Color3
 	dst.Visible = src.Visible
 }

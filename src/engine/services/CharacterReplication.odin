@@ -785,11 +785,12 @@ CharacterMotor_Advance :: proc(
 		}
 		frame_start = datatypes.Vector3{root.cframe.x, root.cframe.y, root.cframe.z}
 	}
-	motor.accumulator += frame_dt
-	step := 1 / motor.steps_per_second
-	for motor.accumulator >= step {
-		CharacterController_Tick(cc, physics, L, step)
-		motor.accumulator -= step
+	// Split the time evenly, so every simulation step covers the same distance.
+	steps := max(int(math.ceil(frame_dt * motor.steps_per_second - 0.001)), 1)
+	if frame_dt > 0 {
+		for _ in 0 ..< steps {
+			CharacterController_Tick(cc, physics, L, frame_dt / f32(steps))
+		}
 	}
 	root := classes.CharacterController_Root(cc)
 	if collision == nil || root == nil {return}
@@ -862,19 +863,23 @@ CharacterService_Server_Touch :: proc(
 }
 
 CharacterService_Step :: proc(service: ^CharacterService, delta_time: f32) {
-	if service == nil || service.data_model == nil || delta_time <= 0 {return}
+	CharacterService_Read_Input(service)
+	CharacterService_Advance(service, delta_time)
+}
+
+// Reads the movement keys. Runs every frame, also when no step is due.
+CharacterService_Read_Input :: proc(service: ^CharacterService) {
+	if service == nil || service.data_model == nil {return}
 	replicator := cast(^ReplicatorService)DataModel_Get_Service(
 		service.data_model,
 		"ReplicatorService",
 	)
-	singleplayer := character_service_singleplayer(service.data_model)
-	server_side := singleplayer || (replicator != nil && replicator.mode == .Server)
-	local_side := singleplayer || (replicator != nil && replicator.mode == .Client)
-	if !server_side && !local_side {return}
-	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
-	if players == nil {return}
+	local_side :=
+		character_service_singleplayer(service.data_model) ||
+		(replicator != nil && replicator.mode == .Client)
+	if !local_side || DataModel_Get_Service(service.data_model, "Players") == nil {return}
 
-	if local_side && service.native_input_enabled && !service.native_input_overridden {
+	if service.native_input_enabled && !service.native_input_overridden {
 		focused := sdl3.GetKeyboardFocus() != nil
 		keys := sdl3.GetKeyboardState(nil)
 		workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace")
@@ -906,6 +911,20 @@ CharacterService_Step :: proc(service: ^CharacterService, delta_time: f32) {
 		}
 		service.move_direction = direction
 	}
+}
+
+CharacterService_Advance :: proc(service: ^CharacterService, delta_time: f32) {
+	if service == nil || service.data_model == nil || delta_time <= 0 {return}
+	replicator := cast(^ReplicatorService)DataModel_Get_Service(
+		service.data_model,
+		"ReplicatorService",
+	)
+	singleplayer := character_service_singleplayer(service.data_model)
+	server_side := singleplayer || (replicator != nil && replicator.mode == .Server)
+	local_side := singleplayer || (replicator != nil && replicator.mode == .Client)
+	if !server_side && !local_side {return}
+	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
+	if players == nil {return}
 	dt := min(delta_time, 0.1)
 	for child in players.children {
 		if child == nil || child.destroyed || !classes.Is_A(child, "Player") {continue}

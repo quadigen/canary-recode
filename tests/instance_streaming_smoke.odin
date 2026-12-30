@@ -4,6 +4,7 @@ import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run :: proc(v: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(v, source, name)
@@ -28,6 +29,8 @@ settle :: proc(
 				pair.v.L,
 				1.0 / 60.0,
 			)
+			// Packets cross a real socket, so give them real time to arrive.
+			time.sleep(2 * time.Millisecond)
 		}
 	}
 }

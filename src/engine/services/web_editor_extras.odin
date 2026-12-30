@@ -161,8 +161,9 @@ web_editor_extra_set :: proc(
 ) -> bool {
 	if object.class.name == "Packages" && key == "MarketplaceServer" {
 		s := cast(^Web_Editor_Extra)object
+		replacement := strings.clone(vm.ArgString(L, index))
 		delete(s.marketplace_server)
-		s.marketplace_server = strings.clone(vm.ArgString(L, index))
+		s.marketplace_server = replacement
 		return true
 	}
 	return false

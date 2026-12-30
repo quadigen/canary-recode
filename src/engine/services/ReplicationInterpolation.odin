@@ -237,4 +237,10 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 		part.position = datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z}
 		classes.Render_Static_Part_Changed(part)
 	}
+	if !changed {return}
+	// Limbs move with their body, so no script sees one without the other.
+	characters := cast(^CharacterService)DataModel_Get_Service(service.data_model, "CharacterService")
+	if characters != nil && characters.joints.loose == .Remote {
+		Character_Joints_Step(characters, 0)
+	}
 }

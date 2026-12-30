@@ -142,6 +142,8 @@ Userdata_Binding :: struct {
 	get:          Userdata_Get_Proc,
 	set:          Userdata_Set_Proc,
 	namecall:     Userdata_Namecall_Proc,
+	// Runs instead of a plain return when a method yielded and is resumed.
+	continuation: luauh.lua_Continuation,
 	string:       Userdata_String_Proc,
 	destroy:      Userdata_Destroy_Proc,
 	add:          Userdata_Binary_Proc,
@@ -822,6 +824,10 @@ ResumeThread :: proc(
 	finished, yielded: bool,
 	err: string,
 ) {
+	if ScriptRun_Ended(ThreadScriptRun(thread)) {
+		Debugger_ForgetThread(thread)
+		return true, false, ""
+	}
 	status := luauh.lua_Status(luauh.lua_resume(thread, from, i32(argument_count)))
 	#partial switch status {
 	case .OK:
@@ -846,12 +852,22 @@ ClearStack :: proc(L: ^State) {
 ResumeThreadTraceback :: proc(
 	thread, from: ^State,
 	argument_count: int = 0,
+	raise := false,
 ) -> (
 	finished, yielded: bool,
 	err: string,
 	traceback: string,
 ) {
-	status := luauh.lua_Status(luauh.lua_resume(thread, from, i32(argument_count)))
+	if ScriptRun_Ended(ThreadScriptRun(thread)) {
+		Debugger_ForgetThread(thread)
+		return true, false, "", ""
+	}
+	status: luauh.lua_Status
+	if raise {
+		status = luauh.lua_Status(luauh.lua_resumeerror(thread, from))
+	} else {
+		status = luauh.lua_Status(luauh.lua_resume(thread, from, i32(argument_count)))
+	}
 	#partial switch status {
 	case .OK:
 		Debugger_ForgetThread(thread)
@@ -1153,6 +1169,14 @@ PushRegistryReference :: proc(L: ^State, reference: i32) {
 	luauh.lua_rawgeti(L, luauh.LUA_REGISTRYINDEX, reference)
 }
 
+PushRegistryPointer :: proc(L: ^State, key: rawptr) -> Value_Type {
+	return Value_Type(luauh.lua_rawgetptagged(L, luauh.LUA_REGISTRYINDEX, key, 0))
+}
+
+SetRegistryPointer :: proc(L: ^State, key: rawptr) {
+	luauh.lua_rawsetptagged(L, luauh.LUA_REGISTRYINDEX, key, 0)
+}
+
 ValuesEqual :: proc(L: ^State, a, b: int) -> bool {
 	return luauh.lua_equal(L, i32(a), i32(b)) != 0
 }
@@ -1168,6 +1192,12 @@ ReleaseValue :: proc(L: ^State, reference: i32) {
 	if reference > 0 {
 		_ = luauh.lua_unref(L, reference)
 	}
+}
+
+// Releases a reference to a thread in the VM that the thread belongs to.
+ReleaseThread :: proc(thread: ^State, reference: i32) {
+	if closing || thread == nil || reference <= 0 {return}
+	_ = luauh.lua_unref(luauh.lua_mainthread(thread), reference)
 }
 
 RaiseError :: proc(L: ^State, message: string) -> i32 {
@@ -1412,9 +1442,13 @@ userdata_method :: proc "c" (L: ^State) -> i32 {
 	return RaiseError(L, "unknown method")
 }
 
-PushUserdataMethod :: proc(L: ^State, name: string) {
+PushUserdataMethod :: proc(L: ^State, name: string, continuation: luauh.lua_Continuation = nil) {
 	PushString(L, name)
-	PushFunction(L, name, userdata_method, 1)
+	if host := ActorHost(L); host != nil {
+		PushFunctionWithContinuation(L, name, host.method, host.method_continuation, 1)
+		return
+	}
+	PushFunctionWithContinuation(L, name, userdata_method, continuation, 1)
 }
 
 userdata_binary :: proc(L: ^State, operation: Userdata_Binary_Proc) -> i32 {
@@ -1521,8 +1555,19 @@ userdata_destroy :: proc "c" (L: ^State, userdata: rawptr) {
 	   header.value != nil {
 		value := header.value
 		header.value = nil
+		previous := finalizing
+		finalizing = L
 		header.binding.destroy(value, header.binding.ctx)
+		finalizing = previous
 	}
+}
+
+// The VM whose garbage collector is running a destroy proc on this thread.
+@(thread_local, private)
+finalizing: ^State
+
+FinalizingState :: proc() -> ^State {
+	return finalizing
 }
 
 
@@ -1556,7 +1601,7 @@ ensure_userdata_support :: proc(vm: ^VM, binding: ^Userdata_Binding) {
 	SetField(vm.L, -2, "__index")
 	PushFunction(vm.L, "__newindex", userdata_newindex)
 	SetField(vm.L, -2, "__newindex")
-	PushFunction(vm.L, "__namecall", userdata_namecall)
+	PushFunctionWithContinuation(vm.L, "__namecall", userdata_namecall, binding.continuation)
 	SetField(vm.L, -2, "__namecall")
 	PushFunction(vm.L, "__tostring", userdata_tostring)
 	SetField(vm.L, -2, "__tostring")

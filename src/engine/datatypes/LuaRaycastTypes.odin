@@ -10,7 +10,7 @@ release_instance_references :: proc(
 	references: ^[dynamic]Raycast_Instance_Reference,
 ) {
 	for reference in references^ {
-		vm.ReleaseValue(L, reference.lua_ref)
+		if L != nil {vm.ReleaseValue(L, reference.lua_ref)}
 	}
 	delete(references^)
 	references^ = nil
@@ -168,8 +168,9 @@ raycast_params_set :: proc(
 	case "BruteForceAllSlow":
 		params.BruteForceAllSlow = vm.ArgBoolean(L, value_index)
 	case "CollisionGroup":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(params.CollisionGroup)
-		params.CollisionGroup = strings.clone(vm.ArgString(L, value_index))
+		params.CollisionGroup = replacement
 	case:
 		return false
 	}
@@ -214,9 +215,10 @@ raycast_params_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string
 
 raycast_params_destroy :: proc(value, ctx: rawptr) {
 	params := cast(^RaycastParams)value
-	delete(params.FilterDescendantsInstances)
-	delete(params.ExcludeInstances)
-	delete(params.IncludeInstances)
+	L := vm.FinalizingState()
+	release_instance_references(L, &params.FilterDescendantsInstances)
+	release_instance_references(L, &params.ExcludeInstances)
+	release_instance_references(L, &params.IncludeInstances)
 	delete(params.CollisionGroup)
 	free(params)
 }
@@ -240,6 +242,17 @@ Push_RaycastParams :: proc(L: ^vm.State, registry: ^Registry, params: RaycastPar
 }
 
 Push_RaycastResult :: proc(L: ^vm.State, registry: ^Registry, result: RaycastResult) {
+	result := result
+	if vm.ActorHost(L) != nil && registry.instance_handle_push_object != nil {
+		// The instance's own reference is only good in the main VM.
+		result.InstanceRef = 0
+		if result.ObjectRef != nil {
+			registry.instance_handle_push_object(L, result.ObjectRef)
+			result.InstanceRef = vm.RetainValue(L)
+			result.OwnsReference = true
+			vm.Pop(L)
+		}
+	}
 	push_value(L, &registry.raycast_result, result)
 }
 
@@ -266,7 +279,11 @@ raycast_result_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> boo
 }
 
 raycast_result_destroy :: proc(value, ctx: rawptr) {
-	free(cast(^RaycastResult)value)
+	result := cast(^RaycastResult)value
+	if L := vm.FinalizingState(); result.OwnsReference && L != nil {
+		vm.ReleaseValue(L, result.InstanceRef)
+	}
+	free(result)
 }
 
 RaycastResult_Luau_Binding :: proc() -> vm.Userdata_Binding {

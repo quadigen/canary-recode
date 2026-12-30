@@ -65,6 +65,7 @@ Model_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Obje
 }
 
 Model_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
+	Pose_Preview_Clear(object.signal_registry, object)
 	Object_Destroy(object)
 	free(cast(^Model)object)
 }
@@ -286,6 +287,7 @@ model_get :: proc(
 		vm.PushUserdataMethod(L, key)
 	case "MakeJoints",
 	     "PivotTo",
+	     "PreviewPose",
 	     "GetPivot",
 	     "GetBoundingBox",
 	     "GetExtentsSize",
@@ -411,6 +413,8 @@ model_namecall :: proc(
 		frame := datatypes.Arg_CFrame(L, 2, datatype_registry)
 		model_set_pivot(model, datatypes.CFrame_Mul_CFrame(frame, part.pivot_offset))
 		return 0, true
+	case "PreviewPose":
+		return pose_preview_namecall(L, model, datatype_registry)
 	case "PivotTo":
 		model_set_pivot(cast(^Model)object, datatypes.Arg_CFrame(L, 2, datatype_registry))
 		return 0, true
@@ -495,6 +499,7 @@ Register_Model :: proc(registry: ^Registry) {
 			"GetPersistentPlayers",
 			"MakeJoints",
 			"PivotTo",
+			"PreviewPose",
 			"GetPivot",
 			"GetBoundingBox",
 			"GetExtentsSize",

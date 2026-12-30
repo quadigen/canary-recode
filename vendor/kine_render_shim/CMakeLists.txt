@@ -428,6 +428,7 @@ if(KINE_WITH_FILAMENT)
         src/kine_image_surface.cpp
         src/kine_image_webp.cpp
         $<$<BOOL:${KINE_ASSIMP_TARGET}>:src/kine_mesh_import.cpp>
+        $<$<BOOL:${EMSCRIPTEN}>:src/kine_memory_files.cpp>
         ${kine_default_GEN_CPP}
         ${kine_default_fade_GEN_CPP}
         ${kine_neon_fade_GEN_CPP}

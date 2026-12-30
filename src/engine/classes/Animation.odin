@@ -20,6 +20,22 @@ Animation :: struct {
 	sequence:     ^Object,
 }
 
+// The keyframes this animation plays. Without a Source it is the KeyframeSequence
+// inside it, which also brings back animations from projects saved before Source was.
+Animation_Sequence :: proc(anim: ^Animation) -> ^Object {
+	if anim == nil {return nil}
+	if Animation_Is_Live(anim.object.signal_registry, "KeyframeSequence", anim.sequence) {
+		return anim.sequence
+	}
+	if anim.clip_name != "" || anim.animation_id != "" {return nil}
+	for child in anim.object.children {
+		if child != nil && !child.destroyed && Is_A_Class(child, &KeyframeSequence_Class) {
+			return child
+		}
+	}
+	return nil
+}
+
 animation_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
 	anim := new(Animation)
 	anim.object = Object_Init(&Animation_Class, "Animation")
@@ -52,8 +68,8 @@ animation_get :: proc(
 	case "Priority":
 		Animation_Push_Priority(L, enum_registry, anim.priority)
 	case "Source":
-		if Animation_Is_Live(object.signal_registry, "KeyframeSequence", anim.sequence) {
-			Push_Object(L, anim.sequence)
+		if sequence := Animation_Sequence(anim); sequence != nil {
+			Push_Object(L, sequence)
 		} else {vm.PushNil(L)}
 	case:
 		return false
@@ -75,11 +91,13 @@ animation_set :: proc(
 		if value < 0 || value > 100000 {return false}
 		anim.clip_index = i32(value)
 	case "ClipName":
+		replacement := strings.clone(vm.ArgString(L, index))
 		delete(anim.clip_name)
-		anim.clip_name = strings.clone(vm.ArgString(L, index))
+		anim.clip_name = replacement
 	case "AnimationId":
+		replacement := strings.clone(vm.ArgString(L, index))
 		delete(anim.animation_id)
-		anim.animation_id = strings.clone(vm.ArgString(L, index))
+		anim.animation_id = replacement
 	case "Looped":
 		anim.looped = vm.ArgBoolean(L, index)
 	case "Priority":
@@ -211,8 +229,8 @@ Animation_Find_Clip :: proc(mesh: ^kineffi.KineFilamentMesh, anim: ^Animation) -
 Animation_Resolve_Clip :: proc(a: ^Animator, anim: ^Animation) -> i32 {
 	mesh := a.native_mesh
 	if mesh == nil || anim == nil {return -1}
-	if Animation_Is_Live(anim.object.signal_registry, "KeyframeSequence", anim.sequence) {
-		return Animation_Compile_Sequence(mesh, anim.sequence)
+	if sequence := Animation_Sequence(anim); sequence != nil {
+		return Animation_Compile_Sequence(mesh, sequence)
 	}
 	if anim.animation_id == "" {return Animation_Find_Clip(mesh, anim)}
 	if a.imported_sources == nil {a.imported_sources = make(map[string]Animation_Import_Range)}

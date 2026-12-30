@@ -1,6 +1,7 @@
 package main
 
 import engine_runtime "../src/engine/runtime"
+import kineffi "../src/engine/bindings"
 import services "../src/engine/services"
 import target "../src/engine/target"
 import vm "../src/engine/vm"
@@ -108,6 +109,36 @@ find_browser :: proc() -> string {
 	return ""
 }
 
+start_browser :: proc(
+	browser, profile, url: string,
+	log_file: ^os.File,
+	extra_flag: string,
+) -> (
+	os.Process,
+	os.Error,
+) {
+	return os.process_start(
+		{
+			command = {
+				browser,
+				"--headless=new",
+				extra_flag,
+				"--ignore-certificate-errors",
+				"--allow-file-access-from-files",
+				"--disable-gpu",
+				"--no-first-run",
+				"--no-default-browser-check",
+				"--enable-logging=stderr",
+				"--v=0",
+				fmt.tprintf("--user-data-dir=%s", profile),
+				url,
+			},
+			stdout = log_file,
+			stderr = log_file,
+		},
+	)
+}
+
 build_harness :: proc(app_js: string) -> (string, bool) {
 	start := strings.index(app_js, "const sockets = new Map();")
 	if start < 0 {return "", false}
@@ -123,6 +154,12 @@ main :: proc() {
 	browser := find_browser()
 	if browser == "" {
 		fmt.println("SKIP browser WebRTC: no Chromium found")
+		fmt.println("REPLICATION_BROWSER_WEBRTC_SMOKE_PASSED")
+		return
+	}
+	if !kineffi.Kine_Rtc_Available() {
+		// Optional at run time: without it browser clients stay on the WebSocket.
+		fmt.println("SKIP browser WebRTC: this build or computer has no libdatachannel")
 		fmt.println("REPLICATION_BROWSER_WEBRTC_SMOKE_PASSED")
 		return
 	}
@@ -180,26 +217,16 @@ assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39471, { tl
 	profile := fmt.tprintf("%s/kine_browser_profile", directory)
 	log_file, log_err := os.create(log_path)
 	assert(log_err == nil)
-	child, start_err := os.process_start(
-		{
-			command = {
-				browser,
-				"--headless=new",
-				"--ignore-certificate-errors",
-				"--allow-file-access-from-files",
-				"--disable-gpu",
-				"--no-first-run",
-				"--no-default-browser-check",
-				"--enable-logging=stderr",
-				"--v=0",
-				fmt.tprintf("--user-data-dir=%s", profile),
-				url,
-			},
-			stdout = log_file,
-			stderr = log_file,
-		},
-	)
+	child, start_err := start_browser(browser, profile, url, log_file, "--headless=new")
 	assert(start_err == nil, "could not start Chromium")
+	// Ubuntu 24.04 blocks Chromium's sandbox for builds that have no AppArmor profile,
+	// like the one on GitHub's runners. The page is our own local file.
+	if state, wait_err := os.process_wait(child, 3 * time.Second); wait_err == nil && state.exited {
+		output, _ := os.read_entire_file(log_path, context.temp_allocator)
+		assert(strings.contains(string(output), "No usable sandbox"), string(output))
+		child, start_err = start_browser(browser, profile, url, log_file, "--no-sandbox")
+		assert(start_err == nil, "could not start Chromium without its sandbox")
+	}
 
 	started := time.tick_now()
 	result := ""
@@ -225,6 +252,8 @@ assert(game:GetService("ReplicatorService"):StartServer("127.0.0.1", 39471, { tl
 		}
 		if time.tick_since(started) > 40 * time.Second {
 			_ = os.process_kill(child)
+			output, _ := os.read_entire_file(log_path, context.temp_allocator)
+			fmt.eprintln(string(output))
 			panic("the browser never reported a result")
 		}
 		time.sleep(5 * time.Millisecond)

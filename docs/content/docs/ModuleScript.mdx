@@ -30,7 +30,8 @@ print(Config.MaxPlayers)
 
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
-| `Source` | `string` | Read/write | `""` | The Luau source. Assigning it clears the cached module result. |
+| `Source` | `string` | Read/write | `""` | The source code. Assigning it clears the cached module result. |
+| `Language` | `string` | Read/write | `"Luau"` | The language of `Source`. Other languages come from [native extensions](/docs/native-sdk/script-languages). |
 
 `ModuleScript` has no `Enabled` or `RunContext` property, because it doesn't run on a schedule and doesn't belong to one side of the game by itself.
 
@@ -50,6 +51,12 @@ end
 ```
 
 Wrap `require()` in `pcall()` when the module might fail, for example when it depends on content that may be missing.
+
+## Connections in a module
+
+Connections and threads that a module starts while it loads belong to the module. They keep running after the script that required it is destroyed, except in an [Actor](/docs/guides/parallel-luau), where they stop with the Actor.
+
+Connections and threads that start inside a module's function belong to the script that calls the function, and [stop with that script](/docs/Script#what-stops-with-a-script).
 
 ## Organizing modules
 

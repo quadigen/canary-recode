@@ -838,6 +838,7 @@ add_executable(
 )
 target_link_libraries(kine_skia_rtl_smoke PRIVATE kine_skia)
 if(UNIX AND NOT APPLE AND NOT ANDROID)
+    target_link_libraries(kine_skia_rtl_smoke PRIVATE GL)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(KINE_FONTCONFIG QUIET IMPORTED_TARGET fontconfig)
@@ -848,6 +849,48 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
 endif()
 set_target_properties(
     kine_skia_rtl_smoke
+    PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+)
+
+add_executable(
+    kine_skia_squircle_clip_smoke EXCLUDE_FROM_ALL
+    "${CMAKE_CURRENT_LIST_DIR}/../../tests/skia_squircle_clip_smoke.cpp"
+)
+target_link_libraries(kine_skia_squircle_clip_smoke PRIVATE kine_skia)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    target_link_libraries(kine_skia_squircle_clip_smoke PRIVATE GL)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(KINE_FONTCONFIG QUIET IMPORTED_TARGET fontconfig)
+        if(TARGET PkgConfig::KINE_FONTCONFIG)
+            target_link_libraries(kine_skia_squircle_clip_smoke PRIVATE PkgConfig::KINE_FONTCONFIG)
+        endif()
+    endif()
+endif()
+set_target_properties(
+    kine_skia_squircle_clip_smoke
+    PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+)
+
+add_executable(
+    kine_skia_picture_cache_smoke EXCLUDE_FROM_ALL
+    "${CMAKE_CURRENT_LIST_DIR}/../../tests/skia_picture_cache_smoke.cpp"
+)
+target_link_libraries(kine_skia_picture_cache_smoke PRIVATE kine_skia)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    target_link_libraries(kine_skia_picture_cache_smoke PRIVATE GL)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(KINE_FONTCONFIG QUIET IMPORTED_TARGET fontconfig)
+        if(TARGET PkgConfig::KINE_FONTCONFIG)
+            target_link_libraries(kine_skia_picture_cache_smoke PRIVATE PkgConfig::KINE_FONTCONFIG)
+        endif()
+    endif()
+endif()
+set_target_properties(
+    kine_skia_picture_cache_smoke
     PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
 )

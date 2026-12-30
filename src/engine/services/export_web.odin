@@ -140,14 +140,7 @@ export_web_page_icon :: proc(
 	strings.write_string(&builder, rest)
 	fmt.sbprintf(&builder, "  <meta name=\"kinemium-game\" content=\"%s\">\n", WEB_GAME_PAYLOAD)
 
-	body, _ := strings.replace(
-		html[head_end:],
-		"<strong>Kinemium Client</strong>",
-		fmt.tprintf("<strong>%s</strong>", export_html_escape(title, context.temp_allocator)),
-		1,
-		context.temp_allocator,
-	)
-	strings.write_string(&builder, body)
+	strings.write_string(&builder, html[head_end:])
 	return strings.to_string(builder)
 }
 

@@ -1,13 +1,13 @@
 ---
 title: Parallel Luau
-description: Use Actors to organize work, switch between execution phases, and send messages between scripts.
+description: Use Actors to run Luau on several CPU cores, switch between execution phases, and send messages between scripts.
 ---
 
 Some scripts spend most of their time working out what to do before they actually change anything in the game. Think of an NPC deciding where to move, or a terrain generator calculating a height map.
 
-Parallel Luau gives you a way to keep that work separate from changes to the world. You do this by placing scripts inside [Actors](/docs/Actor) and choosing when they run in the serial or parallel phase.
+Parallel Luau lets you run that work on several CPU cores at once. You do this by placing scripts inside [Actors](/docs/Actor) and choosing when they run in the serial or parallel phase.
 
-> Actor callbacks run in the parallel phase one at a time; they don't execute concurrently with one another. Use this phase to separate work from serial world updates, not to run multiple Luau calculations across CPU cores.
+> Every Actor has a Luau VM of its own, and different Actors run side by side in the parallel phase. The scripts inside one Actor still take turns. Split heavy work over several Actors to make it faster.
 
 ## Your first Actor
 
@@ -36,7 +36,7 @@ task.synchronize()
 actor:SetAttribute("Height", height)
 ```
 
-When the script starts, it's running in serial. Calling `task.desynchronize()` yields until the next worker phase, where the calculation runs on a background OS thread. Once the calculation is finished, `task.synchronize()` yields until the script can resume in the serial phase and save the result. The current scheduler runs ready Actor callbacks one at a time on that worker; it does not run multiple Actor VMs concurrently.
+When the script starts, it's running in serial. Calling `task.desynchronize()` yields until the next worker phase, where the calculation runs on a background OS thread. Once the calculation is finished, `task.synchronize()` yields until the script can resume in the serial phase and save the result. Other Actors that are ready run at the same time, each on a thread of its own, up to the number of CPU cores.
 
 You can use `script:GetActor()` even if there are folders between the script and its Actor. It returns the nearest ancestor Actor, or `nil` if there isn't one.
 
@@ -92,7 +92,32 @@ You can bind more than one topic to an Actor. Messages sent to a topic that hasn
 
 Only scripts inside the receiving Actor can bind its topics, and binding must happen in serial. Both binding methods return a connection, which you can disconnect when you no longer need it.
 
-Actors don't isolate data: scripts share module results and mutable tables or buffers. Passing a table or buffer in a message doesn't give the receiver an independent copy. Prefer simple values such as numbers and strings when dividing up work.
+A table or buffer in a message is copied, so the receiver can change it without affecting the sender. Copying takes time, so send what the work needs and not more.
+
+## What Actors share
+
+Scripts in the same Actor share data as usual. Nothing written in Luau is shared between an Actor and the scripts outside it, because each has a VM of its own:
+
+| Data | Between Actors |
+| --- | --- |
+| Instances, properties, attributes and tags | Shared. Every script sees the same game. |
+| `SharedTable` | Shared, and can be written in either phase. |
+| Messages, event arguments and BindableFunction values | Copied, including tables and buffers. Metatables are left out. |
+| Functions passed in a message, event or BindableFunction | Run in the VM they came from, and only in serial. |
+| `_G` and `shared` | Each Actor has its own. |
+| The result of `require()` | Each Actor loads the module for itself, once. |
+
+This matters most for modules that keep state. A module that holds a score table gives every Actor its own table, so a change in one doesn't show in another. Keep such state in a [SharedTable](/docs/datatypes/sharedtable), in attributes, or in one place that other scripts send messages to:
+
+```lua
+local registry = game:GetService("SharedTableRegistry")
+local scores = registry:GetSharedTable("Scores")
+
+task.desynchronize()
+SharedTable.increment(scores, "Hits", 1)
+```
+
+An Actor that runs scripts takes about 250 KB of memory and a fraction of a millisecond to start. A few dozen Actors that each handle many objects work better than one Actor for every object.
 
 ## Connecting to events
 
@@ -120,6 +145,8 @@ Call `ConnectParallel()` while in serial, from a script inside an Actor. Its cal
 A regular `Connect()` or `Once()` callback starts in serial. If you're waiting for a signal with `Wait()`, the script resumes in the phase it was waiting in. Disconnect a connection in serial.
 
 ## What you can access in parallel
+
+Luau calculations, SharedTables, world queries, and reading parts, models, attachments, and value objects run side by side in every Actor. The other operations below are safe too, but only one Actor at a time can be inside one, so keep them out of your busiest loops.
 
 Not every engine API can be used in both phases. An unsupported read, write, or method call raises an error rather than automatically moving your script back to serial.
 
@@ -226,6 +253,6 @@ You can also read the values of common value objects, selected Player properties
 
 ## Where to go next
 
-Use Actors to organize calculations and keep them separate from world updates. Adding more Actors doesn't make Luau work run concurrently or guarantee better performance.
+Start with as many Actors as the work divides into naturally, then measure. More Actors than CPU cores don't make the parallel phase faster, and very small jobs can cost more to hand out than to run.
 
 If your work is already suited to GPU calculations, see [Procedural images and GPU compute](/docs/guides/procedural-images-and-gpu). For terrain generation, see [Terrain and environment](/docs/guides/terrain-and-environment).

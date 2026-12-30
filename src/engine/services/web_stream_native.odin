@@ -105,7 +105,7 @@ web_stream_finish :: proc(
 	web_stream_cleanup(client)
 	if error_message != "" {
 		if client.errored != nil {
-			vm.PushInteger(L, i64(status))
+			vm.PushNumber(L, f64(status))
 			vm.PushString(L, error_message)
 			signals.Fire(L, client.errored, 2)
 			vm.Pop(L, 2)
@@ -264,7 +264,7 @@ web_stream_step_connect :: proc(client: ^WebStreamClient, L: ^vm.State) {
 	}
 	client.state = .Open
 	if client.opened != nil {
-		vm.PushInteger(L, i64(status))
+		vm.PushNumber(L, f64(status))
 		vm.PushBytes(L, client.headers[:])
 		signals.Fire(L, client.opened, 2)
 		vm.Pop(L, 2)

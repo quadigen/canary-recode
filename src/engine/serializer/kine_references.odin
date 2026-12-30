@@ -262,11 +262,16 @@ reader_apply_pending :: proc(r: ^Reader, L: ^vm.State, registry: ^classes.Regist
 				target = r.saved_ids[value.target_id]
 				if target == nil {continue}
 			}
-			datatypes.Push_InstanceHandle(
-				L,
-				registry.datatypes,
-				datatypes.InstanceHandle_From_Object_Ptr(registry.datatypes, target),
-			)
+			if !value.attribute && property_is_handle_reference(value.object, value.key) {
+				if target == nil {continue}
+				classes.Push_Object(L, target)
+			} else {
+				datatypes.Push_InstanceHandle(
+					L,
+					registry.datatypes,
+					datatypes.InstanceHandle_From_Object_Ptr(registry.datatypes, target),
+				)
+			}
 		case .Editable:
 			object := reader_find_editable(r, L, registry, value)
 			if object == nil {continue}

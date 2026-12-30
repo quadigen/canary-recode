@@ -125,48 +125,44 @@ Decal_Load_Native_Texture :: proc(
 		return nil
 	}
 
-	when ODIN_OS == .JS {
-		return nil
-	} else {
-		width, height, channels: c.int
-		pixels: [^]u8
-		if data, found := Texture_Resolve_Bytes(texture); found && len(data) > 0 {
-			pixels = image.load_from_memory(
-				raw_data(data),
-				c.int(len(data)),
-				&width,
-				&height,
-				&channels,
-				4,
-			)
-		} else {
-			path := assetstore.Resolve_C_Path(texture)
-			defer delete(path)
-			if path == nil {
-				assetstore.Report_Missing_Asset(texture, subject)
-				return nil
-			}
-			pixels = image.load(path, &width, &height, &channels, 4)
-		}
-
-		if pixels == nil {
-			return nil
-		}
-
-		defer image.image_free(pixels)
-
-		if width <= 0 || height <= 0 {
-			return nil
-		}
-
-		return kineffi.Kine_Filament_CreateTexFromPixels(
-			renderer.Filament,
-			i32(width),
-			i32(height),
-			i32(width) * 4,
-			pixels,
+	width, height, channels: c.int
+	pixels: [^]u8
+	if data, found := Texture_Resolve_Bytes(texture); found && len(data) > 0 {
+		pixels = image.load_from_memory(
+			raw_data(data),
+			c.int(len(data)),
+			&width,
+			&height,
+			&channels,
+			4,
 		)
+	} else {
+		path := assetstore.Resolve_C_Path(texture)
+		defer delete(path)
+		if path == nil {
+			assetstore.Report_Missing_Asset(texture, subject)
+			return nil
+		}
+		pixels = image.load(path, &width, &height, &channels, 4)
 	}
+
+	if pixels == nil {
+		return nil
+	}
+
+	defer image.image_free(pixels)
+
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+
+	return kineffi.Kine_Filament_CreateTexFromPixels(
+		renderer.Filament,
+		i32(width),
+		i32(height),
+		i32(width) * 4,
+		pixels,
+	)
 }
 
 decal_in_workspace :: proc(object: ^Object) -> bool {

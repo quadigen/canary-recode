@@ -22,6 +22,8 @@ Character_Ride :: struct {
 	up:          datatypes.Vector3,
 	moved:       datatypes.Vector3,
 	velocity:    datatypes.Vector3,
+	shown:       datatypes.CFrame, // Where the ground was drawn last frame.
+	shown_valid: bool,
 	tilts:       bool,
 	seated:      bool,
 	unconfirmed: bool,

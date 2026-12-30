@@ -48,6 +48,12 @@ index: map[string]int
 path_files: map[string]int
 project_root: string
 
+Model_Companions :: struct {
+	names: [dynamic]string,
+	files: int,
+}
+model_companions: map[string]Model_Companions
+
 
 missing_reported: map[string]bool
 
@@ -197,7 +203,10 @@ Register_As :: proc(id: string, data: []u8, path: string, kind: Asset_Kind) -> b
 		same := bytes_equal(existing.bytes, data)
 		delete(data)
 		if kind != .Path_File {return same}
-		return same && existing.kind == kind && existing.path == path
+		if !same || existing.kind != kind || existing.path != path {return false}
+		// A file changed back to earlier contents must win over the version between.
+		path_files[existing.path] = index[existing.id]
+		return true
 	}
 	store(id, path, kind, data)
 	return true
@@ -224,6 +233,13 @@ store :: proc(id, path: string, kind: Asset_Kind, data: []u8) {
 }
 
 
+companions_forget :: proc(id: string) {
+	key, known := delete_key(&model_companions, id)
+	for name in known.names {delete(name)}
+	delete(known.names)
+	delete(key)
+}
+
 Clear :: proc() {
 	for &entry in assets {
 		delete(entry.id)
@@ -239,6 +255,9 @@ Clear :: proc() {
 	index = nil
 	delete(path_files)
 	path_files = nil
+	for len(model_companions) > 0 {
+		for id in model_companions {companions_forget(id); break}
+	}
 
 	Clear_Missing_Asset_Reports()
 }
@@ -268,6 +287,36 @@ Find_Path_File :: proc(path: string) -> (^Asset, bool) {
 	position, found := path_files[key]
 	if !found {return nil, false}
 	return &assets[position], true
+}
+
+// Is_Exported_Project_File reports whether a finished game may carry a project
+// file. Scripts travel as bytecode, and hidden files, saves and project
+// descriptions are of no use to a player. A client also gets no server files.
+Is_Exported_Project_File :: proc(uri: string, client: bool) -> bool {
+	path, valid := Project_Asset_Path(uri)
+	if !valid {return false}
+	pieces := path
+	parent, name: string
+	depth := 0
+	for piece in strings.split_iterator(&pieces, "/") {
+		if piece[0] == '.' {return false}
+		parent, name = name, piece
+		depth += 1
+		if client && len(pieces) > 0 && (piece == "server" || piece == "serverstorage") {
+			first := path[:strings.index_byte(path, '/')]
+			if depth == 2 && (first == "assets" || first == "scripts") {return false}
+			if depth == 3 && first == "scenes" {return false}
+		}
+	}
+	if strings.has_suffix(name, ".project.json") {return false}
+	if depth == 1 && name == "game-settings.json" {return false}
+	extension := extension_of(name)
+	defer delete(extension)
+	switch extension {
+	case "lua", "luau", "kine":
+		return false
+	}
+	return true
 }
 
 Set_Project_Root :: proc(path: string) {
@@ -302,6 +351,14 @@ resolve_embedded_id :: proc(value: string) -> (string, bool) {
 	return "", false
 }
 
+
+// Find_Project_Sibling finds a bundled project file next to another one.
+Find_Project_Sibling :: proc(project_uri, relative: string) -> (^Asset, bool) {
+	if !strings.has_prefix(project_uri, PROJECT_ASSET_SCHEME) {return nil, false}
+	key := owned_tprintf("%s%s", project_uri[:strings.last_index_byte(project_uri, '/') + 1], relative)
+	defer delete(key)
+	return Find_Path_File(key)
+}
 
 Resolve_Bytes :: proc(uri: string) -> (data: []u8, found: bool) {
 	id, embedded := resolve_embedded_id(uri)
@@ -400,6 +457,20 @@ Clear_Missing_Asset_Reports :: proc() {
 }
 
 
+// Loads_From_Folder reports whether a model refers to files next to it, such as
+// the buffers of a .gltf or the textures of an .obj. Its own bytes are not
+// enough then, so it has to be loaded from the path that Resolve_Path gives.
+Loads_From_Folder :: proc(uri: string) -> bool {
+	id, embedded := resolve_embedded_id(uri)
+	if !embedded {
+		extension := extension_of(uri)
+		defer delete(extension)
+		return extension == "gltf"
+	}
+	entry, published := Find(id)
+	return published && model_needs_folder(entry)
+}
+
 Format_Hint :: proc(uri: string) -> string {
 	path := uri
 	if id, embedded := resolve_embedded_id(uri); embedded {
@@ -429,6 +500,9 @@ Is_Ugc_File_Path :: proc(path: string) -> bool {
 	if Is_Texture_Extension(ext) || Is_Mesh_Extension(ext) {return true}
 	switch ext {
 	case "svg",
+	     "aseprite",
+	     "cube",
+	     "ies",
 	     "wav",
 	     "mp3",
 	     "ogg",

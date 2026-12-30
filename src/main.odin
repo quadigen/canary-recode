@@ -25,8 +25,6 @@ Runtime_Render_Context :: struct {
 	environment:            ^engine_runtime.Environment,
 	vm_state:               ^vm.VM,
 	playtest_tree_dir:      string,
-	// CLI render flags (--vsync/--no-vsync/--max-fps) and export payload
-	// defaults. Scripts override both through RenderSettings.
 	cli_vsync:              bool,
 	cli_vsync_given:        bool,
 	cli_max_fps:            int,
@@ -186,8 +184,6 @@ runtime_render_settings :: proc(ctx: ^Runtime_Render_Context) -> ^services.Rende
 	return services.Render_Settings_Service(&ctx.environment.services)
 }
 
-// Effective VSync priority: script (RenderSettings) > CLI flag > editor
-// setting > export payload default > KINE_VULKAN_PRESENT env > off.
 runtime_vsync_enabled :: proc(user_data: rawptr) -> bool {
 	ctx := cast(^Runtime_Render_Context)user_data
 	if ctx == nil {return false}
@@ -347,7 +343,7 @@ runtime_frame_limit_fps :: proc(user_data: rawptr) -> int {
 		if cap_fps <= 0 || cap_fps > 30 {return 30}
 	}
 	when #config(KINE_ANDROID, false) {
-		if cap_fps <= 0 && !target.is_editor() {return MOBILE_DEFAULT_FPS}
+		if cap_fps < 0 || (cap_fps == 0 && !target.is_editor()) {return MOBILE_DEFAULT_FPS}
 	}
 	return cap_fps > 0 ? cap_fps : 0
 }
@@ -541,10 +537,17 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 			return false
 		}
 	}
-	profiling.set_tracking_default(target.is_editor() || options.playtest)
+	// Tracking records every script allocation, which makes scripts that create tables,
+	// strings or datatypes two to three times slower. The profiler turns it on in a
+	// playtest when it is opened.
+	profiling.set_tracking_default(target.is_editor())
 	script_vm := vm.New()
 	services.Log_Pause_On_Playtest_Error(options.playtest && options.pause_on_error)
-	if !audio.init() {
+	audio_period: u32 = 0
+	when #config(KINE_ANDROID, false) {
+		if target.is_editor() && !options.playtest {audio_period = 40}
+	}
+	if !audio.init(audio_period) {
 		return false
 	}
 	defer audio.shutdown()
@@ -667,6 +670,12 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 				render_context.vm_state.L,
 				render_context.environment.services.data_model,
 			)
+			when ODIN_OS != .JS {
+				services.DataStore_Flush(
+					&render_context.environment.services,
+					render_context.vm_state.L,
+				)
+			}
 			engine_runtime.Game_Unload(&render_context.environment.game_library)
 			vm.Close(render_context.vm_state)
 		},
@@ -700,6 +709,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 	}
 
 	target.set_playtest(options.playtest)
+	services.Log_Plain_Output(options.playtest_terminal)
 	vm.AddGlobal_Boolean(&script_vm, "IsPlaytest", options.playtest)
 	vm.AddGlobal_String(&script_vm, "ProjectPath", options.project)
 	vm.PushLightUserdata(script_vm.L, &environment.services)
@@ -763,7 +773,13 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		if !load_game_map(&environment, &script_vm, options) {
 			return false
 		}
-	} else if target.is_client() && !load_client_asset_bundle() {
+		if target.is_client() {
+			services.Shipped_Scripts_Collect(
+				&environment.classes,
+				&environment.services.data_model.object,
+			)
+		}
+	} else if target.is_client() && !load_client_asset_bundle(&environment, script_vm.L) {
 		return false
 	}
 
@@ -806,6 +822,15 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 	if options.singleplayer || options.standalone {
 		services.CharacterService_Load_Local_Player(&environment.services)
 	}
+	if options.script != "" &&
+	   !cli_script_start_file(
+			   &environment,
+			   &script_vm,
+			   options.script,
+			   options.script_arguments,
+		   ) {
+		return false
+	}
 
 	if target.is_server() {
 		object := services.Ensure_Service(&environment.services, "ReplicatorService")
@@ -829,6 +854,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 					   options.address,
 					   options.port,
 					   .Client,
+					   options.username if options.username_given else "",
 				   ) {
 				fmt.eprintf("Could not connect to %s:%d\n", options.address, options.port)
 				return false
@@ -1174,8 +1200,9 @@ main :: proc() {
 
 	crash.scrub_process_strings()
 
-	for arg in os.args[min(1, len(os.args)):] {
-		if arg == "--version" {
+	for arg, index in os.args[min(1, len(os.args)):] {
+		if arg == "--" {break}
+		if arg == "--version" || (index == 0 && arg == "version") {
 			fmt.println(globals.RUNTIME_VERSION_DISPLAY)
 			return
 		}
@@ -1196,8 +1223,7 @@ main :: proc() {
 		}
 	}
 
-	options, options_ok := startup_options()
-	if !options_ok {os.exit(1)}
+	options := cli_startup_options()
 
 	target.set_mode(options.mode)
 	install_crash_reporting(options)

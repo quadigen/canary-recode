@@ -9,6 +9,7 @@ import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
 import "core:math"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -30,6 +31,8 @@ step_pair :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 	}
 }
 

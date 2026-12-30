@@ -78,8 +78,6 @@ terrain_region_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> boo
 terrain_region_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i32, bool) {
 	switch method {
 	case "Destroy":
-		// TerrainRegion has no native resources beyond its own slices, which the
-		// userdata destructor frees.
 		return 0, true
 	}
 	return 0, false
@@ -88,6 +86,15 @@ terrain_region_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string
 terrain_region_string :: proc(value, ctx: rawptr) -> string {
 	region := cast(^TerrainRegion)value
 	return fmt.tprintf("TerrainRegion(%d, %d, %d)", region.size.X, region.size.Y, region.size.Z)
+}
+
+terrain_region_clone :: proc(region: TerrainRegion) -> TerrainRegion {
+	result := region
+	result.materials = make([]i64, len(region.materials))
+	copy(result.materials, region.materials)
+	result.occupancy = make([]f32, len(region.occupancy))
+	copy(result.occupancy, region.occupancy)
+	return result
 }
 
 terrain_region_destroy :: proc(value, ctx: rawptr) {

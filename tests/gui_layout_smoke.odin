@@ -1042,6 +1042,59 @@ assert(SYNCHRONOUS_SCROLL.AbsoluteCanvasSize.Y == 50, "scroll canvas height did 
 		"gui_layout_synchronous_read_regression",
 	)
 
+	// A group that is taller than the visible part of its list must keep its full
+	// height, or the next group is drawn over its last rows.
+	run_script(
+		&script_vm,
+		`
+local screen = Instance.new("ScreenGui")
+local function group(parent, order, rows)
+	local frame = Instance.new("Frame", parent)
+	frame.Name = "Group" .. order
+	frame.LayoutOrder = order
+	frame.Size = UDim2.fromScale(1, 0)
+	frame.AutomaticSize = Enum.AutomaticSize.Y
+	Instance.new("UIListLayout", frame)
+	for index = 1, rows do
+		local row = Instance.new("Frame", frame)
+		row.Name = "Row" .. index
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, 0, 0, 40)
+	end
+	return frame
+end
+local function list(automatic, canvas)
+	local scroll = Instance.new("ScrollingFrame", screen)
+	scroll.Size = UDim2.fromOffset(200, 100)
+	scroll.AutomaticCanvasSize = automatic
+	scroll.CanvasSize = canvas
+	local layout = Instance.new("UIListLayout", scroll)
+	layout.Padding = UDim.new(0, 10)
+	return scroll, group(scroll, 1, 5), group(scroll, 2, 2)
+end
+TALL_SCROLL, TALL_GROUP, TALL_NEXT = list(Enum.AutomaticSize.Y, UDim2.new())
+FIXED_SCROLL, FIXED_GROUP, FIXED_NEXT = list(Enum.AutomaticSize.None, UDim2.fromOffset(0, 400))
+PLAIN = Instance.new("Frame", screen)
+PLAIN.Size = UDim2.fromOffset(200, 100)
+PLAIN_GROUP = group(PLAIN, 1, 5)
+`,
+		"gui_layout_tall_group_setup",
+	)
+	classes.Update_GUI_Layout(&environment.classes, 800, 600)
+	classes.Update_GUI_Layout(&environment.classes, 800, 600)
+	run_script(
+		&script_vm,
+		`
+assert(TALL_GROUP.AbsoluteSize.Y == 200, "a tall group was cut to the visible height: " .. TALL_GROUP.AbsoluteSize.Y)
+assert(TALL_NEXT.AbsolutePosition.Y == 210, "the next group overlaps a tall group")
+assert(TALL_SCROLL.AbsoluteCanvasSize.Y == 290)
+assert(FIXED_GROUP.AbsoluteSize.Y == 200, "a tall group was cut although the canvas has room")
+assert(FIXED_NEXT.AbsolutePosition.Y == 210)
+assert(PLAIN_GROUP.AbsoluteSize.Y == 100, "a frame that does not scroll still limits its content")
+`,
+		"gui_layout_tall_group",
+	)
+
 	vm.Close(&script_vm)
 	engine_runtime.Environment_Destroy(&environment)
 	fmt.println("GUI_LAYOUT_SMOKE_PASSED")

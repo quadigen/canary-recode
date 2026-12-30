@@ -37,6 +37,7 @@ Workspace :: struct {
 	rewind:                      Replication_Rewind_History,
 	input_replays:               Replication_Replay_Registry,
 	water_time:                  f64,
+	post_process2d_time:         f64,
 	cube_mesh:                   ^kineffi.KineFilamentMesh,
 	surface_mesh:                ^kineffi.KineFilamentMesh,
 	surface_textures:            [4]^kineffi.KineFilamentTex,
@@ -112,6 +113,15 @@ workspace_construct :: proc(
 	workspace.lod_distance = 0
 	workspace.dynamic_stream.id = WORKSPACE_STREAM_ID
 	return &workspace.object
+}
+
+// SimulatePhysics is a setting of the game. While a project is edited its parts
+// stay where they are put, whatever the setting says.
+Workspace_Simulates :: proc(workspace: ^Workspace) -> bool {
+	if workspace == nil || !workspace.simulate_physics {return false}
+	model := workspace.service.data_model
+	if model == nil || model.registry == nil {return true}
+	return !(model.registry.editing && model.registry.mode == .Editor)
 }
 
 workspace_part_mesh :: proc(
@@ -234,11 +244,12 @@ workspace_meshpart_mesh :: proc(
 	part.native_watch_epoch = classes.Mesh_Watch_Epoch()
 	part.native_watch_revision = classes.Mesh_Watch_Revision(mesh_path)
 
+	from_folder := assetstore.Loads_From_Folder(mesh_path)
 	hint := assetstore.Format_Hint(mesh_path)
 	defer delete(hint)
 
 
-	if hint != "gltf" {
+	if !from_folder {
 		if data, found := assetstore.Resolve_Bytes(mesh_path); found && len(data) > 0 {
 			if shared := classes.Shared_Mesh_Acquire(ctx, mesh_path, part.mesh_index, 0, true);
 			   shared != nil {
@@ -303,7 +314,7 @@ workspace_meshpart_mesh :: proc(
 		}
 	}
 
-	if assetstore.Is_Uri(mesh_path) && hint != "gltf" {
+	if assetstore.Is_Uri(mesh_path) && !from_folder {
 		assetstore.Report_Missing_Asset(mesh_path, "Part mesh")
 		return nil
 	}
@@ -883,6 +894,7 @@ Workspace_Part_State :: struct {
 	is_meshpart:     bool,
 	special:         ^classes.SpecialMesh,
 	special_tex:     ^kineffi.KineFilamentTex,
+	part_tex:        ^kineffi.KineFilamentTex,
 	variant:         ^classes.MaterialVariant,
 	appearance:      ^classes.SurfaceAppearance,
 	cframe:          datatypes.CFrame,
@@ -969,6 +981,13 @@ workspace_part_item :: proc(
 		draw_texture = state.special_tex
 		param3 = 1
 	}
+	if state.part_tex != nil {
+		draw_texture = state.part_tex
+		if surface_default {
+			mesh_texture = state.part_tex
+			param3 = 1
+		}
+	}
 
 	when ODIN_OS != .JS {
 		if surface_default &&
@@ -993,6 +1012,30 @@ workspace_part_item :: proc(
 		shader, shader_revision = state.variant.filament_shader, state.variant.revision
 		if shader != nil && material_kind == kineffi.KINE_MAT_FADE {
 			shader = kineffi.Kine_Filament_Shader_ResolveFade(shader)
+		}
+	}
+	when !classes.MATERIAL_SHADERS_AVAILABLE {
+		map_texture: ^classes.Material_Map_Texture
+		maps: []string
+		map_scale := f32(1)
+		if state.appearance != nil {
+			map_texture, maps = &state.appearance.map_texture, state.appearance.maps[:]
+		} else if state.variant != nil {
+			map_texture, maps = &state.variant.map_texture, state.variant.maps[:]
+			if mesh == nil || !state.is_meshpart {
+				map_scale = f32(max(size.x, size.y, size.z)) / max(state.variant.studs_per_tile, 0.01)
+			}
+		}
+		if map_texture != nil && renderer.Filament != nil {
+			if texture := classes.Material_Map_Texture_Get(
+				map_texture,
+				renderer.Filament,
+				maps[0],
+				maps[1],
+			); texture != nil {
+				draw_texture = texture
+				param3 = map_scale
+			}
 		}
 	}
 	item = kineffi.KineFilamentDrawItem {
@@ -1183,6 +1226,12 @@ workspace_build_part :: proc(
 		state.material_kind = kineffi.KINE_MAT_DEFAULT
 		state.transmission = f32(1 - part.transparency)
 		state.alpha_bits = 0
+	}
+	if is_meshpart {
+		mesh_part := cast(^classes.MeshPart)part
+		if classes.MeshPart_Shows_Texture(mesh_part, state.material_kind) {
+			state.part_tex = classes.MeshPart_Texture(mesh_part, renderer.Filament)
+		}
 	}
 	if state.variant != nil {
 		radius += f64(abs(state.variant.height_scale) + state.variant.displacement_bounds)
@@ -1911,6 +1960,8 @@ workspace_get :: proc(
 		vm.PushBoolean(L, aerodynamics != nil && aerodynamics.enabled)
 	case "SimulatePhysics", "AutoSimulate":
 		vm.PushBoolean(L, workspace.simulate_physics)
+	case "IsSimulating":
+		vm.PushBoolean(L, Workspace_Simulates(workspace))
 	case "StreamingEnabled", "StreamingTargetRadius", "StreamingMinRadius":
 		replicator := workspace_replicator(workspace)
 		if replicator == nil {return false}
@@ -2297,6 +2348,7 @@ workspace_parallel_get :: proc(
 	     "CurrentCamera",
 	     "SimulatePhysics",
 	     "AutoSimulate",
+	     "IsSimulating",
 	     "GlobalWind",
 	     "Dimension",
 	     "DistributedGameTime",

@@ -5,6 +5,7 @@ import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
 import "core:math"
+import "core:time"
 
 main :: proc() {
 	movement := classes.MovementController {
@@ -117,6 +118,8 @@ floor.Anchored = true
 	for _ in 0 ..< 180 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 	}
 	run_tuning(
 		&server_vm,
@@ -139,6 +142,7 @@ char:FindFirstChildOfClass("CharacterMotor").StepsPerSecond = 60
 	for _ in 0 ..< 90 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		time.sleep(4 * time.Millisecond)
 	}
 	run_tuning(
 		&client_vm,
@@ -160,6 +164,7 @@ assert(game:GetService("CharacterService"):Jump())
 	for _ in 0 ..< 60 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		time.sleep(4 * time.Millisecond)
 	}
 	run_tuning(
 		&client_vm,

@@ -133,13 +133,14 @@ SpecialMesh_Geometry :: proc(
 	if m.native_context != ctx {special_mesh_release(m); m.native_context = ctx}
 	if m.mesh_type == .FileMesh && !m.attempted_mesh && m.mesh_id != "" {
 		m.attempted_mesh = true
+		from_folder := assetstore.Loads_From_Folder(m.mesh_id)
 		hint := assetstore.Format_Hint(m.mesh_id)
 		defer delete(hint)
 		cache_source: string
 		cache_revision: u64
 		cache_embedded: bool
 		cache_ready := false
-		if hint != "gltf" {
+		if !from_folder {
 			if _, found := assetstore.Resolve_Bytes(m.mesh_id); found {
 				cache_source, cache_embedded, cache_ready = m.mesh_id, true, true
 			}
@@ -162,7 +163,7 @@ SpecialMesh_Geometry :: proc(
 				acquired_shared = true
 			}
 		}
-		if m.native_mesh == nil && hint != "gltf" {
+		if m.native_mesh == nil && !from_folder {
 			if data, found := assetstore.Resolve_Bytes(m.mesh_id); found && len(data) > 0 {
 				c_hint := strings.clone_to_cstring("glb" if hint == "" else hint)
 				defer delete(c_hint)
@@ -205,25 +206,23 @@ SpecialMesh_Geometry :: proc(
 			)
 		}
 	}
-	when ODIN_OS != .JS {
-		if !m.attempted_texture && m.texture_id != "" {
-			m.attempted_texture = true
-			w, h, ch: c.int
-			pixels: [^]u8
-			if data, found := Texture_Resolve_Bytes(m.texture_id); found && len(data) > 0 {
-				pixels = image.load_from_memory(raw_data(data), c.int(len(data)), &w, &h, &ch, 4)
-			} else {
-				path := assetstore.Resolve_C_Path(m.texture_id)
-				defer delete(path)
-				if path !=
-				   nil {pixels = image.load(path, &w, &h, &ch, 4)} else {assetstore.Report_Missing_Asset(m.texture_id, "SpecialMesh texture")}
-			}
-			if pixels != nil {
-				defer image.image_free(pixels)
-				if w > 0 &&
-				   h >
-					   0 {m.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(ctx, i32(w), i32(h), i32(w) * 4, pixels)}
-			}
+	if !m.attempted_texture && m.texture_id != "" {
+		m.attempted_texture = true
+		w, h, ch: c.int
+		pixels: [^]u8
+		if data, found := Texture_Resolve_Bytes(m.texture_id); found && len(data) > 0 {
+			pixels = image.load_from_memory(raw_data(data), c.int(len(data)), &w, &h, &ch, 4)
+		} else {
+			path := assetstore.Resolve_C_Path(m.texture_id)
+			defer delete(path)
+			if path !=
+			   nil {pixels = image.load(path, &w, &h, &ch, 4)} else {assetstore.Report_Missing_Asset(m.texture_id, "SpecialMesh texture")}
+		}
+		if pixels != nil {
+			defer image.image_free(pixels)
+			if w > 0 &&
+			   h >
+				   0 {m.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(ctx, i32(w), i32(h), i32(w) * 4, pixels)}
 		}
 	}
 	return m.native_mesh, m.native_texture

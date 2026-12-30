@@ -359,45 +359,42 @@ particle_emitter_builtin_effect_texture :: proc(
 	renderer: ^Renderer_Object,
 ) -> ^kineffi.KineFilamentTex {
 	if renderer == nil || renderer.Filament == nil {return nil}
-	when ODIN_OS != .JS {
-		SIZE :: 64
-		pixels := make([]u8, SIZE * SIZE * 4)
-		defer delete(pixels)
-		for y in 0 ..< SIZE {
-			for x in 0 ..< SIZE {
-				u := f64(x) / f64(SIZE)
-				v := f64(y) / f64(SIZE)
-				index := (y * SIZE + x) * 4
-				if uri == "builtin://particles/detail-cloud" {
-					wave := math.sin((u * 3 + math.sin(v * 2 * math.PI) * 0.22) * 2 * math.PI)
-					wave += math.sin((v * 4 + math.sin(u * 2 * math.PI) * 0.18) * 2 * math.PI) * 0.55
-					wave += math.cos((u + v) * 2 * math.PI * 2) * 0.25
-					alpha := u8(clamp((wave / 1.8 + 0.5) * 255, 0, 255))
-					pixels[index + 0] = 255
-					pixels[index + 1] = 255
-					pixels[index + 2] = 255
-					pixels[index + 3] = alpha
-				} else if uri == "builtin://particles/warp-simplex" {
-					angle := math.sin(u * 2 * math.PI * 3 + math.sin(v * 2 * math.PI * 2) * 0.7)
-					angleY := math.cos(v * 2 * math.PI * 3 + math.cos(u * 2 * math.PI * 2) * 0.7)
-					pixels[index + 0] = u8(clamp(127.5 + angle * 80, 0, 255))
-					pixels[index + 1] = u8(clamp(127.5 + angleY * 80, 0, 255))
-					pixels[index + 2] = 128
-					pixels[index + 3] = 255
-				} else {
-					return nil
-				}
+	SIZE :: 64
+	pixels := make([]u8, SIZE * SIZE * 4)
+	defer delete(pixels)
+	for y in 0 ..< SIZE {
+		for x in 0 ..< SIZE {
+			u := f64(x) / f64(SIZE)
+			v := f64(y) / f64(SIZE)
+			index := (y * SIZE + x) * 4
+			if uri == "builtin://particles/detail-cloud" {
+				wave := math.sin((u * 3 + math.sin(v * 2 * math.PI) * 0.22) * 2 * math.PI)
+				wave += math.sin((v * 4 + math.sin(u * 2 * math.PI) * 0.18) * 2 * math.PI) * 0.55
+				wave += math.cos((u + v) * 2 * math.PI * 2) * 0.25
+				alpha := u8(clamp((wave / 1.8 + 0.5) * 255, 0, 255))
+				pixels[index + 0] = 255
+				pixels[index + 1] = 255
+				pixels[index + 2] = 255
+				pixels[index + 3] = alpha
+			} else if uri == "builtin://particles/warp-simplex" {
+				angle := math.sin(u * 2 * math.PI * 3 + math.sin(v * 2 * math.PI * 2) * 0.7)
+				angleY := math.cos(v * 2 * math.PI * 3 + math.cos(u * 2 * math.PI * 2) * 0.7)
+				pixels[index + 0] = u8(clamp(127.5 + angle * 80, 0, 255))
+				pixels[index + 1] = u8(clamp(127.5 + angleY * 80, 0, 255))
+				pixels[index + 2] = 128
+				pixels[index + 3] = 255
+			} else {
+				return nil
 			}
 		}
-		return kineffi.Kine_Filament_CreateTexFromPixels(
-			renderer.Filament,
-			SIZE,
-			SIZE,
-			SIZE * 4,
-			raw_data(pixels),
-		)
 	}
-	return nil
+	return kineffi.Kine_Filament_CreateTexFromPixels(
+		renderer.Filament,
+		SIZE,
+		SIZE,
+		SIZE * 4,
+		raw_data(pixels),
+	)
 }
 
 particle_emitter_load_content_texture :: proc(
@@ -410,39 +407,36 @@ particle_emitter_load_content_texture :: proc(
 	   content.uri == "builtin://particles/warp-simplex" {
 		return particle_emitter_builtin_effect_texture(content.uri, renderer)
 	}
-	when ODIN_OS != .JS {
-		width, height, channels: c.int
-		pixels: [^]u8
-		if data, found := Texture_Resolve_Bytes(content.uri); found && len(data) > 0 {
-			if len(data) <= int(max(c.int)) {
-				pixels = image.load_from_memory(
-					raw_data(data),
-					c.int(len(data)),
-					&width,
-					&height,
-					&channels,
-					4,
-				)
-			}
-		} else {
-			path := assetstore.Resolve_C_Path(content.uri)
-			defer delete(path)
-			if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
+	width, height, channels: c.int
+	pixels: [^]u8
+	if data, found := Texture_Resolve_Bytes(content.uri); found && len(data) > 0 {
+		if len(data) <= int(max(c.int)) {
+			pixels = image.load_from_memory(
+				raw_data(data),
+				c.int(len(data)),
+				&width,
+				&height,
+				&channels,
+				4,
+			)
 		}
-		if pixels == nil {
-			assetstore.Report_Missing_Asset(content.uri, label)
-			return nil
-		}
-		defer image.image_free(pixels)
-		return kineffi.Kine_Filament_CreateTexFromPixels(
-			renderer.Filament,
-			i32(width),
-			i32(height),
-			i32(width) * 4,
-			pixels,
-		)
+	} else {
+		path := assetstore.Resolve_C_Path(content.uri)
+		defer delete(path)
+		if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
 	}
-	return nil
+	if pixels == nil {
+		assetstore.Report_Missing_Asset(content.uri, label)
+		return nil
+	}
+	defer image.image_free(pixels)
+	return kineffi.Kine_Filament_CreateTexFromPixels(
+		renderer.Filament,
+		i32(width),
+		i32(height),
+		i32(width) * 4,
+		pixels,
+	)
 }
 
 particle_emitter_load_effect_textures :: proc(
@@ -550,38 +544,36 @@ particle_emitter_sequence_has_effect :: proc(sequence: datatypes.NumberSequence)
 particle_emitter_load_texture :: proc(emitter: ^ParticleEmitter, renderer: ^Renderer_Object) {
 	particle_emitter_release_texture(emitter, renderer)
 	emitter.texture_context = renderer.Filament
-	when ODIN_OS != .JS {
-		width, height, channels: c.int
-		pixels: [^]u8
-		if data, found := Texture_Resolve_Bytes(emitter.texture); found && len(data) > 0 {
-			if len(data) <= int(max(c.int)) {
-				pixels = image.load_from_memory(
-					raw_data(data),
-					c.int(len(data)),
-					&width,
-					&height,
-					&channels,
-					4,
-				)
-			}
-		} else {
-			path := assetstore.Resolve_C_Path(emitter.texture)
-			defer delete(path)
-			if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
+	width, height, channels: c.int
+	pixels: [^]u8
+	if data, found := Texture_Resolve_Bytes(emitter.texture); found && len(data) > 0 {
+		if len(data) <= int(max(c.int)) {
+			pixels = image.load_from_memory(
+				raw_data(data),
+				c.int(len(data)),
+				&width,
+				&height,
+				&channels,
+				4,
+			)
 		}
-		if pixels == nil {
-			assetstore.Report_Missing_Asset(emitter.texture, "ParticleEmitter texture")
-			return
-		}
-		defer image.image_free(pixels)
-		emitter.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(
-			renderer.Filament,
-			i32(width),
-			i32(height),
-			i32(width) * 4,
-			pixels,
-		)
+	} else {
+		path := assetstore.Resolve_C_Path(emitter.texture)
+		defer delete(path)
+		if path != nil {pixels = image.load(path, &width, &height, &channels, 4)}
 	}
+	if pixels == nil {
+		assetstore.Report_Missing_Asset(emitter.texture, "ParticleEmitter texture")
+		return
+	}
+	defer image.image_free(pixels)
+	emitter.native_texture = kineffi.Kine_Filament_CreateTexFromPixels(
+		renderer.Filament,
+		i32(width),
+		i32(height),
+		i32(width) * 4,
+		pixels,
+	)
 }
 
 particle_emitter_grid :: proc(layout: enums.ParticleFlipbookLayout) -> int {

@@ -63,6 +63,7 @@ just build # Build the engine normally (editor included)
 ```bash
 ./kinemium --client --port PORT --address ADDRESS --username USERNAME
 ./kinemium --server --port PORT --address ADDRESS --map MAP.KINE --window
+./kinemium --help # Every command and flag
 ./kinemium --editor
 ```
 All of these flags are optional.

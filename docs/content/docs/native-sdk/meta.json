@@ -8,6 +8,7 @@
     "linking",
     "runtime-loading",
     "native-plugins",
+    "script-languages",
     "classes-and-services",
     "gui-rendering",
     "instance-metadata",

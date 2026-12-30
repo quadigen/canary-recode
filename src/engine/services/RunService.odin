@@ -23,6 +23,7 @@ Render_Binding :: struct {
 	capabilities: vm.Thread_Security_Capabilities,
 	session:      u32,
 	plugin_id:    string,
+	script_run:   ^vm.Script_Run,
 }
 
 RunService :: struct {
@@ -71,6 +72,15 @@ find_render_binding :: proc(service: ^RunService, name: string) -> int {
 		if callback.name == name {return index}
 	}
 	return -1
+}
+
+remove_render_binding :: proc(service: ^RunService, L: ^vm.State, index: int) {
+	binding := service.callbacks[index]
+	ordered_remove(&service.callbacks, index)
+	vm.ReleaseValue(L, binding.callback_ref)
+	delete(binding.name)
+	delete(binding.plugin_id)
+	vm.ScriptRun_Release(binding.script_run)
 }
 
 run_service_get :: proc(
@@ -181,6 +191,8 @@ run_service_namecall :: proc(
 			service.callbacks[existing].session = Scene_Thread_Session(service.data_model, L)
 			delete(service.callbacks[existing].plugin_id)
 			service.callbacks[existing].plugin_id = strings.clone(vm.ThreadPluginContext(L))
+			vm.ScriptRun_Release(service.callbacks[existing].script_run)
+			service.callbacks[existing].script_run = vm.ScriptRun_Retain(vm.ThreadScriptRun(L))
 		} else {
 			append(
 				&service.callbacks,
@@ -191,6 +203,7 @@ run_service_namecall :: proc(
 					capabilities = vm.GetThreadSecurityCapabilities(L),
 					session = Scene_Thread_Session(service.data_model, L),
 					plugin_id = strings.clone(vm.ThreadPluginContext(L)),
+					script_run = vm.ScriptRun_Retain(vm.ThreadScriptRun(L)),
 				},
 			)
 		}
@@ -199,10 +212,7 @@ run_service_namecall :: proc(
 	case "UnbindFromRenderStep":
 		index := find_render_binding(service, vm.ArgString(L, 2))
 		if index >= 0 {
-			vm.ReleaseValue(L, service.callbacks[index].callback_ref)
-			delete(service.callbacks[index].name)
-			delete(service.callbacks[index].plugin_id)
-			ordered_remove(&service.callbacks, index)
+			remove_render_binding(service, L, index)
 		}
 		return 0, true
 	case "IsServer":
@@ -241,8 +251,22 @@ Run_Service_Render_Step :: proc(service: ^RunService, L: ^vm.State, delta_time: 
 	}
 
 
+	for index := len(service.callbacks) - 1; index >= 0; index -= 1 {
+		if vm.ScriptRun_Ended(service.callbacks[index].script_run) {
+			remove_render_binding(service, L, index)
+		}
+	}
 	count := len(service.callbacks)
 	if count > 0 {
+		script_runs := make([dynamic]^vm.Script_Run, 0, count)
+		defer delete(script_runs)
+		for callback in service.callbacks {
+			append(&script_runs, vm.ScriptRun_Retain(callback.script_run))
+		}
+		defer {
+			vm.SetThreadScriptRun(L, nil)
+			for run in script_runs {vm.ScriptRun_Release(run)}
+		}
 		top := vm.StackTop(L)
 		if count <= 256 && vm.CheckStack(L, count + 8) {
 			capabilities_snapshot := make([dynamic]vm.Thread_Security_Capabilities, 0, count)
@@ -252,7 +276,9 @@ Run_Service_Render_Step :: proc(service: ^RunService, L: ^vm.State, delta_time: 
 				append(&capabilities_snapshot, callback.capabilities)
 			}
 			for i in 0 ..< count {
-				if vm.CapabilitiesRevoked(capabilities_snapshot[i]) {continue}
+				if vm.CapabilitiesRevoked(capabilities_snapshot[i]) ||
+				   vm.ScriptRun_Ended(script_runs[i]) {continue}
+				vm.SetThreadScriptRun(L, script_runs[i])
 				vm.PushValue(L, top + i + 1)
 				previous_capabilities := vm.GetThreadSecurityCapabilities(L)
 				vm.SetThreadSecurityCapabilities(L, capabilities_snapshot[i])
@@ -281,7 +307,9 @@ Run_Service_Render_Step :: proc(service: ^RunService, L: ^vm.State, delta_time: 
 				vm.Pop(L)
 			}
 			for callback_ref, index in callback_refs {
-				if vm.CapabilitiesRevoked(capabilities_snapshot[index]) {continue}
+				if vm.CapabilitiesRevoked(capabilities_snapshot[index]) ||
+				   vm.ScriptRun_Ended(script_runs[index]) {continue}
+				vm.SetThreadScriptRun(L, script_runs[index])
 				vm.PushRegistryReference(L, callback_ref)
 				previous_capabilities := vm.GetThreadSecurityCapabilities(L)
 				vm.SetThreadSecurityCapabilities(L, capabilities_snapshot[index])
@@ -377,6 +405,7 @@ run_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 
 		delete(callback.name)
 		delete(callback.plugin_id)
+		vm.ScriptRun_Release(callback.script_run)
 	}
 
 	if L != nil {

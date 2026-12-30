@@ -76,11 +76,21 @@ splashing.Size = Vector3.new(2,2,2); splashing.CFrame = CFrame.new(15,12,0)
 		has_event && event.strength > 0 && abs(event.x - 15) < 1 && abs(event.z) < 1,
 		"water splash event did not preserve the impact location/strength",
 	)
-	step(&env, &v, 220)
-	assert(
-		services.Water_Splash_Count(physics) == 0,
-		"expired water splash events were not removed after their lifetime",
-	)
+	// Floating bodies keep bobbing and can splash again, so check every event's age.
+	for _ in 0 ..< 220 {
+		step(&env, &v, 1)
+		now := services.Water_Time(env.services.data_model)
+		for splash in physics.water_splashes[:physics.water_splash_count] {
+			assert(
+				now - splash.time < services.WATER_SPLASH_LIFETIME + 1.0 / 60.0,
+				"expired water splash events were not removed after their lifetime",
+			)
+			assert(
+				now - event.time < services.WATER_SPLASH_LIFETIME + 1.0 / 60.0 || splash != event,
+				"the first splash outlived its lifetime",
+			)
+		}
+	}
 	run(
 		&v,
 		`
@@ -97,6 +107,10 @@ assert(pool.CFrame.Position.Y == -6,"water volume moved")
 	run(
 		&v,
 		`assert(floating.Position.Y > 1 and floating.Position.Y < 6,"buoyancy became unstable")`,
+	)
+	assert(
+		services.Water_Splash_Count(physics) == 0,
+		"splash events must be gone once the water has settled",
 	)
 
 	for i in 0 ..< 20 {

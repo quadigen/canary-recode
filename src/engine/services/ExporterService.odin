@@ -540,6 +540,14 @@ exporter_prepare_native_extensions :: proc(
 			target_library,
 			NATIVE_PLUGIN_LIBRARY_MAX_BYTES,
 		)
+		files_problem := native_plugin_files_export(archive, folder, platform, manifest)
+		if files_problem != "" {
+			_ = kineffi.Zip_Close(archive)
+			if library_read_ok {delete(library_bytes)}
+			native_plugin_manifest_destroy(&manifest)
+			delete(manifest_bytes)
+			return extensions, false, files_problem
+		}
 		archive_closed := kineffi.Zip_Close(archive)
 		if !library_read_ok || !archive_closed {
 			message = fmt.aprintf(
@@ -873,6 +881,45 @@ exporter_read_native_extensions :: proc(L: ^vm.State, index: int) -> ([dynamic]s
 		vm.Pop(L, 1)
 	}
 	return paths, true
+}
+
+@(private)
+exporter_language_problem :: proc(
+	service: ^ExporterService,
+	L: ^vm.State,
+	game_file: string,
+	client_data, optimized_data: []u8,
+) -> string {
+	model := service.data_model
+	if model == nil || model.registry == nil || model.registry.classes == nil {return ""}
+	data := client_data != nil ? client_data : optimized_data
+	owned: []u8
+	defer delete(owned)
+	if data == nil {
+		read_err: os.Error
+		owned, read_err = os.read_entire_file_from_path(game_file, context.allocator)
+		if read_err != nil {return ""}
+		data = owned
+	}
+	names, err := serializer.Script_Language_Users(model.registry.classes, L, data)
+	defer {
+		for name in names {delete(name)}
+		delete(names)
+	}
+	if !serializer.Error_Is_None(err) {
+		serializer.Error_Delete(&err)
+		return ""
+	}
+	if len(names) == 0 {return ""}
+	shown := names[:min(len(names), 10)]
+	list := strings.join(shown, ", ", context.temp_allocator)
+	if len(names) > len(shown) {
+		list = fmt.tprintf("%s and %d more", list, len(names) - len(shown))
+	}
+	return fmt.tprintf(
+		"Web and Android exports can only run Luau scripts. Remove or rewrite: %s",
+		list,
+	)
 }
 
 exporter_service_namecall :: proc(
@@ -1223,6 +1270,14 @@ exporter_service_namecall :: proc(
 				}
 			}
 			delete(raw_game)
+		}
+		if platform.os_name == WEB_PLATFORM_OS || platform.os_name == ANDROID_PLATFORM_OS {
+			problem := exporter_language_problem(service, L, game_file, client_data, optimized_data)
+			if problem != "" {
+				delete(optimized_data)
+				delete(client_data)
+				return vm.RaiseError(L, problem), true
+			}
 		}
 		job := new(Export_Bake_Job)
 		job.folder = strings.clone(folder)

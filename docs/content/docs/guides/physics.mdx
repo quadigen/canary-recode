@@ -47,7 +47,7 @@ crate.Gravity = Vector3.new(25, 0, 0) -- sideways gravity
 crate.Gravity = Vector3.new(0, 100, 0) -- upward gravity
 ```
 
-`PhysicsModel.GravityScale` multiplies the vector. `Physics.Gravity` remains available for cloth, soft bodies, and other non-part solver bodies. To stop simulation entirely, turn off `Workspace.SimulatePhysics`; the world keeps rendering while bodies stop moving. `Physics.Enabled` reports whether the solver initialized, not whether simulation is running.
+`PhysicsModel.GravityScale` multiplies the vector. `Physics.Gravity` remains available for cloth, soft bodies, and other non-part solver bodies. To stop simulation entirely, turn off `Workspace.SimulatePhysics`; the world keeps rendering while bodies stop moving. In the editor physics is always off, and it starts when you playtest. `Physics.Enabled` reports whether the solver initialized, not whether simulation is running.
 
 ## Moving a body
 

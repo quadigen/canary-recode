@@ -5,7 +5,11 @@ description: Save persistent key-value data to a local store on the server.
 
 `DataStoreService` gives you persistent storage that survives between sessions. Each data store is a named key-value map with an optional scope. Records live in a local database on disk by default, but you can send them to your own HTTP backend instead; see `SetBackend()` below.
 
-The service is server-only. Clients and editor sessions can't open data stores; asking for one from those contexts raises an error. Calls are synchronous even though their names end in `Async`, so a write completes before the call returns.
+The service is server-only. Clients and editor sessions can't open data stores; asking for one from those contexts raises an error.
+
+Calls whose names end in `Async` yield the script that made them until the answer is back, and the rest of the game keeps running. A write has completed by the time the call returns. Calls on the same key run in the order they were made. `RemoveDataStore()`, and calls made where a script can't yield, such as inside an `UpdateAsync()` callback, wait for the answer instead.
+
+Tables are stored as JSON. A table whose keys are the numbers 1, 2, 3 and so on comes back as a list. In any other table, number keys come back as strings, so a table saved as `{[userId] = score}` is read with `scores[tostring(userId)]`. Strings that aren't text, such as the output of `string.pack`, come back unchanged.
 
 ## Getting started
 
@@ -204,7 +208,7 @@ if value then
 end
 ```
 
-An empty key raises an error. The call is synchronous.
+An empty key raises an error. The call yields.
 
 ### SetAsync
 
@@ -235,6 +239,8 @@ saves:UpdateAsync("1234", function(current)
     return data
 end)
 ```
+
+The callback can't yield, and calling the same key again from inside it raises an error. If a native plugin changes the key while the callback runs, the callback runs again with the new value.
 
 Returning `nil` from the callback cancels the write and makes `UpdateAsync()` return `nil`. On success it returns the new value and key info. The callback must be a function, or the call raises an error.
 

@@ -29,6 +29,7 @@ Startup_Options :: struct {
 	mode:                    target.Mode,
 	standalone:              bool,
 	username:                string,
+	username_given:          bool,
 	project:                 string,
 	fast_viewport:           bool,
 	// Render defaults: CLI flags (--vsync/--no-vsync/--max-fps) win over
@@ -109,10 +110,13 @@ Startup_Options :: struct {
 	physics_substeps_given:  bool,
 	physics_max_dt:          f32,
 	physics_max_dt_given:    bool,
-}
-
-startup_options :: proc() -> (Startup_Options, bool) {
-	return startup_options_for(os.args)
+	no_sync:                 bool,
+	playtest_terminal:       bool,
+	script:                  string,
+	script_arguments:        []string,
+	script_exits:            bool,
+	exit_after:              f64,
+	fail_on_error:           bool,
 }
 
 startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
@@ -258,6 +262,9 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 			options.native_extension_dir = args[index]
 		case "--playtest-host":
 			options.playtest = true
+		case "--playtest-terminal":
+			options.playtest = true
+			options.playtest_terminal = true
 		case "--singleplayer":
 			options.singleplayer = true
 		case "--server":
@@ -499,6 +506,23 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 			if index + 1 >=
 			   len(args) {fmt.eprintln("--script requires a file path"); return options, false}
 			index += 1
+			options.script = args[index]
+		case "--exit-after":
+			if index + 1 >= len(args) {
+				fmt.eprintln("--exit-after requires seconds")
+				return options, false
+			}
+			index += 1
+			value, ok := strconv.parse_f64(args[index])
+			if !ok || !(value > 0) || value > 31_536_000 {
+				fmt.eprintln("--exit-after must be a number of seconds greater than 0")
+				return options, false
+			}
+			options.exit_after = value
+		case "--no-sync":
+			options.no_sync = true
+		case "--fail-on-error":
+			options.fail_on_error = true
 		case "--update":
 			options.update_check = true
 		case "--no-update":
@@ -515,6 +539,10 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 				return options, false
 			}
 			index += 1
+			if len(args[index]) < 1 || len(args[index]) > 32 {
+				fmt.eprintln("--username must be 1 to 32 bytes long")
+				return options, false
+			}
 			options.username = args[index]
 		case:
 			if strings.has_prefix(arg, "kinemium://") {
@@ -591,12 +619,29 @@ startup_options_for :: proc(args: []string) -> (Startup_Options, bool) {
 	} else if options.address == "" && !options.standalone {
 		options.address = "127.0.0.1"
 	}
+	options.username_given = options.username != ""
 	if options.username == "" {
 		if options.mode == target.Mode.Client || options.singleplayer {
 			options.username = "Player"
 		} else {
 			options.username = "Server"
 		}
+	}
+	if options.script != "" {
+		if _, exported := self_payload(); exported {
+			fmt.eprintln("--script doesn't work in exported games")
+			return options, false
+		}
+		if options.mode == .Editor {
+			fmt.eprintln("--script requires a running game; use kinemium exec for tools")
+			return options, false
+		}
+	}
+	if (options.exit_after > 0 || options.fail_on_error) &&
+	   !options.headless &&
+	   (options.mode != .Server || options.window) {
+		fmt.eprintln("--exit-after and --fail-on-error require --headless")
+		return options, false
 	}
 	if options.playtest_tree_dir != "" &&
 	   (!options.playtest || options.mode == .Editor) {return options, false}

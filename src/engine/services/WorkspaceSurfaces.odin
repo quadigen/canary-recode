@@ -45,34 +45,32 @@ workspace_surface_texture :: proc(
 			#load("../assets/surfaces/universal-albedo.png"),
 			#load("../assets/surfaces/universal-normal.png")
 	}
-	when ODIN_OS != .JS {
-		w, h, channels, nw, nh, nc: i32
-		a := image.load_from_memory(raw_data(albedo), i32(len(albedo)), &w, &h, &channels, 4)
-		n := image.load_from_memory(raw_data(normal), i32(len(normal)), &nw, &nh, &nc, 4)
-		defer image.image_free(a)
-		defer image.image_free(n)
-		if a == nil || n == nil {return nil}
-		workspace.surface_textures[slot] = kineffi.Kine_Filament_CreatePbrTexFromPixels(
-			ctx,
-			w,
-			h,
-			w * 4,
-			a,
-			nw,
-			nh,
-			nw * 4,
-			n,
-			0,
-			0,
-			0,
-			nil,
-			0,
-			0,
-			0,
-			nil,
-			0,
-		)
-	}
+	w, h, channels, nw, nh, nc: i32
+	a := image.load_from_memory(raw_data(albedo), i32(len(albedo)), &w, &h, &channels, 4)
+	n := image.load_from_memory(raw_data(normal), i32(len(normal)), &nw, &nh, &nc, 4)
+	defer image.image_free(a)
+	defer image.image_free(n)
+	if a == nil || n == nil {return nil}
+	workspace.surface_textures[slot] = kineffi.Kine_Filament_CreatePbrTexFromPixels(
+		ctx,
+		w,
+		h,
+		w * 4,
+		a,
+		nw,
+		nh,
+		nw * 4,
+		n,
+		0,
+		0,
+		0,
+		nil,
+		0,
+		0,
+		0,
+		nil,
+		0,
+	)
 	return workspace.surface_textures[slot]
 }
 

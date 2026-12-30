@@ -2061,6 +2061,25 @@ gui_automatic_size_limits :: proc(
 			parent_height,
 		)
 
+		// A scrolling frame shows part of its canvas, so its own size is no limit.
+		if Is_A_Class(parent, &ScrollingFrame_Class) {
+			frame := cast(^ScrollingFrame)parent
+			window_width, window_height := scrolling_frame_window_size(
+				frame,
+				parent_width,
+				parent_height,
+			)
+			canvas_width, canvas_height := scrolling_frame_resolve_canvas(
+				frame,
+				window_width,
+				window_height,
+			)
+			parent_width = max(window_width, canvas_width)
+			parent_height = max(window_height, canvas_height)
+			clamp_x &&= frame.automatic_canvas_size != .X && frame.automatic_canvas_size != .XY
+			clamp_y &&= frame.automatic_canvas_size != .Y && frame.automatic_canvas_size != .XY
+		}
+
 		max_x = max(f32(0), parent_width - left - right)
 		max_y = max(f32(0), parent_height - top - bottom)
 		return
@@ -3499,6 +3518,7 @@ GuiObject_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.anchorpoint = src.anchorpoint
 	dst.rotation = src.rotation
 	dst.border_size_pixels = src.border_size_pixels
+	dst.border_color3 = src.border_color3
 	dst.layout_order = src.layout_order
 
 	dst.layout_override_active = false

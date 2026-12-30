@@ -7,6 +7,7 @@ import engine_runtime "../src/engine/runtime"
 import target "../src/engine/target"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_lf :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.RunInternal(script_vm, source, name)
@@ -30,6 +31,8 @@ lf_step :: proc(
 		engine_runtime.Environment_Update_Step(client, client_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 		if surface != nil {
 			engine_runtime.Environment_Render_2D(client, client_vm, surface, 640, 480, 1.0 / 60.0)
 			engine_runtime.Environment_Render_Overlay(

@@ -11,7 +11,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-HEADER = ROOT / "include/kinemium.h"
+HEADERS = [ROOT / "include/kinemium.h", ROOT / "include/kinemium_language.h"]
 GENERATED = ROOT / "include/kinemium_runtime_symbols.h"
 DECL = re.compile(
     r"KINEMIUM_API\s+([A-Za-z_]\w*(?:\s*\*+\s*)?)\s*"
@@ -23,7 +23,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Exit nonzero if generated header is stale")
     options = parser.parse_args()
-    original = HEADER.read_text(encoding="utf-8")
+    original = "\n".join(header.read_text(encoding="utf-8") for header in HEADERS)
     prototypes = DECL.findall(original)
     exported_count = len(re.findall(r"^KINEMIUM_API\s+[A-Za-z_]", original, re.M))
     if not prototypes or exported_count != len(prototypes):

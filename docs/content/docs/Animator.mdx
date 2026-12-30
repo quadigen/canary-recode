@@ -1,6 +1,6 @@
 ---
 title: Animator
-description: Own and blend animation tracks for a rigged MeshPart.
+description: Own and blend animation tracks for a rigged MeshPart or a model joined by Motor6Ds.
 ---
 
 `Animator` is the object that actually loads and blends animation tracks. `Humanoid` and `AnimationController` create one and delegate to it.
@@ -15,6 +15,20 @@ animator.Parent = rig
 local track = animator:LoadAnimation(animation)
 track:Play(0.2, 1, 1)
 ```
+
+### Models made of separate parts
+
+A model whose parts are joined by `Motor6D` needs no `MeshPart`. Put the animator (or an `AnimationController`) in the model, and name each `Pose` after the part its motor moves:
+
+```lua
+local controller = Instance.new("AnimationController")
+controller.Parent = workspace.Robot
+
+local track = controller:LoadAnimation(workspace.Robot.Wave)
+track:Play()
+```
+
+The track sets `Motor6D.Transform`, so the pose is relative to the joint. Several parts with the same name move together, and motors return to rest when their tracks stop. This works on the server too, and the motors replicate to every client. For the smoothest motion, play the track in a `LocalScript`.
 
 ## Properties
 
@@ -35,11 +49,12 @@ track:Play(0.2, 1, 1)
 | --- | --- |
 | `LoadAnimation(animation: Animation): AnimationTrack` | Creates a track on the rig. |
 
-`LoadAnimation()` raises an error when there's no ready rigged mesh, the mesh is already controlled by another animator, the clip can't be found, or the source keyframe sequence is empty.
+`LoadAnimation()` raises an error when there's no ready rigged mesh and no `Motor6D` that the poses name, the mesh is already controlled by another animator, the clip can't be found, or the source keyframe sequence is empty.
 
 ## Notes
 
 - A rig can have only one animator controlling its mesh.
+- A skinned mesh animated on the server moves only there, unless it belongs to a player's character. Play its tracks in a `LocalScript` so players see them.
 - `EvaluationThrottled` is a compatibility property and doesn't reflect real state.
 - `PreferLodEnabled` is a hint, not a guarantee.
 - Destroying the animator destroys its tracks.

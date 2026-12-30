@@ -76,12 +76,23 @@ Animation_Signal_Fire_String :: proc(L: ^vm.State, signal: ^signals.Signal, valu
 
 Animation_Search_Mesh :: proc(root: ^Object) -> ^MeshPart {
 	if root == nil || root.destroyed {return nil}
-	if Is_A_Class(root, &MeshPart_Class) {return cast(^MeshPart)root}
-	for child in root.children {
-		result := Animation_Search_Mesh(child)
-		if result != nil {return result}
+	first: ^MeshPart
+	search :: proc(root: ^Object, first: ^^MeshPart) -> ^MeshPart {
+		if root == nil || root.destroyed {return nil}
+		if Is_A_Class(root, &MeshPart_Class) {
+			mesh := cast(^MeshPart)root
+			if first^ == nil {first^ = mesh}
+			if mesh.native_mesh != nil &&
+			   kineffi.Kine_Filament_GetMeshBoneCount(mesh.native_mesh) > 0 {return mesh}
+		}
+		for child in root.children {
+			if found := search(child, first); found != nil {return found}
+		}
+		return nil
 	}
-	return nil
+	// A hat or a sword can come before the body, so a mesh with bones wins.
+	if rigged := search(root, &first); rigged != nil {return rigged}
+	return first
 }
 Animation_Resolve_Mesh :: proc(a: ^Animator) -> ^MeshPart {
 	if a == nil {return nil}
@@ -163,7 +174,9 @@ Animation_Animator_Ready :: proc(a: ^Animator) -> bool {
 	return true
 }
 Animation_Track_Valid :: proc(t: ^AnimationTrack) -> bool {
-	return t != nil && t.native_track != nil && t.owner != nil && Animation_Animator_Valid(t.owner)
+	if t == nil || t.owner == nil {return false}
+	if t.joints != nil {return !t.owner.object.destroyed}
+	return t.native_track != nil && Animation_Animator_Valid(t.owner)
 }
 
 Animation_Import_Clips :: proc(
@@ -174,9 +187,10 @@ Animation_Import_Clips :: proc(
 	if ctx == nil || mesh == nil || source == "" {return false}
 
 	temporary: ^kineffi.KineFilamentMesh
+	from_folder := assetstore.Loads_From_Folder(source)
 	hint := assetstore.Format_Hint(source)
 	defer delete(hint)
-	if hint != "gltf" {
+	if !from_folder {
 		if data, found := assetstore.Resolve_Bytes(source); found && len(data) > 0 {
 			c_hint := strings.clone_to_cstring(hint == "" ? "glb" : hint)
 			defer delete(c_hint)
@@ -189,7 +203,7 @@ Animation_Import_Clips :: proc(
 			)
 		}
 	}
-	if temporary == nil && (!assetstore.Is_Uri(source) || hint == "gltf") {
+	if temporary == nil && (!assetstore.Is_Uri(source) || from_folder) {
 		path := assetstore.Resolve_Path(source)
 		defer delete(path)
 		if path != "" {
@@ -224,9 +238,7 @@ Animation_Push_Track_Array :: proc(L: ^vm.State, a: ^Animator) {
 	index := 0
 	for t in a.tracks {
 		if t == nil || t.object.destroyed || !Animation_Track_Valid(t) {continue}
-		state: kineffi.KineAnimationTrackState
-		if !kineffi.Kine_Filament_AnimationTrackGetState(t.native_track, &state) ||
-		   state.isPlaying == 0 {continue}
+		if Animation_Track_Snapshot(t).isPlaying == 0 {continue}
 		index += 1
 		Push_Object(L, &t.object)
 		vm.SetArrayValue(L, -2, index)

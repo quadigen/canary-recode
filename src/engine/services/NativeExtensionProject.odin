@@ -8,6 +8,7 @@ import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 
@@ -54,6 +55,11 @@ native_extension_state_name :: proc(state: Native_Extension_State) -> string {
 		return "Skipped"
 	}
 	return "Failed"
+}
+
+NativePluginLoader_Keep_Loaded :: proc(registry: ^Registry) {
+	service := cast(^NativePluginLoader)Ensure_Service(registry, "NativePluginLoader")
+	if service != nil {service.keep_loaded = true}
 }
 
 NativePluginLoader_Set_Safe_Mode :: proc(registry: ^Registry, enabled: bool) {
@@ -284,6 +290,50 @@ native_extension_set_state :: proc(
 	extension.message = replacement
 }
 
+native_extension_check :: proc(
+	project_path, id: string,
+) -> (
+	package_path: string,
+	state: Native_Extension_State,
+	message: string,
+) {
+	resolved_path, resolved, resolve_error := native_plugin_resolve_installed(id)
+	defer delete(resolve_error)
+	if !resolved {
+		return "", .Not_Installed, "This extension is not installed on this computer."
+	}
+	defer delete(resolved_path)
+	package_path = strings.clone(resolved_path, context.temp_allocator)
+	manifest, manifest_ok, manifest_error := native_plugin_package_manifest(package_path)
+	defer delete(manifest_error)
+	if !manifest_ok {
+		return package_path, .Unavailable, strings.clone(manifest_error, context.temp_allocator)
+	}
+	defer native_plugin_manifest_destroy(&manifest)
+	warning := native_plugin_archive_warning(package_path, manifest)
+	defer delete(warning)
+	if warning != "" {
+		return package_path, .Unavailable, strings.clone(warning, context.temp_allocator)
+	}
+	fingerprint, fingerprint_ok := native_extension_fingerprint(package_path)
+	defer delete(fingerprint)
+	if !fingerprint_ok {
+		return package_path, .Unavailable, "The extension's files could not be read."
+	}
+	approval, approved := native_extension_approval(project_path, id)
+	if !approved {
+		return package_path,
+			.Needs_Approval,
+			"You haven't approved this extension for this project on this computer."
+	}
+	if approval.fingerprint != fingerprint {
+		return package_path,
+			.Needs_Approval,
+			"The extension's files changed since you approved it."
+	}
+	return package_path, .Loaded, ""
+}
+
 native_extension_start :: proc(service: ^NativePluginLoader, project_path, id: string) {
 	index := native_extension_find(service, id)
 	if index < 0 {return}
@@ -300,55 +350,9 @@ native_extension_start :: proc(service: ^NativePluginLoader, project_path, id: s
 		)
 		return
 	}
-	package_path, resolved, resolve_error := native_plugin_resolve_installed(id)
-	defer delete(resolve_error)
-	if !resolved {
-		native_extension_set_state(
-			extension,
-			.Not_Installed,
-			"This extension is not installed on this computer.",
-		)
-		return
-	}
-	defer delete(package_path)
-	manifest, manifest_ok, manifest_error := native_plugin_package_manifest(package_path)
-	defer delete(manifest_error)
-	if !manifest_ok {
-		native_extension_set_state(extension, .Unavailable, manifest_error)
-		return
-	}
-	defer native_plugin_manifest_destroy(&manifest)
-	warning := native_plugin_archive_warning(package_path, manifest)
-	defer delete(warning)
-	if warning != "" {
-		native_extension_set_state(extension, .Unavailable, warning)
-		return
-	}
-	fingerprint, fingerprint_ok := native_extension_fingerprint(package_path)
-	defer delete(fingerprint)
-	if !fingerprint_ok {
-		native_extension_set_state(
-			extension,
-			.Unavailable,
-			"The extension's files could not be read.",
-		)
-		return
-	}
-	approval, approved := native_extension_approval(project_path, id)
-	if !approved {
-		native_extension_set_state(
-			extension,
-			.Needs_Approval,
-			"You haven't approved this extension for this project on this computer.",
-		)
-		return
-	}
-	if approval.fingerprint != fingerprint {
-		native_extension_set_state(
-			extension,
-			.Needs_Approval,
-			"The extension's files changed since you approved it.",
-		)
+	package_path, state, message := native_extension_check(project_path, id)
+	if state != .Loaded {
+		native_extension_set_state(extension, state, message)
 		return
 	}
 	loaded, load_error := native_plugin_loader_load(service, package_path)
@@ -387,7 +391,7 @@ NativePluginLoader_Apply_Project :: proc(
 		return false, native_plugin_owned_error("NativePluginLoader service is unavailable")
 	}
 	service := cast(^NativePluginLoader)object
-	for index := len(service.plugins) - 1; index >= 0; index -= 1 {
+	for index := len(service.plugins) - 1; index >= 0 && !service.keep_loaded; index -= 1 {
 		if !native_plugin_loader_unload_at(service, index) {
 			return false, native_plugin_owned_error(
 				"a previously loaded native extension could not be unloaded",
@@ -458,10 +462,7 @@ native_extension_restore_objects :: proc(service: ^NativePluginLoader, L: ^vm.St
 	return ""
 }
 
-native_extension_approve :: proc(
-	service: ^NativePluginLoader,
-	project_path, id, expected: string,
-) -> string {
+native_extension_approve :: proc(project_path, id, expected: string) -> string {
 	package_path, resolved, resolve_error := native_plugin_resolve_installed(id)
 	defer delete(resolve_error)
 	if !resolved {return "This extension is not installed on this computer."}
@@ -516,11 +517,11 @@ native_extension_set_project_enabled :: proc(
 	present := native_plugin_project_id_contains(ids[:], id)
 
 	if enabled {
-		if message := native_extension_approve(service, project_path, id, fingerprint);
+		if message := native_extension_approve(project_path, id, fingerprint);
 		   message != "" {return message}
 		if !present {
 			append(&ids, strings.clone(id))
-			if !native_plugin_project_save_enabled_ids(project_path, ids[:]) {
+			if !native_plugin_project_save_enabled_ids(project_path, ids[:], id) {
 				return "This project's native extension settings could not be saved."
 			}
 		}
@@ -540,14 +541,7 @@ native_extension_set_project_enabled :: proc(
 	return native_extension_remove_from_project(service, project_path, id)
 }
 
-native_extension_remove_from_project :: proc(
-	service: ^NativePluginLoader,
-	project_path, id: string,
-) -> string {
-	loaded := native_plugin_loader_find(service, id)
-	if loaded >= 0 && !native_plugin_loader_unload_at(service, loaded) {
-		return "The extension could not be unloaded."
-	}
+native_extension_disable :: proc(project_path, id: string) -> string {
 	ids, ids_ok := native_plugin_project_enabled_ids(project_path)
 	defer {
 		for existing in ids {delete(existing)}
@@ -564,11 +558,23 @@ native_extension_remove_from_project :: proc(
 	if !native_plugin_project_save_enabled_ids(project_path, ids[:]) {
 		return "This project's native extension settings could not be saved."
 	}
+	_ = native_extension_forget_approvals(id, project_path)
+	return ""
+}
+
+native_extension_remove_from_project :: proc(
+	service: ^NativePluginLoader,
+	project_path, id: string,
+) -> string {
+	loaded := native_plugin_loader_find(service, id)
+	if loaded >= 0 && !native_plugin_loader_unload_at(service, loaded) {
+		return "The extension could not be unloaded."
+	}
+	if message := native_extension_disable(project_path, id); message != "" {return message}
 	if index := native_extension_find(service, id); index >= 0 {
 		native_extension_destroy(&service.project_extensions[index])
 		ordered_remove(&service.project_extensions, index)
 	}
-	_ = native_extension_forget_approvals(id, project_path)
 	return ""
 }
 
@@ -633,15 +639,10 @@ native_extension_downloaded_paths :: proc(id: string) -> [dynamic]string {
 }
 
 native_extension_uninstall :: proc(service: ^NativePluginLoader, id: string) -> string {
-	component, component_ok := packages_safe_component(id)
-	if !component_ok {return "The extension ID is not valid."}
-	defer delete(component)
 	root, root_ok := native_plugin_extensions_directory()
 	if !root_ok {return "The extensions folder is unavailable."}
 	defer delete(root)
-	installed := native_extension_installed_paths(root, id)
-	if len(installed) == 0 {return "This extension is not installed."}
-	downloaded := native_extension_downloaded_paths(id)
+	if len(native_extension_installed_paths(root, id)) == 0 {return "This extension is not installed."}
 
 	project_path := native_plugin_active_project_path(service.service.data_model.registry)
 	defer delete(project_path)
@@ -659,6 +660,19 @@ native_extension_uninstall :: proc(service: ^NativePluginLoader, id: string) -> 
 	   index >= 0 && !native_plugin_loader_unload_at(service, index) {
 		return "The extension could not be unloaded."
 	}
+	return native_extension_uninstall_files(id)
+}
+
+native_extension_uninstall_files :: proc(id: string) -> string {
+	component, component_ok := packages_safe_component(id)
+	if !component_ok {return "The extension ID is not valid."}
+	defer delete(component)
+	root, root_ok := native_plugin_extensions_directory()
+	if !root_ok {return "The extensions folder is unavailable."}
+	defer delete(root)
+	installed := native_extension_installed_paths(root, id)
+	if len(installed) == 0 {return "This extension is not installed."}
+	downloaded := native_extension_downloaded_paths(id)
 
 	staging, staging_error := os.make_directory_temp(root, ".uninstalled-*", context.temp_allocator)
 	if staging_error != nil {return "The extension's files could not be removed."}
@@ -699,6 +713,112 @@ native_extension_uninstall :: proc(service: ^NativePluginLoader, id: string) -> 
 	if !native_extension_forget_approvals(id) {
 		return "The extension was uninstalled, but your saved approvals for it could not be removed."
 	}
+	return ""
+}
+
+native_extension_read_package :: proc(path: string) -> (Native_Plugin_Manifest, string) {
+	if len(path) > 4096 || !strings.equal_fold(filepath.ext(path), ".zip") {
+		return {}, "Choose an extension ZIP file."
+	}
+	if !os.is_file(path) {return {}, "The file could not be found."}
+	manifest, valid, manifest_error := native_plugin_archive_manifest(path)
+	defer delete(manifest_error)
+	if !valid {return {}, strings.clone(manifest_error, context.temp_allocator)}
+	warning := native_plugin_archive_warning(path, manifest)
+	defer delete(warning)
+	if warning != "" {
+		native_plugin_manifest_destroy(&manifest)
+		return {}, strings.clone(warning, context.temp_allocator)
+	}
+	return manifest, ""
+}
+
+native_extension_push_package :: proc(L: ^vm.State, path: string) -> string {
+	manifest, message := native_extension_read_package(path)
+	if message != "" {return message}
+	defer native_plugin_manifest_destroy(&manifest)
+	vm.NewTable(L, 0, 4)
+	vm.PushString(L, manifest.id)
+	vm.SetField(L, -2, "Id")
+	vm.PushString(L, manifest.name)
+	vm.SetField(L, -2, "Name")
+	vm.PushString(L, manifest.version)
+	vm.SetField(L, -2, "Version")
+	installed_path, installed, resolve_error := native_plugin_resolve_installed(manifest.id)
+	delete(resolve_error)
+	if installed {
+		defer delete(installed_path)
+		current, valid, manifest_error := native_plugin_package_manifest(installed_path)
+		delete(manifest_error)
+		if valid {
+			vm.PushString(L, current.version)
+			vm.SetField(L, -2, "InstalledVersion")
+			native_plugin_manifest_destroy(&current)
+		}
+	}
+	return ""
+}
+
+native_extension_other_copy :: proc(id: string) -> string {
+	root, root_ok := native_plugin_extensions_directory()
+	if !root_ok {return "The extensions folder is unavailable."}
+	defer delete(root)
+	for installed in native_extension_installed_paths(root, id) {
+		name := filepath.base(installed)
+		if name != id && name != fmt.tprintf("%s.zip", id) {
+			return fmt.tprintf(
+				"Another copy of this extension is installed as %s. Uninstall it first.",
+				name,
+			)
+		}
+	}
+	return ""
+}
+
+native_extension_import :: proc(
+	service: ^NativePluginLoader,
+	L: ^vm.State,
+	path, expected_id: string,
+) -> string {
+	manifest, message := native_extension_read_package(path)
+	if message != "" {return message}
+	defer native_plugin_manifest_destroy(&manifest)
+	id := manifest.id
+	if id != expected_id {return "The file changed while you were importing it. Import it again."}
+
+	if message = native_extension_other_copy(id); message != "" {return message}
+
+	registry := service.service.data_model.registry
+	project_path := native_plugin_active_project_path(registry)
+	defer delete(project_path)
+	if index := native_plugin_loader_find(service, id); index >= 0 {
+		used := make([dynamic]string, context.temp_allocator)
+		for class_name in service.plugins[index].classes {
+			descriptor := classes.Find_Class(registry.classes, class_name)
+			if descriptor != nil && len(descriptor.instances) > 0 {
+				append(&used, strings.clone(class_name, context.temp_allocator))
+			}
+		}
+		if len(used) > 0 &&
+		   !project_save_to_file_impl(native_extension_active_project(service), L) {
+			return "The map has objects from this extension and could not be saved, so nothing was changed."
+		}
+		if !native_plugin_loader_unload_at(service, index) {
+			return "The running version could not be stopped. Restart Kinemium and try again."
+		}
+		for class_name in used {
+			if !slice.contains(registry.missing_map_classes[:], class_name) {
+				append(&registry.missing_map_classes, strings.clone(class_name))
+			}
+		}
+	}
+
+	installed, install_error := NativePluginLoader_Install_Archive(path)
+	defer delete(install_error)
+	if native_extension_find(service, id) >= 0 {
+		_ = native_extension_run(service, L, project_path, id)
+	}
+	if !installed {return strings.clone(install_error, context.temp_allocator)}
 	return ""
 }
 

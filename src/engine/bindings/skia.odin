@@ -105,6 +105,7 @@ foreign kine_skia {
 	Kine_Skia_Surface_BeginEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32) ---
 	Kine_Skia_Surface_EndEdgeFade :: proc(surface: ^KineSkiaSurface, x: f32, y: f32, width: f32, height: f32, fadeTop: f32, fadeBottom: f32, fadeLeft: f32, fadeRight: f32) ---
 	Kine_Skia_Typeface_LoadFromMemory :: proc(data: ^u8, size: uintptr) -> ^KineSkiaTypeface ---
+	Kine_Skia_Typeface_LoadStatic :: proc(data: ^u8, size: uintptr, axisTags: [^]u32, axisValues: [^]f32, axisCount: i32) -> ^KineSkiaTypeface ---
 	Kine_Skia_Typeface_LoadFromMemoryWithVariation :: proc(data: ^u8, size: uintptr, axisTags: [^]u32, axisValues: [^]f32, axisCount: i32) -> ^KineSkiaTypeface ---
 	Kine_Skia_Typeface_AddFallback :: proc(typeface: ^KineSkiaTypeface) ---
 
@@ -140,6 +141,15 @@ foreign kine_skia {
 	Kine_Skia_RuntimeShader_SetUniform :: proc(shader: ^KineSkiaRuntimeShader, name: cstring, values: ^f32, valueCount: i32) -> bool ---
 	Kine_Skia_Surface_DrawRuntimeShaderRect :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x: f32, y: f32, width: f32, height: f32) ---
 	Kine_Skia_RuntimeShader_GetLastError :: proc() -> cstring ---
+	Kine_Skia_Surface_DrawImageShader :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, images: [^]^KineSkiaImage, imageCount: i32, resample: i32, x, y, width, height, extentWidth, extentHeight: f32) -> bool ---
+	Kine_Skia_Surface_BeginPostProcess2D :: proc(surface: ^KineSkiaSurface) -> bool ---
+	Kine_Skia_Surface_EndPostProcess2D :: proc(surface: ^KineSkiaSurface, values: [^]f32, valueCount: i32) ---
+	Kine_Skia_ShaderPass_Create :: proc(sksl: cstring) -> ^KineSkiaRuntimeShader ---
+	Kine_Skia_ShaderPass_GetInputName :: proc(shader: ^KineSkiaRuntimeShader, index: i32) -> cstring ---
+	Kine_Skia_Surface_BeginShaderPasses2D :: proc(surface: ^KineSkiaSurface) -> bool ---
+	Kine_Skia_Surface_DrawShaderPass2D :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, inputs: [^]i32, images: [^]^KineSkiaImage, inputCount: i32, x, y: f32, last: bool) -> bool ---
+	Kine_Skia_Surface_EndShaderPasses2D :: proc(surface: ^KineSkiaSurface) ---
+	Kine_Skia_Image_CreateFromPixels :: proc(pixels: [^]u8, width, height: i32) -> ^KineSkiaImage ---
 	Kine_Skia_UIShader_Create :: proc(sksl: cstring, samplesContent, samplesBackdrop: ^bool) -> ^KineSkiaRuntimeShader ---
 	Kine_Skia_Surface_DrawUIShader :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x, y, width, height: f32, backgroundColor: ^f32) -> bool ---
 	Kine_Skia_Surface_BeginUIShader :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, x, y, width, height: f32, backgroundColor: ^f32, sampleRadius: f32) -> bool ---
@@ -205,7 +215,7 @@ foreign kine_skia {
 
 
 	Kine_Skia_Surface_DrawImageScaled :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8) ---
-	Kine_Skia_Surface_DrawImageScaledEx :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8, blendMode: i32, brightness: f32) ---
+	Kine_Skia_Surface_DrawImageScaledEx :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX: f32, srcY: f32, srcWidth: f32, srcHeight: f32, dstX: f32, dstY: f32, dstWidth: f32, dstHeight: f32, tileSizeX: f32, tileSizeY: f32, scaleType: i32, resample: i32, r: u8, g: u8, b: u8, colorA: u8, alpha: u8, blendMode: i32, brightness: f32, tileOffsetX: f32, tileOffsetY: f32) ---
 	Kine_Skia_Surface_DrawParticleBatch :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, draws: ^KineSkiaParticleDraw, drawCount: uintptr) ---
 	Kine_Skia_Surface_DrawShaderParticles :: proc(surface: ^KineSkiaSurface, shader: ^KineSkiaRuntimeShader, image: ^KineSkiaImage, draws: ^KineSkiaParticleDraw, states: ^KineSkiaParticleState, drawCount: uintptr) ---
 }

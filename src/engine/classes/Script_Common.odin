@@ -35,6 +35,14 @@ Script_Common :: struct {
 	restart_requested:     bool,
 	thread:                ^vm.State,
 	thread_ref:            i32,
+	script_run:            ^vm.Script_Run,
+	// The run that requires this module, put aside while the module loads.
+	loader_run:            ^vm.Script_Run,
+	language:              string,
+	language_active:       ^Script_Language,
+	language_script:       u64,
+	language_object:       ^Object,
+	remote_source:         bool,
 }
 
 Script_Kind :: enum {
@@ -106,6 +114,7 @@ Script_Release_Module :: proc(L: ^vm.State, common: ^Script_Common) {
 	module_ref := common.module_ref
 	common.module_ref = -1
 	common.module_state = .Unloaded
+	Script_Language_Stop(common)
 	if L != nil {
 		vm.ReleaseValue(L, module_ref)
 	}
@@ -115,12 +124,45 @@ Script_Release_Thread :: proc(L: ^vm.State, common: ^Script_Common) {
 	if common == nil {
 		return
 	}
+	Script_Language_Stop(common)
+	thread := common.thread
 	common.thread = nil
 	thread_ref := common.thread_ref
 	common.thread_ref = -1
 	if L != nil {
-		vm.ReleaseValue(L, thread_ref)
+		vm.ReleaseThread(thread, thread_ref)
 	}
+}
+
+// Handlers and threads that a module starts while it loads belong to the module and not to the
+// script that required it first, so the thread leaves its run until the module is loaded.
+Script_Run_Leave :: proc(
+	L: ^vm.State,
+	held: ^^vm.Script_Run,
+	module_run: ^vm.Script_Run = nil,
+) {
+	vm.ScriptRun_Release(held^)
+	held^ = vm.ScriptRun_Retain(vm.ThreadScriptRun(L))
+	vm.SetThreadScriptRun(L, module_run)
+}
+
+Script_Run_Return :: proc(L: ^vm.State, held: ^^vm.Script_Run) {
+	vm.SetThreadScriptRun(L, held^)
+	vm.ScriptRun_Release(held^)
+	held^ = nil
+}
+
+// Hands the loaded module to the code that required it. If that script stopped in the meantime,
+// its thread goes to sleep for good instead of running on.
+Script_Run_Ended_Return :: proc(L: ^vm.State) -> i32 {
+	if vm.ScriptRun_Ended(vm.ThreadScriptRun(L)) {return vm.YieldThread(L)}
+	return 1
+}
+
+Script_Release_Runs :: proc(common: ^Script_Common) {
+	vm.ScriptRun_Release(common.script_run)
+	vm.ScriptRun_Release(common.loader_run)
+	common.script_run, common.loader_run = nil, nil
 }
 
 Script_Reset :: proc(L: ^vm.State, common: ^Script_Common) {
@@ -137,7 +179,19 @@ Script_Common_Set_Source :: proc(L: ^vm.State, common: ^Script_Common, source: s
 		return
 	}
 	if common.source == source && len(common.bytecode) == 0 {
+		common.remote_source = false
 		return
+	}
+	common.remote_source = false
+	if language := common.language_active; language != nil {
+		if object := common.language_object; object != nil {
+			delete(common.source)
+			common.source = strings.clone(source)
+			common.source_revision += 1
+			if language->reload(common.language_script, object) {return}
+			Script_Reset(L, common)
+			return
+		}
 	}
 	Script_Reset(L, common)
 	delete(common.source)

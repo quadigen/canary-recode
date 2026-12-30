@@ -1,5 +1,8 @@
 #include "kine_image_internal.h"
 #include <kine_image_codec.h>
+#ifdef __EMSCRIPTEN__
+#include "kine_memory_files.h"
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -43,6 +46,10 @@ extern "C" uint8_t *Kine_Image_Decode(const void *data, size_t size, int32_t *wi
 extern "C" uint8_t *Kine_Image_DecodeFile(const char *path, int32_t *width, int32_t *height) {
 	if (!path || !*path)
 		return nullptr;
+#ifdef __EMSCRIPTEN__
+	if (const auto stored = kine_memory_files::find(path); !stored.empty())
+		return Kine_Image_Decode(stored.data(), stored.size(), width, height);
+#endif
 	std::ifstream file(std::filesystem::path(reinterpret_cast<const char8_t *>(path)), std::ios::binary);
 	const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 	return Kine_Image_Decode(bytes.data(), bytes.size(), width, height);

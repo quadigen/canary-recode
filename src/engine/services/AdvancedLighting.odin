@@ -172,23 +172,21 @@ lighting_apply_color_lut :: proc(
 	ctx: ^k.KineFilamentContext,
 	fast_viewport: bool,
 ) {
-	when ODIN_OS != .JS {
-		lut: ^classes.ColorLUTEffect
-		for object in service.children {
-			if object != nil && !object.destroyed && object.class == &classes.ColorLUTEffect_Class {
-				lut = cast(^classes.ColorLUTEffect)object
-			}
+	lut: ^classes.ColorLUTEffect
+	for object in service.children {
+		if object != nil && !object.destroyed && object.class == &classes.ColorLUTEffect_Class {
+			lut = cast(^classes.ColorLUTEffect)object
 		}
-		if lut != nil && lut.enabled && lut.size > 0 && lut.intensity > 0 && !fast_viewport {
-			_ = k.Kine_Filament_SetColorLut(
-				ctx,
-				raw_data(lut.values),
-				i32(lut.size),
-				f32(lut.intensity),
-			)
-		} else {
-			_ = k.Kine_Filament_SetColorLut(ctx, nil, 0, 0)
-		}
+	}
+	if lut != nil && lut.enabled && lut.size > 0 && lut.intensity > 0 && !fast_viewport {
+		_ = k.Kine_Filament_SetColorLut(
+			ctx,
+			raw_data(lut.values),
+			i32(lut.size),
+			f32(lut.intensity),
+		)
+	} else {
+		_ = k.Kine_Filament_SetColorLut(ctx, nil, 0, 0)
 	}
 }
 

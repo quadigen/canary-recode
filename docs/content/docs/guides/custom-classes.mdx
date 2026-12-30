@@ -33,6 +33,19 @@ door:Toggle(somePlayer)
 print(door.ClassName, door:IsA("Model")) --> Door true
 ```
 
+## Create a class in the editor
+
+Click **Script → Custom Classes** to open a window that lists every class your project's scripts define.
+
+1. Click **New Class…**, enter a name and choose the class to extend. The editor adds a `ModuleScript` with the definition to `ReplicatedStorage`.
+2. Use **Add Property…** and **Add Event…** to fill it in. Both write to the script, so you can keep editing it by hand, and undo works.
+3. Click **Load When the Game Starts**. It adds a `Script` and a `LocalScript` that require the module. Without them, or your own `require`, the game never defines the class.
+4. Click **Insert** to add an instance to the scene.
+
+In edit mode your scripts don't run, so an inserted instance shows as the built-in class it extends. It [becomes your class](#saving-and-loading) when the game defines it.
+
+Click a property, event, method or hook to open its line in the script. If the table passed to `Classes.define` is built by other code, the window shows the class but can't list or add members.
+
 ## The definition is data
 
 The table you pass is a schema. The engine copies the property types, defaults, and event names, and keeps the methods as ordinary Luau functions. Nothing in the schema runs when an instance is created, loaded from a place file, replicated, or shown in the editor. Your methods run only when a script calls them.
@@ -40,7 +53,7 @@ The table you pass is a schema. The engine copies the property types, defaults, 
 | Field | Meaning |
 | --- | --- |
 | `Extends` | The class to build on. Defaults to `Folder`. |
-| `Properties` | A table of property name to `{ Type, Default, Class, Replicate }`. |
+| `Properties` | A table of property name to `{ Type, Default, Class, Replicate, Private }`. |
 | `Events` | A list of event names. |
 | `Methods` | A table of method name to function. Optional. |
 | `Hooks` | A table of hook name to function. Optional. See [Hooks](#hooks). |
@@ -66,6 +79,38 @@ Scripts, services, and other engine-sensitive classes can't be extended.
 Every type except `Instance` needs a `Default` of the same type. An `Instance` property starts as `nil`.
 
 Assigning a value of the wrong type raises an error. A successful assignment fires `Changed` and `GetPropertyChangedSignal`, like a built-in property.
+
+## Private properties
+
+Set `Private = true` on a property that only the class itself should use:
+
+```lua
+Classes.define("Door", {
+    Extends = "Model",
+    Properties = {
+        LockCode = { Type = "string", Default = "", Private = true },
+    },
+    Methods = {
+        SetCode = function(self, code)
+            self.LockCode = code
+        end,
+        TryCode = function(self, code)
+            return self.LockCode == code
+        end,
+    },
+})
+
+local door = Instance.new("Door")
+door:SetCode("1234")
+print(door:TryCode("1234")) --> true
+print(door.LockCode) -- error: LockCode is a private property of Door
+```
+
+The class's own methods and hooks can read and write it, including functions written inside them, such as one passed to `task.spawn`. All other code gets an error, including the methods of a class that extends this one. Don't read private properties in helper functions written outside the `Classes.define` table. Pass the helper the value instead.
+
+A `Get` or `Set` hook still sees attempts from outside, so a class can answer them itself.
+
+Private properties save and clone with the instance. They don't replicate unless you also set `Replicate = true`, they aren't in `GetProperties`, so the Inspector doesn't show them, and changing one doesn't fire `Changed` or `GetPropertyChangedSignal`.
 
 ## Events
 

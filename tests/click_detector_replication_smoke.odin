@@ -5,6 +5,7 @@ import renderer "../src/engine/renderer"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 PORT :: 39331
 STEP_DT :: f32(1.0 / 60.0)
@@ -28,6 +29,8 @@ step_both :: proc(
 	for _ in 0 ..< count {
 		engine_runtime.Environment_Render_Step(server, server_vm, STEP_DT)
 		engine_runtime.Environment_Render_Step(client, client_vm, STEP_DT)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 	}
 }
 

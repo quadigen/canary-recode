@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "com.example.tiny-language",
+  "name": "Tiny Language",
+  "version": "1.0.0",
+  "description": "A small scripting language that shows how to add a language to Kinemium.",
+  "author": "Your Name",
+  "type": "native-plugin",
+  "execution": "trusted-in-process",
+  "libraries": {
+    "windows": "native/kinemium_tiny_language.dll",
+    "macos": "native/libkinemium_tiny_language.dylib",
+    "linux": "native/libkinemium_tiny_language.so"
+  },
+  "languages": [
+    {
+      "name": "Tiny",
+      "files": { "Script": ".server.tiny", "LocalScript": ".client.tiny", "ModuleScript": ".tiny" },
+      "templates": {
+        "Script": "print(\"Hello from Tiny\")\n",
+        "LocalScript": "print(\"Hello from Tiny\")\n",
+        "ModuleScript": "func add a b\n  return a + b\nend\n"
+      },
+      "syntax": {
+        "lineComments": ["#"],
+        "strings": [{ "open": "\"" }],
+        "keywords": "func end let return wait"
+      }
+    }
+  ]
+}

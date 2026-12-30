@@ -73,6 +73,7 @@ Physics_Step_Cloth :: proc(service: ^Physics, workspace: ^Workspace, delta_time:
 			}
 		}
 		physics_prepare_cloth(cloth, &workspace.object, anchors, pin_count)
+		simulation_note_cloth(simulation_of(service.data_model), cloth)
 		job := Cloth_Physics_Job {
 			cloth      = cloth,
 			wind       = workspace.global_wind,

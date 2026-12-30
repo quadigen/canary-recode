@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.18)
+project(kinemium_csharp LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+set(KINEMIUM_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." CACHE PATH "Folder that contains include/")
+set(KINEMIUM_INCLUDE_DIR "${KINEMIUM_SDK_ROOT}/include")
+
+add_library(kinemium_csharp SHARED host.c "${KINEMIUM_INCLUDE_DIR}/kinemium_plugin_host.c")
+target_include_directories(kinemium_csharp PRIVATE "${KINEMIUM_INCLUDE_DIR}")
+if(WIN32)
+    set_target_properties(kinemium_csharp PROPERTIES PREFIX "" SUFFIX ".dll")
+elseif(APPLE)
+    target_link_options(kinemium_csharp PRIVATE "LINKER:-undefined,dynamic_lookup")
+    set_target_properties(kinemium_csharp PROPERTIES SUFFIX ".dylib")
+else()
+    target_link_libraries(kinemium_csharp PRIVATE ${CMAKE_DL_LIBS})
+endif()

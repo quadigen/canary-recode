@@ -151,9 +151,10 @@ overlap_params_set :: proc(
 		params.MaxParts = i32(max_parts)
 
 	case "CollisionGroup":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(params.CollisionGroup)
 
-		params.CollisionGroup = strings.clone(vm.ArgString(L, value_index))
+		params.CollisionGroup = replacement
 
 	case "Tolerance":
 		params.Tolerance = clamp(f32(vm.ArgNumber(L, value_index)), 0, 0.05)
@@ -192,9 +193,10 @@ Push_OverlapParams :: proc(L: ^vm.State, registry: ^Registry, params: OverlapPar
 overlap_params_destroy :: proc(value, ctx: rawptr) {
 	params := cast(^OverlapParams)value
 
-	delete(params.FilterDescendantsInstances)
-	delete(params.ExcludeInstances)
-	delete(params.IncludeInstances)
+	L := vm.FinalizingState()
+	release_instance_references(L, &params.FilterDescendantsInstances)
+	release_instance_references(L, &params.ExcludeInstances)
+	release_instance_references(L, &params.IncludeInstances)
 	delete(params.CollisionGroup)
 
 	free(params)

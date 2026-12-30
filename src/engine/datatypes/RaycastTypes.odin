@@ -30,6 +30,8 @@ RaycastResult :: struct {
 	Material:    engine_enums.Material,
 	InstanceRef: i32,
 	ObjectRef:   rawptr,
+	// The reference belongs to this value, not to the instance.
+	OwnsReference: bool,
 }
 
 RaycastParams_Clone :: proc(params: RaycastParams) -> RaycastParams {

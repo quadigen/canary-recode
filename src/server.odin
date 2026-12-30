@@ -4,6 +4,7 @@ package main
 import sandbox "./sandboxed"
 import "core:c/libc"
 import "core:fmt"
+import "core:os"
 import "core:sync"
 import "core:time"
 import classes "engine/classes"
@@ -43,6 +44,7 @@ headless_close :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.
 	if len(threads) > 0 {
 		fmt.eprintf("[Server] %d BindToClose handlers were still running after 30 s\n", len(threads))
 	}
+	services.DataStore_Flush(&environment.services, script_vm.L)
 	if object := services.Find_Service(&environment.services, "ReplicatorService");
 	   object != nil && object.object != nil {
 		replicator := cast(^services.ReplicatorService)object.object
@@ -60,6 +62,7 @@ run_headless :: proc(options: Startup_Options) -> bool {
 	script_vm := vm.New()
 	environment: engine_runtime.Environment
 	target.set_playtest(options.playtest)
+	services.Log_Plain_Output(options.playtest_terminal)
 	vm.AddGlobal_Boolean(&script_vm, "IsPlaytest", options.playtest)
 	vm.AddGlobal_String(&script_vm, "ProjectPath", options.project)
 	sandbox.init_runtime(
@@ -121,7 +124,7 @@ run_headless :: proc(options: Startup_Options) -> bool {
 				   options.address,
 				   options.port,
 				   mode,
-				   options.username,
+				   options.username if options.username_given else "",
 			   ) {
 			fmt.eprintf(
 				"Could not start the headless session on %s:%d\n",
@@ -132,9 +135,25 @@ run_headless :: proc(options: Startup_Options) -> bool {
 		}
 	}
 	headless_install_signals()
+	if !options.singleplayer && options.mode == .Server {
+		fmt.printf("Kinemium server listening on %s:%d\n", options.address, options.port)
+	}
+	if options.script != "" &&
+	   !cli_script_start_file(
+			   &environment,
+			   &script_vm,
+			   options.script,
+			   options.script_arguments,
+		   ) {
+		return false
+	}
+	started := time.tick_now()
 	previous := time.now()
 	for !engine_runtime.Game_Exit_Requested(&environment.game_library) &&
 	    sync.atomic_load(&headless_stop_requested) == 0 {
+		if options.script_exits && g_script.finished {break}
+		if options.exit_after > 0 &&
+		   time.duration_seconds(time.tick_since(started)) >= options.exit_after {break}
 		now := time.now()
 		delta_time := f32(time.diff(previous, now)) / f32(time.Second)
 		previous = now
@@ -145,6 +164,17 @@ run_headless :: proc(options: Startup_Options) -> bool {
 		tracy.FrameMark()
 		time.sleep(16 * time.Millisecond)
 	}
+	interrupted := sync.atomic_load(&headless_stop_requested) != 0
 	headless_close(&environment, &script_vm)
+	if options.script_exits && !g_script.finished && interrupted {
+		os.exit(CLI_INTERRUPTED_EXIT_CODE)
+	}
+	if options.script_exits && g_script.code != 0 {os.exit(g_script.code)}
+	if options.fail_on_error {
+		if count := cli_error_count(&environment); count > 0 {
+			fmt.eprintf("The game logged %d errors\n", count)
+			return false
+		}
+	}
 	return true
 }

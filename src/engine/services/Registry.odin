@@ -81,6 +81,19 @@ Native_Physics_Backend :: struct {
 	step_constraint:           Native_Physics_Constraint_Callback,
 }
 
+Script_Language_Stage :: enum u32 {
+	Pre_Simulation  = 1,
+	Post_Simulation = 2,
+	Heartbeat       = 3,
+	Pre_Render      = 4,
+}
+
+script_language_step :: proc(registry: ^Registry, stage: Script_Language_Stage, delta_time: f32) {
+	if registry.script_language_step != nil {
+		registry.script_language_step(registry.native_context, stage, f64(delta_time))
+	}
+}
+
 Service_Descriptor :: struct {
 	name:         string,
 	class_name:   string,
@@ -100,10 +113,21 @@ Registry :: struct {
 	native_physics_backend: Native_Physics_Backend,
 	native_physics_owner:   string,
 	native_plugin_released: proc(native_context: rawptr, owner: string),
+	native_plugin_stopping: proc(native_context: rawptr, owner: string),
+	script_language_step:   proc(
+		native_context: rawptr,
+		stage: Script_Language_Stage,
+		delta_seconds: f64,
+	),
 	signal_registry:        ^signals.Registry,
+	// Installs the plain script globals, such as os and shared, into the VM of an Actor.
+	install_script_globals: proc(vm_state: ^vm.VM),
 	mode:                   target.Mode,
 	fast_editor_viewport:   bool,
+	// The editor itself is running here, not just its mode, as in tools and tests.
+	editing:                bool,
 	missing_map_classes:    [dynamic]string,
+	simulation:             Simulation,
 }
 
 Registry_Init :: proc(
@@ -369,6 +393,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Packages_Class(registry.classes) }
 	Register_Path_Class(registry.classes)
 	Register_PathfindingService_Class(registry.classes)
+	Register_PathFindingService2D_Class(registry.classes)
 	Register_Physics_Class(registry.classes)
 	Register_PhysicsService_Class(registry.classes)
 	Register_PlayerGui_Class(registry.classes)
@@ -472,6 +497,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 	when ODIN_OS != .JS { Register_Service(registry, "NativePluginLoader", "NativePluginLoader") }
 	when ODIN_OS != .JS { Register_Service(registry, "Packages", "Packages") }
 	Register_Service(registry, "PathfindingService", "PathfindingService")
+	Register_Service(registry, "PathfindingService2D", "PathfindingService2D")
 	Register_Service(registry, "Physics", "Physics")
 	Register_Service(registry, "PhysicsService", "PhysicsService")
 	Register_Service(registry, "Players", "Players")
@@ -667,6 +693,7 @@ Register_Default_Services :: proc(registry: ^Registry) {
 }
 
 Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
+	Simulation_Restore(registry)
 	when (ODIN_OS == .Linux ||
 		ODIN_OS == .Darwin ||
 		ODIN_OS == .Windows) && !#config(KINE_ANDROID, false) {
@@ -692,7 +719,7 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 	{
 		character_service := Find_Service(registry, "CharacterService")
 		if character_service != nil && character_service.object != nil {
-			CharacterService_Step(cast(^CharacterService)character_service.object, delta_time)
+			CharacterService_Read_Input(cast(^CharacterService)character_service.object)
 		}
 	}
 	{
@@ -717,6 +744,7 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 		   run_service != nil && run_service.object != nil {
 			Run_Service_Stepped(cast(^RunService)run_service.object, L, delta_time)
 		}
+		script_language_step(registry, .Pre_Simulation, delta_time)
 		workspace := Find_Service(registry, "Workspace")
 		world2d := Find_Service(registry, "Workspace2D")
 		is_2d :=
@@ -735,21 +763,8 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 				Workspace2D_Clear(world)
 			}
 		}
-		if !is_2d {
-			if Native_Physics_Backend_Active(registry) {
-				_ = Ensure_Service(registry, "Physics")
-			}
-			if workspace != nil &&
-			   workspace.object != nil &&
-			   (cast(^Workspace)workspace.object).simulate_physics {
-				Motor6D_Step(registry, delta_time)
-			}
-			physics := Find_Service(registry, "Physics")
-			if physics != nil && physics.object != nil {
-				Physics_Step(cast(^Physics)physics.object, delta_time)
-				Character_Rides_Step(registry, delta_time)
-			}
-		}
+		Simulation_Advance(registry, delta_time, is_2d)
+		if !is_2d {Character_Rides_Observe(registry)}
 		if registry.classes.renderer != nil {
 			ParticleEmitter_Physics_Step(registry, delta_time)
 		}
@@ -757,6 +772,7 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 		   run_service != nil && run_service.object != nil {
 			Run_Service_Post_Simulation(cast(^RunService)run_service.object, L, delta_time)
 		}
+		script_language_step(registry, .Post_Simulation, delta_time)
 	}
 	if script_context := Find_Service(registry, "ScriptContext");
 	   script_context != nil && script_context.object != nil {
@@ -789,6 +805,13 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 		if run_service != nil && run_service.object != nil {
 			Run_Service_Heartbeat(cast(^RunService)run_service.object, L, delta_time)
 		}
+		script_language_step(registry, .Heartbeat, delta_time)
+	}
+	{
+		tracy.ZoneNC("Simulation Show", 0x98C379)
+		z := profiling.Begin("Simulation Show", 0x98C379)
+		Simulation_Show(registry)
+		Character_Rides_Carry_Animation(registry)
 	}
 	{
 		tracy.ZoneNC("RunService RenderStepped", 0x98C379)
@@ -797,10 +820,11 @@ Render_Step :: proc(registry: ^Registry, L: ^vm.State, delta_time: f32) {
 		if run_service != nil && run_service.object != nil {
 			Run_Service_Render_Step(cast(^RunService)run_service.object, L, delta_time)
 		}
+		script_language_step(registry, .Pre_Render, delta_time)
 	}
 	if characters := Find_Service(registry, "CharacterService");
 	   characters != nil && characters.object != nil {
-		Character_Joints_Step(cast(^CharacterService)characters.object)
+		Character_Joints_Step(cast(^CharacterService)characters.object, delta_time)
 	}
 	when ODIN_OS != .JS {
 		matrix_service := Find_Service(registry, "MatrixService")
@@ -1020,6 +1044,7 @@ Registry_Destroy :: proc(registry: ^Registry) {
 	Registry_Clear_Missing_Map_Classes(registry)
 	delete(registry.missing_map_classes)
 	registry.missing_map_classes = nil
+	simulation_destroy(&registry.simulation)
 	delete(registry.services)
 	registry.services = nil
 	delete(registry.service_index)
@@ -1069,6 +1094,7 @@ services_destroy_hook :: proc(object: ^classes.Object, ctx: rawptr) {
 		}
 	}
 	if classes.Is_A_Class(object, &classes.Part_Class) {
+		simulation_forget_part(&registry.simulation, cast(^classes.Part)object)
 
 		if descriptor := classes.Find_Class(registry.classes, "WeldConstraint");
 		   descriptor != nil {

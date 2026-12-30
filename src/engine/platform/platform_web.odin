@@ -318,8 +318,8 @@ GetWindowSizeInPixels :: proc(value: ^Window, width, height: ^i32) -> bool {
 
 
 GetWindowSize :: proc(value: ^Window, width, height: ^i32) -> bool {
-	if width != nil {width^ = host_width()}
-	if height != nil {height^ = host_height()}
+	if width != nil {width^ = i32(f32(host_width()) / Pixel_Density + 0.5)}
+	if height != nil {height^ = i32(f32(host_height()) / Pixel_Density + 0.5)}
 	return true
 }
 
@@ -455,12 +455,30 @@ free :: proc(value: rawptr) {}
 
 UI_Scale: f32 = 1
 Pixel_Density: f32 = 1
-Set_UI_Scale :: proc(scale: f32) {UI_Scale = scale}
+
+@(private = "file")
+requested_ui_scale: f32 = 1
+
+Set_UI_Scale :: proc(scale: f32) {
+	requested_ui_scale = scale
+	UI_Scale = scale * Pixel_Density
+}
+
+// The canvas has one pixel for each pixel of the screen, so a sharp screen has
+// more of them for the same size. The browser changes this on zoom too.
+Update_Pixel_Density :: proc(window: ^Window) -> bool {
+	density := max(GetWindowDisplayScale(window), f32(0.5))
+	if density == Pixel_Density {return false}
+	Pixel_Density = density
+	UI_Scale = requested_ui_scale * density
+	return true
+}
+
 Get_UI_Mouse_Position :: proc() -> (x, y: f32) {
 	_ = GetMouseState(&x, &y)
 	return (x - UI_Safe_Left) / UI_Scale, (y - UI_Safe_Top) / UI_Scale
 }
-Reset_UI_Scale :: proc() {UI_Scale = 1}
+Reset_UI_Scale :: proc() {Set_UI_Scale(1)}
 
 UI_Safe_Left: f32 = 0
 UI_Safe_Top: f32 = 0

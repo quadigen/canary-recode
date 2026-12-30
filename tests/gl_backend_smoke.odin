@@ -132,8 +132,10 @@ lower.Material = Enum.Material.Neon
 	red_x, red_y, green_x, green_y: i32
 	red_x, red_y, green_x, green_y = -1, -1, -1, -1
 	valid_frames := 0
+	// The lighting settles over the first frames, so the probes are chosen after that.
+	PROBE_FRAME :: 20
 
-	for frame in 0 ..< 40 {
+	for frame in 0 ..< PROBE_FRAME + 35 {
 		services.Prepare_3D(&env.services, &view)
 		base := cast(^kineffi.KineSkiaSurface)kineffi.Kine_GL_Compositor_BeginFrame(compositor)
 		assert(base != nil, "GL compositor failed to acquire its base frame")
@@ -156,7 +158,7 @@ lower.Material = Enum.Material.Neon
 			"could not read Filament's OpenGL colour target",
 		)
 
-		if frame == 5 {
+		if frame == PROBE_FRAME {
 			red_count, green_count: int
 			red_y_total, green_y_total: int
 			red_best, green_best: int = -1, -1
@@ -233,7 +235,7 @@ lower.Material = Enum.Material.Neon
 			"GL compositor failed to present a frame",
 		)
 
-		if frame >= 6 {
+		if frame > PROBE_FRAME {
 			assert(red_x >= 0 && green_x >= 0, "GL object probes were not initialized")
 			red_offset := (int(red_y) * WIDTH + int(red_x)) * 4
 			green_offset := (int(green_y) * WIDTH + int(green_x)) * 4

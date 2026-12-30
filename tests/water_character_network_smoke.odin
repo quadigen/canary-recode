@@ -4,6 +4,7 @@ import assetstore "../src/engine/assetstore"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 import "core:os"
 
 run :: proc(v: ^vm.VM, source: string) {
@@ -41,6 +42,9 @@ cabin.CFrame = CFrame.new(0, 2, 0)
 	for _ in 0 ..< 360 {
 		engine_runtime.Environment_Render_Step(&server, &sv, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &cv, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 	run(
 		&cv,
@@ -77,6 +81,9 @@ workspace.CabinHull.Cabin.Sealed = false
 	for _ in 0 ..< 240 {
 		engine_runtime.Environment_Render_Step(&server, &sv, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &cv, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 	run(
 		&cv,
@@ -98,6 +105,9 @@ game:GetService("Players"):GetPlayers()[1].Character.Humanoid:TakeDamage(100)
 	for _ in 0 ..< 120 {
 		engine_runtime.Environment_Render_Step(&server, &sv, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &cv, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 	run(
 		&sv,

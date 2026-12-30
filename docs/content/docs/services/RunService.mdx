@@ -50,7 +50,7 @@ Standalone and singleplayer count as both server and client, because one runtime
 | `PreRender` | `deltaTime: number` | Before rendering. |
 | `PreSimulation` | `deltaTime: number` | Before simulation. |
 | `RenderStepped` | `deltaTime: number` | Once per render step, after bound render callbacks run. |
-| `Stepped` | `elapsedTime: number, deltaTime: number` | On each simulation step. |
+| `Stepped` | `elapsedTime: number, deltaTime: number` | Once per frame, before simulation. |
 | `PostSimulation` | `deltaTime: number` | After simulation finishes for the frame. |
 | `Heartbeat` | `deltaTime: number` | Once per frame, after simulation. |
 
@@ -58,7 +58,7 @@ Standalone and singleplayer count as both server and client, because one runtime
 local RunService = game:GetService("RunService")
 
 RunService.Stepped:Connect(function(elapsedTime, deltaTime)
-    -- elapsedTime is total simulation time, deltaTime is this step.
+    -- elapsedTime is total simulation time, deltaTime is this frame.
     print(elapsedTime, deltaTime)
 end)
 ```

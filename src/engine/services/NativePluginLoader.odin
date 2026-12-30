@@ -76,6 +76,8 @@ Native_Plugin_Manifest :: struct {
 	execution:       string,
 	capabilities:    [dynamic]string,
 	classes:         [dynamic]string,
+	languages:       [dynamic]Native_Plugin_Language,
+	files:           [dynamic]Native_Plugin_File,
 	settings:        [dynamic]Native_Plugin_Setting,
 }
 
@@ -90,9 +92,11 @@ Native_Plugin :: struct {
 	library_path:         string,
 	library_name:         string,
 	library_is_temporary: bool,
+	files_path:           string,
 	execution:            string,
 	capabilities:         [dynamic]string,
 	classes:              [dynamic]string,
+	languages:            [dynamic]Native_Plugin_Language,
 	service_registry:     ^Registry,
 	http_service:         ^HttpService,
 	library:              dynlib.Library,
@@ -117,8 +121,11 @@ NativePluginLoader :: struct {
 	callback_active:        bool,
 	active_plugin_id:       string,
 	active_plugin_settings: []Native_Plugin_Setting,
+	starting_languages:     []Native_Plugin_Language,
+	starting_files_path:    string,
 	plugins:                [dynamic]Native_Plugin,
 	project_extensions:     [dynamic]Native_Project_Extension,
+	keep_loaded:            bool,
 	project_settings_error: string,
 	safe_mode:              bool,
 }
@@ -223,6 +230,9 @@ native_plugin_manifest_destroy :: proc(manifest: ^Native_Plugin_Manifest) {
 	delete(manifest.capabilities)
 	for class_name in manifest.classes {delete(class_name)}
 	delete(manifest.classes)
+	for language in manifest.languages {native_plugin_language_destroy(language)}
+	delete(manifest.languages)
+	native_plugin_files_destroy(&manifest.files)
 	for &setting in manifest.settings {
 		delete(setting.key)
 		delete(setting.label)
@@ -375,6 +385,42 @@ native_plugin_parse_manifest :: proc(data: []u8) -> (Native_Plugin_Manifest, boo
 				if existing == class_name {duplicate = true; break}
 			}
 			if !duplicate {append(&manifest.classes, strings.clone(class_name))}
+		}
+	}
+	if language_values, languages_present := object["languages"]; languages_present {
+		values, is_array := language_values.(json.Array)
+		problem := ""
+		if !is_array || len(values) > 16 {
+			problem = "languages must be an array of at most 16 entries"
+		} else if len(values) > 0 && manifest.execution != "trusted-in-process" {
+			problem = "languages need execution to be trusted-in-process"
+		} else {
+			for language_value in values {
+				language: Native_Plugin_Language
+				language, problem = native_plugin_parse_language(language_value)
+				if problem != "" {break}
+				append(&manifest.languages, language)
+			}
+		}
+		if problem != "" {
+			native_plugin_manifest_destroy(&manifest)
+			return {}, false, native_plugin_owned_error(problem)
+		}
+	}
+	for files_key in ([2]string{"files", "editorFiles"}) {
+		files_value, files_present := object[files_key]
+		if !files_present {continue}
+		problem := native_plugin_parse_files(
+			files_value,
+			&manifest.files,
+			files_key == "editorFiles",
+		)
+		if problem == "" && len(manifest.files) > 0 && manifest.execution != "trusted-in-process" {
+			problem = "files need execution to be trusted-in-process"
+		}
+		if problem != "" {
+			native_plugin_manifest_destroy(&manifest)
+			return {}, false, native_plugin_owned_error(problem)
 		}
 	}
 	if setting_values, settings_present := object["settings"].(json.Array); settings_present {
@@ -727,6 +773,12 @@ NativePluginLoader_Install_Archive :: proc(archive_path: string) -> (bool, strin
 		)
 	}
 
+	for reserved in ([]string{NATIVE_PLUGIN_MARKETPLACE_INFO_FILE, NATIVE_PLUGIN_FILES_LINK}) {
+		path := fmt.tprintf("%s/%s", staging_dir, reserved)
+		if !os.exists(path) {continue}
+		if os.remove(path) != nil {_ = os.remove_all(path)}
+	}
+
 	data, read_err := os.read_entire_file(archive_path, context.allocator)
 	if read_err != nil {
 		_ = os.remove_all(staging_dir)
@@ -869,11 +921,20 @@ native_plugin_package_manifest :: proc(path: string) -> (Native_Plugin_Manifest,
 	return native_plugin_archive_manifest(path)
 }
 
-native_plugin_extract_archive :: proc(archive_path, destination: string) -> bool {
+native_plugin_extract_archive :: proc(
+	archive_path, destination: string,
+	files: ^[dynamic]Native_Plugin_File = nil,
+) -> bool {
 	if archive_path == "" || destination == "" || os.exists(destination) {return false}
 	archive, opened := kineffi.Zip_Open(archive_path)
 	if !opened {return false}
-	extracted := kineffi.Zip_Extract_All(archive, destination, false)
+	extracted := kineffi.Zip_Extract_All(
+		archive,
+		destination,
+		false,
+		files != nil ? native_plugin_files_skip : nil,
+		files,
+	)
 	_ = kineffi.Zip_Close(archive)
 	return extracted
 }
@@ -1477,7 +1538,11 @@ native_plugin_project_id_contains :: proc(ids: []string, id: string) -> bool {
 	return false
 }
 
-native_plugin_project_save_enabled_ids :: proc(project_path: string, ids: []string) -> bool {
+native_plugin_project_save_enabled_ids :: proc(
+	project_path: string,
+	ids: []string,
+	refresh := "",
+) -> bool {
 	path, path_ok := native_plugin_project_settings_path(project_path, true)
 	if !path_ok {return false}
 	defer delete(path)
@@ -1492,17 +1557,30 @@ native_plugin_project_save_enabled_ids :: proc(project_path: string, ids: []stri
 	object["schemaVersion"] = json.Integer(1)
 	object["enabled"] = values
 	previous_packages := native_extension_project_packages(project_path)
+	previous_locks := native_extension_project_locks(project_path)
 	packages := make(json.Object, context.temp_allocator)
+	locks := make(json.Object, context.temp_allocator)
 	for id in ids {
+		if id == refresh {
+			if lock, locked := native_extension_lock_installed(id); locked {locks[id] = lock}
+		} else if lock, locked := previous_locks[id]; locked {
+			locks[id] = lock
+			if previous := native_plugin_json_string(previous_packages[id]); previous != "" {
+				packages[id] = json.String(previous)
+			}
+			continue
+		}
 		reference := native_plugin_loader_marketplace_package(id)
 		if reference != "" {
 			packages[id] = json.String(strings.clone(reference, context.temp_allocator))
 			delete(reference)
-		} else if previous := native_plugin_json_string(previous_packages[id]); previous != "" {
+		} else if previous := native_plugin_json_string(previous_packages[id]);
+		   previous != "" && id != refresh {
 			packages[id] = json.String(previous)
 		}
 	}
 	if len(packages) > 0 {object["packages"] = packages}
+	if len(locks) > 0 {object["lock"] = locks}
 	encoded, marshal_err := json.marshal(
 		json.Value(object),
 		{spec = .JSON},
@@ -2823,6 +2901,14 @@ native_plugin_loader_load :: proc(
 			native_plugin_current_platform(),
 		)
 	}
+	files_path, files_problem := native_plugin_files_locate(
+		package_path,
+		embedded_package,
+		manifest,
+	)
+	if files_problem != "" {return false, files_problem}
+	files_path_kept := false
+	defer if !files_path_kept {delete(files_path)}
 	library_path := ""
 	library_is_temporary := false
 	library: dynlib.Library
@@ -2944,7 +3030,13 @@ native_plugin_loader_load :: proc(
 				"could not reopen native plugin archive to extract its resources",
 			)
 		}
-		resources_extracted := kineffi.Zip_Extract_All(resource_archive, instance_dir, false)
+		resources_extracted := kineffi.Zip_Extract_All(
+			resource_archive,
+			instance_dir,
+			false,
+			native_plugin_files_skip,
+			&manifest.files,
+		)
 		_ = kineffi.Zip_Close(resource_archive)
 		if !resources_extracted {
 			_ = os.remove_all(instance_dir)
@@ -3067,8 +3159,17 @@ native_plugin_loader_load :: proc(
 	service.active_plugin_id = strings.clone(manifest.id)
 	service.active_plugin_settings = manifest.settings[:]
 	service.callback_active = true
+	service.starting_languages = manifest.languages[:]
+	service.starting_files_path = files_path
+	native_plugin_languages_add_syntax(manifest.languages[:])
 	started := desc.start(service.native_context)
+	service.starting_languages = nil
+	service.starting_files_path = ""
 	service.callback_active = false
+	if !started {
+		native_plugin_stopping(service, manifest.id)
+		native_plugin_languages_remove_syntax(manifest.languages[:])
+	}
 	if !started && desc.stop != nil {
 		service.callback_active = true
 		desc.stop()
@@ -3101,6 +3202,7 @@ native_plugin_loader_load :: proc(
 			library_name         = strings.clone(library_relative_path),
 			library_is_temporary = library_is_temporary,
 			execution            = strings.clone(manifest.execution),
+			files_path           = files_path,
 			library              = library,
 			desc                 = desc,
 		}
@@ -3110,10 +3212,18 @@ native_plugin_loader_load :: proc(
 	for class_name in manifest.classes {
 		append(&plugin.classes, strings.clone(class_name))
 	}
+	files_path_kept = true
+	for language in manifest.languages {
+		append(
+			&plugin.languages,
+			Native_Plugin_Language{strings.clone(language.name), strings.clone(language.entry)},
+		)
+	}
 	for setting in manifest.settings {
 		append(&plugin.settings, native_plugin_setting_clone(setting))
 	}
 	append(&service.plugins, plugin)
+	if len(plugin.languages) > 0 {classes.code_syntax_revision += 1}
 	return true, ""
 }
 
@@ -3137,6 +3247,27 @@ native_plugin_release_owner :: proc(service: ^NativePluginLoader, id: string) {
 	if registry.native_plugin_released != nil {
 		registry.native_plugin_released(registry.native_context, id)
 	}
+}
+
+native_plugin_stopping :: proc(service: ^NativePluginLoader, id: string) {
+	if service.data_model == nil || service.data_model.registry == nil {return}
+	registry := service.data_model.registry
+	if registry.native_plugin_stopping != nil {
+		registry.native_plugin_stopping(registry.native_context, id)
+	}
+}
+
+NativePluginLoader_Declares_Language :: proc(registry: ^Registry, id, name: string) -> bool {
+	service := native_plugin_loader_service(registry)
+	if service == nil {return false}
+	if service.active_plugin_id == id {
+		for language in service.starting_languages {if language.name == name {return true}}
+	}
+	for plugin in service.plugins {
+		if plugin.id != id {continue}
+		for language in plugin.languages {if language.name == name {return true}}
+	}
+	return false
 }
 
 NativePluginLoader_Has_In_Process :: proc(registry: ^Registry) -> bool {
@@ -3177,6 +3308,7 @@ native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int)
 	if plugin.worker_process.pid != 0 {
 		native_plugin_worker_stop(plugin)
 	} else if !plugin.stopped && plugin.desc != nil && plugin.desc.stop != nil {
+		native_plugin_stopping(service, plugin.id)
 		service.active_plugin_id = strings.clone(plugin.id)
 		service.active_plugin_settings = plugin.settings[:]
 		service.callback_active = true
@@ -3211,6 +3343,11 @@ native_plugin_loader_unload_at :: proc(service: ^NativePluginLoader, index: int)
 	delete(plugin.capabilities)
 	for class_name in plugin.classes {delete(class_name)}
 	delete(plugin.classes)
+	native_plugin_languages_remove_syntax(plugin.languages[:])
+	if len(plugin.languages) > 0 {classes.code_syntax_revision += 1}
+	for language in plugin.languages {native_plugin_language_destroy(language)}
+	delete(plugin.languages)
+	delete(plugin.files_path)
 	for &setting in plugin.settings {native_plugin_setting_destroy(&setting)}
 	delete(plugin.settings)
 	ordered_remove(&service.plugins, index)
@@ -3314,7 +3451,7 @@ NativePluginLoader_Load_From_Directory :: proc(
 		}
 		platform_warning := native_plugin_archive_warning(entry.fullpath, manifest)
 		if platform_warning != "" {
-			fmt.printf(
+			fmt.eprintf(
 				"[NativePluginLoader] skipped %s on %s: %s\n",
 				manifest.id,
 				native_plugin_current_platform(),
@@ -3336,7 +3473,7 @@ NativePluginLoader_Load_From_Directory :: proc(
 		}
 		delete(id)
 		if load_error != "" {delete(load_error)}
-		fmt.printf("[NativePluginLoader] loaded bundled extension %s\n", entry.name)
+		fmt.eprintf("[NativePluginLoader] loaded bundled extension %s\n", entry.name)
 	}
 	for entry in entries {
 		if entry.type != .Regular || !strings.has_suffix(entry.name, ".zip") {continue}
@@ -3352,7 +3489,7 @@ NativePluginLoader_Load_From_Directory :: proc(
 		}
 		platform_warning := native_plugin_archive_warning(entry.fullpath, manifest)
 		if platform_warning != "" {
-			fmt.printf(
+			fmt.eprintf(
 				"[NativePluginLoader] skipped %s on %s: %s\n",
 				manifest.id,
 				native_plugin_current_platform(),
@@ -3374,7 +3511,7 @@ NativePluginLoader_Load_From_Directory :: proc(
 		}
 		delete(id)
 		if load_error != "" {delete(load_error)}
-		fmt.printf("[NativePluginLoader] loaded bundled extension %s\n", entry.name)
+		fmt.eprintf("[NativePluginLoader] loaded bundled extension %s\n", entry.name)
 	}
 	return true, ""
 }
@@ -3527,6 +3664,12 @@ native_plugin_loader_push_plugin_record :: proc(
 		vm.RawSetIndex(L, -2, index + 1)
 	}
 	vm.SetField(L, -2, "Classes")
+	vm.NewTable(L, len(manifest.languages), 0)
+	for language, index in manifest.languages {
+		vm.PushString(L, language.name)
+		vm.RawSetIndex(L, -2, index + 1)
+	}
+	vm.SetField(L, -2, "Languages")
 	vm.NewTable(L, len(manifest.settings), 0)
 	for setting, index in manifest.settings {
 		vm.NewTable(L, 0, 10)
@@ -3630,6 +3773,9 @@ native_plugin_loader_get :: proc(
 	     "UnloadAll",
 	     "GetLoadedPlugins",
 	     "GetNativePlugins",
+	     "GetPackagePlatforms",
+	     "GetScriptLanguages",
+	     "GetScriptLanguagesRevision",
 	     "GetExtensionDirectory",
 	     "SetProjectPluginEnabled",
 	     "GetProjectStatus",
@@ -3637,6 +3783,8 @@ native_plugin_loader_get :: proc(
 	     "ApproveProjectPlugin",
 	     "RetryProjectPlugin",
 	     "UninstallPlugin",
+	     "InspectPackage",
+	     "ImportPackage",
 	     "GetPluginSetting",
 	     "SetPluginSetting":
 		vm.PushUserdataMethod(L, key)
@@ -3708,12 +3856,30 @@ native_plugin_loader_namecall :: proc(
 				vm.RawSetIndex(L, -2, class_index + 1)
 			}
 			vm.SetField(L, -2, "Classes")
+			vm.NewTable(L, len(plugin.languages), 0)
+			for language, language_index in plugin.languages {
+				vm.PushString(L, language.name)
+				vm.RawSetIndex(L, -2, language_index + 1)
+			}
+			vm.SetField(L, -2, "Languages")
 			vm.RawSetIndex(L, -2, index + 1)
 		}
 		return 1, true
 	case "GetNativePlugins":
 		if !native_plugin_loader_push_plugin_list(L, service) {
 			return vm.RaiseError(L, "could not scan the native extensions directory"), true
+		}
+		return 1, true
+	case "GetPackagePlatforms":
+		manifest, valid, manifest_error := native_plugin_package_manifest(vm.ArgString(L, 2))
+		defer delete(manifest_error)
+		if !valid {return vm.RaiseError(L, manifest_error), true}
+		defer native_plugin_manifest_destroy(&manifest)
+		platforms := native_extension_platforms(manifest)
+		vm.NewTable(L, len(platforms), 0)
+		for platform, index in platforms {
+			vm.PushString(L, platform)
+			vm.RawSetIndex(L, -2, index + 1)
 		}
 		return 1, true
 	case "GetExtensionDirectory":
@@ -3741,6 +3907,12 @@ native_plugin_loader_namecall :: proc(
 		vm.PushBoolean(L, message == "")
 		vm.PushString(L, message)
 		return 2, true
+	case "GetScriptLanguages":
+		native_plugin_languages_push(L, service)
+		return 1, true
+	case "GetScriptLanguagesRevision":
+		vm.PushNumber(L, f64(classes.code_syntax_revision))
+		return 1, true
 	case "GetProjectStatus":
 		native_extension_push_status(L, service)
 		return 1, true
@@ -3760,7 +3932,6 @@ native_plugin_loader_namecall :: proc(
 			message = "This project doesn't use that extension."
 		} else if method == "ApproveProjectPlugin" {
 			message = native_extension_approve(
-				service,
 				project_path,
 				plugin_id,
 				vm.ArgString(L, 3),
@@ -3772,6 +3943,18 @@ native_plugin_loader_namecall :: proc(
 		return 2, true
 	case "UninstallPlugin":
 		message := native_extension_uninstall(service, vm.ArgString(L, 2))
+		vm.PushBoolean(L, message == "")
+		vm.PushString(L, message)
+		return 2, true
+	case "InspectPackage":
+		if message := native_extension_push_package(L, vm.ArgString(L, 2)); message != "" {
+			vm.PushNil(L)
+			vm.PushString(L, message)
+			return 2, true
+		}
+		return 1, true
+	case "ImportPackage":
+		message := native_extension_import(service, L, vm.ArgString(L, 2), vm.ArgString(L, 3))
 		vm.PushBoolean(L, message == "")
 		vm.PushString(L, message)
 		return 2, true
@@ -3838,6 +4021,9 @@ Register_NativePluginLoader_Class :: proc(registry: ^classes.Registry) {
 			"UnloadAll",
 			"GetLoadedPlugins",
 			"GetNativePlugins",
+			"GetPackagePlatforms",
+			"GetScriptLanguages",
+			"GetScriptLanguagesRevision",
 			"GetExtensionDirectory",
 			"SetProjectPluginEnabled",
 			"GetProjectStatus",

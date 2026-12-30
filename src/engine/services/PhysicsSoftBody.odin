@@ -259,6 +259,7 @@ physics_read_softbodies :: proc(service: ^Physics) {
 		if !active && !body.was_active {continue}
 		// Read the final pose once when the body transitions to sleep.
 		body.was_active = active
+		simulation_note_softbody(simulation_of(service.data_model), body)
 		position: kineffi.JPH_RVec3
 		rotation: kineffi.JPH_Quat
 		if kineffi.JPH_MeshSoftBody_Read(

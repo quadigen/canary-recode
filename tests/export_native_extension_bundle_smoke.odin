@@ -30,11 +30,16 @@ main :: proc() {
 
 	archive, archive_ok := kineffi.Zip_Create(extension_zip)
 	assert(archive_ok, "could not create the native extension fixture ZIP")
-	manifest := `{"schemaVersion":1,"id":"com.example.export-smoke","name":"Export Smoke Extension","version":"1.0.0","description":"Native extension export fixture","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"classes":["ExportSmokeClass"]}`
+	manifest := `{"schemaVersion":1,"id":"com.example.export-smoke","name":"Export Smoke Extension","version":"1.0.0","description":"Native extension export fixture","author":"Kinemium Tests","type":"native-plugin","execution":"trusted-in-process","libraries":{"windows":"native/plugin.dll","macos":"native/plugin.dylib","linux":"native/plugin.so"},"classes":["ExportSmokeClass"],"files":{"all":["data/common"],"linux-x86_64":["data/linux"],"windows":["data/windows"]},"editorFiles":{"all":["data/editor"]}}`
 	zip_ok := kineffi.Zip_Add_String(archive, "extension.json", manifest)
 	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "native/plugin.dll", "windows fixture")
 	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "native/plugin.dylib", "macOS fixture")
 	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "native/plugin.so", "Linux fixture")
+	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "data/common/deep/a.txt", "common")
+	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "data/linux/b.txt", "linux")
+	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "data/windows/c.txt", "windows")
+	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "data/commonly.txt", "not listed")
+	zip_ok = zip_ok && kineffi.Zip_Add_String(archive, "data/editor/d.txt", "editor")
 	zip_closed := kineffi.Zip_Close(archive)
 	assert(zip_ok && zip_closed, "could not write the native extension fixture ZIP")
 
@@ -86,6 +91,40 @@ main :: proc() {
 		export_ok,
 		fmt.tprintf("singleplayer export with native extensions failed: %s", export_error),
 	)
+
+	files_dir := fmt.tprintf("%s/com.example.export-smoke.files", output_dir)
+	assert(os.is_file(fmt.tprintf("%s/data/common/deep/a.txt", files_dir)), "shared file missing")
+	assert(os.is_file(fmt.tprintf("%s/data/linux/b.txt", files_dir)), "Linux file missing")
+	assert(!os.exists(fmt.tprintf("%s/data/editor", files_dir)), "editor files were exported")
+	assert(!os.exists(fmt.tprintf("%s/data/windows", files_dir)), "Windows files were exported")
+	assert(!os.exists(fmt.tprintf("%s/data/commonly.txt", files_dir)), "unlisted file exported")
+	stale_file := fmt.tprintf("%s/data/old.txt", files_dir)
+	assert(os.write_entire_file_from_string(stale_file, "old") == nil)
+	again_ok, again_error := services.Exporter_Bake(
+		output_dir,
+		"",
+		0,
+		"extension_export_smoke.kine",
+		map_bytes,
+		.Singleplayer,
+		linux,
+		options,
+	)
+	assert(again_ok, again_error)
+	assert(!os.exists(stale_file), "exporting again kept old extension files")
+	assert(os.remove(fmt.tprintf("%s/.kinemium-extension-files", files_dir)) == nil)
+	blocked_ok, blocked_error := services.Exporter_Bake(
+		output_dir,
+		"",
+		0,
+		"extension_export_smoke.kine",
+		map_bytes,
+		.Singleplayer,
+		linux,
+		options,
+	)
+	assert(!blocked_ok && os.is_file(fmt.tprintf("%s/data/common/deep/a.txt", files_dir)))
+	fmt.println("refused to replace an unknown folder:", blocked_error)
 
 	linux_library_name := "libcom.example.export-smoke.so"
 	linux_library_path, linux_library_path_err := filepath.join(

@@ -142,7 +142,9 @@ Write_File_Data_Progress :: proc(
 	}
 	when ODIN_OS == .Linux || ODIN_OS == .Darwin {
 
-		directory, open_err := os.open(filepath.dir(path))
+		folder := filepath.dir(path)
+		if folder == "" {folder = "."}
+		directory, open_err := os.open(folder)
 		if open_err != nil {
 			return Error_Make(
 				.File_Write_Failed,

@@ -1,0 +1,168 @@
+---
+title: Script languages
+description: Add a scripting language to Kinemium from a native extension.
+---
+
+A native extension can add a scripting language. Scripts then pick it with their `Language` property, and the engine hands those scripts to your extension. Your extension owns the language: how it compiles, its task scheduler, its engine bindings and its libraries. The engine decides which scripts run, and when they start and stop.
+
+Start from `templates/native-language`, which adds a small language called Tiny in one C file.
+
+## Requirements
+
+- The extension uses `trusted-in-process`. Worker extensions can't add languages.
+- `extension.json` lists every language, with the same name you register:
+
+```json
+{
+  "execution": "trusted-in-process",
+  "languages": [{ "name": "Tiny" }]
+}
+```
+
+- Include `kinemium_language.h`. It needs Kinemium ABI 1.15 or newer.
+
+## Register a language
+
+```c
+static bool plugin_start(Kinemium_Context *context) {
+    Kinemium_LanguageDesc language = {0};
+    language.size = sizeof(language);
+    language.abi_major = KINEMIUM_LANGUAGE_ABI_MAJOR;
+    language.abi_minor = KINEMIUM_LANGUAGE_ABI_MINOR;
+    language.name = "Tiny";
+    language.start = language_start;
+    language.stop = language_stop;
+    language.load_module = language_load_module;
+    language.compile = language_compile;
+    language.step = language_step;
+    return Kinemium_RegisterScriptLanguage(context, &language);
+}
+```
+
+| Callback | When it runs |
+| --- | --- |
+| `start` | A script starts. Return `false` if it can't. Required. |
+| `stop` | A script or module stops. Drop its tasks. Required. |
+| `load_module` | A module is required for the first time. Answer with `Kinemium_VariantCallReturn` or `Kinemium_VariantCallFail`, now or later. |
+| `compile` | Before a start, a reload or an export. Report problems and return `false`. |
+| `reload` | The source of a running script changed. Return `true` if you swapped the code in place, or `false` to have the script restarted. |
+| `step` | Once for each frame stage: before simulation, after simulation, heartbeat and before rendering. Run your scheduler here. |
+
+All callbacks run on the engine thread, and every function in this header must be called from it. The strings in `Kinemium_ScriptInfo` are only valid during the callback.
+
+Unregistering a language, or unloading its extension, stops its scripts. Scripts whose language is missing keep their source, report an error, and start once an extension adds the language.
+
+## Files and templates
+
+Describe the language in `extension.json` so the editor can create and sync its scripts:
+
+```json
+"languages": [{
+  "name": "Tiny",
+  "files": { "Script": ".server.tiny", "LocalScript": ".client.tiny", "ModuleScript": ".tiny" },
+  "templates": { "Script": "print(\"Hello from Tiny\")\n" },
+  "syntax": {
+    "lineComments": ["#"],
+    "strings": [{ "open": "\"" }],
+    "keywords": "func end let return wait"
+  }
+}]
+```
+
+A script whose class has no file type stays in the scene and isn't synced.
+
+## Syntax highlighting
+
+The `syntax` rules are enough for most languages. Colours follow the user's code theme.
+
+| Key | Value |
+| --- | --- |
+| `lineComments` | List of markers |
+| `blockComments` | List of `[open, close]` pairs |
+| `strings` | List of `{ open, close, escape, multiline }` |
+| `keywords`, `types`, `globals` | A list, or one string with spaces |
+| `annotations`, `directives` | List of prefixes |
+| `indentAfter` | List of line endings that open a block |
+| `wordCharacters` | Extra characters allowed in names |
+| `caseInsensitive` | `true` if words match in any case |
+
+For full control, register a callback with `Kinemium_SetScriptTokenizer`. The editor calls it for each line that changed and passes the 64-bit state left by the line before. Return tokens in order, each with a start and a `Kinemium_TokenKind`. If the callback fails, returns tokens out of order or takes more than 100 ms on one line, the editor turns it off and uses the `syntax` rules.
+
+## Autocomplete and error checks
+
+Without any extra code, the editor suggests the language's `keywords`, `types` and `globals`, and words from the open file.
+
+To give real suggestions and mark mistakes while typing, register one function with `Kinemium_SetScriptAssistant`. It may answer later. The editor calls it in two ways:
+
+| Call | Answer |
+| --- | --- |
+| `("Complete", script, source, bytesBeforeCursor)` | List of `{ Name, Kind, Detail, Documentation }` |
+| `("Check", script, source, 0)` | List of `{ Message, Kind, Line, Column, EndLine, EndColumn }` |
+
+- A suggestion's `Kind` picks its icon: `Keyword`, `Local`, `Global`, `Type`, `Property`, `Method`, `Function`, `Event` or `Value`.
+- Return everything that is valid at the start of the current word. The editor filters and ranks the list as the user types.
+- A problem's `Kind` is `Error` or `Warning`. Lines and columns start at 1 and count characters.
+
+## Exports
+
+Add `export_script` to the description to replace a script with compiled code when a game is exported. Pass the result to `Kinemium_SetExportedScript`. Without it, the script's source is exported.
+
+List extra files the language needs in `extension.json`. `files` are copied into exported games. `editorFiles` has the same format, but stays out of them, which suits compilers and other tools:
+
+```json
+"files": { "all": ["runtime/common"], "linux-x86_64": ["runtime/linux-x64"] },
+"editorFiles": { "all": ["compiler"] }
+```
+
+## Debugging
+
+The Debugger panel is for Luau. Use the debugger made for your language, and attach it to the playtest process.
+
+## Values
+
+`Kinemium_Variant` holds any value the engine can pass to a script.
+
+| Kind | Fields |
+| --- | --- |
+| Boolean, number, integer | `boolean`, `number`, `integer` |
+| String, buffer | `text`, `text_length`. Buffers are copied. |
+| `Vector3`, `Vector2`, `Color3`, `UDim`, `UDim2`, `NumberRange`, `Rect` | `components`, in the order of the datatype's constructor |
+| `CFrame` | `components`: position, then the rotation matrix row by row |
+| Enum item | `type_name` is the enum, `text` the item, `integer` its value |
+| Instance | `instance` |
+| Table, function, signal, any other datatype | `reference` |
+
+- Values that a function writes to an output are yours. Free them with `Kinemium_VariantRelease`.
+- Arguments passed to your callbacks are borrowed until the callback returns. Use `Kinemium_VariantCopy` to keep one.
+
+## Use the engine
+
+| Function | Use |
+| --- | --- |
+| `Kinemium_VariantGetGlobal` | Read a global such as `workspace`, `Instance` or `task` |
+| `Kinemium_VariantGet`, `Kinemium_VariantSet` | Read or write a property or table field |
+| `Kinemium_VariantCall`, `Kinemium_VariantCallMethod` | Call a function that doesn't wait |
+| `Kinemium_VariantCallAsync` | Call a function that may wait, such as `WaitForChild` |
+| `Kinemium_VariantNewFunction` | Make a function that Luau and signals can call |
+| `Kinemium_VariantNewTable`, `Kinemium_VariantNext`, `Kinemium_VariantLength` | Work with tables |
+| `Kinemium_CopyAPIJSON` | Get every class, member name and enum, to generate bindings |
+
+A call returns `false` when it fails, and `Kinemium_CopyLastError` gives the reason.
+
+When your scheduler resumes a script outside its own callback, call `Kinemium_SetCurrentScript` first and restore the previous value afterwards. Calls then use that script's permissions, and connections it makes are disconnected when it stops.
+
+A function made with `Kinemium_VariantNewFunction` receives a `call` number. Answer it with `Kinemium_VariantCallReturn` or `Kinemium_VariantCallFail`. If you answer after the callback has returned, the calling Luau thread waits until you do.
+
+## Modules
+
+`require` works between languages in both directions. To load a module, resolve a path with `Kinemium_ResolveModule`, then call the global `require` with the instance. The engine caches the result.
+
+## Errors and hangs
+
+Report errors with `Kinemium_ReportScriptError` and pass the line and column if you know them. If a callback blocks the engine for more than 10 seconds, the engine prints the name of the script to standard error. It can't interrupt your code, so add your own limit for endless loops.
+
+## Limits
+
+- Windows, macOS and Linux only. Web and Android exports stop and name the scripts that use another language.
+- Scripts inside an `Actor` must be Luau.
+- A server never sends code in another language to its clients. A client runs such a script only when its own copy of the game contains exactly the same source.

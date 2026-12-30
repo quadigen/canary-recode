@@ -51,13 +51,7 @@ softbody_prepare_geometry :: proc(body: ^classes.SoftBody) {
 }
 
 softbody_load_asset :: proc(body: ^classes.SoftBody, uri: string) -> bool {
-	path := assetstore.Resolve_C_Path(uri)
-	if path == nil {
-		assetstore.Report_Missing_Asset(uri, "SoftBody mesh")
-		return false
-	}
-	defer delete(path)
-	data := kineffi.Kine_Filament_LoadMeshDataFromPathIndexed(path, body.mesh_index)
+	data := mesh_data_load(uri, body.mesh_index, "SoftBody mesh")
 	if data == nil {return false}
 	defer kineffi.Kine_Filament_DestroyMeshData(data)
 	vertex_count := kineffi.Kine_Filament_GetMeshDataVertexCount(data)

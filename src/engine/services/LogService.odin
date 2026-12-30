@@ -127,6 +127,12 @@ log_service_write_forwarded :: proc(service: ^LogService, message: string, log_t
 	log_service_fire_message_out(service, message, log_type)
 }
 
+log_service_plain_output := false
+
+Log_Plain_Output :: proc(enabled: bool) {
+	log_service_plain_output = enabled
+}
+
 log_service_write :: proc(service: ^LogService, message: string, log_type: string) {
 	if service == nil {
 		return
@@ -142,7 +148,7 @@ log_service_write :: proc(service: ^LogService, message: string, log_type: strin
 	}
 	log_service_add_entry(service, message, log_type)
 	log_service_fire_message_out(service, message, log_type)
-	if target.is_playtest() {
+	if target.is_playtest() && !log_service_plain_output {
 
 
 		switch log_type {
@@ -208,7 +214,7 @@ log_service_luau_print :: proc "c" (L: ^vm.State) -> i32 {
 	message := strings.join(parts[:], "	")
 	defer delete(message)
 	delete(parts)
-	log_service_write(service, message, "Log")
+	if !parallel_log(.Log, message) {log_service_write(service, message, "Log")}
 	return 0
 }
 
@@ -229,7 +235,7 @@ log_service_luau_warn :: proc "c" (L: ^vm.State) -> i32 {
 	message := strings.join(parts[:], "	")
 	defer delete(message)
 	delete(parts)
-	log_service_write(service, message, "Warn")
+	if !parallel_log(.Warn, message) {log_service_write(service, message, "Warn")}
 	return 0
 }
 

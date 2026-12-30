@@ -534,6 +534,9 @@ extern "C" void Kine_GL_Compositor_SetDefaultAttributes(void) {
 		SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
 #endif
 	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+	// The window is opaque. With alpha bits, Mesa's software renderer can't present
+	// Filament's off-screen buffer (BadMatch), which ends the process.
+	SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
 	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);

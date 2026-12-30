@@ -330,8 +330,35 @@
     X(bool, SceneUpdateTexture, (Kinemium_Context *context, uint32_t texture, uint32_t width, uint32_t height, const void *rgba)) \
     X(bool, SceneDestroyTexture, (Kinemium_Context *context, uint32_t texture)) \
     X(bool, SceneDraw, (Kinemium_Context *context, const Kinemium_SceneDrawItem *items, uint32_t count)) \
-    X(uint64_t, SceneReadPixels, (Kinemium_Context *context, void *rgba, uint64_t capacity, uint32_t *width, uint32_t *height, uint64_t *frame))
+    X(uint64_t, SceneReadPixels, (Kinemium_Context *context, void *rgba, uint64_t capacity, uint32_t *width, uint32_t *height, uint64_t *frame)) \
+    X(bool, RegisterScriptLanguage, (Kinemium_Context *context, const Kinemium_LanguageDesc *description)) \
+    X(bool, UnregisterScriptLanguage, (Kinemium_Context *context, const char *name)) \
+    X(bool, SetScriptTokenizer, (Kinemium_Context *context, const char *name, Kinemium_LineTokenizer tokenizer, void *user_data)) \
+    X(bool, SetScriptAssistant, (Kinemium_Context *context, const char *name, const Kinemium_Variant *function)) \
+    X(uint64_t, SetCurrentScript, (Kinemium_Context *context, uint64_t script)) \
+    X(bool, ScriptIsRunning, (Kinemium_Context *context, uint64_t script)) \
+    X(bool, ReportScriptError, (Kinemium_Context *context, Kinemium_Handle instance, const char *message, uint32_t line, uint32_t column)) \
+    X(bool, SetExportedScript, (Kinemium_Context *context, const char *data, uint64_t length)) \
+    X(int64_t, CopyExtensionFilesPath, (Kinemium_Context *context, char *buffer, uint64_t capacity)) \
+    X(Kinemium_Handle, ResolveModule, (Kinemium_Context *context, Kinemium_Handle instance, const char *path)) \
+    X(int64_t, CopyScriptLanguage, (Kinemium_Context *context, Kinemium_Handle instance, char *buffer, uint64_t capacity)) \
+    X(int64_t, CopyScriptSource, (Kinemium_Context *context, Kinemium_Handle instance, char *buffer, uint64_t capacity)) \
+    X(uint64_t, CopyAPIJSON, (Kinemium_Context *context, char *buffer, uint64_t capacity)) \
+    X(void, VariantRelease, (Kinemium_Context *context, Kinemium_Variant *value)) \
+    X(bool, VariantCopy, (Kinemium_Context *context, const Kinemium_Variant *value, Kinemium_Variant *output)) \
+    X(bool, VariantGetGlobal, (Kinemium_Context *context, const char *name, Kinemium_Variant *output)) \
+    X(bool, VariantGet, (Kinemium_Context *context, const Kinemium_Variant *target, const Kinemium_Variant *key, Kinemium_Variant *output)) \
+    X(bool, VariantSet, (Kinemium_Context *context, const Kinemium_Variant *target, const Kinemium_Variant *key, const Kinemium_Variant *value)) \
+    X(bool, VariantNewTable, (Kinemium_Context *context, Kinemium_Variant *output)) \
+    X(bool, VariantLength, (Kinemium_Context *context, const Kinemium_Variant *table, uint64_t *output)) \
+    X(bool, VariantNext, (Kinemium_Context *context, const Kinemium_Variant *table, const Kinemium_Variant *key, Kinemium_Variant *next_key, Kinemium_Variant *value)) \
+    X(bool, VariantCall, (Kinemium_Context *context, const Kinemium_Variant *function, const Kinemium_Variant *arguments, uint32_t argument_count, Kinemium_Variant *results, uint32_t result_capacity, uint32_t *result_count)) \
+    X(bool, VariantCallMethod, (Kinemium_Context *context, const Kinemium_Variant *target, const char *method, const Kinemium_Variant *arguments, uint32_t argument_count, Kinemium_Variant *results, uint32_t result_capacity, uint32_t *result_count)) \
+    X(bool, VariantCallAsync, (Kinemium_Context *context, const Kinemium_Variant *function, const Kinemium_Variant *arguments, uint32_t argument_count, Kinemium_VariantCompletion completion, void *user_data)) \
+    X(bool, VariantNewFunction, (Kinemium_Context *context, Kinemium_VariantCallback callback, void *user_data, Kinemium_VariantReleaseCallback release, Kinemium_Variant *output)) \
+    X(bool, VariantCallReturn, (Kinemium_Context *context, uint64_t call, const Kinemium_Variant *values, uint32_t count)) \
+    X(bool, VariantCallFail, (Kinemium_Context *context, uint64_t call, const char *message))
 
-#define KINEMIUM_RUNTIME_SYMBOL_COUNT 329u
+#define KINEMIUM_RUNTIME_SYMBOL_COUNT 356u
 
 #endif

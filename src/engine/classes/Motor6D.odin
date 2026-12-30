@@ -18,6 +18,45 @@ Motor6D :: struct {
 	current_angle: f64,
 	desired_angle: f64,
 	max_velocity:  f64,
+	arriving:      Motor6D_Arriving,
+}
+
+// A Transform that came over the network, on its way in.
+Motor6D_Arriving :: struct {
+	from, to, shown: datatypes.CFrame,
+	elapsed, span:   f32,
+	active:          bool,
+}
+
+MOTOR6D_LONGEST_EASE :: f32(0.1)
+
+// Updates arrive less often than frames are drawn. The motor moves until the next one
+// is due, so the limb doesn't jump.
+Motor6D_Receive :: proc(motor: ^Motor6D, previous: datatypes.CFrame) {
+	arriving := &motor.arriving
+	arriving.from, arriving.to = previous, motor.transform
+	// Two updates can land in one frame, which says nothing about the pace.
+	arriving.span = clamp(max(arriving.elapsed, arriving.span * 0.8), 1.0 / 60, MOTOR6D_LONGEST_EASE)
+	arriving.elapsed = 0
+	arriving.shown = previous
+	arriving.active = true
+	motor.transform = previous
+}
+
+Motor6D_Ease :: proc(motor: ^Motor6D, delta_time: f32) {
+	arriving := &motor.arriving
+	arriving.elapsed += delta_time
+	if !arriving.active {return}
+	// A script or animation on this machine has taken over.
+	if motor.transform != arriving.shown {arriving.active = false; return}
+	share := arriving.elapsed / arriving.span
+	if share >= 1 {
+		motor.transform = arriving.to
+		arriving.active = false
+		return
+	}
+	motor.transform = datatypes.CFrame_Lerp(arriving.from, arriving.to, f64(share))
+	arriving.shown = motor.transform
 }
 
 Motor6D_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {

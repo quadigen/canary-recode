@@ -291,7 +291,7 @@ kinemium_call :: proc(
 	defer http_client.request_destroy(&req)
 
 	http.headers_set(&req.headers, "Accept", options.raw ? "*/*" : "application/json")
-	if !options.omit_auth {
+	if !options.omit_auth && token != "" {
 		http.headers_set(
 			&req.headers,
 			"Authorization",
@@ -384,6 +384,38 @@ kinemium_call :: proc(
 		}
 	}
 	return success, nil, out_body, meta
+}
+
+// Public endpoints work without an account. A saved sign-in the server no longer
+// accepts must not block them, so a refused token is retried signed out. When
+// that fails too, the first answer is returned because it says what was refused.
+kinemium_public_call :: proc(
+	base, token, method, path: string,
+	options: Kinemium_Call_Options,
+) -> (
+	ok: bool,
+	data: json.Value,
+	body: string,
+	meta: Kinemium_Meta,
+) {
+	ok, data, body, meta = kinemium_call(base, token, method, path, options)
+	if ok || token == "" || options.omit_auth || (meta.status != 401 && meta.status != 403) {
+		return
+	}
+
+	public_ok, public_data, public_body, public_meta := kinemium_call(
+		base,
+		"",
+		method,
+		path,
+		options,
+	)
+	if !public_ok {
+		kinemium_call_destroy(public_data, public_body, public_meta)
+		return
+	}
+	kinemium_call_destroy(data, body, meta)
+	return public_ok, public_data, public_body, public_meta
 }
 
 kinemium_call_destroy :: proc(data: json.Value, body: string, meta: Kinemium_Meta) {

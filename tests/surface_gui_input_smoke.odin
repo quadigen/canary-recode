@@ -153,7 +153,8 @@ end)
 
 	offset_hit := classes.GuiObject_hit_test(&environment.classes, 350, 300)
 	if offset_hit.surface != surface ||
-	   math.abs(offset_hit.x - 291.41) > 0.1 ||
+	   // Left of the centre on screen is left of the centre on the canvas.
+	   math.abs(offset_hit.x - 108.59) > 0.1 ||
 	   !surface_gui_approx(offset_hit.y, 100) {
 		panic("SurfaceGui hit did not map the off-centre ray onto the canvas")
 	}

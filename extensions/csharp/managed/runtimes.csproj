@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.linux-x64" Version="[$(DotnetVersion)]" Condition="$(Rids.Contains('linux-x64'))" />
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.win-x64" Version="[$(DotnetVersion)]" Condition="$(Rids.Contains('win-x64'))" />
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.osx-arm64" Version="[$(DotnetVersion)]" Condition="$(Rids.Contains('osx-arm64'))" />
+  </ItemGroup>
+</Project>

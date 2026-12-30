@@ -136,7 +136,11 @@ TextLabel_Builtin_Font_File :: proc(name: string) -> string {
 TextLabel_Load_Builtin_Typeface :: proc(name: string) -> (face: ^kineffi.KineSkiaTypeface, found: bool) {
 	if data, ok := TextLabel_Find_Builtin_Font(name); ok {
 		if len(data) == 0 {return nil, true}
-		return kineffi.Kine_Skia_Typeface_LoadFromMemory(&data[0], uintptr(len(data))), true
+		when ODIN_OS != .JS {
+			return kineffi.Kine_Skia_Typeface_LoadStatic(&data[0], uintptr(len(data)), nil, nil, 0), true
+		} else {
+			return kineffi.Kine_Skia_Typeface_LoadFromMemory(&data[0], uintptr(len(data))), true
+		}
 	}
 	alias, aliased := TextLabel_Find_Builtin_Font_Alias(name)
 	if !aliased {return nil, false}
@@ -148,14 +152,25 @@ TextLabel_Load_Builtin_Typeface :: proc(name: string) -> (face: ^kineffi.KineSki
 		tags[i] = alias.axes[i].tag
 		values[i] = alias.axes[i].value
 	}
-	return kineffi.Kine_Skia_Typeface_LoadFromMemoryWithVariation(
-			&data[0],
-			uintptr(len(data)),
-			&tags[0],
-			&values[0],
-			alias.axis_count,
-		),
-		true
+	when ODIN_OS != .JS {
+		return kineffi.Kine_Skia_Typeface_LoadStatic(
+				&data[0],
+				uintptr(len(data)),
+				&tags[0],
+				&values[0],
+				alias.axis_count,
+			),
+			true
+	} else {
+		return kineffi.Kine_Skia_Typeface_LoadFromMemoryWithVariation(
+				&data[0],
+				uintptr(len(data)),
+				&tags[0],
+				&values[0],
+				alias.axis_count,
+			),
+			true
+	}
 }
 
 
@@ -179,7 +194,7 @@ when ODIN_OS != .JS {
 		for name in TEXT_LABEL_FALLBACK_FONTS {
 			data, ok := TextLabel_Find_Builtin_Font(name)
 			if !ok || len(data) == 0 {continue}
-			face := kineffi.Kine_Skia_Typeface_LoadFromMemory(raw_data(data), uintptr(len(data)))
+			face := kineffi.Kine_Skia_Typeface_LoadStatic(raw_data(data), uintptr(len(data)), nil, nil, 0)
 			if face != nil {
 				kineffi.Kine_Skia_Typeface_AddFallback(face)
 				kineffi.Kine_Skia_Typeface_Destroy(face)

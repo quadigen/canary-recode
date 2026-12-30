@@ -16,6 +16,10 @@ Sprite2D :: struct {
 	frame_rate:      f32,
 	playing, looped: bool,
 	elapsed:         f64,
+	maps:            [Sprite2D_Map]^ImageLabel,
+	normal_strength: f32,
+	height_scale:    f32,
+	depth_scale:     f32,
 }
 Sprite2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {
 	s := new(Sprite2D)
@@ -26,16 +30,29 @@ Sprite2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {
 	s.frame_grid = {1, 1}
 	s.frame_rate = 12
 	s.looped = true
+	s.normal_strength = 1
+	s.height_scale = 10
+	s.depth_scale = 50
 	return &s.object
 }
 Sprite2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
 	s := cast(^Sprite2D)o
 	ImageLabel_Unbind_Editable(&s.label)
 	ImageLabel_Destroy_Stored_Image(&s.label)
+	for kind in Sprite2D_Map {Sprite2D_Free_Map(s, kind)}
 	GuiObject_Free_Signals(&s.gui_object)
 	delete(s.owned_image)
 	Object_Destroy(o)
 	free(s)
+}
+sprite2d_map_kind :: proc(key: string) -> Sprite2D_Map {
+	switch key {
+	case "HeightMap":
+		return .Height
+	case "DepthMap":
+		return .Depth
+	}
+	return .Normal
 }
 Sprite2D_get :: proc(
 	L: ^vm.State,
@@ -57,6 +74,15 @@ Sprite2D_get :: proc(
 		vm.PushBoolean(L, s.playing)
 	case "Looped":
 		vm.PushBoolean(L, s.looped)
+	case "NormalMap", "HeightMap", "DepthMap":
+		holder := s.maps[sprite2d_map_kind(key)]
+		vm.PushString(L, holder.image if holder != nil else "")
+	case "NormalStrength":
+		vm.PushNumber(L, f64(s.normal_strength))
+	case "HeightScale":
+		vm.PushNumber(L, f64(s.height_scale))
+	case "DepthScale":
+		vm.PushNumber(L, f64(s.depth_scale))
 	case "Play", "Stop":
 		vm.PushUserdataMethod(L, key)
 	case:
@@ -100,6 +126,22 @@ Sprite2D_set :: proc(
 		s.playing = vm.ArgBoolean(L, index)
 	case "Looped":
 		s.looped = vm.ArgBoolean(L, index)
+	case "NormalMap", "HeightMap", "DepthMap":
+		Sprite2D_Set_Map(s, sprite2d_map_kind(key), vm.ArgString(L, index))
+	case "NormalStrength", "HeightScale", "DepthScale":
+		v := f32(vm.ArgNumber(L, index))
+		if !part2d_finite(v) {
+			_ = vm.RaiseError(L, "NormalStrength, HeightScale and DepthScale must be finite")
+			return true
+		}
+		switch key {
+		case "NormalStrength":
+			s.normal_strength = max(v, 0)
+		case "HeightScale":
+			s.height_scale = v
+		case "DepthScale":
+			s.depth_scale = v
+		}
 	case:
 		return ImageLabel_set(L, o, dr, er, key, index)
 	}
@@ -111,6 +153,12 @@ Sprite2D_clone :: proc(src, dst: ^Object) {
 	a, b := cast(^Sprite2D)src, cast(^Sprite2D)dst
 	b.frame_grid, b.frame, b.frame_rate, b.playing, b.looped =
 		a.frame_grid, a.frame, a.frame_rate, a.playing, a.looped
+	b.normal_strength, b.height_scale, b.depth_scale =
+		a.normal_strength, a.height_scale, a.depth_scale
+	for kind in Sprite2D_Map {
+		holder := a.maps[kind]
+		Sprite2D_Set_Map(b, kind, holder.image if holder != nil else "")
+	}
 }
 Sprite2D_namecall :: proc(
 	L: ^vm.State,
@@ -176,7 +224,19 @@ Register_Sprite2D :: proc(registry: ^Registry) {
 		set = Sprite2D_set,
 		namecall = Sprite2D_namecall,
 		clone = Sprite2D_clone,
-		properties = []string{"FrameGrid", "Frame", "FrameRate", "Playing", "Looped"},
+		properties = []string {
+			"FrameGrid",
+			"Frame",
+			"FrameRate",
+			"Playing",
+			"Looped",
+			"NormalMap",
+			"NormalStrength",
+			"HeightMap",
+			"HeightScale",
+			"DepthMap",
+			"DepthScale",
+		},
 		methods = []string{"Play", "Stop"},
 	)
 }

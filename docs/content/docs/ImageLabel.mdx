@@ -127,7 +127,7 @@ label.SliceScale = 1
 
 Choose a slice center that lies within the selected image region and has a positive width and height. If the center is invalid, the image stretches instead. The border sizes are reduced proportionally when the label is smaller than their combined dimensions.
 
-When tiled scaling is selected, `TileSize` controls the tile dimensions relative to the displayed label. `ResampleMode` selects the sampling behavior for ordinary images; nearest-neighbor sampling is useful for pixel art.
+When tiled scaling is selected, `TileSize` controls the tile dimensions relative to the displayed label, and `TileOffset` shifts the repeating pattern by that many destination pixels (positive values move the pattern right and down). Animate `TileOffset` for scrolling backgrounds. `ResampleMode` selects the sampling behavior for ordinary images; nearest-neighbor sampling is useful for pixel art.
 
 ```lua
 label.ResampleMode = Enum.ResampleMode.Nearest
@@ -153,6 +153,7 @@ All properties below are specific to ImageLabel; inherited properties such as `S
 | `SliceCenter` | `Rect` | Zero rectangle | Center region for nine-slicing, relative to the selected source rectangle. |
 | `SliceScale` | `number` | `1` | Multiplier for nine-slice borders; negative values are clamped to zero. |
 | `TileSize` | `UDim2` | Scale 1, 1; offsets 0, 0 | Tile dimensions when using tiled scaling. |
+| `TileOffset` | `Vector2` | `Vector2.new(0, 0)` | Pattern shift in destination pixels when using tiled scaling. |
 
 All properties except `IsLoaded` are read/write. `IsLoaded` describes the presence of a source, not whether the image is opaque, visible on screen, or finished rendering by a custom shader.
 

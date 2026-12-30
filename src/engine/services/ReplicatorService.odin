@@ -61,11 +61,13 @@ Replication_Entity :: struct {
 	last_accepted_ms:         u32,
 	last_accepted_position:   datatypes.Vector3,
 	owned_window_origin:      datatypes.Vector3,
+	speed_check:              Character_Speed_Check,
 	owned_window_time:        f32,
 	owned_updates_window:     u32,
 	last_upload_owner:        u32,
 	last_upload_tick:         u32,
 	owned_rest_upload_tick:   u32,
+	owned_rest_uploads:       u32,
 	owned_rest_upload_hash:   u64,
 	owned_rate_window_time:   f32,
 	force_correction:         bool,
@@ -167,6 +169,7 @@ Replication_Peer :: struct {
 	finished_replicating_sent: bool,
 	gravity_sent:              bool,
 	last_gravity:              f32,
+	last_dimension:            enums.Dimension,
 	ownership_policy_sent:     bool,
 	last_ownership_policy:     bool,
 	character_settings_sent:   bool,
@@ -292,6 +295,7 @@ ReplicatorService :: struct {
 	handshake_elapsed:                      f32,
 	join_token:                             string,
 	require_join_token:                     bool,
+	max_players:                            int,
 	schema_hash_cache:                      u64,
 	schema_hash_generation:                 u64,
 	schema_hash_class_count:                int,
@@ -398,6 +402,8 @@ ReplicatorService :: struct {
 	adaptive_min_scale:                     f32,
 	owned_teleport_tolerance:               f32,
 	owned_max_speed:                        f32,
+	check_character_speed:                  bool,
+	character_speed_tolerance:              f32,
 	owned_max_updates_per_second:           u32,
 	allow_client_ownership_requests:        bool,
 	remote_allow_client_ownership_requests: bool,
@@ -451,6 +457,7 @@ replication_construct :: proc(
 	service.service = Service_Init(&ReplicatorService_Class, "ReplicatorService", data_model)
 
 
+	service.max_players = REPLICATION_DEFAULT_MAX_PLAYERS
 	service.snapshot_rate = 30
 	service.interpolation_delay_ticks = 2
 	service.teleport_threshold = 12
@@ -469,6 +476,7 @@ replication_construct :: proc(
 	service.adaptive_min_scale = 0.05
 	service.owned_teleport_tolerance = 128
 	service.owned_max_speed = 1024
+	service.character_speed_tolerance = 1.25
 	service.owned_max_updates_per_second = 120
 
 
@@ -592,6 +600,7 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.remote_allow_client_ownership_requests = false
 	replication_p2p_stop(service)
 	if len(service.session_token) > 0 {delete(service.session_token)}
+	replication_set_owned_string(&service.username, "")
 	service.session_token = ""
 	service.reconnecting = false
 	service.reconnect_attempts = 0
@@ -703,6 +712,12 @@ replication_get :: proc(
 	switch key {
 	case "RequireJoinToken":
 		vm.PushBoolean(L, service.require_join_token)
+	case "MaxPlayers":
+		vm.PushNumber(L, f64(service.max_players))
+	case "CheckCharacterSpeed":
+		vm.PushBoolean(L, service.check_character_speed)
+	case "CharacterSpeedTolerance":
+		vm.PushNumber(L, f64(service.character_speed_tolerance))
 	case "AllowClientOwnershipRequests":
 		vm.PushBoolean(
 			L,
@@ -800,6 +815,40 @@ replication_set :: proc(
 			return true
 		}
 		service.require_join_token = vm.ArgBoolean(L, value_index)
+		return true
+	}
+	if key == "MaxPlayers" {
+		if service.mode == .Client || !vm.IsNumber(L, value_index) {
+			_ = vm.RaiseError(L, "MaxPlayers is a server-only number")
+			return true
+		}
+		count := vm.ArgNumber(L, value_index)
+		if !(count >= 1 && count <= REPLICATION_MAX_PLAYERS_LIMIT) || f64(int(count)) != count {
+			_ = vm.RaiseError(L, "MaxPlayers must be an integer between 1 and 1000")
+			return true
+		}
+		service.max_players = int(count)
+		return true
+	}
+	if key == "CheckCharacterSpeed" {
+		if service.mode == .Client || !vm.IsBoolean(L, value_index) {
+			_ = vm.RaiseError(L, "CheckCharacterSpeed is a server-only boolean")
+			return true
+		}
+		service.check_character_speed = vm.ArgBoolean(L, value_index)
+		return true
+	}
+	if key == "CharacterSpeedTolerance" {
+		if service.mode == .Client || !vm.IsNumber(L, value_index) {
+			_ = vm.RaiseError(L, "CharacterSpeedTolerance is a server-only number")
+			return true
+		}
+		tolerance := vm.ArgNumber(L, value_index)
+		if !(tolerance >= 1 && tolerance <= 10) {
+			_ = vm.RaiseError(L, "CharacterSpeedTolerance must be between 1 and 10")
+			return true
+		}
+		service.character_speed_tolerance = f32(tolerance)
 		return true
 	}
 	if key == "AllowClientOwnershipRequests" {
@@ -1350,6 +1399,9 @@ Register_ReplicatorService_Class :: proc(registry: ^classes.Registry) {
 		properties = []string {
 			"AllowClientOwnershipRequests",
 			"RequireJoinToken",
+			"MaxPlayers",
+			"CheckCharacterSpeed",
+			"CharacterSpeedTolerance",
 			"SnapshotRate",
 			"BandwidthBudget",
 			"SendRate",

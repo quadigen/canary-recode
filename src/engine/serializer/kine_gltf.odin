@@ -13,10 +13,12 @@ serializer_note_gltf_sidecars :: proc(w: ^Writer, gltf_id, authored: string, dat
 	if hint != "gltf" {return}
 
 	source_path := authored
+	resolved: string
+	defer delete(resolved)
 	if strings.has_prefix(authored, assetstore.PROJECT_ASSET_SCHEME) ||
 	   strings.has_prefix(authored, "file://") {
-		source_path = assetstore.Resolve_Path(authored)
-		defer delete(source_path)
+		resolved = assetstore.Resolve_Path(authored)
+		source_path = resolved
 	}
 	if source_path == "" {return}
 	source_dir := filepath.dir(source_path)
@@ -26,6 +28,10 @@ serializer_note_gltf_sidecars :: proc(w: ^Writer, gltf_id, authored: string, dat
 		delete(uris)
 	}
 	for uri in uris {
+		if sibling, found := assetstore.Find_Project_Sibling(authored, uri); found {
+			note_asset(w, sibling.id)
+			continue
+		}
 		path, path_err := filepath.join([]string{source_dir, uri}, context.temp_allocator)
 		if path_err != nil {continue}
 		sidecar_key := assetstore.Gltf_Sidecar_Key(gltf_id, uri)

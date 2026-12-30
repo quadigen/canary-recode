@@ -33,6 +33,7 @@ MaterialVariant :: struct {
 	using look:                                                    Material_Look,
 	features:                                                      Material_Look_Features_Set,
 	vertex_source, fragment_source:                                string,
+	map_texture:                                                   Material_Map_Texture,
 }
 
 MaterialVariant_Refresh_Features :: proc(variant: ^MaterialVariant) {
@@ -72,6 +73,7 @@ MaterialVariant_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr
 MaterialVariant_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	variant := cast(^MaterialVariant)object
 	Runtime_Shader_Destroy(&variant.shader_state)
+	Material_Map_Texture_Release(&variant.map_texture)
 	for path in variant.maps {delete(path)}
 	delete(variant.vertex_source)
 	delete(variant.fragment_source)
@@ -402,41 +404,39 @@ MaterialVariant_Prepare :: proc(
 		path := variant.maps[i]
 		loaded := false
 		if len(path) > 0 {
-			when ODIN_OS != .JS {
-				width, height, channels: i32
-				pixels: [^]u8
-				if data, found := Texture_Resolve_Bytes(path); found && len(data) > 0 {
-					pixels = image.load_from_memory(
-						raw_data(data),
-						i32(len(data)),
-						&width,
-						&height,
-						&channels,
-						4,
-					)
-				} else {
-					resolved := assetstore.Resolve_C_Path(path)
-					defer delete(resolved)
-					if resolved !=
-					   nil {pixels = image.load(resolved, &width, &height, &channels, 4)}
-				}
-				if pixels != nil {
-					defer image.image_free(pixels)
-					loaded = kineffi.Kine_Filament_Shader_SetTextureFromPixels(
-						variant.filament_shader,
-						MATERIAL_VARIANT_SAMPLERS[i],
-						width,
-						height,
-						width * 4,
-						pixels,
-						i == 0 || i == 6,
-					)
-				} else if !variant.source_failed {
-					Runtime_Shader_Error(
-						&variant.shader_state,
-						fmt.tprintf("Could not load material texture: %s", path),
-					)
-				}
+			width, height, channels: i32
+			pixels: [^]u8
+			if data, found := Texture_Resolve_Bytes(path); found && len(data) > 0 {
+				pixels = image.load_from_memory(
+					raw_data(data),
+					i32(len(data)),
+					&width,
+					&height,
+					&channels,
+					4,
+				)
+			} else {
+				resolved := assetstore.Resolve_C_Path(path)
+				defer delete(resolved)
+				if resolved !=
+				   nil {pixels = image.load(resolved, &width, &height, &channels, 4)}
+			}
+			if pixels != nil {
+				defer image.image_free(pixels)
+				loaded = kineffi.Kine_Filament_Shader_SetTextureFromPixels(
+					variant.filament_shader,
+					MATERIAL_VARIANT_SAMPLERS[i],
+					width,
+					height,
+					width * 4,
+					pixels,
+					i == 0 || i == 6,
+				)
+			} else if !variant.source_failed {
+				Runtime_Shader_Error(
+					&variant.shader_state,
+					fmt.tprintf("Could not load material texture: %s", path),
+				)
 			}
 		}
 

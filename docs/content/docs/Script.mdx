@@ -33,7 +33,8 @@ Changing `RunContext` while the script is running requests a restart, so the scr
 
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
-| `Source` | `string` | Read/write | `""` | The Luau source. Assigning it invalidates cached state. |
+| `Source` | `string` | Read/write | `""` | The source code. Assigning it invalidates cached state. |
+| `Language` | `string` | Read/write | `"Luau"` | The language of `Source`. Other languages come from [native extensions](/docs/native-sdk/script-languages). |
 | `Enabled` | `boolean` | Read/write | `true` | Whether the script is allowed to run. |
 | `Disabled` | `boolean` | Read/write | `false` | Inverse of `Enabled`. |
 | `RunContext` | `Enum.RunContext` | Read/write | Runtime default | The runtime the script executes in. |
@@ -50,12 +51,27 @@ Changing `RunContext` while the script is running requests a restart, so the scr
 
 Client-only scripts placed in `ServerScriptService` don't run, because there's no client runtime there. A `ModuleScript` never runs on its own no matter where it's parented.
 
+## What stops with a script
+
+Destroying a script, or setting `Enabled` to `false`, stops everything the script started:
+
+- its main thread
+- its event connections, whose `Connected` turns to `false`
+- its threads from `task.spawn`, `task.delay`, `task.defer`, and `coroutine`, along with anything they wait for
+- its `RunService:BindToRenderStep()` and `ContextActionService:BindAction()` bindings
+
+`Destroying` still fires for the script's own handlers first. Code that destroys its own script runs on until it next yields.
+
+A script that reaches its end, or fails with an error, hasn't stopped: its connections and threads stay until it's destroyed or disabled. Enabling a script again, or assigning new `Source`, starts it from the beginning with no connections left over.
+
+Connections and threads belong to the script that starts them, also when it does so by calling a function of a `ModuleScript`. What a module sets up while it loads belongs to the module instead, and outlives the script that required it. Logic that has to survive its script belongs in a module, or in a script that stays.
+
 ## Notes
 
 - A script starts when it's parented into a valid container, not when it's created. Parenting the same script again doesn't restart it unless it was stopped first.
 - Assigning `Source` clears the module cache and releases any running thread. Do it before startup, or expect the script to restart.
 - `RunContext` changes request a restart, which can interrupt work in progress.
-- Destroying a script stops it and releases its thread; there's no separate stop method.
+- Destroying a script stops it; there's no separate stop method. See [What stops with a script](#what-stops-with-a-script).
 
 ## See also
 

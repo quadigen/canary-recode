@@ -8,6 +8,7 @@ import "core:time"
 import kineffi "../bindings"
 import sdl3 "../platform"
 import profiling "../profiling"
+import target "../target"
 import tracy "../util/odin-tracy"
 import native_compositor "compositor"
 
@@ -283,6 +284,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		drawable := true
 		frame_deadline: u64
 		applied_fps := -1
+		motion_reader: Motion_Reader
 
 		tracy.SetThreadName("Main/Render")
 
@@ -291,8 +293,9 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 				tracy.ZoneNC("Polling Events", 0x61AFEF)
 				z := profiling.Begin("Polling Events", 0x61AFEF)
 				event: sdl3.Event
+				poll :: proc(event: ^sdl3.Event) -> bool {return sdl3.PollEvent(event)}
 
-				for sdl3.PollEvent(&event) {
+				for motion_reader_next(&motion_reader, &event, target.is_editor(), poll) {
 					sdl3.Gamepad_Open(event)
 					if renderer.OnEvent != nil {
 						renderer.OnEvent(renderer.UserData, event)

@@ -140,6 +140,71 @@ packages_marketplace_public_call :: proc(
 	return 3
 }
 
+packages_same_server :: proc(a, b: string) -> bool {
+	return strings.equal_fold(strings.trim_right(a, "/"), strings.trim_right(b, "/"))
+}
+
+// Looking up and downloading packages works signed out. Requests go to the
+// server the marketplace was browsed on, and the account's token is only sent
+// when it belongs to that server. The token is "" when signed out.
+packages_read_target :: proc(
+	L: ^vm.State,
+	service: ^Packages,
+	session_index: int,
+) -> (
+	base, token: string,
+) {
+	auth_base, auth_token, authenticated := kinemium_resolve_auth(
+		service.service.data_model.registry,
+		L,
+		session_index,
+	)
+	if authenticated && session_index != 0 && vm.IsTable(L, session_index) {
+		return auth_base, auth_token
+	}
+	base = packages_marketplace_server(service)
+	if authenticated && packages_same_server(auth_base, base) {token = auth_token}
+	return
+}
+
+packages_read_call :: proc(
+	L: ^vm.State,
+	service: ^Packages,
+	session_index: int,
+	method, path: string,
+	options: Kinemium_Call_Options,
+) -> i32 {
+	defer kinemium_options_destroy(options)
+	base, token := packages_read_target(L, service, session_index)
+	success, data, body, meta := kinemium_public_call(base, token, method, path, options)
+	defer kinemium_call_destroy(data, body, meta)
+	kinemium_push_result(L, success, data, body, options.raw || !success, meta)
+	return 3
+}
+
+// Turns a failed response into text for the user. Downloads are raw requests,
+// so the server's JSON error arrives undecoded in the body.
+packages_failure_message :: proc(
+	body: string,
+	meta: Kinemium_Meta,
+	allocator := context.allocator,
+) -> string {
+	decoded, decode_err := json.parse_string(body, allocator = context.temp_allocator)
+	if decode_err == nil {
+		message := matrix_json_string(matrix_json_get(matrix_json_object(decoded), "error"))
+		if message != "" {return strings.clone(message, allocator)}
+	}
+	if meta.status != 0 {
+		return fmt.aprintf(
+			"Marketplace download request failed (HTTP %d).",
+			meta.status,
+			allocator = allocator,
+		)
+	}
+	if body != "" {return strings.clone(body, allocator)}
+	return strings.clone("Marketplace download request failed.", allocator)
+}
+
 packages_marketplace_path :: proc(namespace, name: string, suffix: string) -> string {
 	return strings.concatenate(
 		{"/marketplace/", kinemium_url_encode(namespace), "/", kinemium_url_encode(name), suffix},
@@ -598,6 +663,15 @@ packages_run_plugin_dir :: proc(service: ^Packages, version_dir: string) -> bool
 			)
 			if manifest_error != "" {delete(manifest_error)}
 			if is_native_plugin {
+				current, present, resolve_error := native_plugin_resolve_installed(
+					native_manifest.id,
+				)
+				delete(current)
+				delete(resolve_error)
+				if present {
+					native_plugin_manifest_destroy(&native_manifest)
+					return true
+				}
 				installed, install_error := NativePluginLoader_Install_Archive(archive_path)
 				if !installed {
 					native_plugin_manifest_destroy(&native_manifest)
@@ -1012,7 +1086,7 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 		)
 		options := kinemium_options_empty()
 		defer kinemium_options_destroy(options)
-		ok, data, body, meta := kinemium_call(base, token, "GET", version_url, options)
+		ok, data, body, meta := kinemium_public_call(base, token, "GET", version_url, options)
 		lookup_data = data
 		lookup_body = body
 		lookup_meta = meta
@@ -1101,7 +1175,7 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 			)
 			if metadata_marks_native && !native_archive {
 				fmt.eprintf(
-					"[Packages] %s/%s@%s is marked as a native extension, but its archive has no valid root extension.json: %s\\n",
+					"[Packages] %s/%s@%s is marked as a native extension, but its archive has no valid root extension.json: %s\n",
 					namespace,
 					name,
 					version,
@@ -1115,7 +1189,7 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 				staged, stage_error := NativePluginLoader_Install_Archive(stored_archive_path)
 				if !staged {
 					fmt.eprintf(
-						"[Packages] native plugin %s/%s@%s could not be installed into extensions: %s\\n",
+						"[Packages] native plugin %s/%s@%s could not be installed into extensions: %s\n",
 						namespace,
 						name,
 						version,
@@ -1133,7 +1207,7 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 					version,
 				) {
 					fmt.eprintf(
-						"[Packages] could not save Marketplace identity for native extension %s/%s@%s\\n",
+						"[Packages] could not save Marketplace identity for native extension %s/%s@%s\n",
 						namespace,
 						name,
 						version,
@@ -1144,7 +1218,7 @@ packages_store_downloaded :: proc(base, token, namespace, name, version, archive
 		}
 	} else if metadata_marks_native {
 		fmt.eprintf(
-			"[Packages] native plugin %s/%s@%s has no stored archive metadata directory\\n",
+			"[Packages] native plugin %s/%s@%s has no stored archive metadata directory\n",
 			namespace,
 			name,
 			version,
@@ -1172,6 +1246,22 @@ packages_find_sha256 :: proc(value: json.Value) -> (string, bool) {
 	return "", false
 }
 
+// The marketplace publishes the archive hash as `digest` on the version entry.
+// Read that before searching the rest of the response: the publisher's own
+// manifest is in there too and may hold unrelated hashes.
+packages_version_digest :: proc(value: json.Value) -> (string, bool) {
+	entry := matrix_json_object(value)
+	if version := matrix_json_object(matrix_json_get(entry, "version")); version != nil {
+		entry = version
+	}
+	for key in ([2]string{"digest", "sha256"}) {
+		if text := matrix_json_string(matrix_json_get(entry, key)); text != "" {
+			return text, true
+		}
+	}
+	return packages_find_sha256(value)
+}
+
 packages_expected_sha256 :: proc(base, token, namespace, name, version: string) -> (string, bool) {
 	path := strings.concatenate(
 		{
@@ -1186,12 +1276,12 @@ packages_expected_sha256 :: proc(base, token, namespace, name, version: string) 
 	)
 	options := kinemium_options_empty()
 	defer kinemium_options_destroy(options)
-	ok, data, body, meta := kinemium_call(base, token, "GET", path, options)
+	ok, data, body, meta := kinemium_public_call(base, token, "GET", path, options)
 	defer kinemium_call_destroy(data, body, meta)
 	if !ok || data == nil {return "", false}
-	digest, found := packages_find_sha256(data)
+	digest, found := packages_version_digest(data)
 	if !found {return "", false}
-	digest = strings.trim_space(digest)
+	digest = strings.to_lower(strings.trim_space(digest), context.temp_allocator)
 	if strings.has_prefix(digest, "sha256:") && len(digest) == 71 {
 		return strings.clone(digest), true
 	}
@@ -1216,17 +1306,11 @@ packages_download_package :: proc(L: ^vm.State, service: ^Packages) -> i32 {
 		context.temp_allocator,
 	)
 
-	base, token, authenticated := kinemium_resolve_auth(service.service.data_model.registry, L, 0)
-	if !authenticated {
-		vm.PushBoolean(L, false)
-		vm.PushString(L, "Not logged in.")
-		kinemium_push_meta(L, Kinemium_Meta{})
-		return 3
-	}
+	base, token := packages_read_target(L, service, 0)
 
 	options := kinemium_options_raw()
 	defer kinemium_options_destroy(options)
-	success, data, body, meta := kinemium_call(base, token, "GET", path, options)
+	success, data, body, meta := kinemium_public_call(base, token, "GET", path, options)
 	defer kinemium_call_destroy(data, body, meta)
 
 	if success && len(body) > 0 {
@@ -1267,9 +1351,12 @@ packages_download_package :: proc(L: ^vm.State, service: ^Packages) -> i32 {
 				name,
 				version,
 			)
-		} else {
-			packages_run_plugin_version(service, namespace, name, version)
+			return packages_push_error(
+				L,
+				"The archive was downloaded but could not be installed.",
+			)
 		}
+		packages_run_plugin_version(service, namespace, name, version)
 	}
 
 	kinemium_push_result(L, success, data, body, true, meta)
@@ -1305,15 +1392,18 @@ packages_async_download_worker :: proc(data: rawptr) {
 	)
 
 	options := kinemium_options_raw()
-	success, response_data, body, meta := kinemium_call(job.base, job.token, "GET", path, options)
+	success, response_data, body, meta := kinemium_public_call(
+		job.base,
+		job.token,
+		"GET",
+		path,
+		options,
+	)
 	defer kinemium_options_destroy(options)
 	defer kinemium_call_destroy(response_data, body, meta)
 
 	if !success {
-		message := meta.errcode
-		if message == "" {message = body}
-		if message == "" {message = "Marketplace download request failed."}
-		job.message = strings.clone(message, job.allocator)
+		job.message = packages_failure_message(body, meta, job.allocator)
 		job.success = false
 		return
 	}
@@ -1380,10 +1470,7 @@ packages_download_package_async :: proc(L: ^vm.State, service: ^Packages) -> i32
 			"DownloadPackageAsync expects namespace, name, version and a callback",
 		)
 	}
-	base, token, authenticated := kinemium_resolve_auth(service.service.data_model.registry, L, 0)
-	if !authenticated {
-		return vm.RaiseError(L, "Not logged in.")
-	}
+	base, token := packages_read_target(L, service, 0)
 
 	allocator := services_async_allocator()
 	job := new(Packages_Async_Download_Job, allocator)
@@ -1717,12 +1804,11 @@ Packages_set :: proc(
 			_ = vm.RaiseError(L, "Marketplace configuration requires Studio capability")
 			return true
 		}
+		server := packages_normalize_marketplace_server(vm.ArgString(L, value_index))
 		if service.marketplace_server != "" {
 			delete(service.marketplace_server)
 		}
-		service.marketplace_server = packages_normalize_marketplace_server(
-			vm.ArgString(L, value_index),
-		)
+		service.marketplace_server = server
 		return true
 	}
 	return false
@@ -1804,9 +1890,9 @@ Packages_namecall :: proc(
 	service := cast(^Packages)object
 	switch method {
 	case "SearchPackages":
-		return kinemium_domain_call(
+		return packages_read_call(
 				L,
-				&service.service,
+				service,
 				2,
 				"GET",
 				"/packages",
@@ -1917,17 +2003,19 @@ Packages_namecall :: proc(
 			body := make(json.Object, 1)
 			defer delete(body)
 			value, err := http_lua_to_json(L, 3, 0)
-			if err != "" {
-				delete(err)
-			} else {
-				defer json.destroy_value(value)
+			has_requirements := err == ""
+			// Freed when the case ends: `body` still points at it when marshalled.
+			defer if has_requirements {json.destroy_value(value)}
+			if has_requirements {
 				body["requirements"] = value
+			} else {
+				delete(err)
 			}
 			options := kinemium_options_empty()
 			options.json = kinemium_marshal(body)
-			return kinemium_domain_call(
+			return packages_read_call(
 					L,
-					&service.service,
+					service,
 					2,
 					"POST",
 					"/packages/resolve",
@@ -1947,9 +2035,9 @@ Packages_namecall :: proc(
 				},
 				context.temp_allocator,
 			)
-			return kinemium_domain_call(
+			return packages_read_call(
 					L,
-					&service.service,
+					service,
 					2,
 					"GET",
 					path,
@@ -1993,9 +2081,9 @@ Packages_namecall :: proc(
 				},
 				context.temp_allocator,
 			)
-			return kinemium_domain_call(
+			return packages_read_call(
 					L,
-					&service.service,
+					service,
 					2,
 					"GET",
 					path,

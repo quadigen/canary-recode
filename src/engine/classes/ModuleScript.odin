@@ -69,6 +69,8 @@ ModuleScript_get :: proc(
 			return true
 		}
 		vm.PushString(L, module.source)
+	case "Language":
+		vm.PushString(L, Script_Language_Name(&module.common))
 	case:
 		return false
 	}
@@ -94,6 +96,17 @@ ModuleScript_set :: proc(
 			return true
 		}
 		ModuleScript_Set_Source(module, vm.ArgString(L, value_index))
+	case "Language":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_SOURCE_WRITE,
+		) {
+			_ = vm.RaiseError(L, "ModuleScript.Language requires trusted write permission")
+			return true
+		}
+		if !Script_Common_Set_Language(L, &module.common, vm.ArgString(L, value_index)) {
+			_ = vm.RaiseError(L, "ModuleScript.Language is not a valid language name")
+		}
 	case:
 		return false
 	}
@@ -107,8 +120,11 @@ ModuleScript_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	Script_Release_Module(L, &module.common)
 	Script_Release_Thread(L, &module.common)
 	Script_Common_Clear_Plugin_Context(&module.common)
+	Script_Release_Runs(&module.common)
 	delete(module.source)
 	delete(module.bytecode)
+	delete(module.language)
+	module.language = ""
 	module.source = ""
 	module.bytecode = nil
 	Object_Destroy(object)
@@ -126,6 +142,9 @@ ModuleScript_clone :: proc(source: ^Object, destination: ^Object) {
 	delete(dst.source)
 	delete(dst.bytecode)
 	dst.source = strings.clone(src.source)
+	delete(dst.language)
+	dst.language = strings.clone(src.language)
+	dst.remote_source = src.remote_source
 	dst.bytecode = make([]u8, len(src.bytecode))
 	copy(dst.bytecode, src.bytecode)
 	Script_Common_Copy_Plugin_Context(&dst.common, &src.common)
@@ -145,6 +164,6 @@ Register_ModuleScript :: proc(registry: ^Registry) {
 		get = ModuleScript_get,
 		set = ModuleScript_set,
 		clone = ModuleScript_clone,
-		properties = []string{"Source"},
+		properties = []string{"Language", "Source"},
 	)
 }

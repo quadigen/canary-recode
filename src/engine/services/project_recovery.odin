@@ -21,6 +21,7 @@ Project_Autosave_Job :: struct {
 	data:          []u8,
 	cancel:        i32,
 	commit_mutex:  sync.Mutex,
+	stamp:         Project_Snapshot_Stamp,
 }
 
 project_autosave_worker :: proc(worker: ^thread.Thread) {
@@ -28,7 +29,14 @@ project_autosave_worker :: proc(worker: ^thread.Thread) {
 		context.allocator = tracy.DefaultContext().allocator
 	}
 	job := cast(^Project_Autosave_Job)worker.data
-	if !project_write_snapshot(job.path, job.data, &job.cancel, &job.commit_mutex) &&
+	if !project_write_snapshot(
+		   job.path,
+		   job.data,
+		   &job.cancel,
+		   &job.commit_mutex,
+		   &job.stamp,
+		   automatic = true,
+	   ) &&
 	   sync.atomic_load(&job.cancel) == 0 {
 		fmt.eprintln("[Project] Automatic save failed")
 	}
@@ -48,6 +56,9 @@ project_finish_autosave :: proc(service: ^ProjectService, wait: bool) -> bool {
 	if !wait && !thread.is_done(worker) {return false}
 	thread.join(worker)
 	job := cast(^Project_Autosave_Job)worker.data
+	if project := Project_Get_Active(service); project != nil && project.path == job.path {
+		service.snapshot_stamp = job.stamp
+	}
 	delete(job.path)
 	delete(job.data)
 	free(job)
@@ -207,6 +218,33 @@ project_backup_previous :: proc(project_path, snapshot, pending: string) -> (ok,
 	return true, false
 }
 
+// Something else, like a second editor window or a git pull, replaced the map since this editor
+// last read or wrote it. An automatic save keeps that version and puts this one with the backups.
+project_set_aside :: proc(
+	project_path, pending: string,
+	stamp: ^Project_Snapshot_Stamp,
+) -> bool {
+	directory := project_backup_directory(project_path)
+	if err := os.make_directory(directory); err != nil && err != .Exist {return false}
+	now := time.to_unix_nanoseconds(time.now())
+	name := fmt.tprintf("%019d.kine", now)
+	if !project_backup_copy_atomic(pending, fmt.tprintf("%s/%s", directory, name)) {return false}
+	if stamp.set_aside != 0 {
+		_ = os.remove(fmt.tprintf("%s/%019d.kine", directory, stamp.set_aside))
+	} else {
+		fmt.eprintf(
+			"[Project] %q was changed outside this editor, so the automatic save didn't replace it. This editor's version is in the project's backups; save by hand to use it.\n",
+			project_path,
+		)
+	}
+	stamp.set_aside = now
+	names := project_backup_names(project_path)
+	for index := PROJECT_BACKUP_LIMIT; index < len(names); index += 1 {
+		_ = os.remove(fmt.tprintf("%s/%s", directory, names[index]))
+	}
+	return true
+}
+
 project_push_backups :: proc(service: ^ProjectService, L: ^vm.State) {
 	project := Project_Get_Active(service)
 	if project == nil {
@@ -224,7 +262,7 @@ project_push_backups :: proc(service: ^ProjectService, L: ^vm.State) {
 			context.allocator,
 		)
 		if err == nil {
-			vm.PushInteger(L, time.to_unix_seconds(info.modification_time))
+			vm.PushNumber(L, f64(time.to_unix_seconds(info.modification_time)))
 			vm.SetField(L, -2, "Timestamp")
 			os.file_info_delete(info, context.allocator)
 		}
@@ -302,7 +340,9 @@ Project_Autosave :: proc(registry: ^Registry, L: ^vm.State, dt: f32 = 0, closing
 	vm.SetThreadSecurityCapabilities(L, vm.THREAD_SECURITY_DATA)
 	defer vm.SetThreadSecurityCapabilities(L, previous)
 	if closing {
-		if !Project_Save_To_File(service) {fmt.eprintln("[Project] Automatic save failed")}
+		if !project_save_to_file_impl(service, Project_Resolve_State(service), automatic = true) {
+			fmt.eprintln("[Project] Automatic save failed")
+		}
 		return
 	}
 	data, ok := project_snapshot(service, L)
@@ -310,8 +350,9 @@ Project_Autosave :: proc(registry: ^Registry, L: ^vm.State, dt: f32 = 0, closing
 	if worker := thread.create(project_autosave_worker); worker != nil {
 		job := new(Project_Autosave_Job)
 		job^ = {
-			path = strings.clone(project.path),
-			data = data,
+			path  = strings.clone(project.path),
+			data  = data,
+			stamp = service.snapshot_stamp,
 		}
 		worker.data = job
 		service.autosave_worker = worker
@@ -322,5 +363,7 @@ Project_Autosave :: proc(registry: ^Registry, L: ^vm.State, dt: f32 = 0, closing
 	if !project_write_snapshot(
 		project.path,
 		data,
+		stamp = &service.snapshot_stamp,
+		automatic = true,
 	) {fmt.eprintln("[Project] Automatic save failed")}
 }

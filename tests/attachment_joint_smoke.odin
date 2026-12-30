@@ -93,12 +93,23 @@ payload.AssemblyLinearVelocity = vector.create(20, 0, 0)
 		"drive the carriage through its welded payload",
 	)
 
-	step(&environment, &script_vm, 100)
+	// The push slams the slider into its upper limit. The arm and weight hanging from it
+	// then swing it back, so it doesn't rest there.
+	for frame in 0 ..< 100 {
+		step(&environment, &script_vm, 1)
+		run_script(
+			&script_vm,
+			frame < 20 ? `highest = math.max(highest or 0, slider.CurrentPosition)` : `
+assert(slider.CurrentPosition > 0.94 and slider.CurrentPosition < 3.06, "slider left its limits: " .. slider.CurrentPosition)`,
+			"track the slider against its limits",
+		)
+	}
 	run_script(
 		&script_vm,
 		`
-assert(math.abs(slider.CurrentPosition - 3) < 0.06, tostring(slider.CurrentPosition))
-assert(vector.magnitude(carriage.Position - vector.create(3, 20, 0)) < 0.08)
+-- One frame at 20 studs per second may carry it 1/3 stud past the limit.
+assert(highest > 2.94 and highest < 3 + 20 / 60, "slider did not stop at its upper limit: " .. highest)
+assert(vector.magnitude(carriage.Position - vector.create(slider.CurrentPosition, 20, 0)) < 0.08)
 local payloadOffset = carriage.CFrame:PointToObjectSpace(payload.Position)
 assert(vector.magnitude(payloadOffset - vector.create(0, 0, 2)) < 0.08)
 local pivot = arm.CFrame:PointToWorldSpace(socket.Attachment1.Position)

@@ -666,8 +666,9 @@ humanoid_set :: proc(
 	case "HealthDisplayDistance":
 		h.health_display_distance = f32(vm.ArgNumber(L, value_index))
 	case "DisplayName":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(h.display_name)
-		h.display_name = strings.clone(vm.ArgString(L, value_index))
+		h.display_name = replacement
 	case "CameraOffset":
 		h.camera_offset = datatypes.Arg_Vector3(L, value_index)
 	case "WalkToPoint":

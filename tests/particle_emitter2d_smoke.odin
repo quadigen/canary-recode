@@ -85,10 +85,12 @@ emitter:Emit(5)
 	assert(emitter.texture_image != nil, "TextureContent URI was not loaded")
 	assert(emitter.particles[0].velocity.Y < -9.99, "default emission direction is not upward")
 
+	// Emit scatters particles inside EmissionSpread, so measure travel from the spawn point.
+	spawn_y := emitter.particles[0].position.Y
 	classes.Step(&environment.classes, script_vm.L, 0.25, phase = .Update)
 	assert(len(emitter.particles) == 5, "particles did not survive before their lifetime")
 	assert(
-		emitter.particles[0].position.Y < -2.4,
+		abs(emitter.particles[0].position.Y - spawn_y + 2.5) < 0.01,
 		"particle integration did not advance the position",
 	)
 
@@ -108,19 +110,24 @@ emitter:Emit(5)
 	}
 	classes.ParticleEmitter2D_Render_Children(frame_object, &render_context)
 	kineffi.Kine_Skia_Surface_Flush(surface)
-	found_particle_pixel := false
-	for y in 75 ..< 126 {
-		for x in 125 ..< 176 {
-			r, g, b, a: u8
-			kineffi.Kine_Skia_Surface_GetPixel(surface, i32(x), i32(y), &r, &g, &b, &a)
-			if a > 0 {
-				found_particle_pixel = true
-				break
+	// Emit scatters the particles, so look for each one where it is now. The frame's
+	// center is at (150, 100).
+	for particle, index in emitter.particles {
+		center_x := 150 + int(particle.position.X)
+		center_y := 100 + int(particle.position.Y)
+		found_particle_pixel := false
+		for y in center_y - 5 ..= center_y + 5 {
+			for x in center_x - 5 ..= center_x + 5 {
+				r, g, b, a: u8
+				kineffi.Kine_Skia_Surface_GetPixel(surface, i32(x), i32(y), &r, &g, &b, &a)
+				if a > 0 {found_particle_pixel = true}
 			}
 		}
-		if found_particle_pixel {break}
+		assert(
+			found_particle_pixel,
+			fmt.tprintf("batched ParticleEmitter2D rendering didn't draw particle %d", index),
+		)
 	}
-	assert(found_particle_pixel, "batched ParticleEmitter2D rendering produced no pixels")
 
 	run(
 		&script_vm,

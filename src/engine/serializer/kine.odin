@@ -86,6 +86,7 @@ READ_ONLY_PROPERTIES := [?]string {
 	"PositionCallback",
 	"IsLoaded",
 	"Grounded",
+	"CurrentPhysicalProperties",
 }
 
 Value_Tag :: enum u8 {
@@ -200,12 +201,19 @@ Datatype_Id_Name :: proc(id: Datatype_Id) -> string {
 	return fmt.tprintf("datatype #%d", int(id))
 }
 
+Native_Imported_Key :: struct {
+	class:    ^classes.Class_Info,
+	property: string,
+}
+
 Writer :: struct {
 	data:               [dynamic]u8,
 	exclude_child:      proc(parent: ^classes.Object, object: ^classes.Object) -> bool,
 	used_ids:           [dynamic]string,
 	used_seen:          map[string]bool,
 	class_properties:   map[^classes.Class_Info][dynamic]string,
+	// Whether a class implements an imported property itself, by class and name.
+	native_imported:    map[Native_Imported_Key]bool,
 	symbol_indices:     map[string]u32,
 	symbols:            [dynamic]string,
 	embed_assets:       bool,
@@ -839,7 +847,12 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		case "TextureId":
 			return .Texture, true
 		}
-	case "ImageLabel", "ImageButton", "Sprite2D":
+	case "Sprite2D":
+		switch property {
+		case "Image", "NormalMap", "HeightMap", "DepthMap":
+			return .Texture, true
+		}
+	case "ImageLabel", "ImageButton":
 		if property == "Image" {
 			return .Texture, true
 		}
@@ -847,8 +860,12 @@ asset_kind_of :: proc(class_name, property: string) -> (assetstore.Asset_Kind, b
 		if property == "TopImage" || property == "MidImage" || property == "BottomImage" {
 			return .Texture, true
 		}
-	case "Decal", "Texture", "Beam", "Trail", "ParticleEmitter":
+	case "Decal", "ProjectedDecal", "Texture", "Beam", "Trail", "ParticleEmitter":
 		if property == "Texture" {
+			return .Texture, true
+		}
+	case "ClickDetector":
+		if property == "CursorIcon" {
 			return .Texture, true
 		}
 	case "SpecialMesh":
@@ -2344,6 +2361,49 @@ serialize_read_property :: proc "c" (L: ^vm.State) -> i32 {
 	return 0
 }
 
+class_read_property :: proc "c" (L: ^vm.State) -> i32 {
+	context = tracy.DefaultContext()
+	value := cast(^serialize_read_context)vm.UpvaluePointer(L, 1)
+	registry := value.descriptor.registry
+	handled := value.descriptor.get(
+		L,
+		value.object,
+		registry.datatypes,
+		registry.enums,
+		value.key,
+	)
+	vm.PushBoolean(L, handled)
+	return 1
+}
+
+// An imported property normally lives in the object's imported values, but a class can implement
+// one itself. Its value is then never in that table, so an empty table doesn't mean it is unset.
+class_reads_property :: proc(
+	w: ^Writer,
+	L: ^vm.State,
+	object: ^classes.Object,
+	descriptor: ^classes.Class_Descriptor,
+	property: string,
+) -> bool {
+	if descriptor.get == nil {return false}
+	key := Native_Imported_Key{object.class, property}
+	if native, known := w.native_imported[key]; known {return native}
+	base := vm.StackTop(L)
+	defer vm.SetStackTop(L, base)
+	read_context := serialize_read_context {
+		object     = object,
+		descriptor = descriptor,
+		key        = property,
+	}
+	vm.PushLightUserdata(L, &read_context)
+	vm.PushFunction(L, "kine_class_reads_property", class_read_property, 1)
+	ok, call_err := vm.ProtectedCall(L, 0, 1)
+	native := !ok
+	if ok {native = vm.ArgBoolean(L, base + 1)} else {delete(call_err)}
+	w.native_imported[key] = native
+	return native
+}
+
 read_class_property :: proc(
 	w: ^Writer,
 	L: ^vm.State,
@@ -2426,6 +2486,21 @@ read_class_property :: proc(
 			return true
 		}
 	}
+	if w.version >= KINE_REFERENCE_VERSION && property_is_handle_reference(object, property) {
+		if target := classes.Object_From_Argument(L, base + 1); target != nil {
+			if !writer_tree_contains(w, target) {
+				rollback_write(w, offset, symbol_count, string_count, patch_count)
+				vm.SetStackTop(L, base)
+				return writer_skip(w, "property %s points outside the saved tree", property)
+			}
+			datatypes.Push_InstanceHandle(
+				L,
+				registry.datatypes,
+				datatypes.InstanceHandle_From_Object_Ptr(registry.datatypes, target),
+			)
+			vm.Remove(L, base + 1)
+		}
+	}
 	pooling := w.pool_strings
 	if property == "Source" {w.pool_strings = false}
 	wrote_value := write_value(w, L, registry, base + 1)
@@ -2472,6 +2547,27 @@ property_is_instance_reference :: proc(object: ^classes.Object, property: string
 				object.class == &classes.Beam_Class ||
 				object.class == &classes.Trail_Class) \
 	)
+}
+
+// These references are saved as an InstanceHandle, not as an InstanceReference: an engine that
+// doesn't know the property as a reference then skips it, and doesn't refuse the whole file.
+property_is_handle_reference :: proc(object: ^classes.Object, property: string) -> bool {
+	switch property {
+	case "Adornee":
+		return object.class != &classes.BillboardGui_Class
+	case "MeshPart":
+		return(
+			object.class == &classes.Animator_Class ||
+			object.class == &classes.AnimationController_Class \
+		)
+	case "Source":
+		return object.class == &classes.Animation_Class
+	case "CameraSubject":
+		return object.class == &classes.Camera_Class
+	case "CurrentCamera":
+		return object.class == &classes.ViewportFrame_Class
+	}
+	return false
 }
 
 property_is_saveable :: proc(property: string) -> bool {
@@ -2525,6 +2621,32 @@ write_script_source_exported :: proc(
 			"script %s has no script state to export",
 			classes.Get_Full_Name(object),
 		)
+	}
+	if common.language != "" {
+		exported, compiled, compile_error := classes.Script_Language_Export(
+			registry,
+			object,
+			common,
+		)
+		defer delete(exported)
+		if !compiled {
+			failed := writer_fatal(
+				w,
+				.Script_Compile_Failed,
+				"could not compile script %s for export: %s",
+				classes.Get_Full_Name(object),
+				compile_error != "" ? compile_error : "see the errors in the output",
+			)
+			delete(compile_error)
+			return failed
+		}
+		write_symbol(w, "Source")
+		write_u8(w, u8(Value_Tag.String))
+		pooling := w.pool_strings
+		w.pool_strings = false
+		write_string_pooled(w, exported)
+		w.pool_strings = pooling
+		return true
 	}
 	if w.embed_assets && len(common.source) > 0 {
 		luauh.luau_visit_string_literals(
@@ -2663,6 +2785,26 @@ write_instance :: proc(
 		return writer_skip(w, "class %q is not registered", object.class.name)
 	}
 
+	if classes.Is_A_Class(object, &classes.Part_Class) {
+		// A part posed by the animation editor is saved where it rests.
+		part := cast(^classes.Part)object
+		if rest, posed := classes.Pose_Preview_Rest(part); posed {
+			shown, shown_position := part.cframe, part.position
+			part.cframe, part.position = rest, {rest.x, rest.y, rest.z}
+			defer part.cframe, part.position = shown, shown_position
+			return write_instance_record(w, L, registry, object, descriptor)
+		}
+	}
+	return write_instance_record(w, L, registry, object, descriptor)
+}
+
+write_instance_record :: proc(
+	w: ^Writer,
+	L: ^vm.State,
+	registry: ^classes.Registry,
+	object: ^classes.Object,
+	descriptor: ^classes.Class_Descriptor,
+) -> bool {
 	if w.version >= KINE_REFERENCE_VERSION {
 		w.instance_indices[object] = u32(len(w.instance_indices)) + 1
 	}
@@ -2713,9 +2855,12 @@ write_instance :: proc(
 		if !property_is_saveable(property) ||
 		   classes.Audio_Property_Is_Read_Only(object, property) ||
 		   classes.Physics2D_Property_Is_Derived(object, property) ||
-		   classes.Imported_Property_Is_Unset(descriptor, object, property) {
+		   (classes.Imported_Property_Is_Unset(descriptor, object, property) &&
+				   !class_reads_property(w, L, object, descriptor, property)) {
 			continue
 		}
+		// Color is the nearest BrickColor to Color3, so loading it would replace the real color.
+		if object.class == &classes.SelectionBox_Class && property == "Color" {continue}
 
 
 		if object.class == &classes.CharacterAnimator_Class &&
@@ -2767,8 +2912,23 @@ write_instance :: proc(
 
 		if object.class == &classes.Camera_Class &&
 		   (property == "ViewportSize" || property == "DiagonalFieldOfView") {continue}
+		if object.class.name == "DataModel" && property == "Loaded" {continue}
 		if object.class.name == "Workspace" &&
 		   (property == "CurrentCamera" || property == "FinishedReplicating") {
+			continue
+		}
+		// The editor used to turn SimulatePhysics off to keep the scene still, and saved
+		// that with every project. The real setting is saved under its other name.
+		if object.class.name == "Workspace" && property == "SimulatePhysics" {
+			if read_class_property(
+				w,
+				L,
+				registry,
+				object,
+				descriptor,
+				object.class.name,
+				"AutoSimulate",
+			) {property_count += 1} else {report_skip(w, object, "property")}
 			continue
 		}
 		if classes.Is_A_Class(object, &classes.Attachment_Class) && property == "CFrame" {
@@ -2798,6 +2958,11 @@ write_instance :: proc(
 		if classes.Is_Attachment_Joint(object.class) &&
 		   (property == "Active" || property == "CurrentPosition") {
 			continue
+		}
+		if property == "Language" {
+			if common := classes.Script_Common_Of(object); common != nil && common.language == "" {
+				continue
+			}
 		}
 		if is_export_version(w.version) && property == "Source" {
 			if _, is_script := classes.Script_Kind_Of(object); is_script {
@@ -3464,10 +3629,16 @@ read_instance :: proc(
 		}
 
 		if key == "IsLoaded" ||
+		   key == "CurrentPhysicalProperties" ||
 		   unsupported_class != "" ||
 		   (vm.IsNil(L, value_index) && classes.Is_Imported_Property(descriptor, key)) {
 			vm.Pop(L)
 			continue
+		}
+		if key == "SimulatePhysics" && class_name == "Workspace" {
+			// Saved by an older editor, so it says nothing about the game.
+			vm.Pop(L)
+			vm.PushBoolean(L, true)
 		}
 		if track_service {
 			if loaded_service_property_is_setting(key) {
@@ -3649,7 +3820,11 @@ write_asset_table :: proc(w: ^Writer) -> bool {
 		entry, _ := writer_find_asset(w, id)
 		write_string(w, entry.id)
 		if is_export_version(w.version) && entry.kind != .Path_File {
-			write_string(w, "")
+			// The authored path stays private, but the loaders need its extension
+			// to tell an .fbx from a .gltf.
+			hint := assetstore.extension_of(entry.path)
+			defer delete(hint)
+			write_string(w, hint == "" ? "" : fmt.tprintf("asset.%s", hint))
 		} else {
 			write_string(w, entry.path)
 		}
@@ -4158,6 +4333,7 @@ Serialize :: proc(
 	scenes: []Kine_Scene = nil,
 	start_scene := "",
 	live_editables := false,
+	carried_assets: []string = nil,
 ) -> (
 	[]u8,
 	Error,
@@ -4185,6 +4361,7 @@ Serialize :: proc(
 		scenes,
 		start_scene,
 		live_editables,
+		carried_assets,
 	)
 }
 
@@ -4224,6 +4401,7 @@ serialize :: proc(
 	scenes: []Kine_Scene,
 	start_scene: string,
 	live_editables := false,
+	carried_assets: []string = nil,
 ) -> (
 	[]u8,
 	Error,
@@ -4278,6 +4456,7 @@ serialize :: proc(
 		script_asset_root = script_asset_root,
 		version           = version,
 		class_properties  = make(map[^classes.Class_Info][dynamic]string),
+		native_imported   = make(map[Native_Imported_Key]bool),
 		symbol_indices    = make(map[string]u32),
 		bytecode_indices  = make(map[string]u32),
 		pool_strings      = true,
@@ -4292,6 +4471,7 @@ serialize :: proc(
 	defer {
 		for _, properties in tree.class_properties {delete(properties)}
 		delete(tree.class_properties)
+		delete(tree.native_imported)
 		for id in tree.used_ids {
 			delete(id)
 		}
@@ -4323,6 +4503,10 @@ serialize :: proc(
 		for value in tree.strings {delete(value)}
 		delete(tree.strings)
 		delete(tree.string_indices)
+	}
+
+	for id in carried_assets {
+		if _, found := assetstore.Find(id); found {note_asset(&tree, id)}
 	}
 
 	if script_asset_root != "" && project_output_file != "" {
@@ -4559,6 +4743,7 @@ Deserialize :: proc(
 		if scenes != nil {Kine_Scenes_Destroy(scenes)}
 		return nil, reader_take(&reader)
 	}
+	if scenes != nil {load_scene_path_assets(scenes[:])}
 	if is_export_version(version) && !read_bytecode_pool(&reader) {
 		if scenes != nil {Kine_Scenes_Destroy(scenes)}
 		return nil, reader_take(&reader)

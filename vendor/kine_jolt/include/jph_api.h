@@ -361,6 +361,13 @@ JPH_API JPH_ShapeRef JPH_VHACD_Compound_Create(
 	const uint32_t *triangles,
 	uint32_t triangleCount,
 	const JPH_Vec3 *scale);
+JPH_API JPH_ShapeRef JPH_VHACD_Compound_CreateCancellable(
+	const JPH_Vec3 *points,
+	uint32_t pointCount,
+	const uint32_t *triangles,
+	uint32_t triangleCount,
+	const JPH_Vec3 *scale,
+	int32_t *cancel);
 JPH_API JPH_ShapeRef JPH_VHACD_Compound_CreateDefault(
 	const JPH_Vec3 *points,
 	uint32_t pointCount,

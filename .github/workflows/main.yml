@@ -1391,6 +1391,10 @@ jobs:
             libegl1 libfontconfig1 libfreetype6 libgl1 libgtk-3-0t64 libwebkit2gtk-4.1-0
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          gnome_version="$(sed -n 's/^GNOME_VERSION = "\(.*\)"$/\1/p' tools/package_linux.py)"
+          test -n "$gnome_version"
+          dbus-run-session -- flatpak --user install -y --noninteractive \
+            flathub "org.gnome.Platform//$gnome_version"
       - name: Build AppImage and Flatpak
         if: steps.engine.outputs.found == 'true'
         shell: bash

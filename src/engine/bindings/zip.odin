@@ -96,6 +96,8 @@ Zip_Extract_All :: proc(
 	handle: ^Zip_Handle,
 	destination: string,
 	strip_root: bool = false,
+	skip: proc(name: string, data: rawptr) -> bool = nil,
+	skip_data: rawptr = nil,
 ) -> bool {
 	if handle == nil || handle.mode != .Reader {
 		return false
@@ -153,6 +155,7 @@ Zip_Extract_All :: proc(
 		if len(safe_path) == 0 {
 			continue
 		}
+		if skip != nil && skip(safe_path, skip_data) {continue}
 
 		is_directory :=
 			zip.mz_zip_reader_is_file_a_directory(&handle.archive, index) != zip.MZ_FALSE
@@ -280,6 +283,25 @@ Zip_File_Name :: proc(handle: ^Zip_Handle, index: u32) -> (string, bool) {
 	}
 
 	return strings.clone(string(filename)), true
+}
+
+Zip_File_Info :: proc(
+	handle: ^Zip_Handle,
+	index: u32,
+) -> (
+	name: string,
+	crc: u32,
+	size: u64,
+	ok: bool,
+) {
+	stat: zip.mz_zip_archive_file_stat
+	if handle == nil ||
+	   handle.mode != .Reader ||
+	   zip.mz_zip_reader_file_stat(&handle.archive, zip.mz_uint(index), &stat) == zip.MZ_FALSE {
+		return
+	}
+	name, ok = Zip_File_Name(handle, index)
+	return name, u32(stat.m_crc32), u64(stat.m_uncomp_size), ok
 }
 
 Zip_Read_Index :: proc(handle: ^Zip_Handle, index: u32) -> ([]u8, bool) {

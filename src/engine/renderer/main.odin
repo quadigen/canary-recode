@@ -18,9 +18,6 @@ import native_compositor "compositor"
 
 KINE_RENDERER_GL :: #config(KINE_RENDERER_GL, false)
 
-// Backend selects which rendering loop owns the window. Desktop builds
-// compile both loops and dispatch at startup (see init); Android builds
-// compile only the OpenGL loop. Switching backends requires a restart.
 Backend :: enum {
 	Vulkan,
 	OpenGL,
@@ -991,8 +988,6 @@ when !#config(KINE_ANDROID, false) {
 		return true
 	}
 
-	// init dispatches to the requested backend loop. On desktop both loops
-	// are compiled in; an OpenGL start that fails falls back to Vulkan.
 	init :: proc(windowName: string, width: i32, height: i32, renderer: ^RendererObject) {
 		if renderer.Requested_Backend == .OpenGL {
 			if init_gl(windowName, width, height, renderer, true) {return}

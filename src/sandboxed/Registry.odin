@@ -259,6 +259,7 @@ init :: proc(
 }
 
 init_scripts :: proc() {
+	environment.services.editing = true
 	register_embedded_editor_modules()
 	fmt.eprintf(
 		"[EditorStartup] starting %d internal editor modules\n",

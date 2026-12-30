@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "org.kinemium.csharp",
+  "name": "C#",
+  "version": "1.0.0",
+  "description": "Write scripts in C#, with async and await, typed classes and NuGet packages.",
+  "author": "Kinemium",
+  "type": "native-plugin",
+  "execution": "trusted-in-process",
+  "libraries": {
+    "windows": "native/kinemium_csharp.dll",
+    "macos": "native/libkinemium_csharp.dylib",
+    "linux": "native/libkinemium_csharp.so"
+  },
+  "languages": [
+    {
+      "name": "C#",
+      "files": {
+        "Script": ".server.cs",
+        "LocalScript": ".client.cs",
+        "ModuleScript": ".cs"
+      },
+      "templates": {
+        "Script": "Print($\"Hello from {script.Name}!\");\n",
+        "LocalScript": "Print($\"Hello from {script.Name}!\");\n",
+        "ModuleScript": "[Export]\npublic static class Module\n{\n    public static double Add(double a, double b) => a + b;\n}\n"
+      },
+      "syntax": {
+        "lineComments": [
+          "//"
+        ],
+        "blockComments": [
+          [
+            "/*",
+            "*/"
+          ]
+        ],
+        "strings": [
+          {
+            "open": "$\"\"\"",
+            "close": "\"\"\"",
+            "multiline": true
+          },
+          {
+            "open": "\"\"\"",
+            "close": "\"\"\"",
+            "multiline": true
+          },
+          {
+            "open": "$@\"",
+            "close": "\"",
+            "multiline": true
+          },
+          {
+            "open": "@$\"",
+            "close": "\"",
+            "multiline": true
+          },
+          {
+            "open": "@\"",
+            "close": "\"",
+            "multiline": true
+          },
+          {
+            "open": "$\"",
+            "close": "\"",
+            "escape": "\\"
+          },
+          {
+            "open": "\"",
+            "close": "\"",
+            "escape": "\\"
+          },
+          {
+            "open": "'",
+            "close": "'",
+            "escape": "\\"
+          }
+        ],
+        "directives": [
+          "#"
+        ],
+        "keywords": "abstract as async await base break case catch checked class const continue default delegate do else enum event explicit extern false finally fixed for foreach get goto if implicit in init interface internal is lock namespace new not null operator or out override params private protected public readonly record ref required return sealed set sizeof stackalloc static struct switch this throw true try typeof unchecked unsafe using value var virtual volatile when where while with yield",
+        "types": "bool byte char decimal double dynamic float int long nint nuint object sbyte short string uint ulong ushort void Vector2 Vector3 CFrame Color3 UDim UDim2 Instance Enum Task Math List Dictionary",
+        "globals": "game workspace script shared stopping exports Wait Print Warn Require MainThread Console"
+      }
+    }
+  ],
+  "files": {
+    "all": ["managed"],
+    "windows-x86_64": ["dotnet/win-x64"],
+    "macos-arm64": ["dotnet/osx-arm64"],
+    "linux-x86_64": ["dotnet/linux-x64"]
+  },
+  "editorFiles": {
+    "all": ["compiler"]
+  }
+}

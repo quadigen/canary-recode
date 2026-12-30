@@ -86,6 +86,9 @@ Thread_Execution_Context :: struct {
 	actor_id:     u64,
 	parallel:     bool,
 	plugin_id:    string,
+	host:         ^Actor_Host,
+	cross_call:   rawptr,
+	script_run:   ^Script_Run,
 }
 
 thread_security_context :: proc(L: ^State) -> ^Thread_Execution_Context {
@@ -158,6 +161,10 @@ ThreadActor :: proc(L: ^State) -> u64 {
 	return 0
 }
 
+CallerIsWithin :: proc(L: ^State, function: int) -> bool {
+	return luauh.luau_caller_is_within(L, i32(function)) != 0
+}
+
 ThreadIsParallel :: proc(L: ^State) -> bool {
 	if ctx := thread_security_context(L); ctx != nil {return ctx.parallel}
 	return false
@@ -185,6 +192,10 @@ thread_security_userthread :: proc "c" (parent, thread: ^State) {
 		security := thread_security_context(thread)
 		if security != nil {
 			luauh.lua_setthreaddata(thread, nil)
+			if security.cross_call != nil && Cross_Call_Abandoned != nil {
+				Cross_Call_Abandoned(security.cross_call)
+			}
+			ScriptRun_Release(security.script_run)
 			delete(security.plugin_id)
 			free(security, tracy.DefaultContext().allocator)
 		}
@@ -194,6 +205,8 @@ thread_security_userthread :: proc "c" (parent, thread: ^State) {
 	SetThreadSecurityCapabilities(thread, GetThreadSecurityCapabilities(parent))
 	SetThreadActorPhase(thread, ThreadActor(parent), ThreadIsParallel(parent))
 	SetThreadPluginContext(thread, ThreadPluginContext(parent))
+	SetActorHost(thread, ActorHost(parent))
+	SetThreadScriptRun(thread, ThreadScriptRun(parent))
 }
 
 InitializeThreadSecurity :: proc(L: ^State) {
@@ -211,6 +224,7 @@ ShutdownThreadSecurity :: proc(L: ^State) {
 	security := thread_security_context(L)
 	if security != nil {
 		luauh.lua_setthreaddata(L, nil)
+		ScriptRun_Release(security.script_run)
 		delete(security.plugin_id)
 		free(security, tracy.DefaultContext().allocator)
 	}

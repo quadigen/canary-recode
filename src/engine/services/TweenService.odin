@@ -229,12 +229,20 @@ tween_fire_completed :: proc(tween: ^Tween, L: ^vm.State) {
 	signals.Fire(L, signal, 1)
 }
 
+// Only a running tween has to stay alive on its own. Any other one can go with its last reference.
+tween_release_idle :: proc(tween: ^Tween, L: ^vm.State) {
+	if tween.destroyed || tween.parent != nil {return}
+	if tween.state == .Playing || tween.state == .Delayed {return}
+	classes.Object_Make_Collectable(L, &tween.object)
+}
+
 tween_finish_completed :: proc(tween: ^Tween, L: ^vm.State) {
 	if tween.state == .Completed || tween.state == .Cancelled {
 		return
 	}
 	tween.state = .Completed
 	tween_fire_completed(tween, L)
+	tween_release_idle(tween, L)
 }
 
 tween_cancel :: proc(tween: ^Tween, L: ^vm.State) {
@@ -243,6 +251,7 @@ tween_cancel :: proc(tween: ^Tween, L: ^vm.State) {
 	}
 	tween.state = .Cancelled
 	tween_fire_completed(tween, L)
+	tween_release_idle(tween, L)
 }
 
 tween_set_property_protected :: proc "c" (L: ^vm.State) -> i32 {
@@ -418,6 +427,9 @@ tween_set :: proc(
 		position := max(0.0, vm.ArgNumber(L, value_index))
 		tween.time_position = position
 		tween.elapsed = f64(tween.info.DelayTime) + position
+	case "Parent":
+		classes.Object_Keep_Alive(L, object)
+		return false
 	case:
 		return false
 	}
@@ -437,11 +449,13 @@ tween_namecall :: proc(
 	tween := cast(^Tween)object
 	switch method {
 	case "Play":
+		classes.Object_Keep_Alive(L, object)
 		tween_play(tween)
 		return 0, true
 	case "Pause":
 		if tween.state == .Playing || tween.state == .Delayed {
 			tween.state = .Paused
+			tween_release_idle(tween, L)
 		}
 		return 0, true
 	case "Cancel":
@@ -733,6 +747,7 @@ tween_create :: proc(
 	if !ok {
 		return vm.RaiseError(L, "failed to create Tween"), true
 	}
+	classes.Object_Make_Collectable(L, tween_object)
 	tween := cast(^Tween)tween_object
 	tween.info = info
 	tween.duration, tween.total_cycles = tween_loop_duration(info)

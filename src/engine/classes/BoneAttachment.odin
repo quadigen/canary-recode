@@ -70,8 +70,9 @@ bone_attachment_set :: proc(
 	b := cast(^BoneAttachment)object
 	switch key {
 	case "BoneName":
+		replacement := strings.clone(vm.ArgString(L, index))
 		delete(b.bone_name)
-		b.bone_name = strings.clone(vm.ArgString(L, index))
+		b.bone_name = replacement
 	case:
 		return Attachment_set(L, object, types, enums_registry, key, index)
 	}

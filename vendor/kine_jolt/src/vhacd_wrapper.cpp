@@ -8,6 +8,7 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 
+#include <atomic>
 #include <memory>
 #include <cstdint>
 
@@ -30,6 +31,25 @@ struct VHACDInterfaceDeleter
 
 using VHACDInterface = std::unique_ptr<VHACD::IVHACD, VHACDInterfaceDeleter>;
 
+static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t));
+
+struct CancelOnRequest final : VHACD::IVHACD::IUserCallback
+{
+    VHACD::IVHACD* target = nullptr;
+    int32_t* cancel = nullptr;
+
+    bool requested() const
+    {
+        return cancel != nullptr && reinterpret_cast<const std::atomic<int32_t>*>(cancel)->load() != 0;
+    }
+
+    void Update(double, double, const char*, const char*) override
+    {
+        if (requested())
+            target->Cancel();
+    }
+};
+
 } // namespace
 
 static JPH_ShapeRef CreateDecomposedShape(
@@ -38,7 +58,8 @@ static JPH_ShapeRef CreateDecomposedShape(
     const uint32_t* triangles,
     uint32_t triangleCount,
     const JPH_Vec3* scale,
-    bool precise)
+    bool precise,
+    int32_t* cancel = nullptr)
 {
     if (points == nullptr || triangles == nullptr || pointCount == 0 || triangleCount == 0 || triangleCount % 3 != 0 || scale == nullptr)
         return nullptr;
@@ -48,7 +69,10 @@ static JPH_ShapeRef CreateDecomposedShape(
         return nullptr;
 
     VHACD::IVHACD::Parameters parameters;
-    parameters.m_callback = nullptr;
+    CancelOnRequest progress;
+    progress.target = vhacd.get();
+    progress.cancel = cancel;
+    parameters.m_callback = cancel != nullptr ? &progress : nullptr;
     parameters.m_logger = nullptr;
     parameters.m_taskRunner = nullptr;
     parameters.m_maxConvexHulls = 16;
@@ -62,7 +86,7 @@ static JPH_ShapeRef CreateDecomposedShape(
     parameters.m_minEdgeLength = 2;
     parameters.m_findBestPlane = false;
 
-    if (!vhacd->Compute((const float*)points, pointCount, triangles, triangleCount / 3, parameters))
+    if (!vhacd->Compute((const float*)points, pointCount, triangles, triangleCount / 3, parameters) || progress.requested())
         return nullptr;
 
     JPH::Vec3 shapeScale = ToJPHVec3(*scale);
@@ -104,6 +128,13 @@ JPH_ShapeRef JPH_VHACD_Compound_Create(
     const uint32_t* triangles, uint32_t triangleCount, const JPH_Vec3* scale)
 {
     return CreateDecomposedShape(points, pointCount, triangles, triangleCount, scale, true);
+}
+
+JPH_ShapeRef JPH_VHACD_Compound_CreateCancellable(
+    const JPH_Vec3* points, uint32_t pointCount,
+    const uint32_t* triangles, uint32_t triangleCount, const JPH_Vec3* scale, int32_t* cancel)
+{
+    return CreateDecomposedShape(points, pointCount, triangles, triangleCount, scale, true, cancel);
 }
 
 JPH_ShapeRef JPH_VHACD_Compound_CreateDefault(

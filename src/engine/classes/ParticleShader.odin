@@ -11,6 +11,7 @@ PARTICLE_SHADER_LIT :: #load("../../../vendor/kine_render_shim/src/kine_particle
 PARTICLE_SHADER_SCENE :: #load("../../../vendor/kine_render_shim/src/kine_scene_color.glsl", string)
 
 PARTICLE_SHADER_AVAILABLE :: ODIN_OS != .JS && !#config(KINE_ANDROID, false)
+PARTICLE_SHADER_2D_AVAILABLE :: !#config(KINE_ANDROID, false)
 PARTICLE_SHADER_UNAVAILABLE :: "Particle shaders aren't available on this platform, so the standard look is used"
 
 PARTICLE_SHADER_PARAMETERS :: `        { type : float4[64], name : instanceColors },
@@ -406,7 +407,7 @@ particle_emitter_update_shader :: proc(
 particle_emitter2d_update_shader :: proc(emitter: ^ParticleEmitter2D) -> bool {
 	shader := &emitter.shader
 	if shader.source == "" && emitter.compiled_shader == nil {return false}
-	when !PARTICLE_SHADER_AVAILABLE {
+	when !PARTICLE_SHADER_2D_AVAILABLE {
 		if shader.dirty {
 			shader.dirty = false
 			Runtime_Shader_Error(shader, PARTICLE_SHADER_UNAVAILABLE)

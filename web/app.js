@@ -178,6 +178,15 @@
                                                                                   
   const pcmSounds = new Map();
   let nextPcmId = 1;
+  // Browsers refuse to play sound until the player clicks or presses a key, so a refused sound waits for that.
+  const heldSounds = new Set();
+  const startSound = element => element.play().catch(error => { if (error.name === "NotAllowedError") heldSounds.add(element); });
+  const stopSound = element => { if (element) { heldSounds.delete(element); element.pause(); } };
+  for (const event of ["pointerdown", "keydown", "touchend"]) addEventListener(event, () => {
+    const waiting = [...heldSounds];
+    heldSounds.clear();
+    waiting.forEach(startSound);
+  }, true);
   const audio = {
     host_play_sound: ptr => { try { const a = new Audio(cstr(ptr)); a.play?.().catch?.(() => { }); } catch { } },
     host_pcm_load: (ptr, frames, rate, channels) => {
@@ -200,10 +209,25 @@
         return id;
       } catch { return 0; }
     },
-    host_pcm_destroy: id => { const s = pcmSounds.get(id); if (!s) return; s.element.pause(); s.element.removeAttribute("src"); s.element.load(); URL.revokeObjectURL(s.url); pcmSounds.delete(id); },
-    host_pcm_play: id => { const a = pcmSounds.get(id)?.element; if (!a) return 0; try { a.play().catch(() => {}); return 1; } catch { return 0; } },
-    host_pcm_pause: id => pcmSounds.get(id)?.element.pause(),
-    host_pcm_playing: id => { const a = pcmSounds.get(id)?.element; return a && !a.paused && !a.ended ? 1 : 0; },
+    host_sound_load: (ptr, size) => {
+      try {
+        const bytes = new Uint8Array(memory.buffer, ptr, size).slice();
+        const magic = String.fromCharCode(...bytes.subarray(0, 4));
+        const type = { OggS: "audio/ogg", RIFF: "audio/wav", fLaC: "audio/flac" }[magic] || "audio/mpeg";
+        const url = URL.createObjectURL(new Blob([bytes], {type}));
+        const element = new Audio(url);
+        element.preload = "auto";
+        element.preservesPitch = false;
+        const id = nextPcmId++;
+        pcmSounds.set(id, {element, url});
+        return id;
+      } catch { return 0; }
+    },
+    host_sound_length: id => { const seconds = pcmSounds.get(id)?.element.duration; return Number.isFinite(seconds) ? seconds : 0; },
+    host_pcm_destroy: id => { const s = pcmSounds.get(id); if (!s) return; stopSound(s.element); s.element.removeAttribute("src"); s.element.load(); URL.revokeObjectURL(s.url); pcmSounds.delete(id); },
+    host_pcm_play: id => { const a = pcmSounds.get(id)?.element; if (!a) return 0; try { startSound(a); return 1; } catch { return 0; } },
+    host_pcm_pause: id => stopSound(pcmSounds.get(id)?.element),
+    host_pcm_playing: id => { const a = pcmSounds.get(id)?.element; return a && (heldSounds.has(a) || (!a.paused && !a.ended)) ? 1 : 0; },
     host_pcm_ended: id => pcmSounds.get(id)?.element.ended ? 1 : 0,
     host_pcm_volume: (id,v) => {const a=pcmSounds.get(id)?.element; if(a) a.volume=Math.max(0,Math.min(1,v));},
     host_pcm_pitch: (id,v) => {const a=pcmSounds.get(id)?.element; if(a) {try {a.playbackRate=v;} catch {}}},
@@ -906,7 +930,7 @@
     get: (target, key) => (key in target ? target[key] : (..._args) => 0)
   });
 
-  const surfaces = new Map(), images = new Map(), shaders = new Map(), typefaces = new Map();
+  const surfaces = new Map(), images = new Map(), vectors = new Map(), animations = new Map(), tiles = new Map(), shaders = new Map(), typefaces = new Map();
   let nextHandle = 1;
   const handle = (map, value) => { const id = nextHandle++; map.set(id, value); return id; };
   const builtinFontHandles = new Map(), pinnedFaces = new Set();
@@ -1080,6 +1104,19 @@
                                                                              
                                                                              
                                        
+  // CanvasKit keeps decoded pixels with separate alpha. Filtering those mixes in
+  // the black of transparent pixels, which puts dark edges on a sprite.
+  const premultiplied = image => {
+    if (!image) return null;
+    const { width, height, alphaType } = image.getImageInfo();
+    if (alphaType !== CanvasKit.AlphaType.Unpremul) return image;
+    const info = { width, height, colorType: CanvasKit.ColorType.RGBA_8888, alphaType: CanvasKit.AlphaType.Premul, colorSpace: CanvasKit.ColorSpace.SRGB };
+    const pixels = image.readPixels(0, 0, info), copy = pixels && CanvasKit.MakeImage(info, pixels, width * 4);
+    if (!copy) return image;
+    image.delete();
+    return copy;
+  };
+  const imageFromSource = source => premultiplied(CanvasKit.MakeImageFromCanvasImageSource(source));
   const looksLikeSvg = bytes => {
     const limit = Math.min(bytes.length, 1024);
     for (let i = 0; i + 3 < limit; i++) {
@@ -1093,7 +1130,7 @@
       resolve(image);
     };
     const blob = new Blob([bytes], { type: "image/svg+xml" });
-    const toImage = source => { try { return CanvasKit.MakeImageFromCanvasImageSource(source); } catch { return null; } };
+    const toImage = source => { try { return imageFromSource(source); } catch { return null; } };
                                                                                
                                                                             
                                                                 
@@ -1112,17 +1149,40 @@
         .catch(viaElement);
     }).catch(viaElement);
   };
+  // The engine's own decoder reads the formats that CanvasKit cannot (tga, dds, qoi, psd, exr and more).
+  let nativeImageDecode = 0, nativeImageRelease = 0;
+  const decodeNativeImage = (ptr, size) => {
+    if (!nativeImageDecode) return null;
+    const dimensions = wasm.kine_web_gl_alloc(8);
+    const pixels = table.get(nativeImageDecode)(ptr, size, dimensions, dimensions + 4);
+    const width = heap32().getInt32(dimensions, true), height = heap32().getInt32(dimensions + 4, true);
+    wasm.kine_web_gl_free(dimensions);
+    if (!pixels) return null;
+    const image = CanvasKit.MakeImage({ width, height, colorType: CanvasKit.ColorType.RGBA_8888, alphaType: CanvasKit.AlphaType.Unpremul, colorSpace: CanvasKit.ColorSpace.SRGB }, heap8().slice(pixels, pixels + width * height * 4), width * 4);
+    table.get(nativeImageRelease)(pixels);
+    return image;
+  };
   const loadImageFromMemory = (ptr, size) => {
     const bytes = heap8().slice(ptr, ptr + size);
     if (looksLikeSvg(bytes)) {
       const id = handle(images, null);
       decodeSvgAsync(bytes, image => {
         if (!images.has(id)) { image?.delete?.(); return; }
-        if (image) images.set(id, image);
+        if (!image) return;
+        images.set(id, image);
+        vectors.set(id, { blob: new Blob([bytes], { type: "image/svg+xml" }), width: image.width(), height: image.height(), ratio: 1 });
       });
       return id;
     }
-    const image = CanvasKit.MakeImageFromEncoded(bytes);
+    const isGif = bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46;
+    const animation = isGif ? CanvasKit.MakeAnimatedImageFromEncoded(bytes) : null;
+    if (animation && animation.getFrameCount() > 1) {
+      const id = handle(images, premultiplied(animation.makeImageAtCurrentFrame()));
+      animations.set(id, { source: animation, due: 0 });
+      return id;
+    }
+    animation?.delete();
+    const image = premultiplied(CanvasKit.MakeImageFromEncoded(bytes) || decodeNativeImage(ptr, size));
     if (image) { stats.rasterLoaded = (stats.rasterLoaded || 0) + 1; return handle(images, image); }
     stats.rasterFailed = (stats.rasterFailed || 0) + 1;
     return 0;
@@ -1138,7 +1198,7 @@
       }
     };
     const toImage = source => {
-      try { return CanvasKit.MakeImageFromCanvasImageSource(source); }
+      try { return imageFromSource(source); }
       catch (error) { console.warn("Image decode", error); return null; }
     };
     const loadUrl = url => {
@@ -1202,6 +1262,163 @@
 
                                                                                    
                                                                         
+  const imageWidth = id => vectors.get(id)?.width ?? images.get(id)?.width() ?? 0;
+  const imageHeight = id => vectors.get(id)?.height ?? images.get(id)?.height() ?? 0;
+  const releaseImage = id => {
+    images.get(id)?.delete();
+    animations.get(id)?.source.delete();
+    tiles.get(id)?.picture.delete();
+    images.delete(id); vectors.delete(id); animations.delete(id); tiles.delete(id);
+  };
+  const advanceAnimation = (id, animation) => {
+    const now = performance.now(), wait = duration => Math.max(10, duration);
+    if (!animation.due) { animation.due = now + wait(animation.source.currentFrameDuration()); return; }
+    if (now < animation.due) return;
+    for (let step = 0; step < 120 && now >= animation.due; step++) {
+      const duration = animation.source.decodeNextFrame();
+      animation.due = duration < 0 ? Infinity : animation.due + wait(duration);
+    }
+    if (now >= animation.due) animation.due = now;
+    const frame = premultiplied(animation.source.makeImageAtCurrentFrame());
+    if (!frame) return;
+    images.get(id)?.delete();
+    images.set(id, frame);
+  };
+  // An SVG is kept as pixels, so one that is drawn larger is turned into pixels
+  // again at the new size. The previous pixels stay in use until that is done.
+  const MAX_VECTOR_PIXELS = 2048;
+  const sharpenVector = (id, vector, ratio) => {
+    vector.busy = true;
+    const render = () => {
+      vector.busy = false;
+      if (vectors.get(id) !== vector) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(vector.width * ratio); canvas.height = Math.ceil(vector.height * ratio);
+      canvas.getContext("2d").drawImage(vector.element, 0, 0, canvas.width, canvas.height);
+      const image = imageFromSource(canvas);
+      vector.ratio = ratio;
+      if (!image) return;
+      images.get(id)?.delete();
+      images.set(id, image);
+    };
+    if (vector.element) { setTimeout(render); return; }
+    const element = new Image(), url = URL.createObjectURL(vector.blob);
+    element.onload = () => { vector.element = element; render(); URL.revokeObjectURL(url); };
+    element.onerror = () => { URL.revokeObjectURL(url); };
+    element.src = url;
+  };
+  // artwork gives the pixels to draw for an image, and how many of them make one
+  // unit of its own size. scale is how much larger than that size it is drawn.
+  const artwork = (id, canvas, scale) => {
+    const animation = animations.get(id);
+    if (animation) advanceAnimation(id, animation);
+    const image = images.get(id), vector = vectors.get(id);
+    if (!image) return null;
+    if (!vector) return { image, kx: 1, ky: 1 };
+    const m = canvas.getTotalMatrix();
+    const wanted = Math.max(Math.hypot(m[0], m[3]), Math.hypot(m[1], m[4])) * scale;
+    const ratio = Math.min(2 ** (Math.ceil(Math.log2(wanted) * 2) / 2), MAX_VECTOR_PIXELS / Math.max(vector.width, vector.height));
+    if (!vector.busy && ratio > vector.ratio * 1.01) sharpenVector(id, vector, ratio);
+    return { image, kx: image.width() / vector.width, ky: image.height() / vector.height };
+  };
+  const imagePaint = alpha => {
+    const p = new CanvasKit.Paint();
+    p.setAntiAlias(true);
+    if ((alpha & 255) < 255) p.setAlphaf((alpha & 255) / 255);
+    return p;
+  };
+  const drawArt = (canvas, art, sx, sy, sw, sh, dx, dy, dw, dh, p, filter = CanvasKit.FilterMode.Linear, mip = CanvasKit.MipmapMode.Nearest) =>
+    canvas.drawImageRectOptions(art.image, rect(sx * art.kx, sy * art.ky, sw * art.kx, sh * art.ky), rect(dx, dy, dw, dh), filter, mip, p);
+  // Tiles are one repeating fill. Separate tiles show gaps between them when the
+  // camera turns or stops between two pixels, and a large floor has thousands.
+  const tileShader = (id, art, tile, filter, mip, x, y) => {
+    const key = [...tile, filter.value].join();
+    let kept = tiles.get(id);
+    if (kept?.image !== art.image || kept.key !== key) {
+      const [sx, sy, sw, sh, w, h] = tile;
+      const recorder = new CanvasKit.PictureRecorder(), p = imagePaint(255);
+      drawArt(recorder.beginRecording(rect(0, 0, w, h)), art, sx, sy, sw, sh, 0, 0, w, h, p, filter, mip);
+      kept?.picture.delete();
+      kept = { key, image: art.image, picture: recorder.finishRecordingAsPicture() };
+      tiles.set(id, kept);
+      recorder.delete(); p.delete();
+    }
+    return kept.picture.makeShader(CanvasKit.TileMode.Repeat, CanvasKit.TileMode.Repeat, CanvasKit.FilterMode.Linear, [1, 0, x, 0, 1, y, 0, 0, 1], rect(0, 0, tile[4], tile[5]));
+  };
+  const drawWholeImage = (canvas, id, x, y, w, h, p) => {
+    const iw = imageWidth(id), ih = imageHeight(id), art = artwork(id, canvas, Math.max(w / iw, h / ih));
+    if (art) drawArt(canvas, art, 0, 0, iw, ih, x, y, w, h, p);
+  };
+  const particleScale = (values, count) => {
+    let scale = 0;
+    for (let at = 0; at < count * 16; at += 16) scale = Math.max(scale, values[at + 6] * 2 * Math.max(Math.abs(values[at + 7]), Math.abs(values[at + 8])) / Math.min(values[at + 2], values[at + 3]));
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  };
+  let shaderError = "", shaderErrorPointer = 0;
+  let bloomEffect = null, vignetteEffect = null;
+  const BLOOM_SOURCE = `
+uniform shader image;
+uniform float2 levels;
+half4 main(float2 p) {
+	half4 c = image.eval(p);
+	half3 glow = saturate((c.rgb - half(levels.x) * c.a) * half(levels.y));
+	return half4(glow, max(glow.r, max(glow.g, glow.b)));
+}
+`;
+  const VIGNETTE_SOURCE = `
+uniform float4 bounds;
+uniform float4 shape;
+uniform float4 color;
+half4 main(float2 p) {
+	float2 d = abs((p - bounds.xy) / bounds.zw - 0.5) * shape.x;
+	d.x *= shape.z;
+	d = pow(saturate(d), float2(shape.y));
+	float amount = 1.0 - pow(saturate(1.0 - dot(d, d)), shape.w);
+	float alpha = amount * color.a;
+	return half4(half3(color.rgb * alpha), half(alpha));
+}
+`;
+  const shaderText = value => {
+    const text = encoder.encode(value);
+    if (shaderErrorPointer) wasm.kine_web_gl_free(shaderErrorPointer);
+    shaderErrorPointer = wasm.kine_web_gl_alloc(text.length + 1);
+    heap8().set(text, shaderErrorPointer);
+    heap8()[shaderErrorPointer + text.length] = 0;
+    return shaderErrorPointer;
+  };
+  const beginOffscreen = (id, slot) => {
+    const s = surf(id);
+    if (!s || s[slot]) return 0;
+    const bounds = s.canvas.getDeviceClipBounds();
+    if (!(bounds[2] > bounds[0] && bounds[3] > bounds[1])) return 0;
+    const target = s.surface.makeSurface({ width: s.w, height: s.h, alphaType: CanvasKit.AlphaType.Premul,
+      colorType: CanvasKit.ColorType.RGBA_8888, colorSpace: CanvasKit.ColorSpace.SRGB });
+    if (!target) return 0;
+    const matrix = s.canvas.getTotalMatrix(), canvas = target.getCanvas();
+    canvas.clear(CanvasKit.Color(0, 0, 0, 0));
+    canvas.clipRect(CanvasKit.LTRBRect(...bounds), CanvasKit.ClipOp.Intersect, false);
+    canvas.concat(matrix);
+    s[slot] = { surface: s.surface, canvas: s.canvas, bounds: [...bounds] };
+    s.surface = target; s.canvas = canvas;
+    return 1;
+  };
+  const captureShaderPassScene = s => {
+    const passes = s.shaderPasses;
+    if (!passes.images.length) {
+      s.surface.flush();
+      const image = s.surface.makeImageSnapshot(passes.bounds);
+      if (!image) return false;
+      passes.images.push(image);
+    }
+    return true;
+  };
+  const shaderNumbers = (shader, name, values) => {
+    const uniform = shader.uniforms.get(name);
+    if (!uniform || (uniform.columns * uniform.rows !== values.length && uniform.extent !== values.length)) return 0;
+    if (uniform.isInteger && values.some(value => !(Math.abs(value) <= 0x7fffffff))) return 0;
+    shader.values.set(uniform.isInteger ? values.map(Math.trunc) : values, uniform.slot);
+    return 1;
+  };
   const safeDelete = obj => { try { obj?.delete?.(); } catch {} };
   const readSurfacePixels = (s, x, y, w, h) => {
     const info = { width: w, height: h, colorType: CanvasKit.ColorType.RGBA_8888,
@@ -1442,36 +1659,53 @@
     Kine_Skia_Surface_DrawTextBlurredTypeface: (id, text, x, y, size, tf, blur, r, g, b, a) => { const c = surf(id)?.canvas, face = typefaces.get(tf) || defaultTypeface; if (!c || !face) return; const p = paint(r, g, b, a); if (blur > 0) p.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true)); drawWithFallback(c, cstr(text), x, y, p, face, tf, size); p.delete(); },
     Kine_Skia_Image_LoadFromFile: loadImageFromFile,
     Kine_Skia_Image_LoadFromMemory: loadImageFromMemory,
-    Kine_Skia_Image_Destroy: id => { images.get(id)?.delete(); images.delete(id); }, Kine_Skia_Image_GetWidth: id => images.get(id)?.width() || 0, Kine_Skia_Image_GetHeight: id => images.get(id)?.height() || 0,
-    Kine_Skia_Surface_DrawImage: (id, img, x, y) => { const i = images.get(img); if (i) surf(id)?.canvas.drawImage(i, x, y); },
-    Kine_Skia_Surface_DrawImageSized: (id, img, x, y, w, h) => { [x, y, w, h] = snapRect(id, x, y, w, h); const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
+    Kine_Skia_Image_SetDecoder: (decode, release) => { nativeImageDecode = decode; nativeImageRelease = release; },
+    Kine_Skia_Image_Destroy: releaseImage, Kine_Skia_Image_GetWidth: imageWidth, Kine_Skia_Image_GetHeight: imageHeight,
+    Kine_Skia_Image_IsAnimating: id => animations.has(id) ? 1 : 0,
+    Kine_Skia_Surface_DrawImage: (id, img, x, y, alpha) => skia.Kine_Skia_Surface_DrawImageSized(id, img, x, y, imageWidth(img), imageHeight(img), alpha),
+    Kine_Skia_Surface_DrawImageSized: (id, img, x, y, w, h, alpha = 255) => {
+      const c = surf(id)?.canvas;
+      if (!c || !images.get(img) || !(w > 0) || !(h > 0)) return;
+      const p = imagePaint(alpha);
+      drawWholeImage(c, img, ...snapRect(id, x, y, w, h), p);
+      p.delete();
+    },
     Kine_Skia_Surface_DrawImageBlurredSized: (id, img, x, y, w, h, blur, alpha) => {
-      const c = surf(id)?.canvas, i = images.get(img);
-      if (!c || !i || w <= 0 || h <= 0) return;
-      const p = new CanvasKit.Paint();
-      p.setAlphaf(Math.max(0, Math.min(255, alpha)) / 255);
-      let filter = null;
-      if (blur > 0) {
-        filter = CanvasKit.ImageFilter.MakeBlur(blur, blur, CanvasKit.TileMode.Decal, null);
-        p.setImageFilter(filter);
-      }
-      c.drawImageRectOptions(i, rect(0, 0, i.width(), i.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+      const c = surf(id)?.canvas;
+      if (!c || !images.get(img) || w <= 0 || h <= 0) return;
+      const p = imagePaint(Math.max(0, Math.min(255, alpha)));
+      const filter = blur > 0 ? CanvasKit.ImageFilter.MakeBlur(blur, blur, CanvasKit.TileMode.Decal, null) : null;
+      if (filter) p.setImageFilter(filter);
+      drawWholeImage(c, img, x, y, w, h, p);
       filter?.delete(); p.delete();
     },
-    Kine_Skia_Surface_DrawImageRect: (id, img, sx, sy, sw, sh, dx, dy, dw, dh) => { [dx, dy, dw, dh] = snapRect(id, dx, dy, dw, dh); const i = images.get(img); if (i) surf(id)?.canvas.drawImageRectOptions(i, rect(sx, sy, sw, sh), rect(dx, dy, dw, dh), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None); },
-    Kine_Skia_Surface_DrawImageScaled: (id, img, srcX, srcY, srcWidth, srcHeight, dstX, dstY, dstWidth, dstHeight, tileSizeX, tileSizeY, scaleType, resample, r, g, b, colorA, alpha, blendMode = 3, brightness = 1) => {
-      const i = images.get(img), c = surf(id)?.canvas; if (!i || !c) return;
+    Kine_Skia_Surface_DrawImageRect: (id, img, sx, sy, sw, sh, dx, dy, dw, dh, alpha = 255) => {
+      const c = surf(id)?.canvas;
+      if (!c || !(sw > 0) || !(sh > 0) || !(dw > 0) || !(dh > 0)) return;
+      const art = artwork(img, c, Math.max(dw / sw, dh / sh));
+      if (!art) return;
+      const p = imagePaint(alpha);
+      drawArt(c, art, sx, sy, sw, sh, ...snapRect(id, dx, dy, dw, dh), p);
+      p.delete();
+    },
+    Kine_Skia_Surface_DrawImageScaled: (id, img, srcX, srcY, srcWidth, srcHeight, dstX, dstY, dstWidth, dstHeight, tileSizeX, tileSizeY, scaleType, resample, r, g, b, colorA, alpha, blendMode = 3, brightness = 1, tileOffsetX = 0, tileOffsetY = 0) => {
+      const c = surf(id)?.canvas; if (!images.get(img) || !c || !(dstWidth > 0) || !(dstHeight > 0)) return;
       [dstX, dstY, dstWidth, dstHeight] = snapRect(id, dstX, dstY, dstWidth, dstHeight);
       stats.draws2d++;
-      const sw = srcWidth > 0 ? srcWidth : i.width(), sh = srcHeight > 0 ? srcHeight : i.height();
-      const filter = resample === 2 ? CanvasKit.FilterMode.Nearest : CanvasKit.FilterMode.Linear, mip = CanvasKit.MipmapMode.None;
-      const p = new CanvasKit.Paint();
-      if ((alpha & 255) < 255) p.setAlphaf((alpha & 255) / 255);
+      const fullWidth = imageWidth(img), fullHeight = imageHeight(img);
+      srcX = Math.min(Math.max(srcX, 0), Math.max(0, fullWidth - 1)); srcY = Math.min(Math.max(srcY, 0), Math.max(0, fullHeight - 1));
+      const sw = Math.min(srcWidth > 0 ? srcWidth : Infinity, fullWidth - srcX), sh = Math.min(srcHeight > 0 ? srcHeight : Infinity, fullHeight - srcY);
+      const stepX = tileSizeX > 0 ? tileSizeX : sw, stepY = tileSizeY > 0 ? tileSizeY : sh;
+      const art = artwork(img, c, scaleType === 2 ? Math.max(stepX / sw, stepY / sh) : Math.max(dstWidth / sw, dstHeight / sh));
+      if (!art) return;
+      const nearest = resample === 2;
+      const filter = nearest ? CanvasKit.FilterMode.Nearest : CanvasKit.FilterMode.Linear, mip = nearest ? CanvasKit.MipmapMode.None : CanvasKit.MipmapMode.Nearest;
+      const p = imagePaint(alpha);
       const tint = (colorA & 255) > 0 ? [r & 255, g & 255, b & 255] : [255, 255, 255];
       const filterColor = tintFilter(tint[0] / 255, tint[1] / 255, tint[2] / 255, brightness);
       if (filterColor) p.setColorFilter(filterColor);
       setBlendMode(p, blendMode);
-      const blit = (sx, sy, ssw, ssh, dx, dy, ddw, ddh) => c.drawImageRectOptions(i, rect(sx, sy, ssw, ssh), rect(dx, dy, ddw, ddh), filter, mip, p);
+      const blit = (sx, sy, ssw, ssh, dx, dy, ddw, ddh) => drawArt(c, art, sx, sy, ssw, ssh, dx, dy, ddw, ddh, p, filter, mip);
       if (scaleType === 1 && (tileSizeX > 0 || tileSizeY > 0)) {
         const bx = Math.min(tileSizeX > 0 ? tileSizeX : sw, sw), by = Math.min(tileSizeY > 0 ? tileSizeY : sh, sh);
         const dxs = [dstX, dstX + bx, dstX + dstWidth - bx], dxw = [bx, dstWidth - 2 * bx, bx];
@@ -1480,24 +1714,25 @@
         const sys = [srcY, srcY + by, srcY + sh - by], syh = [by, sh - 2 * by, by];
         for (let a = 0; a < 3; a++)for (let e = 0; e < 3; e++)if (dxw[e] > 0 && dyh[a] > 0) blit(sxs[e], sys[a], sxw[e], syh[a], dxs[e], dys[a], dxw[e], dyh[a]);
       } else if (scaleType === 2) {
-        const tw = (tileSizeX > 0 ? tileSizeX : sw), th = (tileSizeY > 0 ? tileSizeY : sh);
-        c.save(); c.clipRect(rect(dstX, dstY, dstWidth, dstHeight), CanvasKit.ClipOp.Intersect, true);
-        for (let y = 0; y < dstHeight; y += th)for (let x = 0; x < dstWidth; x += tw)blit(srcX, srcY, Math.min(tw, dstWidth - x), Math.min(th, dstHeight - y), dstX + x, dstY + y, Math.min(tw, dstWidth - x), Math.min(th, dstHeight - y));
-        c.restore();
+        const shader = tileShader(img, art, [srcX, srcY, sw, sh, stepX, stepY], filter, mip, dstX + tileOffsetX, dstY + tileOffsetY);
+        p.setShader(shader);
+        c.drawRect(rect(dstX, dstY, dstWidth, dstHeight), p);
+        shader.delete();
       } else if (scaleType === 3 || scaleType === 4) {
         const k = scaleType === 3 ? Math.min(dstWidth / sw, dstHeight / sh) : Math.max(dstWidth / sw, dstHeight / sh);
         const dw = sw * k, dh = sh * k, dx = dstX + (dstWidth - dw) / 2, dy = dstY + (dstHeight - dh) / 2;
         if (scaleType === 4) { c.save(); c.clipRect(rect(dstX, dstY, dstWidth, dstHeight), CanvasKit.ClipOp.Intersect, true); blit(srcX, srcY, sw, sh, dx, dy, dw, dh); c.restore(); }
-        else blit(srcX, srcY, sw, sh, dx, dy, dw, dh);
+        else blit(srcX, srcY, sw, sh, ...snapRect(id, dx, dy, dw, dh));
       } else {
         blit(srcX, srcY, sw, sh, dstX, dstY, dstWidth, dstHeight);
       }
       p.delete(); filterColor?.delete();
     },
     Kine_Skia_Surface_DrawParticleBatch: (id, img, ptr, count) => {
-      const c = surf(id)?.canvas, image = images.get(img);
-      if (!c || !image || !ptr || !count) return;
-      const values = new Float32Array(memory.buffer, ptr, count * 16), modes = new Int32Array(memory.buffer, ptr, count * 16);
+      const c = surf(id)?.canvas;
+      if (!c || !images.get(img) || !ptr || !count) return;
+      const values = new Float32Array(memory.buffer, ptr, count * 16);
+      const art = artwork(img, c, particleScale(values, count)), modes = new Int32Array(memory.buffer, ptr, count * 16);
       const unit = value => Math.min(Math.max(value, 0), 1);
       const p = new CanvasKit.Paint();
       let filterColor = null, filterKey = "", blendMode = null;
@@ -1516,10 +1751,41 @@
           p.setColorFilter(filterColor);
         }
         c.save(); c.translate(x, y); c.rotate(rotation, 0, 0); c.scale(scaleX, scaleY);
-        c.drawImageRectOptions(image, rect(srcX, srcY, srcWidth, srcHeight), rect(-half, -half, half * 2, half * 2), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+        drawArt(c, art, srcX, srcY, srcWidth, srcHeight, -half, -half, half * 2, half * 2, p);
         c.restore();
       }
       p.delete(); filterColor?.delete();
+      stats.draws2d++;
+    },
+    Kine_Skia_Surface_DrawShaderParticles: (id, shaderId, img, ptr, statesPtr, count) => {
+      const c = surf(id)?.canvas, shader = shaders.get(shaderId);
+      if (!c || !shader || !ptr || !statesPtr || !count) return;
+      const values = new Float32Array(memory.buffer, ptr, count * 16), modes = new Int32Array(memory.buffer, ptr, count * 16);
+      const states = new Float32Array(memory.buffer, statesPtr, count * 4);
+      const art = images.get(img) ? artwork(img, c, particleScale(values, count)) : null;
+      const texture = art
+        ? art.image.makeShaderOptions(CanvasKit.TileMode.Clamp, CanvasKit.TileMode.Clamp, CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.Nearest, [1 / art.kx, 0, 0, 0, 1 / art.ky, 0, 0, 0, 1])
+        : CanvasKit.Shader.MakeColor(CanvasKit.WHITE, CanvasKit.ColorSpace.SRGB);
+      if (!shaderNumbers(shader, "kineTextured", [art ? 1 : 0])) { texture.delete(); return; }
+      const p = imagePaint(255);
+      for (let index = 0; index < count; index++) {
+        const at = index * 16;
+        const [srcX, srcY, srcWidth, srcHeight, x, y, half, scaleX, scaleY, rotation, r, g, b, opacity] = values.subarray(at, at + 14);
+        if (!(half > 0) || !(opacity > 0)) continue;
+        const brightness = Number.isFinite(values[at + 15]) ? values[at + 15] : 1;
+        shaderNumbers(shader, "kineSource", [srcX, srcY, srcWidth, srcHeight]);
+        shaderNumbers(shader, "kineColor", [r * brightness, g * brightness, b * brightness, Math.min(opacity, 1)]);
+        shaderNumbers(shader, "kineState", [...states.subarray(index * 4, index * 4 + 4)]);
+        shaderNumbers(shader, "kineHalfSize", [half]);
+        const fill = shader.effect.makeShaderWithChildren(shader.values, [texture]);
+        p.setShader(fill);
+        setBlendMode(p, modes[at + 14]);
+        c.save(); c.translate(x, y); c.rotate(rotation, 0, 0); c.scale(scaleX, scaleY);
+        c.drawRect(rect(-half, -half, half * 2, half * 2), p);
+        c.restore();
+        fill.delete();
+      }
+      p.delete(); texture.delete();
       stats.draws2d++;
     },
     Kine_Skia_Surface_DrawImageScaledEx: (...args) => skia.Kine_Skia_Surface_DrawImageScaled(...args),
@@ -1536,37 +1802,29 @@
         flipped.set(pixels.subarray((h - 1 - y) * rowBytes, (h - y) * rowBytes), y * rowBytes);
       }
       context.putImageData(new ImageData(flipped, w, h), 0, 0);
-      const image = CanvasKit.MakeImageFromCanvasImageSource(canvas);
+      const image = imageFromSource(canvas);
       return image ? handle(images, image) : 0;
     },
     Kine_Skia_Surface_DrawImageHandle: (id, imageId, x, y, w, h, r = 1, g = 1, b = 1, opacity = 1) => {
-      const s = surf(id), image = images.get(imageId);
-      if (!s || !image || w <= 0 || h <= 0) return;
+      const s = surf(id);
+      if (!s || !images.get(imageId) || w <= 0 || h <= 0) return;
       const p = paint(r, g, b, Math.max(0, Math.min(1, opacity)));
       if (r !== 1 || g !== 1 || b !== 1) {
         p.setColorFilter(CanvasKit.ColorFilter.MakeBlend(CanvasKit.Color(r, g, b, 1), CanvasKit.BlendMode.Modulate));
       }
-      s.canvas.drawImageRectOptions(image, rect(0, 0, image.width(), image.height()), rect(x, y, w, h), CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, p);
+      drawWholeImage(s.canvas, imageId, x, y, w, h, p);
       p.delete();
     },
     Kine_Skia_Surface_DrawImageShadow: (id, img, x, y, w, h, ox, oy, blur, spread, r, g, b, a) => {
-      const i = images.get(img), c = surf(id)?.canvas; if (!i || !c) return;
-      const dx = x + ox - spread, dy = y + oy - spread, dw = w + spread * 2, dh = h + spread * 2;
-      const pad = Math.max(blur, 1), bounds = rect(dx - pad, dy - pad, dw + pad * 2, dh + pad * 2);
-      const src = rect(0, 0, i.width(), i.height()), dst = rect(dx, dy, dw, dh);
-      const layer = new CanvasKit.Paint();
-      c.save();
-      c.clipRect(bounds, CanvasKit.ClipOp.Intersect, false);
-      c.saveLayer(layer, bounds);
-      const mp = paint(r, g, b, a / 255);
-      mp.setMaskFilter(CanvasKit.MaskFilter.MakeBlur(CanvasKit.BlurStyle.Normal, blur, true));
-      c.drawImageRectOptions(i, src, dst, CanvasKit.FilterMode.Linear, CanvasKit.MipmapMode.None, mp);
-      const tp = paint(r, g, b, a / 255);
-      tp.setBlendMode(CanvasKit.BlendMode.SrcIn);
-      c.drawRect(bounds, tp);
-      c.restore();
-      c.restore();
-      layer.delete(); mp.delete(); tp.delete();
+      const c = surf(id)?.canvas;
+      if (!images.get(img) || !c || !(w > 0) || !(h > 0) || !(a & 255)) return;
+      blur = Math.max(0, blur); spread = Math.max(0, spread);
+      const grown = spread > 0 ? CanvasKit.ImageFilter.MakeDilate(spread, spread, null) : null;
+      const shadow = CanvasKit.ImageFilter.MakeDropShadowOnly(ox, oy, blur, blur, CanvasKit.Color(...color(r, g, b, a)), grown);
+      const p = imagePaint(255);
+      p.setImageFilter(shadow);
+      drawWholeImage(c, img, x, y, w, h, p);
+      p.delete(); shadow.delete(); grown?.delete();
     },
     Kine_Skia_Surface_DrawPixels: (id, ptr, w, h, rowBytes, x, y, dstW, dstH, flipY, alpha) => {
       const s = surf(id);
@@ -1576,11 +1834,7 @@
         const sourceRow = flipY ? h - 1 - row : row;
         data.set(src.subarray(ptr + sourceRow * rowBytes, ptr + sourceRow * rowBytes + w * 4), row * w * 4);
       }
-      const bitmapCanvas = document.createElement("canvas");
-      bitmapCanvas.width = w; bitmapCanvas.height = h;
-      const context = bitmapCanvas.getContext("2d");
-      context.putImageData(new ImageData(data, w, h), 0, 0);
-      const image = CanvasKit.MakeImageFromCanvasImageSource(bitmapCanvas);
+      const image = CanvasKit.MakeImage({ width: w, height: h, colorType: CanvasKit.ColorType.RGBA_8888, alphaType: CanvasKit.AlphaType.Premul, colorSpace: CanvasKit.ColorSpace.SRGB }, data, w * 4);
       if (image) {
         const p = new CanvasKit.Paint();
         p.setAlphaf(Math.max(0, Math.min(255, alpha)) / 255);
@@ -1588,8 +1842,181 @@
         p.delete(); image.delete(); stats.pixelUploads = (stats.pixelUploads || 0) + 1;
       }
     }, Kine_Skia_Surface_GetPixel: (id, x, y, pr, pg, pb, pa) => { const s = surf(id); const data = s ? readSurfacePixels(s, x, y, 1, 1) : null; if (data) { const h = heap8(); h[pr] = data[0]; h[pg] = data[1]; h[pb] = data[2]; h[pa] = data[3]; } },
-    Kine_Skia_RuntimeShader_Create: src => handle(shaders, { source: cstr(src) }), Kine_Skia_RuntimeShader_Destroy: id => shaders.delete(id), Kine_Skia_RuntimeShader_SetUniform: () => 1,
-    Kine_Skia_RuntimeShader_GetLastError: () => 0, Kine_Skia_Surface_DrawRuntimeShaderRect: () => { }
+    Kine_Skia_RuntimeShader_Create: src => {
+      shaderError = "";
+      const effect = CanvasKit.RuntimeEffect.Make(cstr(src), error => { shaderError = error; });
+      if (!effect) { shaderError ||= "The shader did not compile"; return 0; }
+      const uniforms = new Map();
+      for (let i = 0; i < effect.getUniformCount(); i++) uniforms.set(effect.getUniformName(i), effect.getUniform(i));
+      const slots = [...uniforms.values()].map(uniform => uniform.slot);
+      for (const uniform of uniforms.values()) uniform.extent = Math.min(effect.getUniformFloatCount(), ...slots.filter(slot => slot > uniform.slot)) - uniform.slot;
+      return handle(shaders, { effect, uniforms, values: new Float32Array(effect.getUniformFloatCount()) });
+    },
+    Kine_Skia_RuntimeShader_Destroy: id => { shaders.get(id)?.effect.delete(); shaders.delete(id); },
+    Kine_Skia_RuntimeShader_SetUniform: (id, name, ptr, count) => {
+      const shader = shaders.get(id);
+      return shader && ptr && count > 0 ? shaderNumbers(shader, cstr(name), [...new Float32Array(memory.buffer, ptr, count)]) : 0;
+    },
+    Kine_Skia_RuntimeShader_GetLastError: () => shaderText(shaderError),
+    Kine_Skia_Surface_DrawImageShader: (id, shaderId, imagesPointer, count, resample, x, y, w, h, extentWidth, extentHeight) => {
+      const c = surf(id)?.canvas, shader = shaders.get(shaderId);
+      if (!c || !shader || !imagesPointer || !(w > 0) || !(h > 0) || !(extentWidth > 0) || !(extentHeight > 0)) return 0;
+      const ids = [...new Uint32Array(memory.buffer, imagesPointer, count)];
+      if (ids.some(image => image && (vectors.has(image) || !images.get(image)))) return 0;
+      const filter = resample === 2 ? CanvasKit.FilterMode.Nearest : CanvasKit.FilterMode.Linear;
+      const mip = resample === 2 ? CanvasKit.MipmapMode.None : CanvasKit.MipmapMode.Nearest;
+      const children = ids.map(image => {
+        if (!image) return CanvasKit.Shader.MakeColor([0, 0, 0, 0], CanvasKit.ColorSpace.SRGB);
+        const art = artwork(image, c, 1).image;
+        return art.makeShaderOptions(CanvasKit.TileMode.Clamp, CanvasKit.TileMode.Clamp, filter, mip,
+          [extentWidth / art.width(), 0, 0, 0, extentHeight / art.height(), 0, 0, 0, 1]);
+      });
+      const fill = shader.effect.makeShaderWithChildren(shader.values, children);
+      if (fill) {
+        const p = imagePaint(255);
+        p.setShader(fill);
+        c.save(); c.translate(x, y);
+        c.drawRect(rect(0, 0, w, h), p);
+        c.restore(); p.delete(); fill.delete();
+      }
+      children.forEach(safeDelete);
+      return fill ? 1 : 0;
+    },
+    Kine_Skia_Surface_BeginPostProcess2D: id => beginOffscreen(id, "postProcess"),
+    Kine_Skia_Surface_BeginShaderPasses2D: id => {
+      if (!beginOffscreen(id, "shaderPasses")) return 0;
+      Object.assign(surf(id).shaderPasses, { images: [], drawn: false });
+      return 1;
+    },
+    Kine_Skia_Surface_DrawShaderPass2D: (id, shaderId, inputs, imagesPointer, count, x, y, last) => {
+      const s = surf(id), passes = s?.shaderPasses, shader = shaders.get(shaderId);
+      if (!passes || passes.drawn || !shader || !captureShaderPassScene(s) || count !== shader.inputs.length) return 0;
+      const [left, top, right, bottom] = passes.bounds;
+      const view = CanvasKit.Matrix.multiply(passes.canvas.getTotalMatrix(), CanvasKit.Matrix.translated(x, y));
+      const inverse = CanvasKit.Matrix.invert(view);
+      if (!inverse) return 0;
+      const toView = CanvasKit.Matrix.multiply(inverse, CanvasKit.Matrix.translated(left, top));
+      const sources = count ? [...new Int32Array(memory.buffer, inputs, count)] : [];
+      const textures = count ? [...new Uint32Array(memory.buffer, imagesPointer, count)] : [];
+      const { Clamp, Repeat } = CanvasKit.TileMode, { FilterMode, MipmapMode } = CanvasKit;
+      const children = sources.map((source, index) => {
+        if (passes.images[source]) return passes.images[source].makeShaderOptions(Clamp, Clamp, FilterMode.Linear, MipmapMode.None, toView);
+        const image = textures[index] && images.get(textures[index]);
+        return image ? image.makeShaderOptions(Repeat, Repeat, FilterMode.Linear, MipmapMode.None)
+          : CanvasKit.Shader.MakeColor([0, 0, 0, 0], CanvasKit.ColorSpace.SRGB);
+      });
+      const fill = count ? shader.effect.makeShaderWithChildren(shader.values, children) : shader.effect.makeShader(shader.values);
+      children.forEach(safeDelete);
+      if (!fill) return 0;
+      const p = new CanvasKit.Paint();
+      p.setShader(fill);
+      let done = 1;
+      if (last) {
+        const c = passes.canvas, current = CanvasKit.Matrix.invert(c.getTotalMatrix());
+        c.save(); c.concat(current);
+        c.clipRect(CanvasKit.LTRBRect(left, top, right, bottom), CanvasKit.ClipOp.Intersect, false);
+        c.concat(view); c.drawPaint(p); c.restore();
+        passes.drawn = true;
+      } else {
+        const target = passes.surface.makeSurface({ width: right - left, height: bottom - top, alphaType: CanvasKit.AlphaType.Premul,
+          colorType: CanvasKit.ColorType.RGBA_8888, colorSpace: CanvasKit.ColorSpace.SRGB });
+        if (target) {
+          const c = target.getCanvas();
+          c.translate(-left, -top); c.concat(view);
+          p.setBlendMode(CanvasKit.BlendMode.Src); c.drawPaint(p);
+          target.flush();
+          passes.images.push(target.makeImageSnapshot());
+          safeDelete(target);
+        } else done = 0;
+      }
+      p.delete(); fill.delete();
+      return done;
+    },
+    Kine_Skia_Surface_EndShaderPasses2D: id => {
+      const s = surf(id), passes = s?.shaderPasses;
+      if (!passes) return;
+      const captured = captureShaderPassScene(s), world = s.surface;
+      s.surface = passes.surface; s.canvas = passes.canvas; s.shaderPasses = null;
+      const inverse = CanvasKit.Matrix.invert(s.canvas.getTotalMatrix());
+      if (captured && !passes.drawn && inverse) {
+        s.canvas.save(); s.canvas.concat(inverse);
+        s.canvas.drawImage(passes.images.at(-1), passes.bounds[0], passes.bounds[1]);
+        s.canvas.restore();
+      }
+      passes.images.forEach(safeDelete);
+      safeDelete(world);
+    },
+    Kine_Skia_ShaderPass_Create: src => {
+      const id = skia.Kine_Skia_RuntimeShader_Create(src);
+      if (id) {
+        const code = cstr(src).replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, " ");
+        shaders.get(id).inputs = [...code.matchAll(/\buniform\s+shader\s+(\w+)\s*;/g)].map(match => match[1]);
+      }
+      return id;
+    },
+    Kine_Skia_ShaderPass_GetInputName: (id, index) => {
+      const name = shaders.get(id)?.inputs?.[index];
+      return name ? shaderText(name) : 0;
+    },
+    Kine_Skia_Image_CreateFromPixels: (pointer, width, height) => {
+      if (!pointer || !(width > 0) || !(height > 0)) return 0;
+      const image = CanvasKit.MakeImage({ width, height, colorType: CanvasKit.ColorType.RGBA_8888, alphaType: CanvasKit.AlphaType.Unpremul,
+        colorSpace: CanvasKit.ColorSpace.SRGB }, heap8().slice(pointer, pointer + width * height * 4), width * 4);
+      return image ? handle(images, image) : 0;
+    },
+    Kine_Skia_Surface_EndPostProcess2D: (id, pointer, count) => {
+      const s = surf(id);
+      if (!s?.postProcess) return;
+      const world = s.surface, { surface, canvas: c, bounds } = s.postProcess;
+      s.surface = surface; s.canvas = c; s.postProcess = null;
+      const values = pointer && count >= 33 ? [...new Float32Array(memory.buffer, pointer, count)] : new Array(33).fill(0);
+      world.flush();
+      const image = world.makeImageSnapshot(bounds), matrix = c.getTotalMatrix();
+      const inverse = CanvasKit.Matrix.invert(matrix);
+      if (image && inverse) {
+        const [left, top, right, bottom] = bounds, trash = [image];
+        const scale = Math.sqrt(Math.abs(matrix[0] * matrix[4] - matrix[1] * matrix[3]));
+        const source = image.makeShaderOptions(CanvasKit.TileMode.Clamp, CanvasKit.TileMode.Clamp, CanvasKit.FilterMode.Nearest, CanvasKit.MipmapMode.None, [1, 0, left, 0, 1, top, 0, 0, 1]);
+        trash.push(source);
+        const draw = (fill, sigma, mode) => {
+          const p = new CanvasKit.Paint(), margin = sigma > .05 ? Math.ceil(sigma * 3) : 0;
+          p.setShader(fill); p.setBlendMode(mode); trash.push(p);
+          if (margin) { const blur = CanvasKit.ImageFilter.MakeBlur(sigma, sigma, CanvasKit.TileMode.Decal, null); p.setImageFilter(blur); trash.push(blur); }
+          c.drawRect(CanvasKit.LTRBRect(left - margin, top - margin, right + margin, bottom + margin), p);
+        };
+        c.save(); c.concat(inverse);
+        c.clipRect(CanvasKit.LTRBRect(left, top, right, bottom), CanvasKit.ClipOp.Intersect, false);
+        const grade = new CanvasKit.Paint(); trash.push(grade);
+        if (values[12] > 0) { const filter = CanvasKit.ColorFilter.MakeMatrix(values.slice(13, 33)); grade.setColorFilter(filter); trash.push(filter); }
+        c.saveLayer(grade, CanvasKit.LTRBRect(left, top, right, bottom));
+        draw(source, values[0] * scale, CanvasKit.BlendMode.SrcOver);
+        if (values[1] > 0) {
+          bloomEffect ??= CanvasKit.RuntimeEffect.Make(BLOOM_SOURCE);
+          const threshold = Math.min(Math.max(values[3], 0), .95);
+          const glow = bloomEffect.makeShaderWithChildren([threshold, values[1] / (1 - threshold)], [source]);
+          trash.push(glow);
+          draw(glow, values[2] * scale, CanvasKit.BlendMode.Plus);
+        }
+        c.restore();
+        if (values[11] > 0) {
+          vignetteEffect ??= CanvasKit.RuntimeEffect.Make(VIGNETTE_SOURCE);
+          const shade = vignetteEffect.makeShader([left, top, right - left, bottom - top, ...values.slice(4, 12)]);
+          trash.push(shade);
+          draw(shade, 0, CanvasKit.BlendMode.SrcOver);
+        }
+        c.restore();
+        trash.forEach(safeDelete);
+      } else safeDelete(image);
+      safeDelete(world);
+    },
+    Kine_Skia_Surface_DrawRuntimeShaderRect: (id, shaderId, x, y, w, h) => {
+      const c = surf(id)?.canvas, shader = shaders.get(shaderId);
+      if (!c || !shader || !(w > 0) || !(h > 0)) return;
+      const fill = shader.effect.makeShader(shader.values), p = imagePaint(255);
+      p.setShader(fill);
+      c.drawRect(rect(...snapRect(id, x, y, w, h)), p);
+      p.delete(); fill.delete();
+    }
   };
 
                                                                          
@@ -1764,7 +2191,56 @@
   });
                                                                          
   for (const name of ["__syscall_stat64", "__syscall_lstat64", "__syscall_newfstatat", "__syscall_fstat64", "__syscall_mkdirat", "__syscall_chdir", "__syscall_unlinkat", "__syscall_rmdir", "__syscall_readlinkat", "__syscall_getcwd"]) EH[name] = () => -44;
-  const wasi = { environ_sizes_get: (count, size) => { heap32().setUint32(count, 0, true); heap32().setUint32(size, 0, true); return 0; }, environ_get: () => 0, fd_close: () => 0, fd_seek: () => 0, fd_write: (fd, iovs, count, written) => { let total = 0, out = ""; const dv = heap32(); for (let i = 0; i < count; i++) { const p = dv.getUint32(iovs + i * 8, true), n = dv.getUint32(iovs + i * 8 + 4, true); out += decoder.decode(heap8().subarray(p, p + n)); total += n; } if (written) dv.setUint32(written, total, true); if (out.trim()) console.log(out.trimEnd()); return 0; } };
+  const wasiWrite64 = (ptr, value) => { if (ptr) heap32().setBigUint64(ptr, typeof value === "bigint" ? value : BigInt(Math.round(value)), true); };
+  const wasiNosys = () => 52;
+  const wasi = {
+    args_sizes_get: (count, size) => { heap32().setUint32(count, 0, true); heap32().setUint32(size, 0, true); return 0; },
+    args_get: () => 0,
+    environ_sizes_get: (count, size) => { heap32().setUint32(count, 0, true); heap32().setUint32(size, 0, true); return 0; },
+    environ_get: () => 0,
+    clock_res_get: (id, result) => { wasiWrite64(result, 1000000); return 0; },
+    clock_time_get: (id, precision, result) => { wasiWrite64(result, performance.now() * 1e6); return 0; },
+    fd_advise: wasiNosys,
+    fd_allocate: wasiNosys,
+    fd_close: () => 0,
+    fd_datasync: () => 0,
+    fd_fdstat_get: (fd, result) => { if (result) { heap8().fill(0, result, result + 24); heap8()[result] = 2; } return 0; },
+    fd_fdstat_set_flags: () => 0,
+    fd_fdstat_set_rights: () => 0,
+    fd_filestat_get: (fd, result) => { if (result) { heap8().fill(0, result, result + 64); heap8()[result + 16] = 2; } return 0; },
+    fd_filestat_set_size: wasiNosys,
+    fd_filestat_set_times: wasiNosys,
+    fd_pread: (fd, iovs, count, offset, read) => { if (read) heap32().setUint32(read, 0, true); return 0; },
+    fd_prestat_get: () => 8,
+    fd_prestat_dir_name: () => 8,
+    fd_pwrite: wasiNosys,
+    fd_read: (fd, iovs, count, read) => { if (read) heap32().setUint32(read, 0, true); return 0; },
+    fd_readdir: wasiNosys,
+    fd_renumber: wasiNosys,
+    fd_seek: (fd, offset, whence, result) => { wasiWrite64(result, 0); return 0; },
+    fd_sync: () => 0,
+    fd_tell: (fd, result) => { wasiWrite64(result, 0); return 0; },
+    fd_write: (fd, iovs, count, written) => { let total = 0, out = ""; const dv = heap32(); for (let i = 0; i < count; i++) { const p = dv.getUint32(iovs + i * 8, true), n = dv.getUint32(iovs + i * 8 + 4, true); out += decoder.decode(heap8().subarray(p, p + n)); total += n; } if (written) dv.setUint32(written, total, true); if (out.trim()) console.log(out.trimEnd()); return 0; },
+    path_create_directory: wasiNosys,
+    path_filestat_get: wasiNosys,
+    path_filestat_set_times: wasiNosys,
+    path_link: wasiNosys,
+    path_open: wasiNosys,
+    path_readlink: wasiNosys,
+    path_remove_directory: wasiNosys,
+    path_rename: wasiNosys,
+    path_symlink: wasiNosys,
+    path_unlink_file: wasiNosys,
+    poll_oneoff: (input, output, subscriptions, result) => { if (result) heap32().setUint32(result, 0, true); return 0; },
+    proc_exit: code => { throw Error(`WASI proc_exit(${code})`); },
+    proc_raise: wasiNosys,
+    sched_yield: () => 0,
+    random_get: (buf, len) => { try { crypto.getRandomValues(heap8().subarray(buf, buf + len)); } catch { } return 0; },
+    sock_accept: wasiNosys,
+    sock_recv: wasiNosys,
+    sock_send: wasiNosys,
+    sock_shutdown: wasiNosys
+  };
 
   async function start() {
     await initializeBrowserFilesystem();
@@ -1805,7 +2281,7 @@
         };
       }
     }
-    imports = { ...imports, kinemium_platform: withStubs(platform), kinemium_skia: withStubs(skia), kinemium_materials: withStubs(materials), kinemium_audio: withStubs(audio), kinemium_storage: withStubs(storage), kinemium_net: withStubs(net), env, wasi_snapshot_preview1: wasi };
+    imports = { ...imports, kinemium_platform: withStubs(platform), kinemium_skia: withStubs(skia), kinemium_materials: withStubs(materials), kinemium_audio: withStubs(audio), kinemium_storage: withStubs(storage), kinemium_net: withStubs(net), env, wasi_snapshot_preview1: withStubs(wasi) };
     await phase("Downloading and compiling WebAssembly");
     const module = await compiled;
     await phase("Instantiating WebAssembly");

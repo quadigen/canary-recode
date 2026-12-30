@@ -23,6 +23,7 @@ floor.Position = UDim2.fromOffset(0, 400)
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
 | `Enabled` | boolean | Read/write | true | Whether this scene renders and participates in 2D physics. |
+| `Ambient` | Color3 | Read/write | Color3.new(0.3, 0.3, 0.3) | Light that reaches every lit sprite in this scene, even where no [PointLight2D](/docs/PointLight2D) does. |
 
 Turn `Enabled` off to hide the scene and remove its physics bodies on the next update without destroying its instances. Turning it back on rebuilds them from their existing properties.
 

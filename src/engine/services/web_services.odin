@@ -1245,10 +1245,6 @@ web_playtest_start_running :: proc(service: ^Web_PlaytestService) -> bool {
 	registry.mode = .Singleplayer
 	classes.Set_Mode(registry.classes, .Singleplayer)
 	service.running = true
-	if workspace_descriptor := Find_Service(registry, "Workspace");
-	   workspace_descriptor != nil && workspace_descriptor.object != nil {
-		(cast(^Workspace)workspace_descriptor.object).simulate_physics = true
-	}
 	if !Scene_Start_In(registry, L, Scene_Start_Name(registry)) {
 		_ = web_playtest_stop_running(service)
 		web_playtest_set_error(service, "playtest could not load the start scene")

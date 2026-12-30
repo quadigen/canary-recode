@@ -138,6 +138,7 @@ UIShadow_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.transparency = src.transparency
 	dst.zindex = src.zindex
 	dst.exponent = src.exponent
+	dst.showfortext = src.showfortext
 }
 
 Register_UIShadow :: proc(registry: ^Registry) {

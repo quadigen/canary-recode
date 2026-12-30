@@ -29,9 +29,12 @@ A `LocalScript` always runs on the client, regardless of any context setting. Th
 
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
-| `Source` | `string` | Read/write | `""` | The Luau source. Assigning it clears cached state. |
+| `Source` | `string` | Read/write | `""` | The source code. Assigning it clears cached state. |
+| `Language` | `string` | Read/write | `"Luau"` | The language of `Source`. Other languages come from [native extensions](/docs/native-sdk/script-languages). |
 | `Enabled` | `boolean` | Read/write | `true` | Whether the script is allowed to run. |
 | `Disabled` | `boolean` | Read/write | `false` | Inverse of `Enabled`. |
+
+Destroying or disabling a `LocalScript` also stops its connections, threads, and bindings, [the same way as for a `Script`](/docs/Script#what-stops-with-a-script).
 
 ## Client and server boundaries
 

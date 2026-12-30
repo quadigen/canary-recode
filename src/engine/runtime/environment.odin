@@ -87,6 +87,7 @@ Environment_Init :: proc(
 	environment.services = services.Registry_Init(&environment.classes, &environment.signals, mode)
 
 
+	environment.services.install_script_globals = globals.Install_Runtime_Globals
 	services.Install_Part_Body_Access(&environment.services)
 	environment.modules = vm.Environment_Init()
 
@@ -119,7 +120,9 @@ Environment_Init :: proc(
 		mode,
 	)
 	environment.services.native_context = &environment.native_context
-	environment.services.native_plugin_released = native_api.Scene_Release_Owner
+	environment.services.native_plugin_released = native_api.Release_Owner
+	environment.services.native_plugin_stopping = native_api.Languages_Release_Owner
+	environment.services.script_language_step = native_api.Languages_Step
 }
 
 
@@ -171,6 +174,7 @@ Environment_Update_Step :: proc(environment: ^Environment, vm_state: ^vm.VM, del
 		profiling.frame_flush()
 	}
 
+	services.Simulation_Restore(&environment.services)
 	services.Scene_Process_Pending(&environment.services, vm_state.L)
 
 	{
@@ -182,6 +186,7 @@ Environment_Update_Step :: proc(environment: ^Environment, vm_state: ^vm.VM, del
 	when ODIN_OS != .JS {
 		services.Packages_Update(&environment.services, vm_state.L)
 		services.HttpService_Update(&environment.services, vm_state.L, &environment.datatypes)
+		services.DataStore_Update(&environment.services, vm_state.L)
 	}
 
 	{

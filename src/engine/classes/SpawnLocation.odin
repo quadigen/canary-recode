@@ -31,18 +31,7 @@ spawn_location_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr)
 
 spawn_location_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	spawn := cast(^SpawnLocation)object
-	if spawn.touched != nil &&
-	   spawn.object.signal_registry != nil &&
-	   spawn.object.signal_registry.signal_registry != nil {
-		signals.Destroy(spawn.touched)
-		spawn.touched = nil
-	}
-	if spawn.ownership_changed != nil &&
-	   spawn.object.signal_registry != nil &&
-	   spawn.object.signal_registry.signal_registry != nil {
-		signals.Destroy(spawn.ownership_changed)
-		spawn.ownership_changed = nil
-	}
+	part_release_events(&spawn.part)
 	delete(spawn.collision_group)
 	delete(spawn.material_variant)
 	Object_Destroy(object)

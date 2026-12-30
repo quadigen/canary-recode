@@ -103,85 +103,83 @@ light_sync_mask :: proc(
 	up: datatypes.Vector3,
 	projected: bool,
 ) {
-	when ODIN_OS != .JS {
-		if light.native_id < 0 {return}
-		direction := [3]f32{f32(up.x), f32(up.y), f32(up.z)}
-		if !light.mask_dirty &&
-		   light.mask_native_id == light.native_id &&
-		   light.mask_up == direction {return}
-		had_mask := light.mask_applied && light.mask_native_id == light.native_id
-		light.mask_dirty = false
-		light.mask_native_id = light.native_id
-		light.mask_up = direction
-		light.mask_applied = false
-		path := len(light.ies_profile) > 0 ? light.ies_profile : light.cookie
-		problem := ""
-		if len(path) > 0 {
-			data, owned, ok := Asset_File_Bytes(path)
-			defer if owned {delete(data)}
-			if !ok {
-				problem = "the file could not be read"
-			} else if len(light.ies_profile) > 0 {
-				table := new([LIGHT_PROFILE_SIZE * LIGHT_PROFILE_SIZE]f32)
-				defer free(table)
-				problem = Light_Profile_Parse_IES(string(data), table)
-				if problem == "" {
-					light.mask_applied = kineffi.Kine_Filament_SetLightCookie(
-						filament,
-						light.native_id,
-						&table[0],
-						LIGHT_PROFILE_SIZE,
-						LIGHT_PROFILE_SIZE,
-						true,
-						direction.x,
-						direction.y,
-						direction.z,
-					)
-				}
-			} else {
-				width, height, channels: i32
-				pixels := image.load_from_memory(
-					raw_data(data),
-					i32(len(data)),
-					&width,
-					&height,
-					&channels,
-					4,
+	if light.native_id < 0 {return}
+	direction := [3]f32{f32(up.x), f32(up.y), f32(up.z)}
+	if !light.mask_dirty &&
+	   light.mask_native_id == light.native_id &&
+	   light.mask_up == direction {return}
+	had_mask := light.mask_applied && light.mask_native_id == light.native_id
+	light.mask_dirty = false
+	light.mask_native_id = light.native_id
+	light.mask_up = direction
+	light.mask_applied = false
+	path := len(light.ies_profile) > 0 ? light.ies_profile : light.cookie
+	problem := ""
+	if len(path) > 0 {
+		data, owned, ok := Asset_File_Bytes(path)
+		defer if owned {delete(data)}
+		if !ok {
+			problem = "the file could not be read"
+		} else if len(light.ies_profile) > 0 {
+			table := new([LIGHT_PROFILE_SIZE * LIGHT_PROFILE_SIZE]f32)
+			defer free(table)
+			problem = Light_Profile_Parse_IES(string(data), table)
+			if problem == "" {
+				light.mask_applied = kineffi.Kine_Filament_SetLightCookie(
+					filament,
+					light.native_id,
+					&table[0],
+					LIGHT_PROFILE_SIZE,
+					LIGHT_PROFILE_SIZE,
+					true,
+					direction.x,
+					direction.y,
+					direction.z,
 				)
-				if pixels == nil {
-					problem = "the file is not an image"
-				} else {
-					defer image.image_free(pixels)
-					values := make([]f32, int(width) * int(height))
-					defer delete(values)
-					for &value, i in values {
-						r, g, b := f32(pixels[i * 4]), f32(pixels[i * 4 + 1]), f32(pixels[i * 4 + 2])
-						value =
-							(0.2126 * r + 0.7152 * g + 0.0722 * b) /
-							255 *
-							f32(pixels[i * 4 + 3]) /
-							255
-					}
-					light.mask_applied = kineffi.Kine_Filament_SetLightCookie(
-						filament,
-						light.native_id,
-						raw_data(values),
-						width,
-						height,
-						!projected,
-						direction.x,
-						direction.y,
-						direction.z,
-					)
+			}
+		} else {
+			width, height, channels: i32
+			pixels := image.load_from_memory(
+				raw_data(data),
+				i32(len(data)),
+				&width,
+				&height,
+				&channels,
+				4,
+			)
+			if pixels == nil {
+				problem = "the file is not an image"
+			} else {
+				defer image.image_free(pixels)
+				values := make([]f32, int(width) * int(height))
+				defer delete(values)
+				for &value, i in values {
+					r, g, b := f32(pixels[i * 4]), f32(pixels[i * 4 + 1]), f32(pixels[i * 4 + 2])
+					value =
+						(0.2126 * r + 0.7152 * g + 0.0722 * b) /
+						255 *
+						f32(pixels[i * 4 + 3]) /
+						255
 				}
-			}
-			if problem == "" && !light.mask_applied {
-				problem = "too many different light shapes are in use (at most 16)"
+				light.mask_applied = kineffi.Kine_Filament_SetLightCookie(
+					filament,
+					light.native_id,
+					raw_data(values),
+					width,
+					height,
+					!projected,
+					direction.x,
+					direction.y,
+					direction.z,
+				)
 			}
 		}
-		if had_mask && !light.mask_applied {
-			kineffi.Kine_Filament_SetLightCookie(filament, light.native_id, nil, 0, 0, false, 0, 1, 0)
+		if problem == "" && !light.mask_applied {
+			problem = "too many different light shapes are in use (at most 16)"
 		}
-		if light.mask_error != problem {light_mask_report(light, problem)}
 	}
+	if had_mask && !light.mask_applied {
+		kineffi.Kine_Filament_SetLightCookie(filament, light.native_id, nil, 0, 0, false, 0, 1, 0)
+	}
+	if light.mask_error != problem {light_mask_report(light, problem)}
 }

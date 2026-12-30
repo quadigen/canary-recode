@@ -13,6 +13,8 @@ ExporterService:ExportExecutable("Singleplayer", "/home/me/Exports", "", 0, "/ho
 
 In the editor, the **Export Game** window does this for you. Each platform has its own page, and **General** holds the game type and the server address and port that Client + Server exports connect to. For Web and Android, a Client + Server export makes only the client, so give them your server's public address or domain, not `127.0.0.1`. On the Android page, set a **Package Name** for each game and keep it the same for every update.
 
+To export from a terminal or a build server, use [`kinemium export`](/docs/guides/command-line#export-a-game). It takes a `.kine` file or a project folder.
+
 From a script, `ExportExecutable` requires the Internals capability, which the editor has. The target is `Singleplayer`, `Client`, `Server` or `Both` (a server and a client). Leave the platform out to export for the machine you are on.
 
 ## Platforms
@@ -40,6 +42,14 @@ A browser or a phone can't host the game server. For a multiplayer game, export 
 | `nativeExtensions` | Native extension packages to ship with the game (Windows, Linux and macOS). |
 | `compression` | `None` or `Best` to recompress the game. |
 | `optimized` | Convert the game to the exported format before baking (default `true`). Scripts are stored as optimized Luau bytecode instead of source, identical scripts share one pooled copy, instance ids are regenerated on load, authored asset paths are dropped, and the payload is compressed at zstd level 19 unless you pick another `compression`. Set `optimized = false` to bake the `.kine` file byte-for-byte. |
+
+## Which files are included
+
+A project export carries every file in the project folder, so scripts can load an image or sound by a name they build at run time. Script source, `.kine` files, hidden files and project settings are left out. Client exports also leave out `assets/server`, `scripts/server`, and each scene's `server` and `serverstorage` folders.
+
+Files outside the project are included only when a property or a script names their full path.
+
+A `.glb` model holds its own textures and works everywhere. A `.gltf` brings the files it refers to. Other formats, such as `.obj`, find textures in separate files on desktop and web when the model is in the project with its textures in the same folder or below it.
 
 ## The exported format
 
@@ -79,6 +89,12 @@ python3 -m http.server --directory /home/me/Exports/MyGame 8000
 ```
 
 A web client connects to the address and port you exported it with.
+
+Menus and 2D worlds keep the same size on phones and other sharp screens as on an ordinary one, and grow when the player zooms the page.
+
+Browsers hold sound back until the player clicks, taps or presses a key. A sound that starts earlier begins playing then.
+
+`SurfaceAppearance` and `MaterialVariant` draw only their color and normal maps in web and Android exports, because those builds can't compile material shaders.
 
 ## Android
 
@@ -141,7 +157,7 @@ Exports bake your project's engine and renderer defaults into the game. Set them
 | UI scale | **UI Scale** | `--ui-scale <scale>` | 0.5 to 3, default is the display scale |
 | Crash reporting | **Crash Reporting** | `--crash-reporting` / `--no-crash-reporting` | Off stops crash minidumps from being sent |
 | Audio volume / start muted | **Audio Volume**, **Start Muted** | `--volume <percent>`, `--mute` / `--unmute` | Applied at startup |
-| Physics substeps / max step | **Physics Substeps**, **Physics Max Step** | `--physics-substeps <count>`, `--physics-max-dt <seconds>` | Step clamp only, physics still uses variable dt |
+| Physics substeps / max step | **Physics Substeps**, **Physics Max Step** | `--physics-substeps <count>`, `--physics-max-dt <seconds>` | Physics always runs in fixed steps. The max step limits how much time one frame can simulate |
 
 You can also drop an `engine.json` file next to the executable (same keys as the project's `game-settings.json`). Values in it fill in anything the export payload leaves at its default, so a shipped game can be tuned without re-exporting. Command-line flags and scripts still win over both. Crash reporting from the payload cannot be re-enabled by `engine.json`; use the flag if you really need that.
 

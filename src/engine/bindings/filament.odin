@@ -26,7 +26,7 @@ when ODIN_OS == .JS {
 
 } else {
 
-	foreign import kine_filament {"../../../vendor/build/lib/KinemiumLibs.a", "system:vulkan", "system:c++", "system:GL", "system:X11", "system:dl", "system:pthread", "system:m"}
+	foreign import kine_filament {"../../../vendor/build/lib/KinemiumLibs.a", "system:vulkan", "system:c++", "system:EGL", "system:GL", "system:X11", "system:dl", "system:pthread", "system:m"}
 
 
 }
@@ -483,10 +483,12 @@ foreign kine_filament {
 	Kine_Filament_CreateMesh :: proc(ctx: ^KineFilamentContext, shape: i32) -> ^KineFilamentMesh ---
 
 
+	Kine_Filament_SetColorLut :: proc(ctx: ^KineFilamentContext, rgb: ^f32, size: i32, intensity: f32) -> bool ---
+	Kine_Filament_SetLightCookie :: proc(ctx: ^KineFilamentContext, light: i32, values: ^f32, width, height: i32, polar: bool, upX, upY, upZ: f32) -> bool ---
+
+
 	when ODIN_OS != .JS {
 
-		Kine_Filament_SetColorLut :: proc(ctx: ^KineFilamentContext, rgb: ^f32, size: i32, intensity: f32) -> bool ---
-		Kine_Filament_SetLightCookie :: proc(ctx: ^KineFilamentContext, light: i32, values: ^f32, width, height: i32, polar: bool, upX, upY, upZ: f32) -> bool ---
 		Kine_Filament_SetCullingOptions :: proc(ctx: ^KineFilamentContext, occlusion, automaticLod: bool, minimumPixels, lodPixelError: f32) ---
 		Kine_Filament_GetCullingStats :: proc(ctx: ^KineFilamentContext, out: ^KineFilamentCullingStats) ---
 	}
@@ -1087,16 +1089,10 @@ foreign kine_filament {
 }
 
 
-when ODIN_OS != .JS {
+foreign kine_filament {
 
 
-	foreign kine_filament {
-
-
-		Kine_Filament_LoadMeshDataFromMemoryIndexed :: proc "c" (data: rawptr, data_size: uintptr, format_hint: cstring, mesh_index: u32) -> ^KineFilamentMeshData ---
-
-
-	}
+	Kine_Filament_LoadMeshDataFromMemoryIndexed :: proc "c" (data: rawptr, data_size: uintptr, format_hint: cstring, mesh_index: u32) -> ^KineFilamentMeshData ---
 
 
 }

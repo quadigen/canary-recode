@@ -10,7 +10,11 @@ arguments = [argument for argument in sys.argv[1:] if argument not in ("--static
 if len(arguments) != 2:
     raise SystemExit("usage: verify_exports.py HEADER LIBRARY [--static | --engine]")
 
-header = pathlib.Path(arguments[0]).read_text(encoding="utf-8")
+header_path = pathlib.Path(arguments[0])
+header = header_path.read_text(encoding="utf-8")
+language_header = header_path.with_name("kinemium_language.h")
+if language_header.is_file():
+    header += language_header.read_text(encoding="utf-8")
 library = pathlib.Path(arguments[1])
 declared = set(re.findall(r"KINEMIUM_API[^;]*?\b(Kinemium_[A-Za-z0-9_]+)\s*\(", header, re.S))
 if not declared:

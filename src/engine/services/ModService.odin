@@ -763,8 +763,9 @@ mod_service_set :: proc(
 ) -> bool {
 	service := cast(^ModService)object
 	if key == "ModsFolder" {
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(service.mods_folder)
-		service.mods_folder = strings.clone(vm.ArgString(L, value_index))
+		service.mods_folder = replacement
 		return true
 	}
 	return false

@@ -149,6 +149,12 @@ Load_Embedded_Assets :: proc(data: []u8) -> Error {
 	if reader.version >= KINE_ASSET_VERSION && !read_asset_table(&reader) {
 		return Error_Take(&reader.err)
 	}
+	if reader.version >= KINE_SCENE_VERSION {
+		scenes: [dynamic]Kine_Scene
+		defer Kine_Scenes_Destroy(&scenes)
+		if !read_scene_table(&reader, &scenes) {return Error_Take(&reader.err)}
+		load_scene_path_assets(scenes[:])
+	}
 	return Error_None
 }
 

@@ -29,7 +29,7 @@ get_cursor_seconds :: proc(sound: ^Sound) -> f64 {
 }
 
 get_length_seconds :: proc(sound: ^Sound) -> f64 {
-	if sound != nil && sound.pcm_rate != 0 {return f64(sound.pcm_frames) / f64(sound.pcm_rate)}
+	if sound != nil && sound.pcm_rate != 0 {return f64(get_length_frames(sound)) / f64(sound.pcm_rate)}
 	return 0
 }
 

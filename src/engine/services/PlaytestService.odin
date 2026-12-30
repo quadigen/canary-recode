@@ -772,9 +772,13 @@ playtest_stage_native_extensions :: proc(archives: []string) -> (string, bool, s
 				"could not build a temporary native extension package path",
 			)
 		}
-		staged_package := native_plugin_extract_archive(archive_path, package_dir)
+		staged_package: bool
 		if is_directory_package {
 			staged_package = Project_Copy_Entry(archive_path, package_dir)
+		} else {
+			staged_package =
+				native_plugin_extract_archive(archive_path, package_dir, &manifest.files) &&
+				native_plugin_files_stage_link(archive_path, package_dir, manifest)
 		}
 		if !staged_package {
 			message := fmt.aprintf("could not stage native extension %s for playtest", manifest.id)
@@ -1046,46 +1050,8 @@ playtest_poll_extra_clients :: proc(service: ^PlaytestService) {
 }
 
 
-playtest_launch :: proc(
-	L: ^vm.State,
-	service: ^PlaytestService,
-	requested: Playtest_Launch,
-) -> (
-	i32,
-	bool,
-) {
-	launch := requested
-	if launch.client_count < 1 {launch.client_count = 1}
-	if launch.client_count > 8 {launch.client_count = 8}
-	if service.forwarding_output {
-		vm.PushBoolean(L, false)
-		return 1, true
-	}
-	playtest_refresh(service)
-	if service.running {_ = playtest_stop(service)}
-
-
-	needs_map := playtest_owns_map(launch.mode)
-	path := ""
-	map_owned := false
-	if needs_map {
-		resolved, resolved_owned, resolved_ok := playtest_resolve_map(L, service, launch.map_path)
-		if !resolved_ok {
-			vm.PushBoolean(L, false)
-			return 1, true
-		}
-		path = resolved
-		map_owned = resolved_owned
-		if map_owned {
-			if scenes := Scene_Service_Find(service.data_model.registry); scenes != nil {
-				launch.scene = Scene_Active_Name(scenes)
-			}
-		}
-	}
-
-	// Children run from a temp map and cannot read the project's
-	// .kinemium folder, so forward its render defaults as CLI flags.
-	if render, render_ok := Project_Render_Settings(service.data_model.registry); render_ok {
+playtest_apply_render_settings :: proc(launch: ^Playtest_Launch, registry: ^Registry) {
+	if render, render_ok := Project_Render_Settings(registry); render_ok {
 		launch.vsync = render.vsync
 		launch.vsync_given = true
 		launch.max_fps = render.max_fps
@@ -1136,6 +1102,75 @@ playtest_launch :: proc(
 		launch.physics_max_dt = render.physics_max_dt
 		launch.physics_max_dt_given = render.physics_max_dt > 0
 	}
+}
+
+Playtest_Prepare :: proc(
+	registry: ^Registry,
+) -> (
+	flags: []string,
+	extension_dir: string,
+	ok: bool,
+	problem: string,
+) {
+	service := cast(^PlaytestService)Ensure_Service(registry, "PlaytestService")
+	if service == nil {
+		return nil, "", false, native_plugin_owned_error("PlaytestService is unavailable")
+	}
+	launch: Playtest_Launch
+	defer playtest_native_extensions_destroy(&launch.native_extensions)
+	playtest_apply_render_settings(&launch, registry)
+	playtest_append_loaded_native_extensions(service, &launch.native_extensions)
+	if len(launch.native_extensions) > 0 {
+		extension_dir, ok, problem = playtest_stage_native_extensions(launch.native_extensions[:])
+		if !ok {return}
+		launch.native_extension_dir = extension_dir
+	}
+	flags = playtest_command({}, launch)
+	for &flag in flags {flag = strings.clone(flag)}
+	flags = slice.clone(flags)
+	return flags, extension_dir, true, ""
+}
+
+playtest_launch :: proc(
+	L: ^vm.State,
+	service: ^PlaytestService,
+	requested: Playtest_Launch,
+) -> (
+	i32,
+	bool,
+) {
+	launch := requested
+	if launch.client_count < 1 {launch.client_count = 1}
+	if launch.client_count > 8 {launch.client_count = 8}
+	if service.forwarding_output {
+		vm.PushBoolean(L, false)
+		return 1, true
+	}
+	playtest_refresh(service)
+	if service.running {_ = playtest_stop(service)}
+
+
+	needs_map := playtest_owns_map(launch.mode)
+	path := ""
+	map_owned := false
+	if needs_map {
+		resolved, resolved_owned, resolved_ok := playtest_resolve_map(L, service, launch.map_path)
+		if !resolved_ok {
+			vm.PushBoolean(L, false)
+			return 1, true
+		}
+		path = resolved
+		map_owned = resolved_owned
+		if map_owned {
+			if scenes := Scene_Service_Find(service.data_model.registry); scenes != nil {
+				launch.scene = Scene_Active_Name(scenes)
+			}
+		}
+	}
+
+	// Children run from a temp map and cannot read the project's
+	// .kinemium folder, so forward its render defaults as CLI flags.
+	playtest_apply_render_settings(&launch, service.data_model.registry)
 
 
 	when #config(KINE_ANDROID, false) {

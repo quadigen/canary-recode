@@ -1,0 +1,89 @@
+---
+title: Docker
+description: Run a Kinemium server in a container.
+---
+
+The Kinemium repository has a `Dockerfile` that downloads a released Linux build and starts a server. It works on x86-64 and arm64.
+
+```sh
+docker build -t kinemium .
+docker run -p 7777:7777/udp -p 7777:7777/tcp -v ./game.kine:/game/game.kine:ro kinemium --port 7777
+```
+
+Desktop players connect over UDP and browser players over TCP, so publish both. Browser players also try to open a faster WebRTC channel on a random UDP port, which published ports don't cover; they stay on the slower WebSocket unless you start the container with `--network host` instead of `-p`.
+
+## Choose the game
+
+Mount one `.kine` file into `/game`, or pass its path with `--map`. If `/game` has several, choose one with `KINEMIUM_MAP`. You can also mount a [project folder](/docs/guides/command-line#use-a-project-folder) as `/game`; the server then uses its script files. Restart the container after changing them.
+
+## Set flags
+
+Put any [flag](/docs/guides/command-line) after the image name, or use an environment variable. A variable's name is `KINEMIUM_` and the flag in capitals, with `_` for `-`:
+
+| Flag | Variable |
+| --- | --- |
+| `--address 0.0.0.0` | `KINEMIUM_ADDRESS=0.0.0.0` |
+| `--port 7777` | `KINEMIUM_PORT=7777` |
+| `--map /game/arena.kine` | `KINEMIUM_MAP=/game/arena.kine` |
+| `--scene Arena` | `KINEMIUM_SCENE=Arena` |
+| `--physics-substeps 2` | `KINEMIUM_PHYSICS_SUBSTEPS=2` |
+| `--no-crash-reporting` | `KINEMIUM_CRASH_REPORTING=false` |
+
+Flags win over variables. On/off flags take `true` or `false`. `KINEMIUM_MODE` can be `server` (the default), `client` or `singleplayer`.
+
+Set `KINEMIUM_JOIN_TOKEN` to let in only clients that have the same token.
+
+## Keep saved data
+
+`DataStoreService` saves into `/data`. Give it a named volume to keep it when you replace the container:
+
+```yaml
+services:
+  game:
+    build: .
+    ports:
+      - "7777:7777/udp"
+      - "7777:7777/tcp"
+    environment:
+      KINEMIUM_PORT: 7777
+    volumes:
+      - ./game.kine:/game/game.kine:ro
+      - saves:/data
+    stop_grace_period: 40s
+    restart: unless-stopped
+volumes:
+  saves:
+```
+
+`stop_grace_period` gives [`BindToClose`](/docs/guides/sessions-and-hosting#shutting-a-server-down) callbacks their full 30 seconds. With `docker run`, use `--stop-timeout 40`.
+
+The server runs as user 1000. If you mount a folder over `/data` instead of a volume, that user must be able to write to it.
+
+## Run other commands
+
+[Commands](/docs/guides/command-line) work in the container too, if its Kinemium version has them:
+
+```sh
+docker run --rm -v ./game.kine:/game/game.kine:ro kinemium info /game/game.kine
+```
+
+## Use native extensions
+
+A project's [native extensions](/docs/guides/command-line#manage-native-extensions) have to be installed and approved in the container. They are kept in `/data`, so use a named volume and do this once, and again when they change:
+
+```sh
+docker run --rm -v "./My Game":/game:ro -v ./extensions:/extensions:ro -v saves:/data \
+  kinemium extension restore /game --from /extensions --yes
+```
+
+## Choose a version
+
+```sh
+docker build -t kinemium --build-arg KINEMIUM_VERSION=1.19.5-dev.0000000199 .
+```
+
+Players need the same version as the server. To use your own Linux build, pass the folder that holds `kinemium` and its libraries. It must be built for Ubuntu 24.04 or older:
+
+```sh
+docker build -t kinemium --build-arg SOURCE=local --build-context kinemium-build=path/to/folder .
+```

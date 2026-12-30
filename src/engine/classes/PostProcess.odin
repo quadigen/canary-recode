@@ -18,6 +18,7 @@ PostProcess_Texture :: struct {
 	pixels:        []u8,
 	width, height: i32,
 	srgb, dirty:   bool,
+	image:         ^kineffi.KineSkiaImage,
 }
 
 POST_PROCESS_SCENE_UNIFORMS :: [?]string {
@@ -115,19 +116,98 @@ PostProcess_set :: proc(
 	process := cast(^PostProcess)object
 	if key == "Enabled" {process.enabled = vm.ArgBoolean(L, index); return true}
 	if key == "Priority" {
-		value := vm.ArgNumber(L, index)
-		if math.is_nan(value) ||
-		   math.is_inf(value) ||
-		   value != math.floor(value) ||
-		   value < -2147483648 ||
-		   value > 2147483647 {
-			_ = vm.RaiseError(L, "Priority must be a 32-bit integer")
-			return true
-		}
-		process.priority = i32(value)
+		post_process_set_priority(L, index, &process.priority)
 		return true
 	}
 	return Runtime_Shader_Set(L, &process.shader_state, key, index)
+}
+
+shader_uniform_unpack_datatype :: proc(L: ^vm.State, datatype_registry: ^datatypes.Registry) {
+	if datatype_registry == nil {return}
+	values: [3]f32
+	count := 0
+	if vm.IsUserdataType(L, 3, &datatype_registry.vector2) {
+		v := datatypes.Arg_Vector2(L, 3, datatype_registry)
+		values[0], values[1] = v.X, v.Y; count = 2
+	} else if vm.TypeOf(L, 3) == .Vector {
+		v := datatypes.Arg_Vector3(L, 3)
+		values = {f32(v.x), f32(v.y), f32(v.z)}; count = 3
+	} else if vm.IsUserdataType(L, 3, &datatype_registry.color3) {
+		v := datatypes.Arg_Color3(L, 3, datatype_registry)
+		values = {v.R, v.G, v.B}; count = 3
+	}
+	if count == 0 {return}
+	vm.SetStackTop(L, 2)
+	vm.NewTable(L, count, 0)
+	for i in 0 ..< count {
+		vm.PushNumber(L, f64(values[i]))
+		vm.RawSetIndex(L, -2, i + 1)
+	}
+}
+
+post_process_set_texture :: proc(
+	L: ^vm.State,
+	textures: ^[dynamic]PostProcess_Texture,
+	class: string,
+) -> i32 {
+	name := vm.ArgString(L, 2)
+	source := object_from_argument(L, 3)
+	if source == nil || source.destroyed || !Is_A_Class(source, &EditableImage_Class) {
+		return vm.RaiseError(L, "SetTexture expects an Image")
+	}
+	image := cast(^EditableImage)source
+	srgb := vm.ArgOptionalBoolean(L, 4, false)
+	for &entry in textures {
+		if entry.name != name {continue}
+		delete(entry.pixels)
+		entry.pixels = make([]u8, len(image.pixels))
+		copy(entry.pixels, image.pixels)
+		entry.width, entry.height, entry.srgb, entry.dirty =
+			i32(image.width), i32(image.height), srgb, true
+		return 0
+	}
+	if len(textures) >= 16 {
+		return vm.RaiseError(L, fmt.tprintf("%s supports at most 16 custom textures", class))
+	}
+	pixels := make([]u8, len(image.pixels))
+	copy(pixels, image.pixels)
+	append(
+		textures,
+		PostProcess_Texture {
+			name = strings.clone(name),
+			pixels = pixels,
+			width = i32(image.width),
+			height = i32(image.height),
+			srgb = srgb,
+			dirty = true,
+		},
+	)
+	return 0
+}
+
+post_process_clone_textures :: proc(source, destination: ^[dynamic]PostProcess_Texture) {
+	for texture in source {
+		copy_of := texture
+		copy_of.name = strings.clone(texture.name)
+		copy_of.pixels = make([]u8, len(texture.pixels))
+		copy(copy_of.pixels, texture.pixels)
+		copy_of.image = nil
+		copy_of.dirty = true
+		append(destination, copy_of)
+	}
+}
+
+post_process_set_priority :: proc(L: ^vm.State, index: int, priority: ^i32) {
+	value := vm.ArgNumber(L, index)
+	if math.is_nan(value) ||
+	   math.is_inf(value) ||
+	   value != math.floor(value) ||
+	   value < -2147483648 ||
+	   value > 2147483647 {
+		_ = vm.RaiseError(L, "Priority must be a 32-bit integer")
+		return
+	}
+	priority^ = i32(value)
 }
 
 PostProcess_namecall :: proc(
@@ -142,68 +222,15 @@ PostProcess_namecall :: proc(
 ) {
 	process := cast(^PostProcess)object
 	if method == "SetTexture" {
-		name := vm.ArgString(L, 2)
-		if post_process_reserved(
-			name,
-		) {return vm.RaiseError(L, "Invalid or reserved post-process sampler name"), true}
-		source := object_from_argument(L, 3)
-		if source == nil || source.destroyed || !Is_A_Class(source, &EditableImage_Class) {
-			return vm.RaiseError(L, "SetTexture expects an Image"), true
+		if post_process_reserved(vm.ArgString(L, 2)) {
+			return vm.RaiseError(L, "Invalid or reserved post-process sampler name"), true
 		}
-		image := cast(^EditableImage)source
-		srgb := vm.ArgOptionalBoolean(L, 4, false)
-		for &entry in process.textures {
-			if entry.name != name {continue}
-			delete(entry.pixels)
-			entry.pixels = make([]u8, len(image.pixels))
-			copy(entry.pixels, image.pixels)
-			entry.width, entry.height, entry.srgb, entry.dirty =
-				i32(image.width), i32(image.height), srgb, true
-			return 0, true
-		}
-		if len(process.textures) >=
-		   16 {return vm.RaiseError(L, "PostProcess supports at most 16 custom textures"), true}
-		pixels := make([]u8, len(image.pixels))
-		copy(pixels, image.pixels)
-		append(
-			&process.textures,
-			PostProcess_Texture {
-				strings.clone(name),
-				pixels,
-				i32(image.width),
-				i32(image.height),
-				srgb,
-				true,
-			},
-		)
-		return 0, true
+		return post_process_set_texture(L, &process.textures, "PostProcess"), true
 	}
 	if method == "SetUniform" && post_process_reserved(vm.ArgString(L, 2)) {
 		return vm.RaiseError(L, "Invalid or reserved post-process uniform name"), true
 	}
-	if method == "SetUniform" && datatype_registry != nil {
-
-		values: [3]f32
-		count := 0
-		if vm.IsUserdataType(L, 3, &datatype_registry.vector2) {
-			v := datatypes.Arg_Vector2(L, 3, datatype_registry)
-			values[0], values[1] = v.X, v.Y; count = 2
-		} else if vm.TypeOf(L, 3) == .Vector {
-			v := datatypes.Arg_Vector3(L, 3)
-			values = {f32(v.x), f32(v.y), f32(v.z)}; count = 3
-		} else if vm.IsUserdataType(L, 3, &datatype_registry.color3) {
-			v := datatypes.Arg_Color3(L, 3, datatype_registry)
-			values = {v.R, v.G, v.B}; count = 3
-		}
-		if count > 0 {
-			vm.SetStackTop(L, 2)
-			vm.NewTable(L, count, 0)
-			for i in 0 ..< count {
-				vm.PushNumber(L, f64(values[i]))
-				vm.RawSetIndex(L, -2, i + 1)
-			}
-		}
-	}
+	if method == "SetUniform" {shader_uniform_unpack_datatype(L, datatype_registry)}
 	return Runtime_Shader_Namecall(L, &process.shader_state, method)
 }
 
@@ -212,21 +239,7 @@ PostProcess_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.enabled = src.enabled
 	dst.priority = src.priority
 	Runtime_Shader_Clone(&src.shader_state, &dst.shader_state)
-	for texture in src.textures {
-		pixels := make([]u8, len(texture.pixels))
-		copy(pixels, texture.pixels)
-		append(
-			&dst.textures,
-			PostProcess_Texture {
-				strings.clone(texture.name),
-				pixels,
-				texture.width,
-				texture.height,
-				texture.srgb,
-				true,
-			},
-		)
-	}
+	post_process_clone_textures(&src.textures, &dst.textures)
 }
 
 PostProcess_Prepare :: proc(process: ^PostProcess, filament: ^kineffi.KineFilamentContext) {

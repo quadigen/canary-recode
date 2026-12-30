@@ -573,7 +573,7 @@ particle_emitter_set :: proc(
 		}
 		emitter.detail_enabled = value
 	case "DetailContent":
-		value := datatypes.Content_Clone(datatypes.Arg_Content(L, index, types))
+		value := datatypes.Content_Clone(datatypes.Arg_Content_Or_Uri(L, index, types))
 		delete(emitter.detail_content.uri)
 		emitter.detail_content = value
 		particle_emitter_release_effect_textures(emitter, object.signal_registry.renderer)
@@ -639,7 +639,7 @@ particle_emitter_set :: proc(
 		}
 		emitter.warp_enabled = value
 	case "WarpContent":
-		value := datatypes.Content_Clone(datatypes.Arg_Content(L, index, types))
+		value := datatypes.Content_Clone(datatypes.Arg_Content_Or_Uri(L, index, types))
 		delete(emitter.warp_content.uri)
 		emitter.warp_content = value
 		particle_emitter_release_effect_textures(emitter, object.signal_registry.renderer)

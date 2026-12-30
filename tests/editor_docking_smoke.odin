@@ -105,6 +105,53 @@ assert(theme.SelectedTheme.DockedWindows["Animation Editor"] == nil)
 assert(theme:GetWindowDock("Animation Editor") == nil)
 theme:ResetDocking()
 assert(theme.SelectedTheme.DockedWindows["Material Tool"] == nil)
+
+-- A preview has to match where the window then lands, and must not move anything.
+local function same(a, b)
+    near(a.X.Offset, b.X.Offset)
+    near(a.Y.Offset, b.Y.Offset)
+end
+local fields = { Explorer = "ExplorerCoordinates", Inspector = "InspectorCoordinates",
+    Output = "OutputCoordinates", Viewport = "ViewportCoordinates" }
+for _, name in ipairs({ "Explorer", "Inspector", "Output", "Viewport", "Material Tool" }) do
+    for _, anchor in ipairs({ "TopLeft", "TopCenter", "TopRight", "MiddleLeft", "Center", "MiddleRight",
+        "BottomLeft", "BottomCenter", "BottomRight" }) do
+        for _, full in ipairs({ false, true }) do
+            theme:ResetDocking()
+            local home = theme.SelectedTheme.ViewportCoordinates
+            local position, size = theme:PreviewDockWindow(name, anchor, full)
+            same(theme.SelectedTheme.ViewportCoordinates.Size, home.Size)
+            assert(theme.SelectedTheme.DockedWindows["Material Tool"] == nil)
+            theme:DockWindow(name, anchor, full)
+            local landed = theme.SelectedTheme[fields[name] or ""] or theme.SelectedTheme.DockedWindows[name]
+            same(position, landed.Position)
+            same(size, landed.Size)
+        end
+    end
+end
+theme:ResetDocking()
+local _, small = theme:PreviewDockWindow("Material Tool", "BottomRight", false, 0.1)
+local _, large = theme:PreviewDockWindow("Material Tool", "BottomRight", false, 2)
+assert(small.Y.Offset < large.Y.Offset)
+assert(not pcall(function() theme:PreviewDockWindow("Explorer", "Nowhere") end))
+
+-- A window docked across the top gets a full-width row of its own under the ribbon.
+local ribbon = theme.SelectedTheme.TopbarCoordinates
+theme:DockWindow("Output", "TopCenter", true)
+current = theme.SelectedTheme
+same(current.TopbarCoordinates.Size, ribbon.Size)
+output = current.OutputCoordinates
+near(output.Size.X.Offset, ribbon.Size.X.Offset)
+assert(output.Position.Y.Offset > bottom(ribbon) and output.Size.Y.Offset > 94)
+assert(current.ViewportCoordinates.Position.Y.Offset > bottom(output))
+assert(theme:ResizeDockWindow("Output", output.Position.X.Offset, output.Position.Y.Offset,
+    output.Size.X.Offset, output.Size.Y.Offset + 30, 8))
+near(theme.SelectedTheme.OutputCoordinates.Size.Y.Offset, output.Size.Y.Offset + 30)
+theme:ResetDocking()
+local height = theme:GetDockResizeState()["band.Top"]
+theme:SetDockResizeState({ ["band.Top"] = 0.1 })
+near(theme:GetDockResizeState()["band.Top"], height)
+theme:ResetDocking()
 `,
 		"editor_docking",
 	)

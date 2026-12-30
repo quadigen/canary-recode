@@ -362,7 +362,14 @@ Trusted in-process extensions can draw 3D objects and read the rendered scene as
 
 ## Install and enable an extension
 
-Install the ZIP in the user's Kinemium extensions directory or use the editor's native extension interface. The shared package directory is under the user's application data directory at `Kinemium/extensions`. Kinemium discovers ZIP archives and extracted package directories placed directly in that folder.
+Open **Game Settings → Native Extensions** and click **Import ZIP…**. Choose the extension's ZIP, review what it can do, then approve it to run it in the open project.
+
+- The ZIP must have `extension.json` at its root and a library for your operating system.
+- Importing an extension that is already installed replaces it, after asking you to confirm. If the open map has objects from it, Kinemium saves the map first and brings the objects back once you approve the new version.
+
+From a terminal, use [`kinemium extension add`](/docs/guides/command-line#manage-native-extensions) instead.
+
+You can also copy the ZIP into the shared extensions folder yourself. The shared package directory is under the user's application data directory at `Kinemium/extensions`. Kinemium discovers ZIP archives and extracted package directories placed directly in that folder.
 
 Enable the extension for the project that needs it. Project selections are stored in `.kinemium/native-extensions.json`; another project does not inherit them. Each user also approves the extension's exact files on their own computer before it runs, so rebuilding or updating an extension asks for approval again. When the active project changes, Kinemium unloads the previous project's extensions and loads the selected set for the new project.
 

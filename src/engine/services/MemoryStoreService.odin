@@ -321,7 +321,7 @@ memory_store_handle_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -
 	case "DataStoreTypeName":
 		vm.PushString(L, "MemoryStore"); return true
 	case "DataStoreCapacity":
-		vm.PushInteger(L, MEMORY_STORE_MAX_ENTRIES); return true
+		vm.PushNumber(L, MEMORY_STORE_MAX_ENTRIES); return true
 	case "GetSizeAsync", "RemoveAsync":
 		vm.PushUserdataMethod(L, key); return true
 	case "GetAsync", "SetAsync", "UpdateAsync":

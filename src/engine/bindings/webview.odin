@@ -63,6 +63,16 @@ Version_Info :: struct {
 Dispatch_Proc :: #type proc "c" (w: Webview, arg: rawptr)
 Bind_Proc :: #type proc "c" (seq: cstring, req: cstring, arg: rawptr)
 
+when ODIN_OS == .Linux && !#config(KINE_ANDROID, false) {
+	@(default_calling_convention = "c")
+	foreign lib {
+		g_main_context_iteration :: proc(ctx: rawptr, may_block: b32) -> b32 ---
+		g_idle_add :: proc(function: proc "c" (data: rawptr) -> b32, data: rawptr) -> u32 ---
+		g_signal_connect_data :: proc(instance: rawptr, signal: cstring, handler: rawptr, data: rawptr, destroy_data: rawptr, flags: c.int) -> c.ulong ---
+		g_signal_handler_disconnect :: proc(instance: rawptr, id: c.ulong) ---
+	}
+}
+
 when !#config(KINE_ANDROID, false) {
 	@(default_calling_convention = "c")
 	foreign lib {

@@ -225,20 +225,29 @@ UI_Safe_Right: f32 = 0
 UI_Safe_Bottom: f32 = 0
 
 @(private = "file")
-ui_safe_last: f32 = -1
+ui_safe_last := [4]f32{-1, -1, -1, -1}
 
 update_ui_safe_area :: proc(window: ^sdl.Window) {
 	when #config(KINE_ANDROID, false) || ODIN_OS == .JS {
 		if window == nil {return}
 		rect: sdl.Rect
 		if sdl.GetWindowSafeArea(window, &rect) {
-			UI_Safe_Left = 0
-			UI_Safe_Right = 0
-			UI_Safe_Bottom = 0
+			window_width, window_height: i32
+			if !sdl.GetWindowSize(window, &window_width, &window_height) {return}
+			UI_Safe_Left = max(f32(rect.x), 0)
 			UI_Safe_Top = max(f32(rect.y), 0)
-			if ui_safe_last != UI_Safe_Top {
-				ui_safe_last = UI_Safe_Top
-				fmt.eprintf("[safe area] top=%.0f\n", UI_Safe_Top)
+			UI_Safe_Right = max(f32(window_width - rect.x - rect.w), 0)
+			UI_Safe_Bottom = max(f32(window_height - rect.y - rect.h), 0)
+			safe_area := [4]f32{UI_Safe_Left, UI_Safe_Top, UI_Safe_Right, UI_Safe_Bottom}
+			if ui_safe_last != safe_area {
+				ui_safe_last = safe_area
+				fmt.eprintf(
+					"[safe area] left=%.0f top=%.0f right=%.0f bottom=%.0f\n",
+					UI_Safe_Left,
+					UI_Safe_Top,
+					UI_Safe_Right,
+					UI_Safe_Bottom,
+				)
 			}
 		}
 	} else {

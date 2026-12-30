@@ -1,0 +1,101 @@
+---
+title: C# scripting
+description: Write Kinemium scripts in C# with the C# extension.
+---
+
+The C# extension lets `Script`, `LocalScript` and `ModuleScript` run C# next to Luau scripts in the same game. It works on Windows, macOS and Linux.
+
+## Set up
+
+1. Build the extension with `just csharp-extension`. You need the .NET 10 SDK for this step.
+2. Open **Game Settings → Native Extensions**, click **Import ZIP…**, choose the ZIP and approve it.
+3. In the **New Script** window, choose **C#**. You can also set the `Language` property of an existing script to `C#`.
+
+Project sync saves C# scripts as `.server.cs`, `.client.cs` and `.cs`.
+
+## Write a script
+
+```csharp
+var part = new Part
+{
+    Name = "Platform",
+    Anchored = true,
+    Position = new Vector3(0, 10, 0),
+    Parent = workspace,
+};
+
+part.Touched += other => Print("Touched by", other.Name);
+
+while (!stopping.IsCancellationRequested)
+{
+    part.Position += new Vector3(0, 0.1, 0);
+    await Wait(0.05);
+}
+```
+
+| Name | What it is |
+| --- | --- |
+| `game`, `workspace`, `shared`, `script` | The same objects as in Luau |
+| `Print`, `Warn` | Write to the output |
+| `await Wait(seconds)` | Wait without blocking the game |
+| `await Require(module)` | Load a module written in any language |
+| `stopping` | A `CancellationToken` that is cancelled when the script stops |
+| `await MainThread()` | Return to the engine thread after using another thread |
+
+Reach a service through `game`, such as `game.Players`, or with `game.GetService<Players>()`.
+
+Engine functions that may wait end in `Async`, such as `WaitForChildAsync`. Use engine objects only on the engine thread. After an `await`, a script is already back on it.
+
+## Share code
+
+Mark a class in a `ModuleScript` with `[Export]`:
+
+```csharp
+[Export]
+public static class Numbers
+{
+    public static double Twice(double value) => value * 2;
+}
+```
+
+Another C# script imports it by path, and gets full type checking:
+
+```csharp
+#:module ./Numbers
+Print(Numbers.Twice(21));
+```
+
+A Luau script uses `require` as usual:
+
+```lua
+local Numbers = require(script.Parent.Numbers)
+print(Numbers.Twice(21))
+```
+
+## Use NuGet packages
+
+```csharp
+#:package Newtonsoft.Json@13.0.3
+```
+
+The editor downloads the package the first time. Exported games include it.
+
+Packages can contain native libraries for Windows x64, macOS on Apple silicon and Linux x64. List the package that holds the library for each platform you export to. For example, `SkiaSharp` needs `SkiaSharp.NativeAssets.Linux` on Linux. Native libraries make the exported game larger, because it holds the ones for every platform.
+
+If a package and Kinemium both have a type with the same name, the script reports an ambiguous reference. Choose one at the top of the script:
+
+```csharp
+using Rect = Avalonia.Rect;
+```
+
+## Debug a script
+
+`F9` breakpoints and the Debugger panel are for Luau. C# scripts are compiled in the editor with standard .NET debug symbols that contain their source, so a .NET debugger can attach to the playtest process. The source file is named after the script, such as `game.ServerScriptService.Main.cs`.
+
+## Export
+
+Exported games include .NET and the compiled scripts, so players don't need to install anything. The source and the compiler are left out. This adds about 75 MB to the game folder.
+
+- Web and Android exports stop and name the C# scripts, because they can only run Luau.
+- An error in an exported game can point one line away from the real one.
+- Scripts inside an `Actor` must be Luau.

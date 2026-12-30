@@ -11,6 +11,8 @@ A clip can come from three places:
 - A separate animation file referenced by `Animation.AnimationId`.
 - A `KeyframeSequence` you build in Luau and assign to `Animation.Source`.
 
+A model of separate parts can be animated too, without a skeleton: join the parts with `Motor6D`, and name each pose after the part it moves. See [Models made of separate parts](#models-made-of-separate-parts).
+
 Most games use a mix. Imported clips cover authored motion, while runtime sequences are useful for procedural movement, small variations, and effects that react to gameplay.
 
 ## Quick start
@@ -180,6 +182,26 @@ A few rules matter when building sequences:
 
 `Animation.Source` holds a weak reference. Keep the sequence parented or otherwise alive for as long as the animation may be loaded; destroying it clears the source.
 
+You can also leave `Source` empty and parent the `KeyframeSequence` to the `Animation`. The Animation Editor saves animations that way, with `Source` set as well.
+
+## Models made of separate parts
+
+Robots, doors and vehicles are often imported as one mesh per limb. Open the model with **Home → Animator** and press **Add joints and start**. The editor joins each part to the closest one with a `Motor6D`, unanchors the limbs and keeps the leading part as it is.
+
+Then play the saved animation from a script in the model:
+
+```lua
+local robot = script.Parent
+
+local controller = Instance.new("AnimationController")
+controller.Parent = robot
+
+local track = controller:LoadAnimation(robot:WaitForChild("Wave"))
+track:Play()
+```
+
+Anchored limbs don't move in the game. The leading part can be anchored, which keeps the whole model in place.
+
 ## Playback and scrubbing
 
 `AnimationTrack` controls one loaded clip:
@@ -290,6 +312,7 @@ Build a sequence when its parameters change, not on every frame. If you only nee
 | Nothing moves | Pose names don't match bones, weight is zero, or the track isn't playing. | Compare names exactly, set `Pose.Weight`/`track.AdjustWeight`, and call `Play()`. |
 | The rig stays in its bind pose | The animation file has no channels for this rig's bones. | Use a file authored against the same skeleton, or check the bone names. |
 | The clip doesn't loop | The loop setting is on the wrong object. | Set `Animation.Looped` for imported clips, `sequence.Loop` for `Source`, or `track.Looped` after loading. |
+| Limbs move in the editor but not in the game | The limbs are anchored. | Press **Unanchor limbs** in the Animation Editor. The leading part may stay anchored. |
 | Markers never fire | The signal was connected after playback started, or the marker is past the clip's end. | Connect before `Play()` and keep marker times within the sequence duration. |
 | Edited poses don't show | The track was loaded before the edit. | Load a new track and stop the old one. |
 | `AnimationId` doesn't load | The file is missing, unsupported, or has no bones matching the rig. | Verify the path, format, and bone names; `LoadAnimation()` raises when the clip still can't be found. |

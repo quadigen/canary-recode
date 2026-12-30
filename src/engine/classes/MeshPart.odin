@@ -12,25 +12,31 @@ MeshPart_Class := Class_Info {
 }
 
 MeshPart :: struct {
-	using part:            Part,
-	mesh_id:               string,
-	mesh_index:            u32,
-	texture_id:            string,
-	collision_fidelity:    enums.CollisionFidelity,
-	native_mesh:           ^kineffi.KineFilamentMesh,
-	native_context:        ^kineffi.KineFilamentContext,
-	native_mesh_id:        string,
-	native_mesh_index:     u32,
-	native_mesh_serial:    u64,
-	native_watch_epoch:    u64,
-	native_watch_revision: u64,
-	mesh_content:          datatypes.Content,
-	editable_mesh_id:      u32,
-	editable_mesh_version: u64,
-	native_is_editable:    bool,
-	use_part_color:        bool,
-	bone_transforms:       [][16]f32,
-	bone_transforms_mesh:  ^kineffi.KineFilamentMesh,
+	using part:              Part,
+	mesh_id:                 string,
+	mesh_index:              u32,
+	texture_id:              string,
+	collision_fidelity:      enums.CollisionFidelity,
+	native_mesh:             ^kineffi.KineFilamentMesh,
+	native_context:          ^kineffi.KineFilamentContext,
+	native_mesh_id:          string,
+	native_mesh_index:       u32,
+	native_mesh_serial:      u64,
+	native_watch_epoch:      u64,
+	native_watch_revision:   u64,
+	native_texture:          ^kineffi.KineFilamentTex,
+	native_texture_context:  ^kineffi.KineFilamentContext,
+	native_texture_epoch:    u64,
+	native_texture_revision: u64,
+	native_texture_assets:   int,
+	native_texture_missing:  bool,
+	mesh_content:            datatypes.Content,
+	editable_mesh_id:        u32,
+	editable_mesh_version:   u64,
+	native_is_editable:      bool,
+	use_part_color:          bool,
+	bone_transforms:         [][16]f32,
+	bone_transforms_mesh:    ^kineffi.KineFilamentMesh,
 }
 
 MeshPart_Init :: proc() -> MeshPart {
@@ -90,7 +96,9 @@ MeshPart_Release_Native_Mesh :: proc(part: ^MeshPart) {
 mesh_part_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	mesh_part := cast(^MeshPart)object
 
+	part_release_events(&mesh_part.part)
 	MeshPart_Release_Native_Mesh(mesh_part)
+	MeshPart_Release_Native_Texture(mesh_part)
 	delete(mesh_part.mesh_id)
 	delete(mesh_part.native_mesh_id)
 	delete(mesh_part.texture_id)
@@ -214,9 +222,13 @@ mesh_part_set :: proc(
 		Hierarchy_Touched()
 
 	case "TextureId", "TextureID":
-		texture_id := strings.clone(vm.ArgString(L, value_index))
-		delete(mesh_part.texture_id)
-		mesh_part.texture_id = texture_id
+		value := vm.ArgString(L, value_index)
+		if mesh_part.texture_id != value {
+			texture_id := strings.clone(value)
+			MeshPart_Release_Native_Texture(mesh_part)
+			delete(mesh_part.texture_id)
+			mesh_part.texture_id = texture_id
+		}
 
 	case "CollisionFidelity":
 		if enum_registry == nil {return false}
@@ -233,6 +245,24 @@ mesh_part_set :: proc(
 	return true
 }
 
+
+// The box around the loaded mesh, in the part's own space. An imported mesh
+// keeps its offset from the file's origin, which Size and CFrame don't show.
+MeshPart_Local_Bounds :: proc(
+	part: ^MeshPart,
+) -> (
+	center: datatypes.Vector3,
+	size: datatypes.Vector3,
+	ok: bool,
+) {
+	if part == nil || part.native_mesh == nil {return}
+	c, h: [3]f32
+	if !kineffi.Kine_Filament_GetMeshBounds(part.native_mesh, &c[0], &h[0]) {return}
+	scale := datatypes.Vector3{part.size.x * 0.5, part.size.y * 0.5, part.size.z * 0.5}
+	center = {f64(c[0]) * scale.x, f64(c[1]) * scale.y, f64(c[2]) * scale.z}
+	size = {f64(h[0]) * 2 * scale.x, f64(h[1]) * 2 * scale.y, f64(h[2]) * 2 * scale.z}
+	return center, size, true
+}
 
 mesh_part_namecall :: proc(
 	L: ^vm.State,
@@ -268,6 +298,19 @@ mesh_part_namecall :: proc(
 		MeshPart_Reset_Bone_Transforms(mesh_part)
 		Hierarchy_Touched()
 		return 0, true
+	case "GetMeshBounds":
+		center, size, ok := MeshPart_Local_Bounds(mesh_part)
+		if !ok {
+			datatypes.Push_CFrame(L, datatype_registry, mesh_part.cframe)
+			datatypes.Push_Vector3(L, mesh_part.size)
+			return 2, true
+		}
+		frame := mesh_part.cframe
+		world := datatypes.CFrame_PointToWorldSpace(frame, center)
+		frame.x, frame.y, frame.z = world.x, world.y, world.z
+		datatypes.Push_CFrame(L, datatype_registry, frame)
+		datatypes.Push_Vector3(L, size)
+		return 2, true
 	case "GetBoneNames",
 	     "GetAnimationClips",
 	     "GetBoneWorldCFrame",
@@ -342,6 +385,7 @@ Register_MeshPart :: proc(registry: ^Registry) {
 		},
 		methods = []string {
 			"ApplyImpulse",
+			"GetMeshBounds",
 			"GetMeshContent",
 			"SetMeshContent",
 			"GetBoneNames",

@@ -64,6 +64,10 @@ Cloth :: struct {
 	sleep_frames:                           int,
 	sleep_acceleration, sleep_wind:         [3]f32,
 	simulation_origin:                      datatypes.Vector3,
+	step_start, step_end:                   [][3]f32, // Pose around the latest simulation step.
+	step, step_revision, shown_revision:    u64,
+	step_origin:                            datatypes.Vector3,
+	showing:                                bool,
 	initialized:                            bool,
 	pin_count:                              int,
 	width:                                  f32,
@@ -111,6 +115,8 @@ cloth_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	}
 	cloth_free_grid(cloth)
 	cloth_free_render_grid(cloth)
+	delete(cloth.step_start)
+	delete(cloth.step_end)
 	delete(cloth.material_variant)
 	signals.Destroy(cloth.touched)
 	Object_Destroy(object)

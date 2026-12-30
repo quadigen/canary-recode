@@ -98,8 +98,8 @@ assert(Terrain ~= nil)
 assert(Terrain:IsA("Service"))
 assert(Terrain.ClassName == "Terrain")
 assert(game:GetService("Terrain") == Terrain)
-assert(terrain == Terrain, "the registered global alias must be the same service")
-assert(game.terrain == nil, "the alias is a global, not a DataModel member")
+assert(terrain == nil, "Terrain has no global alias, use game:GetService")
+assert(game.terrain == nil, "Terrain is not a DataModel member")
 
 -- Roblox Terrain properties.
 assert(Terrain.Decoration == true, "Decoration defaults enabled")

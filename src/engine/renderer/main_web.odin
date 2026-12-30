@@ -156,6 +156,7 @@ init :: proc(window_name: string, width, height: i32, renderer: ^RendererObject)
 	defer delete(name)
 	window := sdl3.CreateWindow(name, frame_width, frame_height, sdl3.WINDOW_RESIZABLE)
 	_ = sdl3.GetWindowSizeInPixels(window, &frame_width, &frame_height)
+	if !target.is_editor() {_ = sdl3.Update_Pixel_Density(window)}
 	filament := kineffi.Kine_Filament_CreateForSDLWindow(window, frame_width, frame_height)
 	if filament == nil {panic("Failed to create the Filament WebGL 2 renderer")}
 
@@ -195,6 +196,7 @@ frame :: proc(delta_time: f64) -> bool {
 
 	width, height: i32
 	_ = sdl3.GetWindowSizeInPixels(web_state.window, &width, &height)
+	if !target.is_editor() {_ = sdl3.Update_Pixel_Density(web_state.window)}
 	if width <= 0 || height <= 0 {return true}
 	if width != web_state.width || height != web_state.height {resize_surfaces(width, height)}
 

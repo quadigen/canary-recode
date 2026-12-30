@@ -16,7 +16,7 @@ Sound_Flags :: miniaudio.sound_flags
 audio_engine: miniaudio.engine
 initialized := false
 
-init :: proc() -> bool {
+init :: proc(period_milliseconds: u32 = 0) -> bool {
 	if initialized {
 		return true
 	}
@@ -24,6 +24,7 @@ init :: proc() -> bool {
 
 	config := miniaudio.engine_config_init()
 	config.channels = GRAPH_CHANNELS
+	config.periodSizeInMilliseconds = period_milliseconds
 	result := miniaudio.engine_init(&config, &audio_engine)
 	if result != .SUCCESS {
 		return false

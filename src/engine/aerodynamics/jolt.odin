@@ -3,7 +3,6 @@ package aerodynamics
 import jolt "../bindings"
 import "core:math"
 
-
 Body_State :: struct {
 	position:          jolt.JPH_RVec3,
 	rotation, inverse: jolt.JPH_Quat,

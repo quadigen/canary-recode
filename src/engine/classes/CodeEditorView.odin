@@ -136,6 +136,10 @@ Code_State :: struct {
 	theme_ready:        bool,
 	language:           Code_Language,
 	language_set:       bool,
+	syntax_name:        string,
+	syntax:             ^Code_Syntax,
+	syntax_seen:        u64,
+	syntax_lines:       [dynamic]Code_Syntax_Line,
 	rules:              ^SyntaxHighlighter,
 	set:                Code_Token_Set,
 	set_revision:       u64,
@@ -186,6 +190,9 @@ Code_State :: struct {
 	find_matches:       [dynamic]Code_Range,
 	find_current:       int,
 	auto_closed:        [dynamic]Code_Range,
+	outdent_indent:     string,
+	outdent_position:   int,
+	outdent_revision:   u64,
 	row_end:            int,
 	scope_depth:        int,
 	cursor_future:      [dynamic][]Text_Cursor,
@@ -238,11 +245,15 @@ CODE_SWATCH_ADVANCE_EM :: f32(1.2)
 
 code_state_destroy :: proc(state: ^Code_State) {
 	code_token_set_destroy(&state.set)
+	code_syntax_lines_clear(state)
+	delete(state.syntax_lines)
+	delete(state.syntax_name)
 	delete(state.swatches)
 	delete(state.carets)
 	delete(state.links)
 	delete(state.wide_advances)
 	delete(state.folds)
+	delete(state.outdent_indent)
 	delete(state.collapsed)
 	delete(state.minimap_pixels)
 	delete(state.word_ranges)
@@ -847,6 +858,7 @@ code_line_of :: proc(box: ^TextBox, position: int) -> int {
 
 code_tokens_ensure :: proc(box: ^TextBox) {
 	state := &box.code
+	code_syntax_resolve(state)
 	if state.set_ready &&
 	   state.set_revision == box.text_revision &&
 	   state.set_language == state.language {return}
@@ -855,8 +867,14 @@ code_tokens_ensure :: proc(box: ^TextBox) {
 	if box.syntax_highlight_max_bytes > 0 && len(box.text) > box.syntax_highlight_max_bytes {
 		language = .Plain
 	}
-	code_tokenize(&state.set, box.text, box.line_starts[:], language)
-	state.set_ready = true
+	complete := true
+	if language == .Custom {
+		complete = code_syntax_tokenize(state, box.text, box.line_starts[:])
+	} else {
+		code_tokenize(&state.set, box.text, box.line_starts[:], language)
+	}
+	state.set_ready = complete
+	if !complete {gui_invalidate_draw(&box.object)}
 	state.set_revision = box.text_revision
 	state.set_language = state.language
 	code_scan_decorations(box)

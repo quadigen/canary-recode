@@ -6,6 +6,7 @@
     "first-game",
     "scripting",
     "script-environment",
+    "csharp",
     "custom-classes",
     "modding",
     "parallel-luau",
@@ -29,6 +30,8 @@
     "localization",
     "world-streaming",
     "exporting-games",
+    "command-line",
+    "docker",
     "crash-reporting"
   ]
 }

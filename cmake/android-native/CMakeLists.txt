@@ -279,6 +279,12 @@ if(KINE_ODIN_OBJECTS)
                                                            
     add_dependencies(kinemium_android kine_crashpad_trampoline)
     add_custom_command(TARGET kinemium_android POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/symbols"
+        COMMAND "${CMAKE_COMMAND}" -E copy
+            "$<TARGET_FILE:kinemium_android>"
+            "${CMAKE_BINARY_DIR}/symbols/libmain.so"
+        COMMAND "${CMAKE_STRIP}" --strip-unneeded
+            "$<TARGET_FILE:kinemium_android>"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:SDL3-shared>"
             "${KINE_ANDROID_JNI_DIR}/libSDL3.so"

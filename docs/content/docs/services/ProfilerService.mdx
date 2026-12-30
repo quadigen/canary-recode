@@ -55,7 +55,7 @@ Frame stats include frameMs, fps, gpuFrameValid, gpuFrameMs, displayRefreshHz, r
 
 A frame record contains index, frameMs, fps, gcMs, gcMaxStepMs, gcSteps and zones. Each zone includes name, color, ms and startMs. Zone statistics contain name, count, frames, totalMs, lastMs, minMs, maxMs and avgMs. GetObjectStats returns total and classes, an array of name/count records. GetGCStats returns enabled, totalMs, maxStepMs and steps.
 
-Thread rows report Id, Name, Status, CpuMs, TotalCpuMs, Resumes, AllocatedBytes, FreedBytes, LiveBytes and frame-specific counters. Script rows aggregate these measurements by script name. Tracking and frame history can add overhead; avoid repeatedly requesting large tables in performance-sensitive loops.
+Thread rows report Id, Name, Status, CpuMs, TotalCpuMs, Resumes, AllocatedBytes, FreedBytes, LiveBytes and frame-specific counters. Script rows aggregate these measurements by script name. In a playtest, tracking starts when the profiler is first opened, so the counters don't include what scripts did before that. Tracking and frame history can add overhead; avoid repeatedly requesting large tables in performance-sensitive loops.
 
 ## Capture controls
 

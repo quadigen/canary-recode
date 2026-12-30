@@ -488,6 +488,8 @@ Parallel scripts run under a different access path. Use `parallel_get`, `paralle
 
 The engine checks these hooks when a Luau thread is parallel. If an operation isn't supported there, it reports that the operation requires `task.synchronize()`. Don't point a parallel callback at an unsafe implementation just to make the error disappear.
 
+Each Actor has a Luau VM of its own, and Actors run on several threads during the parallel phase. A parallel hook runs under the engine lock, so two Actors are never inside one at the same time. The classes and methods named in `parallel_reads_freely` (`src/engine/services/ActorParallel.odin`) skip that lock and must be safe to call from several threads at once.
+
 A parallel implementation must respect the data's synchronization model. The `ExampleService` uses atomic operations for its shared counters. Use atomics or the correct lock for shared mutable state, and keep the serial and parallel behavior consistent.
 
 ### Render-state tracking

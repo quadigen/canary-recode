@@ -54,6 +54,7 @@ character_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Re
 	delete(service.predictions)
 	delete(service.pending_binds)
 	delete(service.joints.order)
+	delete(service.joints.owners)
 	classes.Object_Destroy(object)
 	free(cast(^CharacterService)object)
 }

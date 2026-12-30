@@ -23,10 +23,19 @@ WORLD_PIXELS = {
     "UISquircle part": ((432, 72), (255, 255, 0)),
     "2D particles": ((532, 72), (255, 0, 255)),
     "Shape2D triangle": ((632, 90), (0, 255, 255)),
+    "shrunk sprite with see-through gaps": ((732, 72), (128, 128, 255)),
+    "tiled sprite": ((657, 170), (0, 255, 255)),
+    "UIGradient part": ((732, 182), (128, 0, 128)),
+    "lit sprite, side facing the light": ((516, 182), (129, 129, 129)),
+    "lit sprite, side facing away": ((548, 182), (0, 0, 0)),
     "character": ((216, 216), (255, 128, 0)),
 }
 
+# Sharp screens have more pixels for the same size. A game must look the same there.
+PIXEL_RATIOS = (1, 2)
+
 PROBE = """
+Object.defineProperty(window, "devicePixelRatio", { value: RATIO });
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function (type, attributes) {
   const webgl = String(type).startsWith("webgl");
@@ -37,7 +46,7 @@ const sample = (name, points) => setTimeout(() => {
   const base = document.getElementById("skia-base");
   copy.width = base.width; copy.height = base.height;
   for (const id of ["world-canvas", "skia-base", "skia-overlay"]) context.drawImage(document.getElementById(id), 0, 0);
-  const colors = points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3));
+  const colors = points.map(([x, y]) => Array.from(context.getImageData(x * RATIO, y * RATIO, 1, 1).data).slice(0, 3));
   console.log("WEB2D_PIXELS " + name + " " + JSON.stringify({ size: [copy.width, copy.height], colors }));
   if (name === "world") dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d" }));
 }, 200);
@@ -47,6 +56,7 @@ console.log = (...values) => {
   const text = String(values[0]);
   if (text.includes("MARKER DONE")) sample("world", POINTS);
   if (text.includes("MARKER CAMERA")) sample("camera", [[innerWidth / 2, innerHeight / 2], [innerWidth / 2, innerHeight / 2 + 50]]);
+  if (text.includes("MARKER EFFECTS")) sample("effects", [[innerWidth / 2, innerHeight / 2], [innerWidth / 2, innerHeight / 2 + 60], [3, 3]]);
 };
 """
 
@@ -55,22 +65,10 @@ def near(actual: list[int], expected: tuple[int, int, int]) -> bool:
     return all(abs(a - b) <= TOLERANCE for a, b in zip(actual, expected))
 
 
-def main() -> int:
-    browser = find_chromium()
-    if not browser:
-        print("SKIP web_export_2d_smoke: no Chromium-based browser found")
-        return 0
-    if not has_web_client():
-        print("SKIP web_export_2d_smoke: no web client build (bash tools/build_wasm.sh client)")
-        return 0
-    if error := run_fixture("web_export_2d_fixture", OUTPUT, "WEB2D_FIXTURE_DONE"):
-        print("FAIL: export fixture failed")
-        print(error)
-        return 1
-
+def check(browser: str, ratio: int) -> tuple[list[str], list[str]]:
     points = json.dumps([point for point, _ in WORLD_PIXELS.values()])
-    probe = PROBE.replace("MARKER", MARKER).replace("POINTS", points)
-    console = play(browser, OUTPUT / "Web2DSmoke", "WEB2D_PIXELS camera", TIMEOUT_SECONDS, probe)
+    probe = PROBE.replace("MARKER", MARKER).replace("POINTS", points).replace("RATIO", str(ratio))
+    console = play(browser, OUTPUT / "Web2DSmoke", "WEB2D_PIXELS effects", TIMEOUT_SECONDS, probe)
     text = "\n".join(console)
 
     failures: list[str] = []
@@ -94,13 +92,37 @@ def main() -> int:
             failures.append(f"the character did not walk 120 pixels on key input: {walked and walked[1]}")
     else:
         failures.append("key input did not reach the game")
+    effects = re.search(r'WEB2D_PIXELS effects (\{.*?\})"', text)
+    if effects:
+        ball, floor, corner = json.loads(effects[1])["colors"]
+        if not near(ball, (0, 128, 0)) or not near(floor, (128, 0, 0)) or corner[2] < 60:
+            failures.append(f"2D effects did not tint, blur, glow, shade and swap the colors of the view: {ball}, {floor}, {corner}")
+    else:
+        failures.append("the 2D world with effects was never drawn")
+    return failures, console
 
-    if failures:
-        for failure in failures:
-            print("FAIL:", failure)
-        print("--- browser console ---")
-        print("\n".join(console[-60:]))
+
+def main() -> int:
+    browser = find_chromium()
+    if not browser:
+        print("SKIP web_export_2d_smoke: no Chromium-based browser found")
+        return 0
+    if not has_web_client():
+        print("SKIP web_export_2d_smoke: no web client build (bash tools/build_wasm.sh client)")
+        return 0
+    if error := run_fixture("web_export_2d_fixture", OUTPUT, "WEB2D_FIXTURE_DONE"):
+        print("FAIL: export fixture failed")
+        print(error)
         return 1
+
+    for ratio in PIXEL_RATIOS:
+        failures, console = check(browser, ratio)
+        if failures:
+            for failure in failures:
+                print(f"FAIL at pixel ratio {ratio}:", failure)
+            print("--- browser console ---")
+            print("\n".join(console[-60:]))
+            return 1
     shutil.rmtree(OUTPUT, ignore_errors=True)
     print("web_export_2d_smoke: OK")
     return 0

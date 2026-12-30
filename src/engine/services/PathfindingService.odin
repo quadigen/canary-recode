@@ -66,7 +66,13 @@ Pathfinding_Mesh_Input :: struct {
 	verts:           [dynamic]f32,
 	tris:            [dynamic]i32,
 	truncated_parts: int,
+	terrain_verts:   int,
+	terrain_tris:    int,
 }
+
+// Navmesh cells across a level with terrain, before the cells are made larger to keep
+// the build time and memory bounded. 2048 x 2048 studs still gets one stud cells.
+PATHFINDING_TERRAIN_CELL_BUDGET :: f64(2048 * 2048)
 
 
 PATHFINDING_TRIANGLE_CHUNK :: i32(256)
@@ -170,6 +176,79 @@ pathfinding_navigation_excluded :: proc(object: ^classes.Object) -> bool {
 	return false
 }
 
+pathfinding_terrain :: proc(registry: ^Registry) -> ^Terrain {
+	descriptor := Find_Service(registry, "Terrain")
+	if descriptor == nil || descriptor.object == nil || descriptor.object.destroyed {return nil}
+	if pathfinding_navigation_excluded(descriptor.object) {return nil}
+	return cast(^Terrain)descriptor.object
+}
+
+// Streamed terrain can load for thousands of studs, so only the part that also has
+// collision takes part in navigation.
+pathfinding_terrain_chunk_included :: proc(terrain: ^Terrain, key: Terrain_Chunk_Key) -> bool {
+	if terrain.stream == nil {return true}
+	return terrain_stream_chunk_distance(terrain, key) <= terrain.stream.config.collision_radius
+}
+
+pathfinding_append_terrain_geometry :: proc(terrain: ^Terrain, input: ^Pathfinding_Mesh_Input) {
+	if terrain == nil {return}
+	vertex_data: [dynamic]f32
+	indices: [dynamic]u16
+	defer delete(vertex_data)
+	defer delete(indices)
+	for key, chunk in terrain.chunks {
+		if chunk == nil || !pathfinding_terrain_chunk_included(terrain, key) {continue}
+		clear(&vertex_data)
+		clear(&indices)
+		if !Terrain_Build_Chunk_Mesh(terrain, key, &vertex_data, nil, &indices) {continue}
+		base := i32(len(input.verts) / 3)
+		for i := 0; i < len(vertex_data); i += 8 {
+			append(&input.verts, vertex_data[i], vertex_data[i + 1], vertex_data[i + 2])
+		}
+		for index in indices {append(&input.tris, base + i32(index))}
+	}
+}
+
+pathfinding_hash_terrain :: proc(terrain: ^Terrain, hash: ^Pathfinding_Hash) {
+	if terrain == nil {return}
+	version := terrain.geometry_version
+	pathfinding_hash_raw(hash, &version)
+	pathfinding_hash_f32(hash, terrain.voxel_size)
+	if terrain.stream == nil {return}
+	// The included chunks follow the players, and a map has no fixed order.
+	included: u64
+	for key, chunk in terrain.chunks {
+		if chunk == nil || !pathfinding_terrain_chunk_included(terrain, key) {continue}
+		local := key
+		chunk_hash := Pathfinding_Hash {
+			state = PATHFINDING_FNV_OFFSET,
+		}
+		pathfinding_hash_raw(&chunk_hash, &local)
+		included += chunk_hash.state
+	}
+	pathfinding_hash_raw(hash, &included)
+}
+
+pathfinding_cell_size :: proc(input: ^Pathfinding_Mesh_Input) -> f32 {
+	if len(input.tris) == input.terrain_tris {return 1}
+	low := [2]f32{max(f32), max(f32)}
+	high := [2]f32{min(f32), min(f32)}
+	for i := 0; i < len(input.verts); i += 3 {
+		low = {min(low.x, input.verts[i]), min(low.y, input.verts[i + 2])}
+		high = {max(high.x, input.verts[i]), max(high.y, input.verts[i + 2])}
+	}
+	area := f64(high.x - low.x) * f64(high.y - low.y)
+	return f32(max(math.sqrt(area / PATHFINDING_TERRAIN_CELL_BUDGET), 1))
+}
+
+// How far the ground may rise from one cell to the next. A walking agent needs the rise of
+// the steepest slope it may walk, or every slope is cut into unconnected ledges.
+pathfinding_max_climb :: proc(can_jump: bool, max_slope, cell_size: f32) -> f32 {
+	slope := math.to_radians(clamp(max_slope, 0, 80))
+	walk := clamp(math.ceil(math.tan(slope) * cell_size), 2, 7)
+	return can_jump ? 7 : walk
+}
+
 pathfinding_walk_parts :: proc(
 	object: ^classes.Object,
 	physics: ^Physics,
@@ -205,6 +284,7 @@ pathfinding_walk_parts :: proc(
 pathfinding_collect_geometry :: proc(
 	workspace: ^Workspace,
 	physics: ^Physics,
+	terrain: ^Terrain,
 ) -> Pathfinding_Mesh_Input {
 	input := Pathfinding_Mesh_Input {
 		verts = make([dynamic]f32, 0, 512),
@@ -216,6 +296,9 @@ pathfinding_collect_geometry :: proc(
 	}
 
 	pathfinding_walk_parts(&workspace.object, physics, &input)
+	input.terrain_verts = len(input.verts)
+	input.terrain_tris = len(input.tris)
+	pathfinding_append_terrain_geometry(terrain, &input)
 	return input
 }
 
@@ -328,7 +411,7 @@ pathfinding_fingerprint_geometry :: proc(object: ^classes.Object, hash: ^Pathfin
 }
 
 
-pathfinding_geometry_fingerprint :: proc(workspace: ^Workspace) -> u64 {
+pathfinding_geometry_fingerprint :: proc(workspace: ^Workspace, terrain: ^Terrain) -> u64 {
 	hash := Pathfinding_Hash {
 		state = PATHFINDING_FNV_OFFSET,
 	}
@@ -338,6 +421,7 @@ pathfinding_geometry_fingerprint :: proc(workspace: ^Workspace) -> u64 {
 	}
 
 	pathfinding_fingerprint_geometry(&workspace.object, &hash)
+	pathfinding_hash_terrain(terrain, &hash)
 	return hash.state
 }
 
@@ -377,7 +461,8 @@ pathfinding_rebuild_navigation :: proc(
 
 	physics := cast(^Physics)Ensure_Service(service.data_model.registry, "Physics")
 
-	input := pathfinding_collect_geometry(world, physics)
+	terrain := pathfinding_terrain(service.data_model.registry)
+	input := pathfinding_collect_geometry(world, physics, terrain)
 	defer delete(input.verts)
 	defer delete(input.tris)
 
@@ -398,10 +483,10 @@ pathfinding_rebuild_navigation :: proc(
 
 	config.agentRadius = agent_radius
 	config.agentHeight = agent_height
-	config.agentMaxClimb = agent_can_jump ? 7.0 : 0.0
-	config.cellSize = 1.0
+	config.cellSize = pathfinding_cell_size(&input)
 	config.cellHeight = 1.0
 	config.agentMaxSlope = service.max_slope
+	config.agentMaxClimb = pathfinding_max_climb(agent_can_jump, service.max_slope, config.cellSize)
 
 	nav_mesh: kineffi.RCN_NavMeshRef
 	build := kineffi.RCN_BuildNavMesh(
@@ -412,6 +497,24 @@ pathfinding_rebuild_navigation :: proc(
 		&config,
 		&nav_mesh,
 	)
+
+	// Terrain too large or detailed for one navmesh must not take the parts down with it.
+	if build != kineffi.RCN_Error_None &&
+	   input.terrain_tris >= 3 &&
+	   input.terrain_tris < len(input.tris) {
+		fmt.eprintln(
+			"[PathfindingService] The navmesh could not be built with the terrain in it, so paths only cover parts.",
+		)
+		config.cellSize = 1.0
+		build = kineffi.RCN_BuildNavMesh(
+			&input.verts[0],
+			i32(input.terrain_verts / 3),
+			&input.tris[0],
+			i32(input.terrain_tris / 3),
+			&config,
+			&nav_mesh,
+		)
+	}
 
 	if build == kineffi.RCN_Error_None && nav_mesh != nil {
 		service.nav_mesh = nav_mesh
@@ -424,7 +527,7 @@ pathfinding_rebuild_navigation :: proc(
 		if service.built {
 
 
-			service.built_fingerprint = pathfinding_geometry_fingerprint(world)
+			service.built_fingerprint = pathfinding_geometry_fingerprint(world, terrain)
 			service.last_rebuild = time.now()
 
 			if service.rebuild_interval <= 0 {
@@ -467,7 +570,8 @@ pathfinding_ensure_navigation :: proc(
 		return true
 	}
 
-	if pathfinding_geometry_fingerprint(world) == service.built_fingerprint {
+	terrain := pathfinding_terrain(service.data_model.registry)
+	if pathfinding_geometry_fingerprint(world, terrain) == service.built_fingerprint {
 		return true
 	}
 
@@ -759,7 +863,9 @@ pathfinding_read_agent_params :: proc(L: ^vm.State, path: ^Path, index: int) {
 	path.agent_can_climb = PATHFINDING_DEFAULT_AGENT_CAN_CLIMB
 	path.waypoint_spacing = PATHFINDING_DEFAULT_WAYPOINT_SPACING
 
-	if !vm.IsTable(L, index) {
+	// FindPathAsync and its variants take no agent table and pass 0, which is not a
+	// valid stack index.
+	if index <= 0 || !vm.IsTable(L, index) {
 		return
 	}
 
@@ -1048,7 +1154,7 @@ path_namecall :: proc(
 
 				state := path_signal_state(path)
 				if state != nil && path.blocked_signal != nil {
-					vm.PushInteger(state, i64(blocked))
+					vm.PushNumber(state, f64(blocked))
 					signals.Signal_Fire_Arguments(
 						state,
 						path.blocked_signal,
@@ -1065,7 +1171,7 @@ path_namecall :: proc(
 
 			state := path_signal_state(path)
 			if state != nil && path.unblocked_signal != nil {
-				vm.PushInteger(state, i64(unblocked))
+				vm.PushNumber(state, f64(unblocked))
 				signals.Signal_Fire_Arguments(state, path.unblocked_signal, vm.StackTop(state), 1)
 				vm.Pop(state, 1)
 			}

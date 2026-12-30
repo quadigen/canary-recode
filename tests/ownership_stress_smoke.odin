@@ -3,6 +3,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 CLIENT_COUNT :: 5
 OWNERSHIP_STRESS_PORT :: 39238
@@ -24,6 +25,8 @@ stress_step :: proc(
 	frames: int,
 ) {
 	for _ in 0 ..< frames {
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		for i in 0 ..< len(clients) {
 			engine_runtime.Environment_Render_Step(&clients[i], &client_vms[i], 1.0 / 60.0)

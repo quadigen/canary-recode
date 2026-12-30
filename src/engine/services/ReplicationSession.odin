@@ -456,6 +456,7 @@ replication_reset_peer_streams :: proc(connection: ^Replication_Peer, holding: m
 	replication_clear_metadata_send(&connection.metadata_send)
 	clear(&connection.join_batch)
 	connection.gravity_sent = false
+	connection.last_dimension = .D3
 	connection.ownership_policy_sent = false
 	connection.character_settings_sent = false
 	connection.bytes_this_tick = 0

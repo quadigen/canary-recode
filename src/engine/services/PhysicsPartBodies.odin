@@ -506,6 +506,13 @@ physics_raise_weld_neighbor_speed_limits :: proc(
 	}
 }
 
+// PhysicsModel.MaxLinearVelocity caps every body in the model, so a scripted
+// velocity must not raise the limit past it.
+physics_body_has_speed_cap :: proc(object: ^classes.Object) -> bool {
+	model := classes.PhysicsModel_For(object)
+	return model != nil && model.max_linear_velocity > 0
+}
+
 physics_body_speed_limit :: proc(object: ^classes.Object) -> f32 {
 	if model := classes.PhysicsModel_For(object); model != nil && model.max_linear_velocity > 0 {
 		return model.max_linear_velocity
@@ -543,7 +550,9 @@ physics_body_speed_limit :: proc(object: ^classes.Object) -> f32 {
 physics_update_body_speed_limit :: proc(service: ^Physics, body: ^Physics_Body) {
 	if service == nil || body == nil || body.motion_properties == nil {return}
 	limit := physics_body_speed_limit(body.object)
-	if body.speed_limit_floor > limit {limit = body.speed_limit_floor}
+	if body.speed_limit_floor > limit && !physics_body_has_speed_cap(body.object) {
+		limit = body.speed_limit_floor
+	}
 	if limit == body.max_linear_velocity {return}
 	kineffi.JPH_MotionProperties_SetMaxLinearVelocity(body.motion_properties, limit)
 	body.max_linear_velocity = limit

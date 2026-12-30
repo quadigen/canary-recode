@@ -185,6 +185,9 @@ Object :: struct {
 	security_requirement: vm.Security_Requirement,
 	sandboxed:            bool,
 	lua_ref:              i32,
+	handle_binding:       ^vm.Userdata_Binding,
+	actor_handles:        bool,
+	collectable:          int,
 	destroyed:            bool,
 	archivable:           bool,
 	editor_scene_helper:  bool,
@@ -756,6 +759,8 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 	Hierarchy_Structure_Touched()
 	Render_Static_Structure_Changed(self, self.parent, nil)
 	Object_Fire_Destroying(self)
+	// The handlers of a destroyed script stop now, and not when the object is freed.
+	if Script_Is_Script(self) {signals.End_Script_Run(Script_Common_Of(self).script_run)}
 	if Is_A_Class(self, &EditableImage_Class) {
 		editable_image_detach_consumers(cast(^EditableImage)self)
 	}
@@ -778,12 +783,20 @@ Destroy_Hierarchy :: proc(self: ^Object) {
 	}
 	Set_Parent(self, nil)
 
+	if L != nil && push_collectable_handle(L, self) {
+		vm.DetachUserdata(L, -1)
+		vm.Pop(L)
+		self.collectable = 0
+	}
 	if self.lua_ref > 0 && L != nil {
 		vm.PushRegistryReference(L, self.lua_ref)
 		vm.DetachUserdata(L, -1)
 		vm.Pop(L)
 		vm.ReleaseValue(L, self.lua_ref)
 		self.lua_ref = -1
+	}
+	if self.actor_handles && registry != nil && registry.actor_handles_detach != nil {
+		registry.actor_handles_detach(registry.actor_handles_ctx, self)
 	}
 
 	if registry != nil {
@@ -898,12 +911,85 @@ Object_Is_Accessible :: proc(L: ^vm.State, object: ^Object) -> bool {
 	return true
 }
 
+// An instance normally keeps its own script handle alive until Destroy. A collectable one doesn't:
+// once no script refers to it, the garbage collector takes the handle and the instance is destroyed.
+Object_Make_Collectable :: proc(L: ^vm.State, object: ^Object) {
+	registry := object.signal_registry
+	if registry == nil || object.collectable != 0 || object.destroyed || object.lua_ref <= 0 {return}
+	if registry.collectable_handles_ref <= 0 {
+		vm.NewTable(L)
+		vm.NewTable(L)
+		vm.PushString(L, "v")
+		vm.SetField(L, -2, "__mode")
+		_ = vm.SetMetatable(L, -2)
+		registry.collectable_handles_ref = vm.RetainValue(L)
+		vm.Pop(L)
+	}
+	registry.collectable_handle_count += 1
+	object.collectable = registry.collectable_handle_count
+	vm.PushRegistryReference(L, registry.collectable_handles_ref)
+	vm.PushRegistryReference(L, object.lua_ref)
+	vm.RawSetIndex(L, -2, object.collectable)
+	vm.Pop(L)
+	vm.ReleaseValue(L, object.lua_ref)
+	object.lua_ref = -1
+}
+
+Object_Keep_Alive :: proc(L: ^vm.State, object: ^Object) {
+	if !push_collectable_handle(L, object) {return}
+	object.lua_ref = vm.RetainValue(L)
+	object.collectable = 0
+	vm.Pop(L)
+}
+
+@(private)
+push_collectable_handle :: proc(L: ^vm.State, object: ^Object) -> bool {
+	registry := object.signal_registry
+	if object.collectable == 0 || registry == nil {return false}
+	vm.PushRegistryReference(L, registry.collectable_handles_ref)
+	vm.RawGetIndex(L, -1, object.collectable)
+	vm.Remove(L, -2)
+	if vm.IsNil(L, -1) {
+		vm.Pop(L)
+		return false
+	}
+	return true
+}
+
 Push_Object :: proc(L: ^vm.State, object: ^Object) {
+	if host := vm.ActorHost(L); host != nil {
+		if object == nil || object.destroyed || !Object_Is_Accessible(L, object) {
+			vm.PushNil(L)
+			return
+		}
+		host.push_object(host, L, object)
+		return
+	}
+	if object != nil && object.collectable != 0 && Object_Is_Accessible(L, object) {
+		if push_collectable_handle(L, object) {return}
+	}
 	if object == nil || object.lua_ref <= 0 || !Object_Is_Accessible(L, object) {
 		vm.PushNil(L)
 		return
 	}
 	vm.PushRegistryReference(L, object.lua_ref)
+}
+
+push_attribute_value :: proc(L: ^vm.State, reference: i32) {
+	if host := vm.ActorHost(L); host != nil {
+		host.push_reference(host, L, reference)
+		return
+	}
+	vm.PushRegistryReference(L, reference)
+}
+
+// Pushes the main VM's handle without asking whether the thread may see the instance.
+Push_Main_Handle :: proc(L: ^vm.State, object: ^Object) -> bool {
+	if object == nil {return false}
+	if object.collectable != 0 && push_collectable_handle(L, object) {return true}
+	if object.lua_ref <= 0 {return false}
+	vm.PushRegistryReference(L, object.lua_ref)
+	return true
 }
 
 object_from_argument :: proc(L: ^vm.State, index: int) -> ^Object {
@@ -1182,8 +1268,9 @@ Object_Set_Property :: proc(
 		item := enums.Arg_Item(L, value_index, descriptor.registry.enums, "ReplicationMode")
 		object.replication_mode = enums.ReplicationMode(item.value)
 	case "ReplicationGroup":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(object.replication_group)
-		object.replication_group = strings.clone(vm.ArgString(L, value_index))
+		object.replication_group = replacement
 	case "Parent":
 		if vm.IsNil(L, value_index) {
 			Set_Parent(object, nil)
@@ -1638,6 +1725,20 @@ remap_cloned_instance_refs :: proc(
 				beam.attachment1 = endpoint
 			}
 		}
+		if original.class == &Animation_Class {
+			animation := cast(^Animation)copy
+			if sequence := clones[animation.sequence]; sequence != nil {animation.sequence = sequence}
+		}
+		// A copied rig plays on its own mesh.
+		if original.class == &Animator_Class {
+			animator := cast(^Animator)copy
+			if mesh := clones[animator.mesh_part]; mesh != nil {animator.mesh_part = mesh}
+		}
+		if original.class == &AnimationController_Class {
+			controller := cast(^AnimationController)copy
+			controller.mesh_part = (cast(^AnimationController)original).mesh_part
+			if mesh := clones[controller.mesh_part]; mesh != nil {controller.mesh_part = mesh}
+		}
 		if original.class == &BillboardGui_Class {
 			g := cast(^BillboardGui)copy
 			if endpoint := clones[g.adornee]; endpoint != nil {g.adornee = endpoint}
@@ -1735,7 +1836,9 @@ append_class_properties :: proc(
 		return
 	}
 
+	custom := Custom_Class_Of_Info(class)
 	for property in descriptor.properties {
+		if custom != nil && custom_property_is_private(custom, property) {continue}
 		vm.PushString(L, property)
 		vm.SetArrayValue(L, -2, index^)
 		index^ += 1
@@ -2004,13 +2107,13 @@ Object_Namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		if index < 0 {
 			vm.PushNil(L)
 		} else {
-			vm.PushRegistryReference(L, object.attributes[index].value_ref)
+			push_attribute_value(L, object.attributes[index].value_ref)
 		}
 		return 1, true
 	case "GetAttributes":
 		vm.NewTable(L, 0, len(object.attributes))
 		for attribute in object.attributes {
-			vm.PushRegistryReference(L, attribute.value_ref)
+			push_attribute_value(L, attribute.value_ref)
 			vm.SetField(L, -2, attribute.name)
 		}
 		return 1, true

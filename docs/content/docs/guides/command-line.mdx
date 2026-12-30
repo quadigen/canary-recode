@@ -1,0 +1,180 @@
+---
+title: Command Line
+description: Host, build, inspect and script Kinemium games from a terminal or a build server.
+---
+
+Kinemium can do its work without the editor. Run `kinemium --help` to see every command and flag, or `kinemium help <command>` for one command. On Linux and macOS, start it as `./kinemium` from its folder.
+
+| Command | What it does |
+| --- | --- |
+| `kinemium run <game>` | Plays a game without a network. |
+| `kinemium serve <game>` | Hosts a game without a window. |
+| `kinemium playtest <game>` | Tests a game alone or with several clients. |
+| `kinemium connect 203.0.113.5:1234` | Joins a server. |
+| `kinemium edit <project folder>` | Opens a project the editor already knows. |
+| `kinemium export <game>` | Builds a game for players. |
+| `kinemium exec script.luau [game]` | Runs a script, then exits. |
+| `kinemium info <game>` | Checks that a game loads and describes it. |
+| `kinemium extension <command>` | [Manages native extensions](#manage-native-extensions). |
+
+A game is a `.kine` file or a [project folder](#use-a-project-folder). `export`, `exec` and `info` never open a window. The commands don't exist in exported games, so players can't use them there.
+
+## Use a project folder
+
+Give any command the project folder instead of a `.kine` file:
+
+```sh
+kinemium playtest "My Game"
+kinemium export "My Game" --platform windows --output builds
+```
+
+Kinemium loads the project's last save, then brings in the [script files](/docs/editor/script-editor#scripts-live-in-files) from every scene. Scripts you edited, added or deleted outside the editor are up to date without opening it. This happens once, when the command starts, so start it again after changing a file.
+
+- **Your project isn't changed.** The commands only read it. The editor syncs the files itself the next time you open the project.
+- **Other changes need a save.** Parts, UI and settings come from the last save in the editor.
+- **Files win.** If a script changed both on disk and in the saved game, the file is used.
+- **Paused or disabled sync is respected.** The commands then use the saved scripts and say so. Add `--no-sync` to do this yourself.
+
+If the project uses [native extensions](/docs/native-sdk/native-plugins), the ones you approved on this computer load as usual. If one is missing or not approved, the command stops and prints the `kinemium extension` command that fixes it. Add `--no-native-extensions` to continue without them; objects that come from an extension are then plain Folders.
+
+If the files can't be synced, for example because `default.project.json` isn't valid, the command prints the reason and exits with 1.
+
+## Playtest
+
+```sh
+kinemium playtest "My Game"
+kinemium playtest "My Game" --clients 2
+```
+
+The first command lets you play alone. The second starts a server and two clients on your computer; you can have up to eight. Closing every client stops the server, and Ctrl+C stops everything. Add `--window` to see the server's window, or `--headless` to hide them all.
+
+A playtest starts with the project's Game Settings and native extensions, as it does in the editor. Flags such as `--quality low` or `--scene Arena` override them. The server uses port 1234 unless you pass `--port`.
+
+## Host a game
+
+```sh
+kinemium serve game.kine --address 0.0.0.0 --port 7777
+```
+
+Without `--address` and `--port`, the server listens on `0.0.0.0:1234`. Press Ctrl+C to stop it; it runs your [`BindToClose`](/docs/guides/sessions-and-hosting#shutting-a-server-down) callbacks first.
+
+## Export a game
+
+```sh
+kinemium export game.kine --platform windows --platform linux --output builds --name MyGame
+```
+
+With more than one platform, each gets its own folder inside `--output`. Platforms are `windows`, `linux`, `linux-arm64`, `macos` (Apple Silicon), `macos-x86_64`, `web` and `android`. Without `--platform`, the game is built for the machine you are on.
+
+For a multiplayer game, choose what to build and where clients connect:
+
+```sh
+kinemium export game.kine --target both --address play.example.com --port 7777
+```
+
+`--target` is `singleplayer` (the default), `server`, `client` or `both`. Graphics, window, audio and physics flags such as `--quality high` or `--max-fps 60` become the build's defaults. Kinemium downloads the runtime for each platform the first time you need it. See [Exporting Games](/docs/guides/exporting-games) for what the other options mean.
+
+Kinemium checks that every native extension supports each platform before it builds anything.
+
+## Manage native extensions
+
+`kinemium extension` uses the same installed extensions, settings and approvals as the editor. It never runs an extension's code.
+
+```sh
+kinemium extension search csharp
+kinemium extension add "My Game" extension.zip
+kinemium extension list "My Game"
+```
+
+| Command | What it does |
+| --- | --- |
+| `list [project]` | Lists installed extensions, or a project's extensions and whether they can run. |
+| `info <id or ZIP>` | Shows an extension's permissions, classes, platforms and hash. |
+| `search [text]` | Searches the marketplace. |
+| `install <ZIP or owner/name>` | Installs an extension on this computer. Add `@1.2.0` for a specific version. |
+| `uninstall <id>` | Removes it, with its settings and approvals. |
+| `update [id]` | Installs newer marketplace versions. `--check` only reports them. |
+| `add <project> <id, ZIP or owner/name>` | Installs an extension if needed, asks for your approval and turns it on. |
+| `remove <project> <id>` | Turns it off in a project. |
+| `approve <project> [id]` | Approves extensions that are new or whose files changed. |
+| `restore <project>` | Installs every extension a project uses. |
+| `settings <id> [key] [value]` | Shows or changes an extension's settings. |
+
+`list`, `info`, `search`, `settings` and `update --check` print JSON with `--json`.
+
+An extension can have full access to your account's files and network, so approve only ones you trust. Approvals belong to your computer: a project you copy or clone can't approve its own extensions. Without a terminal to ask in, `add` and `approve` stop unless you pass `--yes`.
+
+### Get the same files everywhere
+
+Turning an extension on records its version and SHA-256 hash in `.kinemium/native-extensions.json`. Commit that file. On another computer, install the same extensions with:
+
+```sh
+kinemium extension restore "My Game"
+```
+
+`restore` refuses files that differ from the recorded ones. An extension that you added from a ZIP isn't in the marketplace, so tell `restore` where the ZIP is with `--from <folder>`.
+
+Marketplace downloads are checked against the hash the marketplace publishes. If there is none, the command refuses unless you pass `--allow-unverified`.
+
+## Run a script
+
+`exec` runs a Luau file with full access to the engine, so only run scripts you trust. This one adds a part to a game and saves the result:
+
+```lua
+local output = ...
+
+local part = Instance.new("Part")
+part.Name = "Marker"
+part.Parent = workspace
+
+game:GetService("ExportService"):ExportToFileSync(output)
+```
+
+```sh
+kinemium exec add-marker.luau game.kine -- changed.kine
+```
+
+Everything after `--` reaches the script as `...`. The script can yield, for example with `task.wait`. Changes stay in memory unless the script saves them.
+
+The game's own scripts don't run. Add `--play` to start the game first, for example to test it:
+
+```lua
+task.wait(2)
+assert(workspace:FindFirstChild("Boss"), "the boss didn't spawn")
+```
+
+```sh
+kinemium exec check-boss.luau game.kine --play --timeout 30
+```
+
+`--play` also takes the flags of `kinemium run`.
+
+To control a game that keeps running, pass `--script file.luau` to `run` or `serve` instead.
+
+## Use it in a build server
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | It worked. |
+| 1 | The game didn't load, an export failed, or the script raised an error or returned `false`. |
+| 2 | A command was used incorrectly. |
+| 124 | `--timeout` ran out. |
+| 130 | You stopped `exec` with Ctrl+C. |
+| Any other | The number the script returned. |
+
+This starts a game, lets it run for ten seconds and fails if it logged an error:
+
+```sh
+kinemium run game.kine --headless --exit-after 10 --fail-on-error
+```
+
+To test a project with players, use `kinemium playtest "My Game" --clients 2 --headless --exit-after 20 --fail-on-error`.
+
+If the project uses native extensions, install and approve them first. `--yes` approves exactly the files the project recorded:
+
+```sh
+kinemium extension restore "My Game" --from extensions --yes
+kinemium export "My Game" --platform linux --output builds
+```
+
+`kinemium info game.kine --json` prints the game's scenes, scripts and instance counts as JSON. Engine messages go to standard error, so you can pipe the output into another program.

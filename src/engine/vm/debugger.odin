@@ -3,6 +3,7 @@ package luau
 import tracy "../util/odin-tracy"
 import "core:fmt"
 import "core:strings"
+import "core:sync"
 import luauh "luauh"
 
 
@@ -46,6 +47,9 @@ Debugger :: struct {
 	closures:    [dynamic]Debug_Closure,
 	breakpoints: [dynamic]Debug_Breakpoint,
 	threads:     [dynamic]Debug_Thread,
+	// The VMs of the Actors, which share the switch, the breakpoints and the thread ids.
+	linked:      [dynamic]^State,
+	parent:      ^Debugger,
 }
 
 debugger_for :: proc(L: ^State) -> ^Debugger {
@@ -61,8 +65,9 @@ debugger_thread :: proc(debugger: ^Debugger, L: ^State, create := false) -> ^Deb
 		if item.thread == L {return &item}
 	}
 	if !create {return nil}
-	debugger.next_id += 1
-	append(&debugger.threads, Debug_Thread{id = debugger.next_id, thread = L})
+	ids := debugger.parent != nil ? debugger.parent : debugger
+	id := sync.atomic_add(&ids.next_id, 1) + 1
+	append(&debugger.threads, Debug_Thread{id = id, thread = L})
 	return &debugger.threads[len(debugger.threads) - 1]
 }
 
@@ -161,12 +166,34 @@ Debugger_Shutdown :: proc(L: ^State) {
 		delete(item.source)
 	}
 	delete(dbg.threads)
+	delete(dbg.linked)
 	free(dbg)
+}
+
+Debugger_Link :: proc(root, L: ^State) {
+	parent, child := debugger_for(root), debugger_for(L)
+	if parent == nil || child == nil {return}
+	append(&parent.linked, L)
+	child.parent = parent
+	child.enabled = parent.enabled
+	for bp in parent.breakpoints {
+		append(&child.breakpoints, Debug_Breakpoint{source = strings.clone(bp.source), line = bp.line})
+	}
+}
+
+Debugger_Unlink :: proc(root, L: ^State) {
+	if root == nil {return}
+	parent := debugger_for(root)
+	if parent == nil {return}
+	for linked, index in parent.linked {
+		if linked == L {ordered_remove(&parent.linked, index); return}
+	}
 }
 
 Debugger_Enable :: proc(L: ^State, enabled: bool) -> bool {
 	dbg := debugger_for(L)
 	if dbg == nil {return false}
+	for linked in dbg.linked {_ = Debugger_Enable(linked, enabled)}
 	dbg.enabled = enabled
 	if !enabled {
 		for &item in dbg.threads {
@@ -190,6 +217,7 @@ Debugger_Enabled :: proc(L: ^State) -> bool {
 Debugger_SetBreakpoint :: proc(L: ^State, source: string, line: i32, enabled: bool) -> bool {
 	dbg := debugger_for(L)
 	if dbg == nil || source == "" || line < 1 || line > 1_000_000 {return false}
+	for linked in dbg.linked {_ = Debugger_SetBreakpoint(linked, source, line, enabled)}
 	for bp, index in dbg.breakpoints {
 		if bp.source != source || bp.line != line {continue}
 		if !enabled {
@@ -267,6 +295,9 @@ Debugger_ThreadByID :: proc(L: ^State, id: u64) -> ^State {
 	for item in dbg.threads {
 		if item.id == id {return item.thread}
 	}
+	for linked in dbg.linked {
+		if thread := Debugger_ThreadByID(linked, id); thread != nil {return thread}
+	}
 	return nil
 }
 
@@ -282,6 +313,11 @@ Debugger_PausedThreads :: proc(L: ^State) -> []^State {
 	if dbg == nil {return nil}
 	for item in dbg.threads {
 		if item.paused {append(&result, item.thread)}
+	}
+	for linked in dbg.linked {
+		paused := Debugger_PausedThreads(linked)
+		append(&result, ..paused)
+		delete(paused)
 	}
 	return result[:]
 }

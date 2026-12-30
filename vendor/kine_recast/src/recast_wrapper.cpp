@@ -213,9 +213,10 @@ int RCN_BuildNavMesh(
 
     rcCalcGridSize(rc.bmin, rc.bmax, rc.cs, &rc.width, &rc.height);
 
-    // The border keeps walkable area from touching the edge of the field, which
-    // is what stops agents from clipping through the boundary of the level.
-    rc.borderSize = rc.walkableRadius + 3;
+    // A border is only for joining tiles. Recast cuts it off again and moves the
+    // origin of the result by its width, which would put this single mesh several
+    // units off. Eroding by the agent radius already keeps agents off the edges.
+    rc.borderSize = 0;
 
     if (rc.width <= 0 || rc.height <= 0) {
         return RCN_Error_InvalidArgument;
@@ -514,8 +515,10 @@ int RCN_FindPath(
 
     // Project both endpoints onto the mesh. A path request usually starts from a
     // position that is slightly off the surface (an agent's feet, say), and
-    // Detour needs polygon references rather than raw points.
-    const float halfExtents[3] = { 2.0f, 4.0f, 2.0f };
+    // Detour needs polygon references rather than raw points. Polygons are matched
+    // by their flat outline, which can lie a full climb (7 for a jumping agent)
+    // below the surface point on a ledge, so the vertical reach has to exceed that.
+    const float halfExtents[3] = { 2.0f, 8.0f, 2.0f };
 
     dtPolyRef startRef = 0;
     dtPolyRef endRef = 0;

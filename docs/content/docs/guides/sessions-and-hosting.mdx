@@ -102,6 +102,8 @@ When a headless server receives Ctrl+C or a `SIGTERM` (for example from a hostin
 
 To close a running server from a script, call `ReplicatorService:Shutdown(reason)`. It disconnects every player with the `ServerShutdown` code and the given reason. It doesn't run `BindToClose` callbacks, so save any data first.
 
+To run a server in a container, see [Docker](/docs/guides/docker).
+
 ## Connection quality
 
 `ReplicatorService:GetConnectionStats(player)` returns live statistics for one connection. On the server, pass the player. On a client, call it without arguments to read the connection to the server. It returns nil when there's no connection.

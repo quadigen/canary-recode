@@ -4,6 +4,7 @@ import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run :: proc(v: ^vm.VM, source: string) {
 	ok, err := vm.RunInternal(v, source, "editor_pivot_smoke")
@@ -20,6 +21,8 @@ step :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, sv, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, cv, 1.0 / 60.0)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 	}
 }
 

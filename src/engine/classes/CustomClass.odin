@@ -29,6 +29,7 @@ Custom_Property :: struct {
 	type_name:    string,
 	class_filter: string,
 	replicate:    bool,
+	private:      bool,
 	default_ref:  i32,
 }
 
@@ -113,6 +114,62 @@ custom_find_property :: proc(object: ^Object, key: string) -> ^Custom_Property {
 		}
 	}
 	return nil
+}
+
+custom_find_private :: proc(object: ^Object, key: string) -> ^Custom_Class {
+	if custom_classes == nil {return nil}
+	for info := object.class; info != nil; info = info.parent {
+		custom := Custom_Class_Of_Info(info)
+		if custom == nil {continue}
+		for &entry in custom.properties {
+			if entry.name == key {return custom if entry.private else nil}
+		}
+	}
+	return nil
+}
+
+custom_property_is_private :: proc(custom: ^Custom_Class, name: string) -> bool {
+	for &entry in custom.properties {
+		if entry.name == name {return entry.private}
+	}
+	return false
+}
+
+custom_private_denied :: proc(L: ^vm.State, object: ^Object, key: string) -> ^Custom_Class {
+	owner := custom_find_private(object, key)
+	if owner == nil || vm.CapabilitiesRevoked(owner.capabilities) {return owner}
+	for ref in owner.hooks {
+		if ref <= 0 {continue}
+		vm.PushRegistryReference(L, ref)
+		inside := vm.CallerIsWithin(L, -1)
+		vm.Pop(L)
+		if inside {return nil}
+	}
+	if owner.methods_ref <= 0 {return owner}
+	inside := false
+	vm.PushRegistryReference(L, owner.methods_ref)
+	vm.PushNil(L)
+	for vm.Next(L, -2) {
+		inside = vm.CallerIsWithin(L, -1)
+		if inside {
+			vm.Pop(L, 2)
+			break
+		}
+		vm.Pop(L)
+	}
+	vm.Pop(L)
+	return nil if inside else owner
+}
+
+custom_raise_private :: proc(L: ^vm.State, owner: ^Custom_Class, key: string) {
+	_ = vm.RaiseError(
+		L,
+		fmt.tprintf(
+			"%s is a private property of %s; only its own methods and hooks can use it",
+			key,
+			owner.info.name,
+		),
+	)
 }
 
 custom_find_event :: proc(object: ^Object, key: string) -> ^Custom_Class {
@@ -297,7 +354,8 @@ custom_spec_matches :: proc(
 		if existing.name != incoming.name ||
 		   existing.type_name != incoming.type_name ||
 		   existing.class_filter != incoming.class_filter ||
-		   existing.replicate != incoming.replicate {return false}
+		   existing.replicate != incoming.replicate ||
+		   existing.private != incoming.private {return false}
 		vm.PushRegistryReference(L, existing.default_ref)
 		vm.PushRegistryReference(L, incoming.default_ref)
 		same := vm.ValuesEqual(L, -2, -1) || (vm.IsNil(L, -2) && vm.IsNil(L, -1))
@@ -772,6 +830,16 @@ Custom_Class_Serialized_Name :: proc(object: ^Object) -> (string, string) {
 	return object.class.name, ""
 }
 
+rebind_handles :: proc(
+	registry: ^Registry,
+	object: ^Object,
+	binding: ^vm.Userdata_Binding,
+) {
+	object.handle_binding = binding
+	if !object.actor_handles || registry.actor_handles_rebind == nil {return}
+	registry.actor_handles_rebind(registry.actor_handles_ctx, object)
+}
+
 Custom_Class_Adopt_Placeholders :: proc(registry: ^Registry, L: ^vm.State, custom: ^Custom_Class) {
 	adopt: [dynamic]^Object
 	defer delete(adopt)
@@ -794,6 +862,7 @@ Custom_Class_Adopt_Placeholders :: proc(registry: ^Registry, L: ^vm.State, custo
 			vm.RebindUserdata(L, -1, &custom.descriptor.binding)
 			vm.Pop(L)
 		}
+		rebind_handles(registry, object, &custom.descriptor.binding)
 		if object.imported_values != nil {
 			for &property in custom.properties {
 				ref, stored := object.imported_values^[property.name]
@@ -889,6 +958,7 @@ Custom_Class_Undefine :: proc(registry: ^Registry, L: ^vm.State, custom: ^Custom
 			vm.RebindUserdata(L, -1, &base.binding)
 			vm.Pop(L)
 		}
+		rebind_handles(registry, object, &base.binding)
 	}
 
 	for entry, index in registry.classes {
@@ -1163,6 +1233,9 @@ classes_define :: proc "c" (L: ^vm.State) -> i32 {
 				property.class_filter = strings.clone(filter)
 			}
 			vm.Pop(L)
+			if vm.GetField(L, -1, "Private") == .Boolean {property.private = vm.ArgBoolean(L, -1)}
+			vm.Pop(L)
+			property.replicate = !property.private
 			if vm.GetField(L, -1, "Replicate") ==
 			   .Boolean {property.replicate = vm.ArgBoolean(L, -1)}
 			vm.Pop(L)
@@ -1326,7 +1399,7 @@ Push_Custom_Class_Schema :: proc(L: ^vm.State, custom: ^Custom_Class) {
 	vm.SetField(L, -2, "Extends")
 	vm.NewTable(L, len(custom.properties), 0)
 	for &property, i in custom.properties {
-		vm.NewTable(L, 0, 5)
+		vm.NewTable(L, 0, 6)
 		vm.PushString(L, property.name)
 		vm.SetField(L, -2, "Name")
 		vm.PushString(L, property.type_name)
@@ -1337,6 +1410,8 @@ Push_Custom_Class_Schema :: proc(L: ^vm.State, custom: ^Custom_Class) {
 		}
 		vm.PushBoolean(L, property.replicate)
 		vm.SetField(L, -2, "Replicate")
+		vm.PushBoolean(L, property.private)
+		vm.SetField(L, -2, "Private")
 		vm.PushRegistryReference(L, property.default_ref)
 		vm.SetField(L, -2, "Default")
 		vm.RawSetIndex(L, -2, i + 1)
@@ -1448,9 +1523,39 @@ classes_fire :: proc "c" (L: ^vm.State) -> i32 {
 	return 0
 }
 
+classes_placeholder :: proc "c" (L: ^vm.State) -> i32 {
+	context = tracy.DefaultContext()
+	registry := cast(^Registry)vm.UpvaluePointer(L)
+	if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+		return vm.RaiseError(L, "Classes.placeholder is only available to the editor")
+	}
+	object := object_from_argument(L, 1)
+	if object == nil {return vm.RaiseError(L, "Classes.placeholder expects an instance")}
+	if !vm.IsNoneOrNil(L, 2) {
+		name := vm.ArgString(L, 2)
+		if !custom_valid_identifier(name) || Find_Class(registry, name) != nil {
+			return vm.RaiseError(L, fmt.tprintf("%q can't be used as a custom class name", name))
+		}
+		if Custom_Class_Of(object) != nil ||
+		   !custom_base_allowed(Find_Class(registry, object.class.name)) {
+			return vm.RaiseError(
+				L,
+				fmt.tprintf("a custom class can't extend %s", object.class.name),
+			)
+		}
+		Custom_Class_Mark_Placeholder(object, name)
+	}
+	if name, found := Custom_Class_Placeholder_Name(object); found {
+		vm.PushString(L, name)
+	} else {
+		vm.PushNil(L)
+	}
+	return 1
+}
+
 Install_Classes_Library :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	L := vm_state.L
-	vm.NewTable(L, 0, 5)
+	vm.NewTable(L, 0, 6)
 	vm.PushLightUserdata(L, registry)
 	vm.PushFunction(L, "Classes.define", classes_define, 1)
 	vm.SetField(L, -2, "define")
@@ -1466,6 +1571,9 @@ Install_Classes_Library :: proc(registry: ^Registry, vm_state: ^vm.VM) {
 	vm.PushLightUserdata(L, registry)
 	vm.PushFunction(L, "Classes.fire", classes_fire, 1)
 	vm.SetField(L, -2, "fire")
+	vm.PushLightUserdata(L, registry)
+	vm.PushFunction(L, "Classes.placeholder", classes_placeholder, 1)
+	vm.SetField(L, -2, "placeholder")
 	vm.SetReadOnly(L, -1)
 	vm.SetGlobalFromStack(vm_state, "Classes")
 }

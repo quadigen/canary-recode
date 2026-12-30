@@ -7,6 +7,7 @@ import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:sort"
 import "core:strings"
 
@@ -285,6 +286,10 @@ replication_schema :: proc(
 		if property == "Mass" &&
 		   descriptor != nil &&
 		   classes.Is_Class_A(descriptor.info, &classes.BasePart_Class) {continue}
+		if (property == "Mass" || property == "AssemblyMass") &&
+		   descriptor != nil &&
+		   classes.Is_Class_A(descriptor.info, &classes.Part2D_Class) {continue}
+		if property == "ShaderCompiled" || property == "ShaderError" {continue}
 
 		if class_name == "Camera" &&
 		   (property == "ViewportSize" || property == "DiagonalFieldOfView") {continue}
@@ -392,6 +397,9 @@ replication_schema :: proc(
 			}
 		}
 	}
+	if class_name == "Path2D" {
+		append(&schema.properties, strings.clone(REPLICATION_PATH_POINTS))
+	}
 	if len(schema.properties) == 0 {
 		delete(schema.class_name)
 		return nil
@@ -465,6 +473,9 @@ character_subtree_class :: proc(class_name: string) -> bool {
 }
 
 REPLICATION_WELD_POSE :: "WeldPose"
+// The control points of a Path2D are not a script property, so they travel as
+// the bytes of the point list.
+REPLICATION_PATH_POINTS :: "ControlPoints"
 
 replication_builtin_property :: proc(object: ^classes.Object, property: string) -> bool {
 	return(
@@ -881,19 +892,20 @@ replication_send_owned_state :: proc(
 	   (part.parent == nil || !classes.Is_A(part.parent, "CharacterModel")) {return false}
 	linear := classes.Part_Linear_Velocity(service.signal_registry, &part.object)
 	angular := classes.Part_Angular_Velocity(service.signal_registry, &part.object)
+	frame := simulation_shown_frame(simulation_of(service.data_model), part)
 	values := [18]f64 {
-		part.cframe.x,
-		part.cframe.y,
-		part.cframe.z,
-		part.cframe.r00,
-		part.cframe.r01,
-		part.cframe.r02,
-		part.cframe.r10,
-		part.cframe.r11,
-		part.cframe.r12,
-		part.cframe.r20,
-		part.cframe.r21,
-		part.cframe.r22,
+		frame.x,
+		frame.y,
+		frame.z,
+		frame.r00,
+		frame.r01,
+		frame.r02,
+		frame.r10,
+		frame.r11,
+		frame.r12,
+		frame.r20,
+		frame.r21,
+		frame.r22,
 		linear.x,
 		linear.y,
 		linear.z,
@@ -910,7 +922,8 @@ replication_send_owned_state :: proc(
 
 		if entity.owned_rest_upload_tick != 0 &&
 		   service.tick - entity.owned_rest_upload_tick < 15 &&
-		   entity.owned_rest_upload_hash == hash {return true}
+		   entity.owned_rest_upload_hash == hash &&
+		   entity.owned_rest_uploads >= 2 {return true}
 	} else {
 		entity.owned_rest_upload_tick = 0
 	}
@@ -937,6 +950,12 @@ replication_send_owned_state :: proc(
 		false,
 	) {return false}
 	if resting {
+		// Sent twice before it goes quiet: the server skips the first pose after a
+		// character stops riding the ground, and one packet can get lost.
+		if entity.owned_rest_upload_tick == 0 || entity.owned_rest_upload_hash != hash {
+			entity.owned_rest_uploads = 0
+		}
+		entity.owned_rest_uploads = min(entity.owned_rest_uploads + 1, 2)
 		entity.owned_rest_upload_tick = service.tick
 		entity.owned_rest_upload_hash = hash
 	}
@@ -1047,7 +1066,9 @@ replication_send_part_state :: proc(
 		   Replication_Capability_Compact_Physics) !=
 	   0 {
 		values: [15]f64
-		frame_values := replication_frame_values(part.cframe)
+		frame_values := replication_frame_values(
+			simulation_shown_frame(simulation_of(service.data_model), part),
+		)
 		copy(values[:12], frame_values[:])
 		values[12] = part.size.x
 		values[13] = part.size.y
@@ -1058,7 +1079,10 @@ replication_send_part_state :: proc(
 		if compact {bytes[0] = 3} else {resize(&bytes, start)}
 	}
 	if !compact {
-		replication_put_cframe(&bytes, part.cframe)
+		replication_put_cframe(
+			&bytes,
+			simulation_shown_frame(simulation_of(service.data_model), part),
+		)
 		replication_put_f64(&bytes, part.size.x)
 		replication_put_f64(&bytes, part.size.y)
 		replication_put_f64(&bytes, part.size.z)
@@ -1230,18 +1254,28 @@ replication_encode_pushed_property :: proc(
 			object.signal_registry.datatypes,
 			(cast(^classes.WeldConstraint)object).pose,
 		)
+	} else if object.class == &classes.Path2D_Class && property == REPLICATION_PATH_POINTS {
+		vm.PushBytes(L, slice.to_bytes(classes.Path2D_Control_Points(object)))
 	} else {
 		_ = vm.GetField(L, -1, property)
 	}
 	defer vm.Pop(L)
-	if object.class == &classes.ParticleEmitter_Class {
-		if binding := vm.UserdataBindingOf(L, -1);
-		   binding != nil && binding.name == "NumberRange" {
+	if object.class == &classes.ParticleEmitter_Class ||
+	   object.class == &classes.ParticleEmitter2D_Class {
+		binding := vm.UserdataBindingOf(L, -1)
+		if binding != nil && binding.name == "NumberRange" {
 			value := cast(^datatypes.NumberRange)vm.UserdataValue(L, -1)
 			append(bytes, 19)
 			replication_put_f32(bytes, value.Min)
 			replication_put_f32(bytes, value.Max)
 			return true
+		}
+		if binding != nil && binding.name == "Content" {
+			content := cast(^datatypes.Content)vm.UserdataValue(L, -1)
+			if content.object_id != 0 {return false}
+			vm.PushString(L, content.uri)
+			defer vm.Pop(L)
+			return replication_encode_value(L, -1, bytes, 0, connection)
 		}
 	}
 	return replication_encode_value(L, -1, bytes, 0, connection)
@@ -1906,6 +1940,7 @@ replication_sync :: proc(service: ^ReplicatorService) {
 	}
 
 	replication_send_gravity_updates(service)
+	replication_send_dimension_updates(service)
 	replication_forward_playtest_logs(service)
 	replication_send_character_settings(service)
 	replication_send_ownership_policy(service)

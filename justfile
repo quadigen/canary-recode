@@ -114,13 +114,17 @@ tests_services := '''
     part_body_churn_smoke
     part_nil_body_smoke
     physics_sleep_tuning_smoke
+    frame_rate_smoke
     physics_collider_smoke
+    physics_large_mesh_smoke
     capsule_part_smoke
     workspace_physics_smoke
     instanced_model_smoke
     scatter_model_smoke
     replication_scatter_model_smoke
     world2d_smoke
+    post_process2d_smoke
+    world2d_lighting_smoke
     world2d_editor_smoke
     instances2d_smoke
     part_gravity_smoke
@@ -147,6 +151,9 @@ tests_services := '''
     attachment_joint_smoke
     attachment_joint_weld_smoke
     joints_and_body_movers_smoke
+    editor_physics_smoke
+    joint_animation_smoke
+    joint_animation_save_smoke
     imported_constraints_smoke
     imported_constraint_assembly_smoke
     local_collision_group_smoke
@@ -158,6 +165,10 @@ tests_services := '''
     security_sandbox_vm
     task_scheduler_sleep_perf_smoke
     parallel_luau_smoke
+    actor_vm_smoke
+    actor_parallel_smoke
+    script_stop_smoke
+    destroyed_event_smoke
     character_controller_smoke
     camera_startercharacter_follow_smoke
     seat_backpack_smoke
@@ -188,6 +199,9 @@ tests_services := '''
     replication_terrain_stream_smoke
     terrain_sdf_smoke
     terrain_collision_smoke
+    pathfinding_service_smoke
+    pathfinding_service2d_smoke
+    pathfinding_terrain_smoke
     playtest_output_smoke
     playtest_log_forward_smoke
     webview_service_smoke
@@ -201,11 +215,19 @@ tests_services := '''
     export_native_extension_bundle_smoke
     filesystem_copy_smoke
     datastore_smoke
+    datastore_async_smoke
+    datastore_table_keys_smoke
+    script_wrong_value_smoke
+    tween_memory_smoke
+    project_two_editors_smoke
+    project_sync_new_script_smoke
+    project_sync_overlap_smoke
     messaging_service_smoke
     memory_store_smoke
     plugin_api_smoke
     plugin_marketplace_smoke
     marketplace_plugin_smoke
+    marketplace_download_smoke
     local_plugin_smoke
     native_sdk_export_smoke
     native_sdk_persistence_smoke
@@ -219,6 +241,7 @@ tests_gui := '''
     gui_component_smoke
     textbox_set_selection_smoke
     text_box_multi_cursor_smoke
+    code_editor_indent_smoke
     native_sdk_gui_render_smoke
     player_gui_smoke
     gl_backend_smoke
@@ -243,11 +266,13 @@ tests_serializer := '''
     kine_format_scale_smoke
     kine_compact_smoke
     kine_references_smoke
+    saved_properties_smoke
     asset_portability_smoke
     part_operation_smoke
     kine_map_smoke
     kine_terrain_smoke
     kine_export_smoke
+    export_assets_smoke
 '''
 
 tests_replication := '''
@@ -255,7 +280,9 @@ tests_replication := '''
     replicator_loopback_smoke
     part_surface_network_smoke
     replication_constraint_smoke
+    joint_replication_smoke
     replicator_multi_peer_smoke
+    replication_max_players_smoke
     replication_remote_smoke
     console_server_commands_smoke
     replication_remote_concurrent_smoke
@@ -288,6 +315,7 @@ tests_replication := '''
     replication_relevancy_smoke
     replication_asset_smoke
     replication_terrain_smoke
+    replication_bad_terrain_smoke
     terrain_character_ground_smoke
     terrain_surface_jump_smoke
     character_death_smoke
@@ -297,6 +325,7 @@ tests_replication := '''
     character_remote_collision_smoke
     character_owned_rest_smoke
     player_impulse_smoke
+    character_speed_check_smoke
     part_velocity_smoke
     linear_velocity_warp_smoke
     replication_session_smoke
@@ -423,9 +452,12 @@ test:
     run_suite "Native SDK C source checks" just test-sdk-sources
     run_suite "Shader cache C++ unit test" just test-shader-cache
     run_suite "Skia RTL C++ smoke test" just test-skia-rtl
+    run_suite "Skia squircle clip C++ smoke test" just test-skia-squircle-clip
+    run_suite "Skia picture cache C++ smoke test" just test-skia-picture-cache
     run_suite "Odin root package tests" just test-odin-root-package
     run_suite "All Odin package unit tests" just _run-odin-package-tests
     run_suite "All standalone Odin smoke tests" just _run-all-smoke
+    if [ "$(uname -s)" = Linux ]; then run_suite "Script language tests" just test-script-language; fi
     if command -v xvfb-run >/dev/null 2>&1; then
         run_suite "Imported visual rendering tests" xvfb-run -a just test-imported-visuals
         run_suite "Lighting effect rendering tests" xvfb-run -a just test-lighting-effects
@@ -468,6 +500,8 @@ test:
     Invoke-TestSuite "Native SDK C source checks" { just test-sdk-sources }
     Invoke-TestSuite "Shader cache C++ unit test" { just test-shader-cache }
     Invoke-TestSuite "Skia RTL C++ smoke test" { just test-skia-rtl }
+    Invoke-TestSuite "Skia squircle clip C++ smoke test" { just test-skia-squircle-clip }
+    Invoke-TestSuite "Skia picture cache C++ smoke test" { just test-skia-picture-cache }
     Invoke-TestSuite "Odin root package tests" { just test-odin-root-package }
     Invoke-TestSuite "All Odin package unit tests" { just _run-odin-package-tests }
     Invoke-TestSuite "All standalone Odin smoke tests" { just _run-all-smoke }
@@ -547,6 +581,7 @@ _run-all-smoke:
         part_surface_render_smoke = 'run by the visual-rendering suite'
         sky_render_smoke = 'run by the visual-rendering suite'
         special_mesh_render_smoke = 'run by the visual-rendering suite'
+        mesh_part_texture_render_smoke = 'run by the visual-rendering suite'
         advanced_lighting_smoke = 'run by the lighting-effects suite'
         volumetric_lighting_smoke = 'run by the lighting-effects suite'
         material_shader_render_smoke = 'run by the lighting-effects suite'
@@ -594,9 +629,10 @@ _run-all-smoke:
             $model = Get-ChildItem -Path build -Recurse -File -Filter 'quad_skin.glb' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($model) { $arguments = @($model.FullName) } else { Write-Host "SKIP  $name - rigged GLB fixture not found"; continue }
         }
-        if ($name -in @('luau_engine_api_smoke', 'project_sync_folder_mapping_smoke', 'terminal_editor_smoke', 'editor_animation_native_probe', 'playtest_tree_editor_smoke', 'color_picker_smoke')) {
+        if ($name -in @('luau_engine_api_smoke', 'project_sync_folder_mapping_smoke', 'terminal_editor_smoke', 'editor_animation_native_probe', 'playtest_tree_editor_smoke', 'color_picker_smoke', 'animator_joint_model_smoke')) {
             if (Test-Path $editorInternal) { $arguments = @($editorInternal) } else { Write-Host "SKIP  $name - sibling editor internal modules not found"; continue }
         }
+        if ($name -in @('script_language_smoke', 'script_language_replication_smoke')) { Write-Host "SKIP  $name - run by test-script-language"; continue }
         if ($name -eq 'native_plugin_loader_smoke') {
             $plugin = Get-ChildItem -Path build/tests/native-plugin-loader-fixture/out -File -Filter '*native_plugin_loader_fixture*' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($plugin) { $arguments = @($plugin.FullName) } else { Write-Host "SKIP  $name - native plugin fixture build unavailable"; continue }
@@ -661,7 +697,8 @@ _run-all-smoke:
             gapfill_geometry_smoke) reason="requires an installed GapFill package directory" ;;
             native_plugin_worker_loader_smoke) reason="covered by the native-plugin-worker harness" ;;
             security_tls_smoke) reason="covered by the TLS harness, which creates certificates" ;;
-            billboard_gui_render_smoke|cloth_render_smoke|part_surface_render_smoke|sky_render_smoke|special_mesh_render_smoke) reason="run by the visual-rendering suite" ;;
+            script_language_smoke|script_language_replication_smoke) reason="run by test-script-language" ;;
+            billboard_gui_render_smoke|cloth_render_smoke|part_surface_render_smoke|sky_render_smoke|special_mesh_render_smoke|mesh_part_texture_render_smoke) reason="run by the visual-rendering suite" ;;
             advanced_lighting_smoke|volumetric_lighting_smoke|material_shader_render_smoke) reason="run by the lighting-effects suite" ;;
             native_compositor_lifecycle_smoke|odin_compositor_smoke) reason="run by the compositor suite" ;;
             postprocess_chain_headless_smoke) reason="run by the headless post-process suite" ;;
@@ -669,7 +706,7 @@ _run-all-smoke:
                 model="$(find build -type f -name quad_skin.glb -print -quit 2>/dev/null)"
                 if [[ -n "$model" ]]; then args=("$model"); reason=""
                 else reason="rigged GLB fixture not found"; fi ;;
-            luau_engine_api_smoke|project_sync_folder_mapping_smoke|terminal_editor_smoke|editor_animation_native_probe|playtest_tree_editor_smoke|color_picker_smoke)
+            luau_engine_api_smoke|project_sync_folder_mapping_smoke|terminal_editor_smoke|editor_animation_native_probe|playtest_tree_editor_smoke|color_picker_smoke|animator_joint_model_smoke|custom_classes_editor_smoke|native_extension_ui_smoke)
                 if [[ -d "$editor_internal" ]]; then args=("$editor_internal"); reason=""
                 else reason="sibling editor internal modules not found"; fi ;;
             native_plugin_loader_smoke)
@@ -713,6 +750,13 @@ _run-all-smoke:
 test-python:
     {{python}} -m unittest discover -s tests -p 'test_*.py'
 
+test-cli binary="build/kinemium" templates="":
+    {{python}} tests/cli_smoke.py {{binary}} {{templates}}
+
+[linux]
+test-extension-cli binary="build/kinemium" templates="":
+    {{python}} tests/extension_cli_smoke.py {{binary}} {{templates}}
+
 test-web-crash-reporter:
     {{python}} tests/web_crash_reporter_smoke.py
 
@@ -723,6 +767,7 @@ test-web-export:
 
 test-web-export-2d:
     {{python}} tests/web_export_2d_smoke.py
+    {{python}} tests/web_export_obj_smoke.py
 
                                                                        
                                                                            
@@ -766,6 +811,41 @@ test-native-plugin-loader-fixture:
 test-native-plugin-loader-fixture:
     cmake -S tests/fixtures/native_plugin_loader -B build/tests/native-plugin-loader-fixture -DCMAKE_BUILD_TYPE=Release
     cmake --build build/tests/native-plugin-loader-fixture --target native_plugin_loader_fixture --config Release --parallel 6
+
+[linux]
+test-script-language:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p build/script-language
+    cc -std=c11 -Wall -Wextra -Werror -fPIC -shared -Iinclude templates/native-language/src/tiny.c include/kinemium_plugin_host.c -o build/script-language/tiny.so
+    for test in script_language_smoke script_language_replication_smoke; do
+        odin build "tests/$test.odin" -file -linker:lld -out:"build/script-language/$test" "-extra-linker-flags:-L$PWD/vendor/build/lib -L$PWD/vendor/build/_deps/sdl3-build -Wl,-rpath,$PWD/vendor/build/lib -Wl,-rpath,$PWD/vendor/build/_deps/sdl3-build -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype -s"
+        KINEMIUM_SENTRY_DSN= "./build/script-language/$test" "$PWD/build/script-language/tiny.so"
+    done
+
+csharp-extension:
+    python3 extensions/csharp/build.py --platform {{os()}}
+
+[linux]
+csharp-bindings definitions:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p build/csharp
+    odin build tools/dump_engine_api.odin -file -linker:lld -out:build/csharp/dump_engine_api "-extra-linker-flags:-L$PWD/vendor/build/lib -L$PWD/vendor/build/_deps/sdl3-build -Wl,-rpath,$PWD/vendor/build/lib -Wl,-rpath,$PWD/vendor/build/_deps/sdl3-build -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype -s"
+    KINEMIUM_SENTRY_DSN= ./build/csharp/dump_engine_api build/csharp/api.json
+    python3 extensions/csharp/generate_bindings.py --definitions "{{definitions}}" --api build/csharp/api.json --output extensions/csharp/managed/Kinemium.Api/Generated.cs
+
+[linux]
+test-csharp:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p build/csharp
+    python3 extensions/csharp/build.py --work build/csharp/extension --platform linux --no-zip
+    export KINEMIUM_SENTRY_DSN= KINEMIUM_CSHARP_CACHE="$PWD/build/csharp/cache"
+    for test in csharp_smoke csharp_native_package_smoke script_language_editor_smoke script_syntax_smoke; do
+        odin build "tests/$test.odin" -file -linker:lld -out:"build/csharp/$test" "-extra-linker-flags:-L$PWD/vendor/build/lib -L$PWD/vendor/build/_deps/sdl3-build -Wl,-rpath,$PWD/vendor/build/lib -Wl,-rpath,$PWD/vendor/build/_deps/sdl3-build -Wl,--export-dynamic-symbol=Kinemium_* -Wl,--gc-sections -lstdc++ -lc++ -lc++abi -lfontconfig -lSDL3 -lfreetype -s"
+        "./build/csharp/$test" "$PWD/build/csharp/extension/extension"
+    done
 
 [unix]
 test-sdk-sources:
@@ -811,6 +891,14 @@ test-skia-rtl:
     cmake --build vendor/build --target kine_skia_rtl_smoke --config Release --parallel 6
     ./vendor/build/bin/kine_skia_rtl_smoke{{exe}}
 
+test-skia-squircle-clip:
+    cmake --build vendor/build --target kine_skia_squircle_clip_smoke --config Release --parallel 6
+    ./vendor/build/bin/kine_skia_squircle_clip_smoke{{exe}}
+
+test-skia-picture-cache:
+    cmake --build vendor/build --target kine_skia_picture_cache_smoke --config Release --parallel 6
+    ./vendor/build/bin/kine_skia_picture_cache_smoke{{exe}}
+
 [linux]
 test-compositor-smoke:
     @just test-odin-compositor
@@ -842,7 +930,7 @@ test-services: (_run-tests "service" tests_services)
 test-gui: (_run-tests "gui" tests_gui)
 
                                                                     
-test-imported-visuals: (_run-tests "imported visuals" "sky_render_smoke billboard_gui_render_smoke special_mesh_render_smoke part_surface_render_smoke cloth_render_smoke")
+test-imported-visuals: (_run-tests "imported visuals" "sky_render_smoke billboard_gui_render_smoke special_mesh_render_smoke mesh_part_texture_render_smoke part_surface_render_smoke cloth_render_smoke")
 
                                                          
 test-lighting-effects: (_run-tests "lighting effects" "volumetric_lighting_smoke advanced_lighting_smoke material_shader_render_smoke")

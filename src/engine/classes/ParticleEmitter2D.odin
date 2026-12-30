@@ -400,7 +400,7 @@ particle_emitter2d_set :: proc(
 		datatypes.NumberSequence_Destroy(emitter.squash)
 		emitter.squash = value
 	case "TextureContent":
-		value := datatypes.Content_Clone(datatypes.Arg_Content(L, index, types))
+		value := datatypes.Content_Clone(datatypes.Arg_Content_Or_Uri(L, index, types))
 		particle_emitter2d_release_texture(emitter)
 		delete(emitter.texture_content.uri)
 		emitter.texture_content = value

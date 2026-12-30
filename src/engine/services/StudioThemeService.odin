@@ -1393,6 +1393,47 @@ studio_theme_service_namecall :: proc(
 
 		return 0, true
 
+	case "PreviewDockWindow":
+		// Where DockWindow would put this window, without moving anything.
+		name := vm.ArgString(L, 2)
+		anchor, anchor_ok := studio_theme_parse_anchor(vm.ArgString(L, 3))
+		if !anchor_ok {
+			return vm.RaiseError(L, "PreviewDockWindow: unknown anchor, e.g. TopRight"), true
+		}
+		full_span := vm.ArgOptionalBoolean(L, 4, false)
+		weight := vm.ArgOptionalNumber(L, 5)
+
+		dock := service.dock
+		dock.slots[.Output].visible = service.show_output
+		panel, ok := studio_theme_dock_target(name)
+		if !ok {panel, ok = gui.dock_find_named(&dock, name)}
+		created := false
+		if !ok {
+			panel, ok = gui.dock_find_named(&dock, name, true)
+			created = ok
+		}
+		if !ok {vm.PushNil(L); return 1, true}
+		// The copy shares its names with the real dock, so only a name added here is freed.
+		defer if created {gui.dock_remove_named(&dock, panel)}
+
+		gui.dock_move_panel(&dock, panel, anchor, full_span)
+		if weight > 0 && weight <= 100 {dock.slots[panel].weight = f32(weight)}
+
+		config := gui.Editor_Layout_Default_Config()
+		config.P = f32(service.padding)
+		config.TopH = f32(service.header_height)
+		rects: [gui.Dock_Panel]gui.Layout_Coordinate
+		gui.Editor_Layout_Compute_Docked(
+			&config,
+			&dock,
+			service.layout_width,
+			service.layout_height,
+			&rects,
+		)
+		datatypes.Push_UDim2(L, datatype_registry, rects[panel].Position)
+		datatypes.Push_UDim2(L, datatype_registry, rects[panel].Size)
+		return 2, true
+
 	case "ResizeDockWindow":
 		name := vm.ArgString(L, 2)
 		panel, ok := studio_theme_dock_target(name)
@@ -1461,7 +1502,11 @@ studio_theme_service_namecall :: proc(
 		for row in gui.Dock_Row {
 			if vm.GetField(L, 2, fmt.tprintf("band.%v", row)) == .Number {
 				value := vm.ArgNumber(L, -1)
-				if value >= 0 && value <= 1 {service.dock.band_size[row] = f32(value)}
+				// Older versions saved 0.1 for the top row before it had a height of its own.
+				unused := row == .Top && abs(value - 0.1) < 0.0001
+				if value >= 0 && value <= 1 && !unused {
+					service.dock.band_size[row] = f32(value)
+				}
 			}
 			vm.Pop(L)
 		}

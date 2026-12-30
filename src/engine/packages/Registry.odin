@@ -270,12 +270,19 @@ resolve_embedded_module :: proc(
 	for &module in modules {
 		if module.name == module_name {
 			if module.reference <= 0 {
+				compile_native := registry.vm_state.compile_options.native_code
+				when #config(KINE_ANDROID, false) {
+					if debug_prefix == "internal/" && !strings.has_prefix(module.source, "--!native") {
+						registry.vm_state.compile_options.native_code = false
+					}
+				}
 				loaded, err := vm.LoadSource(
 					registry.vm_state,
 					L,
 					module.source,
 					strings.concatenate({debug_prefix, module.name}),
 				)
+				registry.vm_state.compile_options.native_code = compile_native
 				if !loaded {
 					return true, vm.RaiseError(L, err) > 0
 				}

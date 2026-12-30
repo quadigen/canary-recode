@@ -4,9 +4,6 @@ package kineffi
 
 import "core:c"
 
-// A desktop Webview window cannot be created on Android. Keep the platform
-// boundary explicit so WebviewService reports failure without unresolved
-// desktop C API symbols in libmain.so.
 when #config(KINE_ANDROID, false) {
 	create_raw :: proc "c" (debug: c.int, window: rawptr) -> Webview {return nil}
 	destroy :: proc "c" (w: Webview) -> Error {return .Missing_Dependency}

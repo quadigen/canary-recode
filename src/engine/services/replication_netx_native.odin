@@ -627,7 +627,7 @@ replication_p2p_begin :: proc(
 	service.disconnect_code = .None
 	replication_set_owned_string(&service.disconnect_reason, "")
 	if mode == .Server {
-		service.host = transport_host_create_server_p2p(32)
+		service.host = transport_host_create_server_p2p(REPLICATION_MAX_PLAYERS_LIMIT)
 	} else {
 		service.host = transport_host_create_client()
 	}

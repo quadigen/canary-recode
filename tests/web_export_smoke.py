@@ -31,8 +31,10 @@ def main() -> int:
     page = (site / "index.html").read_text(encoding="utf-8")
     if "<title>Web Smoke &lt;Game&gt;</title>" not in page:
         failures.append("page title was not set to the escaped game name")
-    if "<strong>Web Smoke &lt;Game&gt;</strong>" not in page:
-        failures.append("loading screen does not show the game's name")
+    if 'id="startup"' not in page:
+        failures.append("the loading screen is missing")
+    if "Kinemium Client" in page:
+        failures.append("the page still shows the engine's name")
     if '<meta name="kinemium-game" content="game.kinepayload">' not in page:
         failures.append("page does not name the game payload")
     if not (site / "game.kinepayload").read_bytes().startswith(b"KINEPAY1"):

@@ -83,4 +83,5 @@ foreign lib {
 	luau_lexer_create :: proc(text: cstring, size: uintptr) -> rawptr ---
 	luau_lexer_destroy :: proc(handle: rawptr) ---
 	luau_lexer_next :: proc(handle: rawptr) -> kine_luau_Token ---
+	luau_caller_is_within :: proc(L: ^lua_State, function: i32) -> i32 ---
 }

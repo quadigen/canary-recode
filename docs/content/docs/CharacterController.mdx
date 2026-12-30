@@ -111,7 +111,7 @@ The motor is a child of the character, rather than a child of its controller.
 
 | Property | Default | Description |
 | --- | --- | --- |
-| StepsPerSecond | 120 | Fixed simulation frequency, clamped to 15–480. |
-| MaxFrameTime | 0.25 | Maximum frame time accumulated by the motor, in seconds (0.001–0.25). |
+| StepsPerSecond | 120 | Movement steps per second, clamped to 15–480. Movement runs with physics, so it is rounded up to a multiple of 60. |
+| MaxFrameTime | 0.25 | Maximum time the motor moves the character per physics step, in seconds (0.001–0.25). |
 
 Higher frequencies increase simulation work. Choose a moderate rate unless your game needs finer steps. Numeric tuning values must be finite and are clamped to their supported ranges.

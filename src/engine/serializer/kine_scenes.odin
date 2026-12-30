@@ -1,6 +1,7 @@
 package serializer
 
 import assetstore "../assetstore"
+import "core:fmt"
 import "core:strings"
 
 KINE_SCENE_SCHEME :: "kinescene://"
@@ -323,6 +324,54 @@ Replace_Scenes :: proc(data: []u8, scenes: []Kine_Scene, start_scene := "") -> (
 	copy(result[table_start:], table.data[:])
 	copy(result[table_start + len(table.data):], raw[table_end:])
 	return result, Error_None
+}
+
+// Every scene can use the project's files, whichever scene carries them.
+load_scene_path_assets :: proc(scenes: []Kine_Scene) {
+	for scene in scenes {
+		if len(scene.data) == 0 {continue}
+		err := Load_Embedded_Path_Assets(scene.data)
+		if !Error_Is_None(err) {
+			Error_Print(err, fmt.tprintf("Could not load the project files of scene %s: ", scene.name))
+			Error_Delete(&err)
+		}
+	}
+}
+
+// Project_File_Ids lists the project files in a stream's own asset table that a
+// finished game may carry. The caller owns the ids.
+Project_File_Ids :: proc(data: []u8, client := false) -> [dynamic]string {
+	ids: [dynamic]string
+	raw := data
+	if is_zstd_frame(data) {
+		err: Error
+		raw, err = decompress_kine(data)
+		if !Error_Is_None(err) {
+			Error_Delete(&err)
+			return ids
+		}
+	}
+	defer if raw_data(raw) != raw_data(data) {delete(raw)}
+	reader := Reader {
+		data = raw,
+	}
+	defer Error_Delete(&reader.err)
+	if !read_kine_header(&reader) || reader.version < KINE_ASSET_VERSION {return ids}
+	count, ok := read_packed_u32(&reader)
+	if !ok || count > u32(assetstore.MAX_ASSET_COUNT) {return ids}
+	for _ in 0 ..< count {
+		id, id_ok := read_string_view(&reader)
+		path, path_ok := read_string_view(&reader)
+		kind, kind_ok := read_u8(&reader)
+		length, length_ok := read_var_u32(&reader)
+		if !id_ok || !path_ok || !kind_ok || !length_ok {break}
+		if _, bytes_ok := read_bytes(&reader, int(length)); !bytes_ok {break}
+		if assetstore.Asset_Kind(kind) == .Path_File &&
+		   assetstore.Is_Exported_Project_File(path, client) {
+			append(&ids, strings.clone(id))
+		}
+	}
+	return ids
 }
 
 Load_Embedded_Path_Assets :: proc(data: []u8) -> Error {

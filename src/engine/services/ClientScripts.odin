@@ -455,11 +455,21 @@ PlayerGui_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
 }
 
 PlayerGui_Can_Display :: proc(object: ^classes.Object, data_model: rawptr) -> bool {
+	return player_gui_active(object, data_model, false)
+}
+
+// Storage containers only hide GUI. Client scripts inside them still run.
+PlayerGui_Can_Run_Script :: proc(object: ^classes.Object, data_model: rawptr) -> bool {
+	return player_gui_active(object, data_model, true)
+}
+
+player_gui_active :: proc(object: ^classes.Object, data_model: rawptr, is_script: bool) -> bool {
 	model := cast(^DataModel)data_model
 	if model == nil || model.registry == nil {return true}
 	for ancestor := object.parent; ancestor != nil; ancestor = ancestor.parent {
 		if ancestor.class == &StarterGui_Class && ancestor.name == "CoreGui" {return true}
-		if ancestor.class == &ReplicatedStorage_Class || ancestor.class == &ReplicatedFirst_Class {
+		if !is_script &&
+		   (ancestor.class == &ReplicatedStorage_Class || ancestor.class == &ReplicatedFirst_Class) {
 			return false
 		}
 		player_gui := ancestor.class == &PlayerGui_Class

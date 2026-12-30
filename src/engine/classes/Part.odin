@@ -49,6 +49,7 @@ Part :: struct {
 	snow_moving:                    bool,
 	assembly_anchored:              bool,
 	joint_driven:                   bool,
+	motion_slot, shown_slot:        i32,
 }
 
 Part_Init :: proc() -> Part {
@@ -119,15 +120,8 @@ part_destroy_collision_events :: proc(part: ^Part) {
 	free(events)
 }
 
-part_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
-	part := new(Part)
-	part^ = Part_Init()
-	part.name = "Part"
-	return &part.object
-}
-
-part_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
-	part := cast(^Part)object
+part_release_events :: proc(part: ^Part) {
+	Pose_Preview_Forget(part)
 	if part.touched != nil &&
 	   part.object.signal_registry != nil &&
 	   part.object.signal_registry.signal_registry != nil {
@@ -141,6 +135,18 @@ part_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 		part.ownership_changed = nil
 	}
 	part_destroy_collision_events(part)
+}
+
+part_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
+	part := new(Part)
+	part^ = Part_Init()
+	part.name = "Part"
+	return &part.object
+}
+
+part_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
+	part := cast(^Part)object
+	part_release_events(part)
 	delete(part.collision_group)
 	delete(part.material_variant)
 	Object_Destroy(object)
@@ -313,8 +319,9 @@ part_set :: proc(
 	case "CanTouch":
 		part.can_touch = vm.ArgBoolean(L, value_index)
 	case "CollisionGroup":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(part.collision_group)
-		part.collision_group = strings.clone(vm.ArgString(L, value_index))
+		part.collision_group = replacement
 		Hierarchy_Touched()
 	case "CustomPhysicalProperties":
 		if vm.IsNoneOrNil(L, value_index) {
@@ -549,6 +556,10 @@ part_clone :: proc(source: ^Object, destination: ^Object) {
 	delete(dst.material_variant)
 	dst.material_variant = strings.clone(src.material_variant)
 	dst.position = src.position
+	if rest, posed := Pose_Preview_Rest(src); posed {
+		dst.cframe = rest
+		dst.position = {rest.x, rest.y, rest.z}
+	}
 	dst.castshadow = src.castshadow
 
 	delete(dst.collision_group)

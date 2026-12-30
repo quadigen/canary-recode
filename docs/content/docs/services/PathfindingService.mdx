@@ -3,7 +3,7 @@ title: PathfindingService
 description: Build paths across the world with a navigation mesh.
 ---
 
-`PathfindingService` computes paths between two points. It builds a navigation mesh from the parts around the query and returns waypoints an NPC can follow.
+`PathfindingService` computes paths between two points. It builds a navigation mesh from parts and terrain, and returns waypoints an NPC can follow. Water is not walkable. Streamed terrain counts only where it has collision, near the players.
 
 The methods are synchronous. A path across a large or complex map can take noticeable time, so don't compute one every frame for every character.
 

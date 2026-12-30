@@ -167,7 +167,7 @@ Dock_Default_State :: proc() -> Dock_State {
 		.Right  = 0.22,
 	}
 	s.band_size = {
-		.Top    = 0.1,
+		.Top    = 0.25,
 		.Middle = 0,
 		.Bottom = 0.25,
 	}
@@ -311,6 +311,7 @@ Editor_Layout_Compute_Docked :: proc(
 	top_bar: [len(Dock_Panel)]Dock_Panel
 	bottom_bar: [len(Dock_Panel)]Dock_Panel
 	top_n, bottom_n := 0, 0
+	ribbon := false
 
 	for p in Dock_Panel {
 		slot := dock.slots[p]
@@ -321,7 +322,11 @@ Editor_Layout_Compute_Docked :: proc(
 		row := dock_anchor_row(slot.anchor)
 		col := dock_anchor_column(slot.anchor)
 
-		if slot.full_span && row == .Top {
+		if p == .Topbar && slot.full_span && row == .Top {
+			// The ribbon keeps a row of its own, so a window docked across the top goes
+			// under it instead of sharing its height.
+			ribbon = true
+		} else if slot.full_span && row == .Top {
 			top_bar[top_n] = p
 			top_n += 1
 		} else if slot.full_span && row == .Bottom {
@@ -334,8 +339,13 @@ Editor_Layout_Compute_Docked :: proc(
 	}
 
 
-	root: [3]Layout_Item
+	root: [4]Layout_Item
 	rn := 0
+
+	if ribbon {
+		root[rn] = layout_create_item("Ribbon", width, config.TopH, {layout_order = -1})
+		rn += 1
+	}
 
 	if top_n > 0 {
 		root[rn] = layout_create_item(
@@ -381,6 +391,9 @@ Editor_Layout_Compute_Docked :: proc(
 	}
 
 
+	if it := layout_find(root[:rn], "Ribbon"); it != nil {
+		panels[.Topbar] = layout_to_coordinate(it, 0, 0)
+	}
 	if it := layout_find(root[:rn], "TopBar"); it != nil {
 		dock_layout_group(
 			dock,
@@ -663,24 +676,20 @@ dock_resize_panel :: proc(
 
 		if band {
 			if (row == .Top && !top) || (row == .Bottom && top) {
-				fixed := false
-				for other in Dock_Panel {
-					os := state.slots[other]
-					if os.visible &&
-					   os.full_span &&
-					   dock_anchor_row(os.anchor) == row &&
-					   dock_panel_fixed_height(other, config) > 0 {fixed = true}
-				}
-				if !fixed && height > 0 {
+				if height > 0 {
 					other_row := row == .Top ? Dock_Row.Bottom : Dock_Row.Top
-					reserved: f32
+					reserved, ribbon: f32
 					for other in Dock_Panel {
 						os := state.slots[other]
-						if os.visible && os.full_span && dock_anchor_row(os.anchor) == other_row {
+						if other == .Topbar {
+							if os.visible {ribbon = rects[other].Size.Y_Offset}
+						} else if os.visible &&
+						   os.full_span &&
+						   dock_anchor_row(os.anchor) == other_row {
 							reserved = max(reserved, rects[other].Size.Y_Offset)
 						}
 					}
-					available := max(0, height - reserved - config.P * 4)
+					available := max(0, height - reserved - ribbon - config.P * 5)
 					minimum := f32(94)
 					if panel == .Output {minimum = 20}
 					limit := min(minimum, available * 0.5)

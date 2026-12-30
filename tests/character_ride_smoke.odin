@@ -264,6 +264,10 @@ Deck.AssemblyLinearVelocity = Vector3.new(30, 0, 0)`,
 			datatypes.Vec3_Subtract(root.position, animator.last_position),
 		)
 	}
+	observe :: proc(w: ^World) {
+		services.Character_Rides_Observe(&w.env.services)
+		services.Character_Rides_Carry_Animation(&w.env.services)
+	}
 	animator.last_position = root.position
 	start := root.position.x
 	step(w, 30)
@@ -276,14 +280,14 @@ Deck.AssemblyLinearVelocity = Vector3.new(30, 0, 0)`,
 	)
 	players.local_player = nil
 	w.env.services.mode = .Client
-	services.Character_Rides_Step(&w.env.services, 1.0 / 60.0)
+	observe(w)
 	animator.last_position = root.position
 	start = root.position.x
 	for _ in 0 ..< 30 {
 		deck.cframe.x += 0.5
 		root.cframe.x += 0.5
 		root.position.x += 0.5
-		services.Character_Rides_Step(&w.env.services, 1.0 / 60.0)
+		observe(w)
 	}
 	assert(root.position.x - start > 10, "the other player must have moved")
 	assert(seen_moving(animator, root) < 0.6, "another player's carried character must not look like walking")

@@ -2039,48 +2039,46 @@ terrain_resolve_variant_texture :: proc(
 	delete(service.variant_uri)
 	service.variant_uri = strings.clone(uri)
 	if len(uri) == 0 {return}
-	when ODIN_OS != .JS {
-		width, height, channels: i32
-		pixels: [^]u8
-		if data, found := classes.Texture_Resolve_Bytes(uri); found && len(data) > 0 {
-			pixels = image.load_from_memory(
-				raw_data(data),
-				i32(len(data)),
-				&width,
-				&height,
-				&channels,
-				4,
-			)
-		} else {
-			resolved := assetstore.Resolve_C_Path(uri)
-			defer delete(resolved)
-			if resolved != nil {
-				pixels = image.load(resolved, &width, &height, &channels, 4)
-			}
+	width, height, channels: i32
+	pixels: [^]u8
+	if data, found := classes.Texture_Resolve_Bytes(uri); found && len(data) > 0 {
+		pixels = image.load_from_memory(
+			raw_data(data),
+			i32(len(data)),
+			&width,
+			&height,
+			&channels,
+			4,
+		)
+	} else {
+		resolved := assetstore.Resolve_C_Path(uri)
+		defer delete(resolved)
+		if resolved != nil {
+			pixels = image.load(resolved, &width, &height, &channels, 4)
 		}
-		if pixels != nil {
-			defer image.image_free(pixels)
-			service.variant_texture = kineffi.Kine_Filament_CreatePbrTexFromPixels(
-				filament,
-				width,
-				height,
-				width * 4,
-				pixels,
-				0,
-				0,
-				0,
-				nil,
-				0,
-				0,
-				0,
-				nil,
-				0,
-				0,
-				0,
-				nil,
-				0,
-			)
-		}
+	}
+	if pixels != nil {
+		defer image.image_free(pixels)
+		service.variant_texture = kineffi.Kine_Filament_CreatePbrTexFromPixels(
+			filament,
+			width,
+			height,
+			width * 4,
+			pixels,
+			0,
+			0,
+			0,
+			nil,
+			0,
+			0,
+			0,
+			nil,
+			0,
+			0,
+			0,
+			nil,
+			0,
+		)
 	}
 }
 

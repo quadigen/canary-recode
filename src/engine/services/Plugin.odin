@@ -771,7 +771,7 @@ Plugin_Topbar_New_Button :: proc(Studio: ^Studio, L: ^vm.State, data: Studio_Top
 	Studio_Push_Topbar_Button(Studio, L, data.Button)
 	vm.SetField(L, -2, "Button")
 
-	vm.PushInteger(L, data.Index)
+	vm.PushNumber(L, f64(data.Index))
 	vm.SetField(L, -2, "Index")
 
 	ref := vm.RetainValue(L)
@@ -804,7 +804,7 @@ Plugin_Topbar_Move_Button :: proc(Studio: ^Studio, L: ^vm.State, data: Studio_To
 	vm.PushString(L, data.Name)
 	vm.SetField(L, -2, "Name")
 
-	vm.PushInteger(L, data.Index)
+	vm.PushNumber(L, f64(data.Index))
 	vm.SetField(L, -2, "Index")
 
 	ref := vm.RetainValue(L)
@@ -821,7 +821,7 @@ Plugin_Topbar_Add_Separator :: proc(
 	vm.PushString(L, data.Category)
 	vm.SetField(L, -2, "Category")
 
-	vm.PushInteger(L, data.Index)
+	vm.PushNumber(L, f64(data.Index))
 	vm.SetField(L, -2, "Index")
 
 	ref := vm.RetainValue(L)
@@ -2205,10 +2205,11 @@ plugin_dock_set :: proc(
 		}
 		return true
 	case "Title":
+		title := strings.clone(vm.ArgString(L, value_index))
 		if len(dock.title) > 0 {
 			delete(dock.title)
 		}
-		dock.title = strings.clone(vm.ArgString(L, value_index))
+		dock.title = title
 		if studio != nil {
 			Plugin_Send_Dock_Title(studio, L, dock)
 		}

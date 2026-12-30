@@ -326,10 +326,6 @@ When this backend is active, the regular 3D Part velocity, mass, impulse, collis
 
 This replaces 3D BasePart and Constraint simulation only when the plugin registers the version-2 descriptor. Constraint handles/configuration are exposed, but the native plugin supplies the joint solver; Kinemium does not translate built-in constraints into a plugin-specific representation automatically. Jolt is still built and initialized as the fallback. Other engine subsystems that directly depend on Jolt (including character controllers, soft bodies/cloth, terrain and camera/pathfinding collision queries) are not yet implemented through this backend contract. Workspace2D remains Box2D-controlled. Native plugins execute trusted in-process code, and this backend cannot be registered from an isolated worker extension; use execution: trusted-in-process.
 
-### 3D scene rendering
-
-Draw meshes through the engine's renderer with `Kinemium_SceneSetRenderCallback` and `Kinemium_SceneDraw`, and read the rendered scene as RGBA pixels with `Kinemium_SceneReadPixels`. See [3D scene rendering](/docs/native-sdk/scene-rendering).
-
 ### GPUCompute for custom C/C++ renderers
 
 Use Kinemium's Vulkan GPUCompute directly from C or C++: open a context-owned GPUCompute device, query hardware limits, allocate/read/write/fill/copy GPU buffers, compile GLSL 450 shaders, bind storage/uniform buffers and sampled/storage textures, set push constants, dispatch compute workgroups, poll completion, record command batches and schedule asynchronous tasks.

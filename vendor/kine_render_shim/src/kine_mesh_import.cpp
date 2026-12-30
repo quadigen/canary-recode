@@ -3,6 +3,10 @@
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
 
+#ifdef __EMSCRIPTEN__
+#include "kine_memory_files.h"
+#endif
+
 #include <cstdio>
 #include <exception>
 
@@ -43,6 +47,10 @@ static const aiScene *readChecked(Assimp::Importer &importer, unsigned int flags
 }
 
 const aiScene *readFile(Assimp::Importer &importer, const char *path, unsigned int flags) {
+#ifdef __EMSCRIPTEN__
+	if (!kine_memory_files::find(path).empty())
+		importer.SetIOHandler(kine_memory_files::createIOSystem());
+#endif
 	return readChecked(importer, flags, [&] { return importer.ReadFile(path, 0); });
 }
 

@@ -8,11 +8,17 @@ import android.os.Build;
 import android.os.Bundle;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 public class PlaytestActivity extends SDLActivity {
     public static final String EXTRA_ARGS = "dev.kinemium.engine.PLAYTEST_ARGS";
 
     private BroadcastReceiver stopReceiver;
+
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        return new KinemiumSurface(context);
+    }
 
     @Override
     protected String[] getArguments() {

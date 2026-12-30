@@ -130,7 +130,7 @@ RunService.Heartbeat:Connect(function(deltaTime)
 end)
 ```
 
-`Heartbeat` is the general choice for game logic. `Stepped` runs on the simulation step and passes elapsed time plus delta. `RenderStepped` and `BindToRenderStep()` run on the render path, where camera and interface updates belong. Keep render work short.
+`Heartbeat` is the general choice for game logic. `Stepped` runs once per frame before simulation and passes elapsed time plus delta. `RenderStepped` and `BindToRenderStep()` run on the render path, where camera and interface updates belong. Keep render work short.
 
 Always multiply rates by `deltaTime`. A speed written as studs per frame changes with the frame rate; a speed written as studs per second stays consistent.
 

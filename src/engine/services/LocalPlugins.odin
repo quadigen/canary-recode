@@ -416,5 +416,6 @@ RunService_Unbind_Plugin :: proc(service: ^RunService, plugin_id: string) {
 		)
 		delete(binding.name)
 		delete(binding.plugin_id)
+		vm.ScriptRun_Release(binding.script_run)
 	}
 }

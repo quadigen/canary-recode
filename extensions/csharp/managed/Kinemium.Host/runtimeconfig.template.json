@@ -1,0 +1,6 @@
+{
+  "configProperties": {
+    "System.GC.Concurrent": false,
+    "System.Runtime.TieredPGO": false
+  }
+}

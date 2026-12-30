@@ -20,6 +20,7 @@ AnimationTrack :: struct {
 	owner:            ^Animator,
 	animation:        ^Object,
 	native_track:     ^kineffi.KineFilamentAnimationTrack,
+	joints:           ^Joint_Playback, // set instead of native_track on models with Motor6Ds
 	clip_index:       i32,
 	cached_state:     kineffi.KineAnimationTrackState,
 	stopped:          ^signals.Signal,
@@ -37,9 +38,11 @@ animation_track_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr
 }
 animation_track_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	t := cast(^AnimationTrack)object
-	if Animation_Track_Valid(t) {
+	if t.joints == nil && Animation_Track_Valid(t) {
 		kineffi.Kine_Filament_AnimationTrackDestroy(t.native_track)
 	}
+	joint_playback_destroy(t.joints)
+	t.joints = nil
 	if t.owner != nil {
 		for child, i in t.owner.tracks {
 			if child == t {ordered_remove(&t.owner.tracks, i); break}
@@ -74,6 +77,21 @@ Animation_Track_Snapshot :: proc(t: ^AnimationTrack) -> kineffi.KineAnimationTra
 	if !Animation_Track_Valid(t) {
 		if t != nil {t.cached_state = {}}
 		return {}
+	}
+	if p := t.joints; p != nil {
+		t.cached_state = {
+			length         = p.duration,
+			timePosition   = p.position,
+			speed          = p.speed,
+			weightCurrent  = p.weight,
+			weightTarget   = p.weight_target,
+			animationIndex = -1,
+			priority       = p.priority,
+			isPlaying      = p.playing ? 1 : 0,
+			looped         = p.looped ? 1 : 0,
+			active         = p.playing || p.stopping ? 1 : 0,
+		}
+		return t.cached_state
 	}
 	_ = kineffi.Kine_Filament_AnimationTrackGetState(t.native_track, &t.cached_state)
 	return t.cached_state
@@ -140,6 +158,21 @@ animation_track_set :: proc(
 ) -> bool {
 	t := cast(^AnimationTrack)object
 	if !Animation_Track_Valid(t) {return false}
+	if p := t.joints; p != nil {
+		switch key {
+		case "Looped":
+			p.looped = vm.ArgBoolean(L, index)
+		case "Priority":
+			p.priority = Animation_Arg_Priority(L, enum_registry, index)
+		case "TimePosition":
+			time := f32(vm.ArgNumber(L, index))
+			if !p.playing || !joint_finite(time) {return false}
+			p.position = clamp(time, 0, p.duration)
+		case:
+			return false
+		}
+		return true
+	}
 	switch key {
 	case "Looped":
 		return kineffi.Kine_Filament_AnimationTrackSetLooped(
@@ -179,7 +212,13 @@ animation_track_namecall :: proc(
 		fade := f32(vm.ArgOptionalNumber(L, 2, 0.1))
 		weight := f32(vm.ArgOptionalNumber(L, 3, 1))
 		speed := f32(vm.ArgOptionalNumber(L, 4, 1))
-		if !kineffi.Kine_Filament_AnimationTrackPlay(t.native_track, fade, weight, speed) {
+		played: bool
+		if t.joints != nil {
+			played = Joint_Playback_Play(t.joints, fade, weight, speed)
+		} else {
+			played = kineffi.Kine_Filament_AnimationTrackPlay(t.native_track, fade, weight, speed)
+		}
+		if !played {
 			return vm.RaiseError(L, "AnimationTrack:Play received invalid parameters"), true
 		}
 		Animation_Signal_Fire_Object(L, t.owner.animation_played, object)
@@ -201,6 +240,10 @@ animation_track_namecall :: proc(
 		return 0, true
 	case "Stop":
 		if !Animation_Track_Valid(t) {return 0, true}
+		if t.joints != nil {
+			Joint_Playback_Stop(t.joints, f32(vm.ArgOptionalNumber(L, 2, 0.1)))
+			return 0, true
+		}
 		_ = kineffi.Kine_Filament_AnimationTrackStop(
 			t.native_track,
 			f32(vm.ArgOptionalNumber(L, 2, 0.1)),
@@ -209,6 +252,11 @@ animation_track_namecall :: proc(
 		return 0, true
 	case "AdjustSpeed":
 		if !Animation_Track_Valid(t) {return 0, true}
+		if t.joints != nil {
+			speed := f32(vm.ArgOptionalNumber(L, 2, 1))
+			if joint_finite(speed) {t.joints.speed = speed}
+			return 0, true
+		}
 		_ = kineffi.Kine_Filament_AnimationTrackAdjustSpeed(
 			t.native_track,
 			f32(vm.ArgOptionalNumber(L, 2, 1)),
@@ -218,6 +266,12 @@ animation_track_namecall :: proc(
 		if !Animation_Track_Valid(t) {return 0, true}
 		weight := f32(vm.ArgOptionalNumber(L, 2, 1))
 		fade := f32(vm.ArgOptionalNumber(L, 3, 0.1))
+		if t.joints != nil {
+			if t.joints.playing && joint_finite(weight, fade) && weight >= 0 && fade >= 0 {
+				Joint_Playback_Fade(t.joints, weight, fade)
+			}
+			return 0, true
+		}
 		_ = kineffi.Kine_Filament_AnimationTrackAdjustWeight(t.native_track, weight, fade)
 		Render_3D_Mark_Dirty()
 		return 0, true
@@ -235,6 +289,16 @@ animation_track_namecall :: proc(
 		return 1, true
 	case "GetTimeOfKeyframe":
 		if !Animation_Track_Valid(t) {return vm.RaiseError(L, "track is not attached"), true}
+		if t.joints != nil {
+			wanted := vm.ArgString(L, 2)
+			for event in t.joints.events {
+				if !event.marker && event.name == wanted {
+					vm.PushNumber(L, f64(event.time))
+					return 1, true
+				}
+			}
+			return vm.RaiseError(L, "keyframe name not found"), true
+		}
 		name := strings.clone_to_cstring(vm.ArgString(L, 2))
 		seconds := kineffi.Kine_Filament_MeshGetKeyframeTime(
 			t.owner.native_mesh,
@@ -276,9 +340,40 @@ animation_track_namecall :: proc(
 	return 0, false
 }
 
+// A handler may destroy the track, so nothing of the playback is used after one has run.
+animation_track_fire_joint_events :: proc(t: ^AnimationTrack, L: ^vm.State) {
+	p := t.joints
+	loops, stops, ends := p.loop_events, p.stopped_events, p.ended_events
+	p.loop_events, p.stopped_events, p.ended_events = 0, 0, 0
+	for len(p.emitted) > 0 {
+		event := p.events[pop_front(&p.emitted)]
+		if !event.marker {
+			Animation_Signal_Fire_String(L, t.keyframe_reached, event.name)
+			if t.object.destroyed {return}
+			continue
+		}
+		for item in t.markers {
+			if item.name == event.name {
+				Animation_Signal_Fire_String(L, item.signal, event.parameter)
+				break
+			}
+		}
+		if t.object.destroyed {return}
+	}
+	for _ in 0 ..< min(32, loops) {Animation_Signal_Fire(L, t.did_loop)}
+	if t.object.destroyed {return}
+	for _ in 0 ..< min(32, stops) {Animation_Signal_Fire(L, t.stopped)}
+	if t.object.destroyed {return}
+	for _ in 0 ..< min(32, ends) {Animation_Signal_Fire(L, t.ended)}
+}
+
 animation_track_step :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 	t := cast(^AnimationTrack)object
 	if !Animation_Track_Valid(t) {return}
+	if t.joints != nil {
+		animation_track_fire_joint_events(t, ctx.L)
+		return
+	}
 	events: kineffi.KineAnimationTrackEvents
 	if kineffi.Kine_Filament_AnimationTrackConsumeEvents(t.native_track, &events) {
 		for i in 0 ..< min(32, int(events.didLoop)) {Animation_Signal_Fire(ctx.L, t.did_loop)}

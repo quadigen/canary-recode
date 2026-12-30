@@ -597,13 +597,24 @@ closing_for :: proc(box: ^TextBox, c: u8) -> string {
 	case '{':
 		return "}"
 	case '"':
+		if box.code.language == .Custom {return custom_quote(box, c)}
 		return "\"" if box.code.language != .Plain else ""
 	case '\'':
+		if box.code.language == .Custom {return custom_quote(box, c)}
 		return "'" if box.code.language != .Plain && box.code.language != .Json else ""
 	case '`':
+		if box.code.language == .Custom {return custom_quote(box, c)}
 		return "`" if box.code.language == .Kinemium || box.code.language == .Json else ""
 	}
 	return ""
+}
+
+@(private = "file")
+custom_quote :: proc(box: ^TextBox, c: u8) -> string {
+	syntax := code_syntax_current(box)
+	if syntax == nil {return ""}
+	at := strings.index_byte(syntax.quotes, c)
+	return syntax.quotes[at:at + 1] if at >= 0 else ""
 }
 
 @(private = "file")
@@ -804,6 +815,7 @@ code_type :: proc(box: ^TextBox, text: string) -> bool {
 		return code_commit(box, edits[:], result, .Other)
 	}
 	if electric_outdent(box, cursors, c) {return true}
+	if electric_word(box, cursors, c) {return true}
 	kind := Code_Edit_Kind.Typing
 	if text == " " {
 		spacing := state.edit_kind == .Typing_First_Space || state.edit_kind == .Typing_Consecutive_Space
@@ -813,14 +825,29 @@ code_type :: proc(box: ^TextBox, text: string) -> bool {
 }
 
 @(private = "file")
+box_opens_block :: proc(box: ^TextBox, source: string) -> bool {
+	if box.code.language == .Custom {
+		syntax := code_syntax_current(box)
+		return syntax != nil && code_syntax_opens_block(syntax, source)
+	}
+	return opens_block(source)
+}
+
+@(private = "file")
 opens_block :: proc(source: string) -> bool {
-	line := source
-	for index := 0; index + 1 < len(line); index += 1 {
-		if line[index] == '-' && line[index + 1] == '-' {
-			if opens_block_end(strings.trim_right_space(line[:index])) {return true}
+	quote: u8
+	for index := 0; index < len(source); index += 1 {
+		c := source[index]
+		if quote != 0 {
+			if c == '\\' {index += 1} else if c == quote {quote = 0}
+			continue
+		}
+		if is_quote(c) {quote = c}
+		if c == '-' && index + 1 < len(source) && source[index + 1] == '-' {
+			return opens_block_end(source[:index])
 		}
 	}
-	return opens_block_end(line)
+	return opens_block_end(source)
 }
 
 @(private = "file")
@@ -835,21 +862,159 @@ opens_block_end :: proc(source: string) -> bool {
 			return true
 		}
 	}
-	if last != ')' {return false}
-	open := strings.last_index_byte(line, '(')
-	if open < 0 || strings.index_byte(line[open:len(line) - 1], ')') >= 0 {return false}
-	head := strings.trim_right_space(line[:open])
-	name := len(head)
-	for name > 0 && (text_box_is_word_byte(head[name - 1]) || head[name - 1] == '.' || head[name - 1] == ':') {
-		name -= 1
-	}
-	if head[name:] == "function" {return true}
-	before := strings.trim_right_space(head[:name])
-	return strings.has_suffix(before, "function") && !text_box_is_word_at(before, len(before) - 9)
+	return ends_with_function_header(line)
 }
 
+// True for a line whose last function has its parameters and maybe a return type, but
+// no body yet: "function a.b<T>(call: () -> ()): (number, string)".
+@(private = "file")
+ends_with_function_header :: proc(line: string) -> bool {
+	KEYWORD :: "function"
+	at := len(line)
+	for {
+		at = strings.last_index(line[:at], KEYWORD)
+		if at < 0 {return false}
+		if !text_box_is_word_at(line, at - 1) && !text_box_is_word_at(line, at + len(KEYWORD)) {break}
+	}
+	rest := line[at + len(KEYWORD):]
+	open := strings.index_byte(rest, '(')
+	if open < 0 {return false}
+	for i in 0 ..< open {
+		c := rest[i]
+		if !text_box_is_word_byte(c) && strings.index_byte(" \t.:<>,", c) < 0 {return false}
+	}
+	depth := 0
+	for i in open ..< len(rest) {
+		switch rest[i] {
+		case '(', '{', '[':
+			depth += 1
+		case ')', '}', ']':
+			depth -= 1
+		}
+		if depth > 0 {continue}
+		result := strings.trim_left_space(rest[i + 1:])
+		if len(result) == 0 {return true}
+		if result[0] != ':' {return false}
+		// Anything after the type is a body on the same line.
+		for word in ([]string{"end", "return"}) {
+			found := strings.index(result, word)
+			if found >= 0 &&
+			   !text_box_is_word_at(result, found - 1) &&
+			   !text_box_is_word_at(result, found + len(word)) {return false}
+		}
+		return result[len(result) - 1] != ':'
+	}
+	return false
+}
+
+// The indentation of the block that "word" closes or continues when it is typed at the
+// start of "line".
+@(private = "file")
+block_indent :: proc(box: ^TextBox, line: int, word: string) -> (string, bool) {
+	code_tokens_ensure(box)
+	depth, inline_else := 0, 0
+	for current := line - 1; current >= 0; current -= 1 {
+		start, _ := code_line_bounds(box, current)
+		indent := text_box_indent(box.text, start)
+		tokens := code_line_token_range(&box.code.set, current)
+		#reverse for token in tokens {
+			if token.kind != .Keyword {continue}
+			finish := token.start
+			for text_box_is_word_at(box.text, finish) {finish += 1}
+			first := token.start == start + len(indent)
+			switch box.text[token.start:finish] {
+			case "end", "until":
+				depth += 1
+			case "function", "do":
+				if depth == 0 {return indent, word == "end"}
+				depth -= 1
+			case "repeat":
+				if depth == 0 {return indent, word == "until"}
+				depth -= 1
+			case "else":
+				if depth == 0 && !first {inline_else += 1}
+			case "if":
+				// "local a = if b then c else d" is a value and has no "end".
+				before := strings.trim_right_space(box.text[start:token.start])
+				statement := first || strings.has_suffix(before, ";")
+				for opener in ([]string{"then", "do", "else", "repeat", "end"}) {
+					statement ||=
+						strings.has_suffix(before, opener) &&
+						!text_box_is_word_at(before, len(before) - len(opener) - 1)
+				}
+				if !statement {
+					if depth > 0 {continue}
+					if inline_else == 0 {return "", false}
+					inline_else -= 1
+					continue
+				}
+				if depth == 0 {return indent, word != "until"}
+				depth -= 1
+			}
+		}
+	}
+	return "", false
+}
+
+// Lines up "end", "else", "elseif" and "until" with their block as soon as the word is
+// complete, and puts the line back when it turns out to be a longer name.
+@(private = "file")
+electric_word :: proc(box: ^TextBox, cursors: []Text_Cursor, c: u8) -> bool {
+	state := &box.code
+	if state.language != .Kinemium || !text_box_is_word_byte(c) {return false}
+	if len(cursors) != 1 || cursors[0].cursor != cursors[0].anchor {return false}
+	position := cursors[0].cursor
+	if text_box_is_word_at(box.text, position) {return false}
+	line := code_line_of(box, position)
+	start := code_line_begin(box, line)
+	indent := text_box_indent(box.text, start)
+	if start + len(indent) >= position {return false}
+	typed := strings.concatenate(
+		{box.text[start + len(indent):position], string([]u8{c})},
+		context.temp_allocator,
+	)
+	target := indent
+	restored :=
+		len(state.outdent_indent) > 0 &&
+		state.outdent_position == position &&
+		state.outdent_revision == box.text_revision
+	if restored {target = strings.clone(state.outdent_indent, context.temp_allocator)}
+	outdented := false
+	switch typed {
+	case "end", "else", "elseif", "until":
+		if found, ok := block_indent(box, line, typed); ok {
+			outdented = true
+			if !restored {
+				delete(state.outdent_indent)
+				state.outdent_indent = strings.clone(indent)
+			}
+			target = found
+		}
+	}
+	if target == indent && !restored {return false}
+	text := strings.concatenate({target, typed}, context.temp_allocator)
+	edits := []Code_Edit{{start, position, text}}
+	if !code_commit(
+		box,
+		edits,
+		{caret(start + len(text))},
+		.Typing,
+		kind_stops(state.edit_kind, .Typing),
+		false,
+	) {return false}
+	state.outdent_position = start + len(text) if outdented else -1
+	state.outdent_revision = box.text_revision
+	return true
+}
+
+// Follows the file: a script that is already indented with tabs keeps getting tabs.
 code_indent_unit :: proc(box: ^TextBox) -> string {
 	if !box.tab_spaces {return "\t"}
+	for start in box.line_starts {
+		if start + 1 >= len(box.text) {break}
+		if box.text[start] == '\t' {return "\t"}
+		if box.text[start] == ' ' && box.text[start + 1] == ' ' {break}
+	}
 	return strings.repeat(" ", max(box.tab_size, 1), context.temp_allocator)
 }
 
@@ -867,11 +1032,12 @@ code_newline :: proc(box: ^TextBox) -> bool {
 		before := strings.trim_right_space(box.text[line_start:start])
 		rest := box.text[finish:line_finish]
 		trimmed := strings.trim_left_space(rest)
-		opens := opens_block(before)
+		opens := box_opens_block(box, before)
 		closes := false
 		if opens && len(trimmed) > 0 {
 			closes = strings.index_byte("})]", trimmed[0]) >= 0
 			for word in ([]string{"end", "until", "else", "elseif"}) {
+				if box.code.language == .Custom {break}
 				if strings.has_prefix(trimmed, word) && !text_box_is_word_at(trimmed, len(word)) {
 					closes = true
 				}
@@ -1002,6 +1168,7 @@ shift_lines :: proc(box: ^TextBox, outdent: bool) -> bool {
 	done := make(map[int]Line_Edit, context.temp_allocator)
 	edits := make([dynamic]Code_Edit, 0, 16, context.temp_allocator)
 	size := max(box.tab_size, 1)
+	tabs_only := code_indent_unit(box) == "	"
 	for cursor in cursors {
 		span := cursor_lines(box, cursor)
 		for line in span.first ..= span.last {
@@ -1014,7 +1181,7 @@ shift_lines :: proc(box: ^TextBox, outdent: bool) -> bool {
 			target := (column / size + 1) * size
 			if outdent {target = max((column - 1) / size * size, 0)}
 			text: string
-			if box.tab_spaces {
+			if !tabs_only {
 				text = strings.repeat(" ", target, context.temp_allocator)
 			} else {
 				tabs := strings.repeat("\t", target / size, context.temp_allocator)
@@ -1077,7 +1244,7 @@ tab_command :: proc(box: ^TextBox) -> bool {
 		   len(strings.trim(content, " \t")) == 0 &&
 		   !strings.has_prefix(content, unit) {
 			start, finish = line_start, line_finish
-		} else if box.tab_spaces {
+		} else if unit != "	" {
 			column := code_visible_column(box, line_start, start)
 			text = strings.repeat(" ", size - column % size, context.temp_allocator)
 		}
@@ -1095,6 +1262,10 @@ line_comment_token :: proc(box: ^TextBox) -> string {
 		return "--"
 	case .Cpp, .CSharp, .Json:
 		return "//"
+	case .Custom:
+		if syntax := code_syntax_current(box); syntax != nil && len(syntax.line_comments) > 0 {
+			return syntax.line_comments[0]
+		}
 	case .Plain:
 	}
 	return ""
@@ -1167,6 +1338,18 @@ block_comment :: proc(box: ^TextBox) -> bool {
 	#partial switch box.code.language {
 	case .Cpp, .CSharp, .Json:
 		open, close = "/*", "*/"
+	case .Custom:
+		found := false
+		if syntax := code_syntax_current(box); syntax != nil {
+			for rule in syntax.spans {
+				if rule.comment {
+					open, close = rule.open, rule.close
+					found = true
+					break
+				}
+			}
+		}
+		if !found {return true}
 	case .Plain:
 		return true
 	}
@@ -1347,7 +1530,7 @@ insert_line :: proc(box: ^TextBox, below: bool) -> bool {
 			at = finish
 			indent = text_box_indent(box.text, start)
 			content := strings.trim_right_space(box.text[start:finish])
-			if len(content) > 0 && strings.index_byte("{([", content[len(content) - 1]) >= 0 {
+			if box_opens_block(box, content) {
 				indent = strings.concatenate({indent, code_indent_unit(box)}, context.temp_allocator)
 			}
 			text := strings.concatenate({"\n", indent}, context.temp_allocator)

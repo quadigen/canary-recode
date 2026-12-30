@@ -118,3 +118,9 @@ ball.IsBall = true
 For artwork use Sprite2D, which also handles sprite-sheet playback. Use Shape2D for custom lines or polygons, Attachment2D for joint endpoints and markers, Camera2D (with `CameraSubject`) for the view, and CharacterController2D for script-controlled player motion. Use Folder or RigidBody2D to group objects.
 
 For raycasts, use `game:GetService("Workspace2D"):Raycast(origin, direction)` rather than creating an extra node.
+
+## Light and effects
+
+Give a Sprite2D a `NormalMap`, `HeightMap` or `DepthMap` and add a [PointLight2D](/docs/PointLight2D) to light it. `World2D.Ambient` sets how bright it is away from lights.
+
+Parent a `BloomEffect`, `BlurEffect`, `ColorCorrectionEffect` or `VignetteEffect` to the Camera2D to [change the whole view](/docs/Camera2D#effects). Use [PostProcess2D](/docs/PostProcess2D) to write your own effect.

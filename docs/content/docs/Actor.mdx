@@ -1,9 +1,9 @@
 ---
 title: Actor
-description: Groups scripts into a Parallel Luau execution domain and provides asynchronous message passing.
+description: Runs its scripts in a Luau VM of their own, in parallel with other Actors, and provides asynchronous message passing.
 ---
 
-Use an `Actor` to group scripts that calculate results separately from updates to the world. Actors inherit from [Model](/docs/Model). `BindToMessage()` callbacks start in the serial phase, while `BindToMessageParallel()` callbacks start in the parallel phase.
+Use an `Actor` to run scripts on another CPU core. Every Actor has a Luau VM of its own, and different Actors run side by side in the parallel phase. Actors inherit from [Model](/docs/Model). `BindToMessage()` callbacks start in the serial phase, while `BindToMessageParallel()` callbacks start in the parallel phase.
 
 ## Getting started
 
@@ -26,7 +26,7 @@ From another script, call `actor:SendMessage("Update", 21)` with a reference to 
 SendMessage(topic: string, ...: any): ()
 ```
 
-Schedules callbacks bound to the named topic on this Actor. Returns immediately. Unbound topics are ignored.
+Schedules callbacks bound to the named topic on this Actor. Returns immediately. Unbound topics are ignored. Tables and buffers are copied for the receiver.
 
 ### BindToMessage
 
@@ -42,8 +42,8 @@ Connects a message handler that starts in the serial phase. Must be called in se
 BindToMessageParallel(topic: string, callback: (...any) -> ()): KinemiumConnection
 ```
 
-Works like `BindToMessage()`, but callbacks begin in the parallel phase. Call `task.synchronize()` before changing ordinary instance properties. Actor callbacks don't run concurrently with one another, so Actors organize phase-safe work rather than providing multi-core Luau execution.
+Works like `BindToMessage()`, but callbacks begin in the parallel phase. Call `task.synchronize()` before changing ordinary instance properties. Callbacks of different Actors run at the same time, and callbacks of one Actor take turns.
 
 ## Sharing data
 
-Use a `SharedTable` to share state between Actors. Unlike instances and attributes, it can be written from the parallel phase. `SharedTableRegistry` finds tables by name.
+Actors don't share Luau data with each other or with scripts outside them: `_G`, `shared`, and the results of `require()` are separate for each Actor. Use a [SharedTable](/docs/datatypes/sharedtable) to share state between Actors. Unlike instances and attributes, it can be written from the parallel phase. `SharedTableRegistry` finds tables by name.

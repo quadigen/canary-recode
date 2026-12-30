@@ -56,6 +56,7 @@ SurfaceAppearance :: struct {
 	cached_emissive_strength: f32,
 	cached_alpha_mode:        enums.AlphaMode,
 	cached_scalars_valid:     bool,
+	map_texture:              Material_Map_Texture,
 }
 
 SURFACE_APPEARANCE_SAMPLERS := [5]cstring {
@@ -100,6 +101,7 @@ SurfaceAppearance_construct :: proc(renderer: ^Renderer_Object, data_model: rawp
 SurfaceAppearance_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	appearance := cast(^SurfaceAppearance)object
 	Runtime_Shader_Destroy(&appearance.shader_state)
+	Material_Map_Texture_Release(&appearance.map_texture)
 	for path in appearance.maps {delete(path)}
 	delete(appearance.texture_pack.uri)
 	Object_Destroy(object)
@@ -473,45 +475,43 @@ SurfaceAppearance_Prepare :: proc(
 				)
 			}
 		} else if len(appearance.maps[i]) > 0 {
-			when ODIN_OS != .JS {
-				width, height, channels: i32
-				pixels: [^]u8
-				if data, found := Texture_Resolve_Bytes(appearance.maps[i]);
-				   found && len(data) > 0 {
-					pixels = image.load_from_memory(
-						raw_data(data),
-						i32(len(data)),
-						&width,
-						&height,
-						&channels,
-						4,
-					)
-				} else {
-					resolved := assetstore.Resolve_C_Path(appearance.maps[i])
-					defer delete(resolved)
-					if resolved !=
-					   nil {pixels = image.load(resolved, &width, &height, &channels, 4)}
-				}
-				if pixels != nil {
-					defer image.image_free(pixels)
-					loaded = kineffi.Kine_Filament_Shader_SetTextureFromPixels(
-						appearance.filament_shader,
-						SURFACE_APPEARANCE_SAMPLERS[i],
-						width,
-						height,
-						width * 4,
-						pixels,
-						i == 0,
-					)
-				} else if !appearance.source_failed {
-					Runtime_Shader_Error(
-						&appearance.shader_state,
-						fmt.tprintf(
-							"Could not load surface appearance texture: %s",
-							appearance.maps[i],
-						),
-					)
-				}
+			width, height, channels: i32
+			pixels: [^]u8
+			if data, found := Texture_Resolve_Bytes(appearance.maps[i]);
+			   found && len(data) > 0 {
+				pixels = image.load_from_memory(
+					raw_data(data),
+					i32(len(data)),
+					&width,
+					&height,
+					&channels,
+					4,
+				)
+			} else {
+				resolved := assetstore.Resolve_C_Path(appearance.maps[i])
+				defer delete(resolved)
+				if resolved !=
+				   nil {pixels = image.load(resolved, &width, &height, &channels, 4)}
+			}
+			if pixels != nil {
+				defer image.image_free(pixels)
+				loaded = kineffi.Kine_Filament_Shader_SetTextureFromPixels(
+					appearance.filament_shader,
+					SURFACE_APPEARANCE_SAMPLERS[i],
+					width,
+					height,
+					width * 4,
+					pixels,
+					i == 0,
+				)
+			} else if !appearance.source_failed {
+				Runtime_Shader_Error(
+					&appearance.shader_state,
+					fmt.tprintf(
+						"Could not load surface appearance texture: %s",
+						appearance.maps[i],
+					),
+				)
 			}
 		}
 		if !loaded && (!present || !appearance.maps_loaded[i]) {

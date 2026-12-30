@@ -17,6 +17,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:time"
+import "core:unicode/utf8"
 
 import classes "../classes"
 import datatypes "../datatypes"
@@ -89,6 +90,7 @@ DataStoreService :: struct {
 	backend_kind:     DataStore_Backend_Kind,
 	backend_resolved: bool,
 	schematic:        DataStore_Backend_Schematic,
+	async:            DataStore_Async,
 }
 
 DataStore_Handle :: struct {
@@ -140,12 +142,13 @@ DataStore_Pages :: struct {
 }
 
 data_store_binding := vm.Userdata_Binding {
-	name     = "DataStore",
-	tag      = DATASTORE_TAG,
-	get      = data_store_get,
-	namecall = data_store_namecall,
-	string   = data_store_string,
-	destroy  = data_store_destroy,
+	name         = "DataStore",
+	tag          = DATASTORE_TAG,
+	get          = data_store_get,
+	namecall     = data_store_namecall,
+	string       = data_store_string,
+	destroy      = data_store_destroy,
+	continuation = data_store_finish_call,
 }
 
 data_store_key_info_binding := vm.Userdata_Binding {
@@ -304,16 +307,14 @@ data_store_service_namecall :: proc(
 		if name == "" {
 			return data_store_raise(L, "DataStoreService:RemoveDataStore requires a name")
 		}
-		if err := data_store_remove_all(service, L, name, scope); err != "" {
-			return data_store_raise_owned(L, err)
-		}
-		return 0, true
+		return data_store_remove_all(service, L, name, scope)
 
 	case "GetRequestBudgetForRequestType":
 		vm.PushNumber(L, DATASTORE_REQUEST_BUDGET)
 		return 1, true
 
 	case "SetBackend":
+		data_store_drain(service, L)
 		kind_name := vm.ArgString(L, 2)
 		if strings.equal_fold(kind_name, "rocksdb") {
 			data_store_backend_set_rocksdb(L, service)
@@ -349,6 +350,7 @@ data_store_service_namecall :: proc(
 
 data_store_service_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	service := cast(^DataStoreService)object
+	data_store_async_destroy(service)
 	if service.db != nil {
 		rocksdb.rocksdb_close(service.db)
 		service.db = nil
@@ -435,7 +437,7 @@ data_store_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	     "ListVersionsAsync",
 	     "RemoveVersionAsync",
 	     "GetSortedAsync":
-		vm.PushUserdataMethod(L, key)
+		vm.PushUserdataMethod(L, key, data_store_finish_call)
 		return true
 	}
 	return false
@@ -564,13 +566,7 @@ data_store_pages_string :: proc(value, ctx: rawptr) -> string {
 
 data_store_pages_destroy :: proc(value, ctx: rawptr) {
 	pages := cast(^DataStore_Pages)value
-	for entry in pages.entries {
-		delete(entry.key)
-		delete(entry.value)
-		delete(entry.metadata)
-		delete(entry.user_ids)
-	}
-	delete(pages.entries)
+	data_store_free_page_entries(pages.entries)
 	free(pages)
 }
 
@@ -609,6 +605,7 @@ data_store_pages_push_current :: proc(L: ^vm.State, pages: ^DataStore_Pages) {
 
 DATASTORE_MAX_VALUE_DEPTH :: 20
 DATASTORE_TYPE_KEY :: "__kinemium_type"
+DATASTORE_BINARY_TYPE :: "BinaryString"
 
 data_store_json_put :: proc(object: ^json.Object, key: string, value: json.Value) {
 	object^[strings.clone(key)] = value
@@ -691,6 +688,14 @@ data_store_lua_to_json :: proc(
 
 	case .String:
 		text, _ := vm.ToString(L, index)
+		// JSON holds only valid UTF-8, and would quietly replace the bytes of packed binary data.
+		if !utf8.valid_string(text) {
+			object := data_store_json_typed_object(DATASTORE_BINARY_TYPE)
+			encoded, encode_err := base64.encode(transmute([]u8)text)
+			if encode_err != nil {return nil, "DataStore could not encode a binary string"}
+			data_store_json_put(object, "Base64", json.String(encoded))
+			return object^, ""
+		}
 		return json.String(strings.clone(text)), ""
 
 	case .Vector:
@@ -763,15 +768,15 @@ data_store_lua_table_to_json :: proc(
 
 		#partial switch vm.TypeOf(L, key_index) {
 		case .Integer:
-			key = fmt.tprintf("%d", vm.ArgInteger(L, key_index))
+			key = fmt.aprintf("%d", vm.ArgInteger(L, key_index))
 
 		case .Number:
 			number, _ := vm.ToNumber(L, key_index)
 
 			if number == math.floor(number) && abs(number) < 1e15 {
-				key = fmt.tprintf("%d", i64(number))
+				key = fmt.aprintf("%d", i64(number))
 			} else {
-				key = fmt.tprintf("%v", number)
+				key = fmt.aprintf("%v", number)
 			}
 
 		case .String:
@@ -1251,6 +1256,16 @@ data_store_push_datatype :: proc(
 			data_store_json_number(object, "Y"),
 			data_store_json_number(object, "Z"),
 		)
+		return true
+	}
+
+	if type_name == DATASTORE_BINARY_TYPE {
+		data, decode_err := base64.decode(
+			data_store_json_string(object, "Base64"),
+			allocator = context.temp_allocator,
+		)
+		if decode_err != nil {return false}
+		vm.PushString(L, string(data))
 		return true
 	}
 
@@ -2265,233 +2280,11 @@ data_store_rocksdb_write_record :: proc(
 	return data_store_write_batch(service, batch)
 }
 
-data_store_get_async :: proc(L: ^vm.State, handle: ^DataStore_Handle, key: string) -> (i32, bool) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:GetAsync requires a key")
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	record, found, err := data_store_read_current(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-	)
-	if err != "" {
-		return data_store_raise_owned(L, err)
-	}
-	if !found {
-		vm.PushNil(L)
-		vm.PushNil(L)
-		return 2, true
-	}
-	defer data_store_free_record(&record)
-
-	data_store_push_value_text(L, handle.datatypes_registry, handle.enums_registry, record.value)
-	data_store_push_key_info(
-		L,
-		record.version,
-		record.created_time,
-		record.updated_time,
-		record.metadata,
-		record.user_ids,
-	)
-	return 2, true
-}
-
-data_store_set_async :: proc(L: ^vm.State, handle: ^DataStore_Handle, key: string) -> (i32, bool) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:SetAsync requires a key")
-	}
-
-	value_json, encode_err := data_store_encode_value(L, 3)
-	if encode_err != "" {
-		return data_store_raise(L, encode_err)
-	}
-	defer delete(value_json)
-
-	user_ids_json: string
-	if vm.IsTable(L, 4) {
-		encoded, err := data_store_encode_value(L, 4)
-		if err != "" {
-			return data_store_raise(L, err)
-		}
-		user_ids_json = encoded
-	} else {
-		user_ids_json = strings.clone("[]")
-	}
-	defer delete(user_ids_json)
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	old, found, read_err := data_store_read_current(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-	)
-	if read_err != "" {
-		return data_store_raise_owned(L, read_err)
-	}
-	defer data_store_free_record(&old)
-	now := data_store_now()
-	sort_value, has_sort := data_store_value_sort_value(value_json)
-	record := DataStore_Record {
-		key          = strings.clone(key),
-		value        = strings.clone(value_json),
-		version      = found ? old.version + 1 : 1,
-		created_time = found ? old.created_time : now,
-		updated_time = now,
-		metadata     = strings.clone(found ? old.metadata : "{}"),
-		user_ids     = strings.clone(user_ids_json),
-		sort_value   = sort_value,
-		has_sort     = has_sort,
-	}
-	defer data_store_free_record(&record)
-
-	if err := data_store_write_record(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		&record,
-		&old,
-		found,
-		true,
-	); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	return 0, true
-}
-
-data_store_update_async :: proc(
-	L: ^vm.State,
-	handle: ^DataStore_Handle,
-	key: string,
-) -> (
-	i32,
-	bool,
-) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:UpdateAsync requires a key")
-	}
-	if !vm.IsFunction(L, 3) {
-		return data_store_raise(L, "DataStore:UpdateAsync requires a transform function")
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	old, found, read_err := data_store_read_current(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-	)
-	if read_err != "" {
-		return data_store_raise_owned(L, read_err)
-	}
-	defer data_store_free_record(&old)
-
-	vm.PushValue(L, 3)
-	if found {
-		data_store_push_value_text(L, handle.datatypes_registry, handle.enums_registry, old.value)
-	} else {
-		vm.PushNil(L)
-	}
-
-	call_ok, call_err := vm.ProtectedCall(L, 1, 1)
-	if !call_ok {
-		return data_store_raise_owned(L, call_err)
-	}
-
-	if vm.IsNoneOrNil(L, -1) {
-		vm.Pop(L)
-		vm.PushNil(L)
-		return 1, true
-	}
-
-	new_json, encode_err := data_store_encode_value(L, -1)
-	vm.Pop(L)
-	if encode_err != "" {
-		return data_store_raise(L, encode_err)
-	}
-	defer delete(new_json)
-
-	now := data_store_now()
-	sort_value, has_sort := data_store_value_sort_value(new_json)
-	record := DataStore_Record {
-		key          = strings.clone(key),
-		value        = strings.clone(new_json),
-		version      = found ? old.version + 1 : 1,
-		created_time = found ? old.created_time : now,
-		updated_time = now,
-		metadata     = strings.clone(found ? old.metadata : "{}"),
-		user_ids     = strings.clone(found ? old.user_ids : "[]"),
-		sort_value   = sort_value,
-		has_sort     = has_sort,
-	}
-	defer data_store_free_record(&record)
-
-	if err := data_store_write_record(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		&record,
-		&old,
-		found,
-		true,
-	); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	data_store_push_value_text(L, handle.datatypes_registry, handle.enums_registry, new_json)
-	data_store_push_key_info(
-		L,
-		record.version,
-		record.created_time,
-		record.updated_time,
-		record.metadata,
-		record.user_ids,
-	)
-	return 2, true
-}
-
-data_store_delete_current_record :: proc(
+data_store_rocksdb_delete_current :: proc(
 	service: ^DataStoreService,
-	L: ^vm.State,
 	name, scope, key: string,
 	record: ^DataStore_Record,
 ) -> string {
-	if service.backend_kind == .Http {
-		params := DataStore_Backend_Params {
-			name   = name,
-			scope  = scope,
-			key    = key,
-			record = record,
-		}
-		return data_store_http_op_only(L, service, .Delete, &params)
-	}
 	batch := rocksdb.rocksdb_writebatch_create()
 	if batch == nil {
 		return strings.clone("DataStoreService: could not create a RocksDB write batch")
@@ -2509,200 +2302,6 @@ data_store_delete_current_record :: proc(
 	}
 
 	return data_store_write_batch(service, batch)
-}
-
-data_store_remove_async :: proc(
-	L: ^vm.State,
-	handle: ^DataStore_Handle,
-	key: string,
-) -> (
-	i32,
-	bool,
-) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:RemoveAsync requires a key")
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	record, found, read_err := data_store_read_current(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-	)
-	if read_err != "" {
-		return data_store_raise_owned(L, read_err)
-	}
-	if !found {
-		vm.PushNil(L)
-		return 1, true
-	}
-	defer data_store_free_record(&record)
-
-	if err := data_store_delete_current_record(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-		&record,
-	); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	data_store_push_value_text(L, handle.datatypes_registry, handle.enums_registry, record.value)
-	data_store_push_key_info(
-		L,
-		record.version,
-		record.created_time,
-		record.updated_time,
-		record.metadata,
-		record.user_ids,
-	)
-	return 2, true
-}
-
-data_store_increment_async :: proc(
-	L: ^vm.State,
-	handle: ^DataStore_Handle,
-	key: string,
-) -> (
-	i32,
-	bool,
-) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:IncrementAsync requires a key")
-	}
-
-	delta := vm.ArgNumber(L, 3)
-	if delta != delta {
-		return data_store_raise(L, "DataStore:IncrementAsync delta must be a number")
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	old, found, read_err := data_store_read_current(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-	)
-	if read_err != "" {
-		return data_store_raise_owned(L, read_err)
-	}
-	defer data_store_free_record(&old)
-
-	base := f64(0)
-	if found && old.has_sort {
-		base = old.sort_value
-	}
-	new_value := base + delta
-	now := data_store_now()
-
-	record := DataStore_Record {
-		key          = strings.clone(key),
-		value        = fmt.aprintf("%v", new_value),
-		version      = found ? old.version + 1 : 1,
-		created_time = found ? old.created_time : now,
-		updated_time = now,
-		metadata     = strings.clone(found ? old.metadata : "{}"),
-		user_ids     = strings.clone(found ? old.user_ids : "[]"),
-		sort_value   = new_value,
-		has_sort     = true,
-	}
-	defer data_store_free_record(&record)
-
-	if err := data_store_write_record(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		&record,
-		&old,
-		found,
-		true,
-	); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	data_store_push_value_text(L, handle.datatypes_registry, handle.enums_registry, record.value)
-	data_store_push_key_info(
-		L,
-		record.version,
-		record.created_time,
-		record.updated_time,
-		record.metadata,
-		record.user_ids,
-	)
-	return 2, true
-}
-
-data_store_get_version_async :: proc(
-	L: ^vm.State,
-	handle: ^DataStore_Handle,
-	key: string,
-) -> (
-	i32,
-	bool,
-) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:GetVersionAsync requires a key")
-	}
-
-	version_text := vm.ArgString(L, 3)
-	version, version_ok := strconv.parse_i64(version_text)
-	if !version_ok {
-		return data_store_raise(L, "DataStore:GetVersionAsync requires a valid version")
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	record, found, read_err := data_store_read_version(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-		version,
-	)
-	if read_err != "" {
-		return data_store_raise_owned(L, read_err)
-	}
-	if !found {
-		vm.PushNil(L)
-		vm.PushNil(L)
-		return 2, true
-	}
-	defer data_store_free_record(&record)
-
-	data_store_push_value_text(L, handle.datatypes_registry, handle.enums_registry, record.value)
-	data_store_push_key_info(
-		L,
-		record.version,
-		record.created_time,
-		record.updated_time,
-		record.metadata,
-		record.user_ids,
-	)
-	return 2, true
 }
 
 data_store_page_entry_from_record :: proc(record: ^DataStore_Record) -> DataStore_Page_Entry {
@@ -2770,22 +2369,13 @@ data_store_rocksdb_scan_prefix :: proc(
 	return records, ""
 }
 
-data_store_list_version_records :: proc(
+data_store_rocksdb_list_versions :: proc(
 	service: ^DataStoreService,
-	L: ^vm.State,
 	name, scope, key: string,
 ) -> (
 	records: [dynamic]DataStore_Record,
 	err: string,
 ) {
-	if service.backend_kind == .Http {
-		params := DataStore_Backend_Params {
-			name  = name,
-			scope = scope,
-			key   = key,
-		}
-		return data_store_http_list_records(L, service, .ListVersions, &params)
-	}
 	prefix_builder := data_store_prefix_builder('v', name, scope)
 	data_store_append_component(&prefix_builder, key)
 	prefix := strings.to_string(prefix_builder)
@@ -2793,21 +2383,13 @@ data_store_list_version_records :: proc(
 	return data_store_rocksdb_scan_prefix(service, prefix)
 }
 
-data_store_list_sorted_records :: proc(
+data_store_rocksdb_list_sorted :: proc(
 	service: ^DataStoreService,
-	L: ^vm.State,
 	name, scope: string,
 ) -> (
 	records: [dynamic]DataStore_Record,
 	err: string,
 ) {
-	if service.backend_kind == .Http {
-		params := DataStore_Backend_Params {
-			name  = name,
-			scope = scope,
-		}
-		return data_store_http_list_records(L, service, .ListSorted, &params)
-	}
 	prefix := strings.to_string(data_store_prefix_builder('s', name, scope))
 	defer delete(prefix)
 	return data_store_rocksdb_scan_prefix(service, prefix)
@@ -2821,145 +2403,21 @@ data_store_free_records :: proc(records: ^[dynamic]DataStore_Record) {
 	records^ = nil
 }
 
-data_store_list_versions_async :: proc(
-	L: ^vm.State,
-	handle: ^DataStore_Handle,
-	key: string,
-) -> (
-	i32,
-	bool,
-) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:ListVersionsAsync requires a key")
+data_store_free_page_entries :: proc(entries: []DataStore_Page_Entry) {
+	for entry in entries {
+		delete(entry.key)
+		delete(entry.value)
+		delete(entry.metadata)
+		delete(entry.user_ids)
 	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	page_size := int(vm.ArgOptionalNumber(L, 6, 25))
-	if page_size < 1 {
-		page_size = 1
-	}
-	if page_size > DATASTORE_MAX_PAGE_SIZE {
-		page_size = DATASTORE_MAX_PAGE_SIZE
-	}
-
-	sort_direction := vm.ArgOptionalString(L, 3, "")
-	descending := strings.contains(sort_direction, "Descending")
-
-	has_min_date := !vm.IsNoneOrNil(L, 4)
-	min_date := has_min_date ? vm.ArgNumber(L, 4) : 0
-	has_max_date := !vm.IsNoneOrNil(L, 5)
-	max_date := has_max_date ? vm.ArgNumber(L, 5) : 0
-
-	records, list_err := data_store_list_version_records(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-	)
-	if list_err != "" {
-		return data_store_raise_owned(L, list_err)
-	}
-	defer delete(records)
-
-	entries := make([dynamic]DataStore_Page_Entry, 0, 16)
-	for &decoded in records {
-		include := true
-		if has_min_date && decoded.created_time < min_date {
-			include = false
-		}
-		if has_max_date && decoded.created_time > max_date {
-			include = false
-		}
-		if include {
-			append(&entries, data_store_move_record_to_entry(&decoded))
-		} else {
-			data_store_free_record(&decoded)
-		}
-	}
-
-	slice.sort_by(entries[:], proc(a, b: DataStore_Page_Entry) -> bool {
-		if a.created_time != b.created_time {
-			return a.created_time < b.created_time
-		}
-		return a.version < b.version
-	})
-	if descending {
-		slice.reverse(entries[:])
-	}
-
-	pages := new(DataStore_Pages)
-	pages^ = DataStore_Pages {
-		entries            = entries[:],
-		page_size          = page_size,
-		page               = 0,
-		datatypes_registry = handle.datatypes_registry,
-		enums_registry     = handle.enums_registry,
-	}
-	vm.PushUserdata(&vm.VM{L = L}, pages, &data_store_pages_binding)
-	return 1, true
+	delete(entries)
 }
 
-data_store_remove_version_async :: proc(
-	L: ^vm.State,
-	handle: ^DataStore_Handle,
-	key: string,
-) -> (
-	i32,
-	bool,
-) {
-	if key == "" {
-		return data_store_raise(L, "DataStore:RemoveVersionAsync requires a key")
-	}
-
-	version_text := vm.ArgString(L, 3)
-	version, version_ok := strconv.parse_i64(version_text)
-	if !version_ok {
-		return data_store_raise(L, "DataStore:RemoveVersionAsync requires a valid version")
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	if err := data_store_delete_version_record(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-		key,
-		version,
-	); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-	return 0, true
-}
-
-data_store_delete_version_record :: proc(
+data_store_rocksdb_delete_version :: proc(
 	service: ^DataStoreService,
-	L: ^vm.State,
 	name, scope, key: string,
 	version: i64,
 ) -> string {
-	if service.backend_kind == .Http {
-		params := DataStore_Backend_Params {
-			name        = name,
-			scope       = scope,
-			key         = key,
-			version     = version,
-			has_version = true,
-		}
-		return data_store_http_op_only(L, service, .DeleteVersion, &params)
-	}
 	batch := rocksdb.rocksdb_writebatch_create()
 	if batch == nil {
 		return strings.clone("DataStoreService: could not create a RocksDB write batch")
@@ -2973,105 +2431,7 @@ data_store_delete_version_record :: proc(
 	return data_store_write_batch(service, batch)
 }
 
-data_store_get_sorted_async :: proc(L: ^vm.State, handle: ^DataStore_Handle) -> (i32, bool) {
-	if !handle.ordered {
-		return data_store_raise(
-			L,
-			"DataStore:GetSortedAsync is only available on OrderedDataStore",
-		)
-	}
-
-	sync.mutex_lock(&handle.service.mutex)
-	defer sync.mutex_unlock(&handle.service.mutex)
-
-	if err := data_store_ensure_db(handle.service); err != "" {
-		return data_store_raise_owned(L, err)
-	}
-
-	ascending := vm.ArgOptionalBoolean(L, 2, true)
-	page_size := int(vm.ArgOptionalNumber(L, 3, 25))
-	if page_size < 1 {
-		page_size = 1
-	}
-	if page_size > DATASTORE_MAX_PAGE_SIZE {
-		page_size = DATASTORE_MAX_PAGE_SIZE
-	}
-
-	has_min_value := !vm.IsNoneOrNil(L, 4)
-	min_value := has_min_value ? vm.ArgNumber(L, 4) : 0
-	has_max_value := !vm.IsNoneOrNil(L, 5)
-	max_value := has_max_value ? vm.ArgNumber(L, 5) : 0
-
-	records, list_err := data_store_list_sorted_records(
-		handle.service,
-		L,
-		handle.name,
-		handle.scope,
-	)
-	if list_err != "" {
-		return data_store_raise_owned(L, list_err)
-	}
-	defer delete(records)
-
-	entries := make([dynamic]DataStore_Page_Entry, 0, 16)
-	for &decoded in records {
-		include := decoded.has_sort
-		if include && has_min_value && decoded.sort_value < min_value {
-			include = false
-		}
-		if include && has_max_value && decoded.sort_value > max_value {
-			include = false
-		}
-		if include {
-			append(&entries, data_store_move_record_to_entry(&decoded))
-		} else {
-			data_store_free_record(&decoded)
-		}
-	}
-
-	slice.sort_by(entries[:], proc(a, b: DataStore_Page_Entry) -> bool {
-		if a.sort_value != b.sort_value {
-			return a.sort_value < b.sort_value
-		}
-		return a.key < b.key
-	})
-	if !ascending {
-		slice.reverse(entries[:])
-	}
-
-	pages := new(DataStore_Pages)
-	pages^ = DataStore_Pages {
-		entries            = entries[:],
-		page_size          = page_size,
-		page               = 0,
-		datatypes_registry = handle.datatypes_registry,
-		enums_registry     = handle.enums_registry,
-	}
-	vm.PushUserdata(&vm.VM{L = L}, pages, &data_store_pages_binding)
-	return 1, true
-}
-
-data_store_remove_all :: proc(
-	service: ^DataStoreService,
-	L: ^vm.State,
-	name: string,
-	scope: string,
-) -> string {
-	sync.mutex_lock(&service.mutex)
-	defer sync.mutex_unlock(&service.mutex)
-
-	if err := data_store_ensure_db(service); err != "" {
-		return err
-	}
-
-	if service.backend_kind == .Http {
-		params := DataStore_Backend_Params {
-			name  = name,
-			scope = scope,
-		}
-		return data_store_http_op_only(L, service, .Clear, &params)
-	}
-
+data_store_rocksdb_clear :: proc(service: ^DataStoreService, name, scope: string) -> string {
 	batch := rocksdb.rocksdb_writebatch_create()
 	if batch == nil {
 		return strings.clone("DataStoreService: could not create a RocksDB write batch")
@@ -3567,6 +2927,9 @@ DataStore_Http_Spec :: struct {
 	content_type:  string,
 	header_keys:   [dynamic]string,
 	header_values: [dynamic]string,
+	allow_private: bool,
+	retries:       int,
+	timeout:       time.Duration,
 }
 
 data_store_http_spec_free :: proc(spec: ^DataStore_Http_Spec) {
@@ -3875,6 +3238,22 @@ data_store_http_resolve :: proc(
 	return ""
 }
 
+// Copied into the request on the main thread, because the request itself may run
+// on a worker.
+data_store_http_limits :: proc(service: ^DataStoreService, spec: ^DataStore_Http_Spec) {
+	spec.allow_private = http_service_loopback_url(spec.url)
+	if model := cast(^DataModel)service.data_model; model != nil {
+		if http_object := DataModel_Get_Service(model, "HttpService"); http_object != nil {
+			http_service := cast(^HttpService)http_object
+			spec.allow_private = spec.allow_private || http_service.allow_private_network
+		}
+	}
+	spec.retries = service.schematic.retries
+	if service.schematic.timeout_seconds > 0 {
+		spec.timeout = time.Duration(service.schematic.timeout_seconds * f64(time.Second))
+	}
+}
+
 data_store_http_execute :: proc(
 	service: ^DataStoreService,
 	spec: ^DataStore_Http_Spec,
@@ -3887,21 +3266,12 @@ data_store_http_execute :: proc(
 	if !method_ok {
 		return 0, "", fmt.aprintf("DataStore HTTP backend has an invalid method %q", spec.method)
 	}
-	allow_private := http_service_loopback_url(spec.url)
-	if model := cast(^DataModel)service.data_model; model != nil {
-		if http_object := DataModel_Get_Service(model, "HttpService"); http_object != nil {
-			http_service := cast(^HttpService)http_object
-			allow_private = allow_private || http_service.allow_private_network
-		}
-	}
-	attempts := 1 + clamp(service.schematic.retries, 0, 5)
+	attempts := 1 + clamp(spec.retries, 0, 5)
 	for attempt in 0 ..< attempts {
 		req: http_client.Request
 		http_client.request_init(&req, method, context.temp_allocator)
-		req.public_only = !allow_private
-		if service.schematic.timeout_seconds > 0 {
-			req.timeout = time.Duration(service.schematic.timeout_seconds * f64(time.Second))
-		}
+		req.public_only = !spec.allow_private
+		if spec.timeout > 0 {req.timeout = spec.timeout}
 		allocated_keys := make([dynamic]string, 0, 16, context.temp_allocator)
 		if len(spec.body) > 0 {
 			content_type := spec.content_type != "" ? spec.content_type : "application/json"
@@ -3960,17 +3330,25 @@ data_store_http_perform :: proc(
 	service: ^DataStoreService,
 	op: DataStore_Backend_Op,
 	params: ^DataStore_Backend_Params,
+	response: ^DataStore_Http_Response = nil,
 ) -> (
 	status: int,
 	body: string,
 	err: string,
 ) {
+	if response != nil {
+		// A worker already has the answer.
+		status, body, err = response.status, response.body, response.err
+		response.body, response.err = "", ""
+		return
+	}
 	spec: DataStore_Http_Spec
 	defer data_store_http_spec_free(&spec)
 	if resolve_err := data_store_http_resolve(L, service, op, params, &spec); resolve_err != "" {
 		data_store_http_spec_free(&spec)
 		return 0, "", resolve_err
 	}
+	data_store_http_limits(service, &spec)
 	return data_store_http_execute(service, &spec)
 }
 
@@ -4197,6 +3575,7 @@ data_store_http_read_record :: proc(
 	service: ^DataStoreService,
 	op: DataStore_Backend_Op,
 	params: ^DataStore_Backend_Params,
+	response: ^DataStore_Http_Response = nil,
 ) -> (
 	record: DataStore_Record,
 	found: bool,
@@ -4205,7 +3584,7 @@ data_store_http_read_record :: proc(
 	if thread_err := data_store_http_thread_error(L, service); thread_err != "" {
 		return DataStore_Record{}, false, thread_err
 	}
-	status, body, transport_err := data_store_http_perform(L, service, op, params)
+	status, body, transport_err := data_store_http_perform(L, service, op, params, response)
 	defer delete(body)
 	if transport_err != "" {return DataStore_Record{}, false, transport_err}
 
@@ -4249,11 +3628,12 @@ data_store_http_op_only :: proc(
 	service: ^DataStoreService,
 	op: DataStore_Backend_Op,
 	params: ^DataStore_Backend_Params,
+	response: ^DataStore_Http_Response = nil,
 ) -> string {
 	if thread_err := data_store_http_thread_error(L, service); thread_err != "" {
 		return thread_err
 	}
-	status, body, transport_err := data_store_http_perform(L, service, op, params)
+	status, body, transport_err := data_store_http_perform(L, service, op, params, response)
 	defer delete(body)
 	if transport_err != "" {return transport_err}
 
@@ -4293,6 +3673,7 @@ data_store_http_list_records :: proc(
 	service: ^DataStoreService,
 	op: DataStore_Backend_Op,
 	params: ^DataStore_Backend_Params,
+	response: ^DataStore_Http_Response = nil,
 ) -> (
 	records: [dynamic]DataStore_Record,
 	err: string,
@@ -4300,7 +3681,7 @@ data_store_http_list_records :: proc(
 	if thread_err := data_store_http_thread_error(L, service); thread_err != "" {
 		return nil, thread_err
 	}
-	status, body, transport_err := data_store_http_perform(L, service, op, params)
+	status, body, transport_err := data_store_http_perform(L, service, op, params, response)
 	defer delete(body)
 	if transport_err != "" {return nil, transport_err}
 

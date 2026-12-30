@@ -4,6 +4,7 @@ import classes "../src/engine/classes"
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -110,6 +111,8 @@ assert(r:ConnectClient("127.0.0.1", 39264))
 	for _ in 0 ..< 180 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 	}
 
 	run_script(
@@ -183,6 +186,7 @@ workspace.TestRod.Attachment1 = nil
 	for _ in 0 ..< 180 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&client, &client_vm, 1.0 / 60.0)
+		time.sleep(4 * time.Millisecond)
 	}
 	run_script(
 		&client_vm,

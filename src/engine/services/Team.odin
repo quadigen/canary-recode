@@ -182,6 +182,16 @@ Register_Teams_Class :: proc(registry: ^classes.Registry) {
 	)
 }
 
+team_clone :: proc(source, destination: ^classes.Object) {
+	src := cast(^Team)source
+	dst := cast(^Team)destination
+	dst.team_color = src.team_color
+	dst.auto_assign = src.auto_assign
+	dst.neutral = src.neutral
+	dst.allow_team_change_on_touch = src.allow_team_change_on_touch
+	dst.team_order = src.team_order
+}
+
 Register_Team_Class :: proc(registry: ^classes.Registry) {
 	classes.Register_Class(
 		registry,
@@ -190,6 +200,7 @@ Register_Team_Class :: proc(registry: ^classes.Registry) {
 		team_destroy,
 		get = team_get,
 		set = team_set,
+		clone = team_clone,
 		properties = []string {
 			"TeamColor",
 			"AutoAssignable",

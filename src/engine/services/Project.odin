@@ -65,6 +65,7 @@ ProjectService :: struct {
 	autosave_suspended:  bool,
 	exit_approved:       bool,
 	skip_exit_save:      bool,
+	snapshot_stamp:      Project_Snapshot_Stamp,
 	vm_state:            ^vm.State,
 	vm_state_provider:   Project_State_Provider,
 	directory_cache:     map[string]Project_Directory_Cache,
@@ -1159,17 +1160,21 @@ project_directory_entries_free :: proc(entries: []Project_Entry) {
 	delete(entries, allocator)
 }
 
-project_directory_scan_worker :: proc(worker: ^thread.Thread) {
-	tracy.ZoneNC("Project Directory Scan (Worker)", 0x59B6D8)
-	job := cast(^Project_Directory_Job)worker.data
-	allocator := runtime.heap_allocator()
-	dir, open_err := os.open(job.path)
-	if open_err != nil {return}
+// Reads a directory now. Safe to call from a worker thread.
+project_directory_scan :: proc(
+	path: string,
+	allocator: runtime.Allocator,
+) -> (
+	result: []Project_Entry,
+	ok: bool,
+) {
+	dir, open_err := os.open(path)
+	if open_err != nil {return nil, false}
 	defer os.close(dir)
 	entries, read_err := os.read_dir(dir, -1, allocator)
-	if read_err != nil {return}
+	if read_err != nil {return nil, false}
 	defer os.file_info_slice_delete(entries, allocator)
-	job.entries = make([]Project_Entry, len(entries), allocator)
+	result = make([]Project_Entry, len(entries), allocator)
 	for entry, index in entries {
 		type_name := "Other"
 		#partial switch entry.type {
@@ -1182,13 +1187,19 @@ project_directory_scan_worker :: proc(worker: ^thread.Thread) {
 		case:
 			type_name = "Other"
 		}
-		job.entries[index] = Project_Entry {
+		result[index] = Project_Entry {
 			name      = strings.clone(entry.name, allocator),
 			path      = strings.clone(entry.fullpath, allocator),
 			type_name = type_name,
 		}
 	}
-	job.ok = true
+	return result, true
+}
+
+project_directory_scan_worker :: proc(worker: ^thread.Thread) {
+	tracy.ZoneNC("Project Directory Scan (Worker)", 0x59B6D8)
+	job := cast(^Project_Directory_Job)worker.data
+	job.entries, job.ok = project_directory_scan(job.path, runtime.heap_allocator())
 }
 
 project_directory_cache_clear :: proc(service: ^ProjectService) {
@@ -2033,6 +2044,26 @@ Project_Open :: proc(service: ^ProjectService, path: string) -> bool {
 	return project_open_impl(service, Project_Resolve_State(service), path)
 }
 
+Project_Open_Temporarily :: proc(service: ^ProjectService, path: string) -> bool {
+	if service == nil {return false}
+	service.autosave_suspended = true
+	normalized, valid := Project_Normalize_Path(path)
+	if !valid {return false}
+	if _, found := Project_Find_By_Path(service, normalized); found {
+		delete(normalized)
+	} else {
+		append(
+			&service.projects,
+			KinemiumProject {
+				name = strings.clone(filepath.base(normalized)),
+				path = normalized,
+				dimension = strings.clone("1"),
+			},
+		)
+	}
+	return Project_Open(service, path)
+}
+
 project_open_impl :: proc(service: ^ProjectService, L: ^vm.State, path: string) -> bool {
 	if service == nil {return false}
 	normalized, valid := Project_Normalize_Path(path)
@@ -2121,8 +2152,11 @@ project_restore_snapshot :: proc(service: ^ProjectService, L: ^vm.State, path: s
 	registry := service.data_model.registry
 	Registry_Clear_Missing_Map_Classes(registry)
 	snapshot := fmt.tprintf("%s/autosave.kine", path)
+	stamp: Project_Snapshot_Stamp
+	project_snapshot_stamp_update(&stamp, path)
 	if !os.exists(snapshot) {
 		project_clear_map_impl(service, L)
+		service.snapshot_stamp = stamp
 		return true
 	}
 	if !project_file_size_bounded(snapshot, serializer.KINE_MAX_STREAM_BYTES) {
@@ -2143,6 +2177,7 @@ project_restore_snapshot :: proc(service: ^ProjectService, L: ^vm.State, path: s
 		assetstore.Set_Project_Root(service.active_project_path)
 		return false
 	}
+	service.snapshot_stamp = stamp
 	return true
 }
 
@@ -2168,7 +2203,11 @@ Project_Save_Active :: proc(service: ^ProjectService) -> bool {
 	return Project_Save_To_File(service)
 }
 
-project_save_to_file_impl :: proc(service: ^ProjectService, L: ^vm.State) -> bool {
+project_save_to_file_impl :: proc(
+	service: ^ProjectService,
+	L: ^vm.State,
+	automatic := false,
+) -> bool {
 	tracy.ZoneNC("Project Save", 0xD19A66)
 	if service == nil || L == nil {return false}
 	current := Project_Get_Active(service)
@@ -2181,7 +2220,12 @@ project_save_to_file_impl :: proc(service: ^ProjectService, L: ^vm.State) -> boo
 	data, ok := project_snapshot(service, L)
 	if !ok {return false}
 	defer delete(data)
-	if !project_write_snapshot(current.path, data) {return false}
+	if !project_write_snapshot(
+		current.path,
+		data,
+		stamp = &service.snapshot_stamp,
+		automatic = automatic,
+	) {return false}
 	service.autosave_elapsed = 0
 	return true
 }
@@ -2205,11 +2249,40 @@ project_snapshot :: proc(service: ^ProjectService, L: ^vm.State) -> ([]u8, bool)
 	return data, true
 }
 
+// The map file as this editor last read or wrote it, to notice when something else replaces it.
+Project_Snapshot_Stamp :: struct {
+	size:        i64,
+	modified:    i64,
+	set_aside:   i64,
+	known:       bool,
+}
+
+project_snapshot_stamp_read :: proc(path: string) -> (size, modified: i64, ok: bool) {
+	info, err := os.stat(fmt.tprintf("%s/autosave.kine", path), context.allocator)
+	if err != nil {return 0, 0, false}
+	defer os.file_info_delete(info, context.allocator)
+	return info.size, time.to_unix_nanoseconds(info.modification_time), true
+}
+
+project_snapshot_stamp_update :: proc(stamp: ^Project_Snapshot_Stamp, path: string) {
+	if stamp == nil {return}
+	stamp^ = {}
+	stamp.size, stamp.modified, stamp.known = project_snapshot_stamp_read(path)
+}
+
+project_snapshot_replaced :: proc(stamp: ^Project_Snapshot_Stamp, path: string) -> bool {
+	if stamp == nil || !stamp.known {return false}
+	size, modified, ok := project_snapshot_stamp_read(path)
+	return ok && (size != stamp.size || modified != stamp.modified)
+}
+
 project_write_snapshot :: proc(
 	path: string,
 	data: []u8,
 	cancel: ^i32 = nil,
 	commit_mutex: ^sync.Mutex = nil,
+	stamp: ^Project_Snapshot_Stamp = nil,
+	automatic := false,
 ) -> bool {
 	tracy.ZoneNC("Project Snapshot Write", 0xD19A66)
 	staging, staging_err := os.make_directory_temp(path, ".project-save-*", context.allocator)
@@ -2229,6 +2302,9 @@ project_write_snapshot :: proc(
 	}
 	if !project_sync_file(pending) {return false}
 	if cancel != nil && sync.atomic_load(cancel) != 0 {return false}
+	if automatic && project_snapshot_replaced(stamp, path) {
+		return project_set_aside(path, pending, stamp)
+	}
 	snapshot := fmt.tprintf("%s/autosave.kine", path)
 	backed_up, unchanged := project_backup_previous(path, snapshot, pending)
 	if !backed_up {
@@ -2247,6 +2323,7 @@ project_write_snapshot :: proc(
 		}
 		if !project_sync_directory(path) {return false}
 	}
+	project_snapshot_stamp_update(stamp, path)
 	return true
 }
 

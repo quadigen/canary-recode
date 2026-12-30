@@ -2,6 +2,8 @@ package serializer
 
 import classes "../classes"
 import vm "../vm"
+import "core:fmt"
+import "core:strings"
 
 Is_Export_Format :: proc(data: []u8) -> bool {
 	raw := data
@@ -52,6 +54,13 @@ Convert_To_Exported :: proc(
 		return nil, Error_Make(.Internal, -1, "the stream decoded but produced no root instance")
 	}
 	defer classes.Destroy_Hierarchy(root)
+	// Scripts can build a file name at run time, so a file that no property
+	// names is still part of the game.
+	carried := Project_File_Ids(data)
+	defer {
+		for id in carried {delete(id)}
+		delete(carried)
+	}
 	for &scene in scenes {
 		converted, convert_err := Convert_To_Exported(registry, L, scene.data, exclude_child)
 		if !Error_Is_None(convert_err) {
@@ -69,6 +78,7 @@ Convert_To_Exported :: proc(
 		format_version = u8(KINE_EXPORT_VERSION),
 		scenes = scenes[:],
 		start_scene = start_scene,
+		carried_assets = carried[:],
 	)
 }
 
@@ -138,6 +148,11 @@ Filter_Data :: proc(
 		return nil, Error_Make(.Internal, -1, "the stream decoded but produced no root instance")
 	}
 	defer classes.Destroy_Hierarchy(root)
+	carried := Project_File_Ids(data, client = true)
+	defer {
+		for id in carried {delete(id)}
+		delete(carried)
+	}
 
 	for &scene in scenes {
 		filtered_scene, filter_err := Filter_Data(registry, L, scene.data, exclude_child)
@@ -157,5 +172,50 @@ Filter_Data :: proc(
 		format_version = format_version,
 		scenes = scenes[:],
 		start_scene = start_scene,
+		carried_assets = carried[:],
 	)
+}
+
+Data_Mentions :: proc(data: []u8, text: string) -> bool {
+	if !is_zstd_frame(data) {return strings.contains(string(data), text)}
+	raw, err := decompress_kine(data)
+	defer Error_Delete(&err)
+	defer delete(raw)
+	return strings.contains(string(raw), text)
+}
+
+Script_Language_Users :: proc(
+	registry: ^classes.Registry,
+	L: ^vm.State,
+	data: []u8,
+) -> (
+	names: [dynamic]string,
+	err: Error,
+) {
+	scenes: [dynamic]Kine_Scene
+	defer Kine_Scenes_Destroy(&scenes)
+	if !Data_Mentions(data, "Language") {return}
+	root: ^classes.Object
+	root, err = Deserialize_From_Data(registry, L, nil, data, scenes = &scenes)
+	if !Error_Is_None(err) || root == nil {return}
+	defer classes.Destroy_Hierarchy(root)
+	script_language_users_collect(root, &names)
+	for scene in scenes {
+		inner, inner_err := Script_Language_Users(registry, L, scene.data)
+		if !Error_Is_None(inner_err) {Error_Delete(&inner_err)}
+		append(&names, ..inner[:])
+		delete(inner)
+	}
+	return
+}
+
+@(private)
+script_language_users_collect :: proc(object: ^classes.Object, names: ^[dynamic]string) {
+	if common := classes.Script_Common_Of(object); common != nil && common.language != "" {
+		append(
+			names,
+			fmt.aprintf("%s (%s)", classes.Get_Full_Name(object), classes.Script_Language_Name(common)),
+		)
+	}
+	for child in object.children {script_language_users_collect(child, names)}
 }

@@ -65,8 +65,8 @@ session :: proc(label, project, source: string, safe_mode := false) {
 	environment: runtime.Environment
 	runtime.Environment_Init(&environment, &script_vm, nil, .Editor)
 	defer {
-		runtime.Environment_Destroy(&environment)
 		vm.Close(&script_vm)
+		runtime.Environment_Destroy(&environment)
 	}
 	service := cast(^services.ProjectService)services.Ensure_Service(&environment.services, "Project")
 	services.Project_Bind_State(service, script_vm.L)
@@ -234,6 +234,51 @@ Equal(State("smoke.thing"), "NeedsApproval", "after the fix")
 assert(Loader:ApproveProjectPlugin("smoke.thing", Loader:ReviewPlugin("smoke.thing").Fingerprint))
 Equal(Count("SmokeThing"), 1, "restored object")
 `)
+
+	newer := fmt.tprintf("%s/newer.zip", data_dir)
+	archive, opened := kineffi.Zip_Create(newer)
+	expect(opened, "could not create the package")
+	expect(kineffi.Zip_Add_String(archive, "extension.json", manifest(ID, "4.0.0", "")), "manifest")
+	expect(kineffi.Zip_Add_String(archive, "marketplace-package.txt", "famous/publisher@1.0.0"), "marker")
+	expect(kineffi.Zip_Add_File(archive, "native/p.so", library), "library")
+	expect(kineffi.Zip_Close(archive), "could not finish the package")
+	expect(os.write_entire_file(fmt.tprintf("%s/broken.zip", data_dir), "not a zip") == nil, "broken")
+	expect(os.write_entire_file(fmt.tprintf("%s/notes.txt", data_dir), "notes") == nil, "notes")
+	elsewhere := fmt.tprintf("%s/elsewhere.zip", data_dir)
+	archive, opened = kineffi.Zip_Create(elsewhere)
+	expect(opened, "could not create the package")
+	expect(kineffi.Zip_Add_String(archive, "extension.json", manifest(ID, "9.0.0", "")), "manifest")
+	expect(kineffi.Zip_Add_String(archive, "native/p.dll", "windows"), "library")
+	expect(kineffi.Zip_Close(archive), "could not finish the package")
+	session("import over a running version", "main", fmt.tprintf("local folder = \"%s/\"\n%s", data_dir, `
+for _, name in {"broken.zip", "notes.txt", "elsewhere.zip", "missing.zip"} do
+	local info, problem = Loader:InspectPackage(folder .. name)
+	assert(info == nil and problem ~= "", name .. " was accepted")
+	local ok, message = Loader:ImportPackage(folder .. name, "smoke.thing")
+	assert(ok == false and message ~= "", name .. " was imported")
+end
+Equal(State("smoke.thing"), "Loaded", "after bad imports")
+local info = Loader:InspectPackage(folder .. "newer.zip")
+Equal(info.Version, "4.0.0", "new version")
+Equal(info.InstalledVersion, "2.0.0", "installed version")
+Equal(Loader:ImportPackage(folder .. "newer.zip", "someone.else"), false, "a different ID")
+workspace.Precious.Charge = 77
+local ok, message = Loader:ImportPackage(folder .. "newer.zip", info.Id)
+assert(ok, message)
+Equal(State("smoke.thing"), "NeedsApproval", "after importing")
+Equal(#Loader:GetLoadedPlugins(), 0, "ran before it was approved")
+assert(not Project:SaveProject(), "saved without the extension's objects")
+for _, plugin in Loader:GetNativePlugins() do
+	assert((plugin.MarketplacePackage or "") == "", "an imported ZIP claims to be from Marketplace")
+end
+assert(Loader:SetProjectPluginEnabled("smoke.thing", true, Loader:ReviewPlugin("smoke.thing").Fingerprint))
+Equal(Count("SmokeThing"), 1, "restored object")
+Equal(workspace.Precious.Charge, 77, "unsaved change")
+assert(Loader:ImportPackage(folder .. "newer.zip", info.Id))
+Equal(State("smoke.thing"), "Loaded", "after importing the same file")
+Equal(workspace.Precious.Charge, 77, "object after importing the same file")
+assert(Project:SaveProject(), "could not save after importing")
+`))
 
 	download := fmt.tprintf("%s/Kinemium/downloaded-packages/tests/thing/2.0.0/.kinemium-package", data_dir)
 	expect(os.make_directory_all(download) == nil, "could not create the download")

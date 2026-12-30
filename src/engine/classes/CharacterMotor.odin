@@ -11,7 +11,6 @@ CharacterMotor_Class := Class_Info {
 CharacterMotor :: struct {
 	using object:     Object,
 	steps_per_second: f32,
-	accumulator:      f32,
 	max_step:         f32,
 }
 
@@ -32,7 +31,6 @@ character_motor_clone :: proc(source: ^Object, destination: ^Object) {
 	src := cast(^CharacterMotor)source
 	dst := cast(^CharacterMotor)destination
 	dst.steps_per_second = src.steps_per_second
-	dst.accumulator = 0
 	dst.max_step = src.max_step
 }
 

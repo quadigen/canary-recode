@@ -117,6 +117,7 @@ main :: proc() {
 	expect(os.set_env("XDG_DATA_HOME", data_dir) == nil, "could not isolate the settings")
 	directory := "../kinemium-editor/internal"
 	if len(os.args) > 1 {directory = os.args[1]}
+	directory, _ = os.get_absolute_path(directory, context.allocator)
 	library := fmt.aprintf("%s/smoke_thing.so", data_dir)
 	state, _, stderr, build_err := os.process_exec(
 		{
@@ -151,7 +152,10 @@ main :: proc() {
 			install(ID, "2.0.0", `"http","filesystem"`, library)
 			settings := fmt.tprintf("%s/.kinemium/native-extensions.json", project)
 			data, _ := os.read_entire_file(settings, context.allocator)
-			updated, _ := strings.replace_all(string(data), `"smoke.thing"`, `"smoke.thing","studio.missing"`)
+			listed := strings.index(string(data), `"enabled"`)
+			expect(listed >= 0, "the project does not list its extensions")
+			rest, _ := strings.replace(string(data[listed:]), `"smoke.thing"`, `"smoke.thing","studio.missing"`, 1)
+			updated := strings.concatenate({string(data[:listed]), rest})
 			expect(os.write_entire_file(settings, updated) == nil, "could not list a missing extension")
 		}
 		expect(services.Project_Open(service, project), "the project did not open")
@@ -219,6 +223,30 @@ assert(workspace.Precious.ClassName == "SmokeThing", "approving did not restore 
 		tick(&env, &v, surface, 30)
 		screenshot(surface, "6_uninstalled")
 		run(&v, `assert(#Loader:GetNativePlugins() == 0, "confirming did not uninstall the extension")`, "uninstalled")
+
+		import_path := fmt.tprintf("%s/import.ZIP", data_dir)
+		write_package(import_path, ID, "3.0.0", `"http"`, library)
+		vm.PushString(v.L, import_path)
+		vm.SetGlobal(v.L, "Package")
+		run(&v, `
+assert(Button("Import ZIP…"))
+Refresh = function() require("@internal/game_settings").openWindow("Native Extensions") end
+Extensions.importFile("/nowhere/missing.zip", Refresh)
+Extensions.importFile(Package, Refresh)`, "import")
+		tick(&env, &v, surface, 40)
+		screenshot(surface, "7_imported")
+		click(&env, &v, surface, `Button("Not Now")`)
+		run(&v, `
+assert(#Loader:GetNativePlugins() == 1 and State("smoke.thing") == nil, "declining turned the extension on")
+Extensions.importFile(Package, Refresh)`, "import again")
+		tick(&env, &v, surface, 30)
+		screenshot(surface, "8_replace")
+		click(&env, &v, surface, `Button("Replace")`)
+		tick(&env, &v, surface, 40)
+		click(&env, &v, surface, `Button("Approve and Run")`)
+		tick(&env, &v, surface, 40)
+		screenshot(surface, "9_running")
+		run(&v, `assert(State("smoke.thing") == "Loaded", "the imported extension is not running")`, "imported")
 	}
 	fmt.println("PASS")
 }

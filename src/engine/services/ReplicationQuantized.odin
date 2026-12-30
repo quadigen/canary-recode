@@ -186,7 +186,7 @@ replication_send_quantized_part_state :: proc(
 		valid &&
 		(connection.client_capabilities & service.server_capabilities & Replication_Capability_Body_Velocity) !=
 			0
-	frame := part.cframe
+	frame := simulation_shown_frame(simulation_of(service.data_model), part)
 	wide :=
 		abs(frame.x) >= REPLICATION_QUANT_NARROW_LIMIT ||
 		abs(frame.y) >= REPLICATION_QUANT_NARROW_LIMIT ||

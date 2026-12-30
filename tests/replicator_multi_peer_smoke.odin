@@ -3,6 +3,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_script :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.RunInternal(script_vm, source, name)
@@ -108,6 +109,8 @@ r:OnEvent("targeted", function(data) targeted = data end)
 	for _ in 0 ..< 100 {
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&first, &first_vm, 1.0 / 60.0)
+		// Packets cross a real socket, so give them real time to arrive.
+		time.sleep(4 * time.Millisecond)
 	}
 
 	run_script(
@@ -124,6 +127,7 @@ r:OnEvent("targeted", function(data) targeted = data end)
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&first, &first_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&second, &second_vm, 1.0 / 60.0)
+		time.sleep(4 * time.Millisecond)
 	}
 
 	engine_runtime.Environment_Update_Step(&first, &first_vm, 1.0 / 60.0)
@@ -225,6 +229,7 @@ hitbox:Destroy()
 		engine_runtime.Environment_Render_Step(&server, &server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&first, &first_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(&second, &second_vm, 1.0 / 60.0)
+		time.sleep(4 * time.Millisecond)
 	}
 
 	run_script(

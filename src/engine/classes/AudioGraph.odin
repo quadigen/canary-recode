@@ -651,8 +651,9 @@ audio_instance_set :: proc(
 		}
 	case .Emitter, .Listener:
 		if key == "AudioInteractionGroup" {
+			replacement := strings.clone(vm.ArgString(L, value_index))
 			delete(a.interaction_group)
-			a.interaction_group = strings.clone(vm.ArgString(L, value_index))
+			a.interaction_group = replacement
 			Object_Fire_Property_Changed(object, key, L)
 			return true
 		}
@@ -810,13 +811,7 @@ audio_instance_namecall :: proc(
 audio_player_load :: proc(a: ^AudioInstance) -> bool {
 	if audio.is_loaded(&a.sound) {return true}
 	if a.asset == "" {return false}
-	resolved := assetstore.Resolve_Path(a.asset)
-	defer delete(resolved)
-	if resolved == "" {
-		assetstore.Report_Missing_Asset(a.asset, "AudioPlayer")
-		return false
-	}
-	if !audio.load_sound(&a.sound, resolved) {return false}
+	if !Audio_Load_Asset(&a.sound, a.asset, "AudioPlayer") {return false}
 	audio.set_spatialization(&a.sound, false)
 	audio.set_looping(&a.sound, b32(audio_instance_bool(a, "Looping")))
 	audio.set_pitch(&a.sound, f32(max(audio_instance_value(a, "PlaybackSpeed"), 0.01)))
@@ -1208,11 +1203,13 @@ wire_set :: proc(
 		}
 		if key == "SourceInstance" {w.source = target} else {w.target = target}
 	case "SourceName":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(w.source_name)
-		w.source_name = strings.clone(vm.ArgString(L, value_index))
+		w.source_name = replacement
 	case "TargetName":
+		replacement := strings.clone(vm.ArgString(L, value_index))
 		delete(w.target_name)
-		w.target_name = strings.clone(vm.ArgString(L, value_index))
+		w.target_name = replacement
 	case:
 		return false
 	}

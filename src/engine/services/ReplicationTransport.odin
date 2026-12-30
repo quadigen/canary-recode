@@ -31,6 +31,8 @@ REPLICATION_MAX_RPC_BYTES_PER_SECOND :: 2 * 1024 * 1024
 REPLICATION_MAX_CLIENT_BYTES_PER_SECOND :: 4 * 1024 * 1024
 REPLICATION_HANDSHAKE_TIMEOUT_MS :: 10000
 REPLICATION_MAX_EVENTS_PER_STEP :: 4096
+REPLICATION_DEFAULT_MAX_PLAYERS :: 32
+REPLICATION_MAX_PLAYERS_LIMIT :: 1000
 REPLICATION_MAX_ENTITIES :: 250000
 
 Replication_Capability_Ack_Tokens: u32 = 1 << 0
@@ -131,6 +133,7 @@ Replication_Kind_Finished_Replicating :: u8(24)
 Replication_Kind_Model_Pivot :: u8(25)
 Replication_Kind_Group_Ownership :: u8(26)
 Replication_Kind_World_Gravity :: u8(27)
+Replication_Kind_World_Dimension :: u8(52)
 Replication_Kind_Deformable :: u8(28)
 Replication_Kind_Script_Source :: u8(29)
 Replication_Kind_Metadata :: u8(30)
@@ -860,11 +863,17 @@ replication_start :: proc(
 	replication_set_owned_string(&service.join_address, address)
 	service.join_port = port
 	service.connect_kind = .Ip
+	replication_set_owned_string(&service.username, username)
 	service.session_ended = false
 	service.disconnect_code = .None
 	replication_set_owned_string(&service.disconnect_reason, "")
 	if mode == .Server {
-		service.host = transport_host_create_server(address, port, 32, 2)
+		service.host = transport_host_create_server(
+			address,
+			port,
+			REPLICATION_MAX_PLAYERS_LIMIT,
+			2,
+		)
 		if service.host != nil &&
 		   !transport_host_configure_tls(
 				   service.host,
@@ -926,6 +935,7 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != Replication_Kind_Model_Pivot &&
 		kind != Replication_Kind_Group_Ownership &&
 		kind != Replication_Kind_World_Gravity &&
+		kind != Replication_Kind_World_Dimension &&
 		kind != Replication_Kind_Ownership_Policy &&
 		kind != Replication_Kind_Scene_Ready &&
 		kind != Replication_Kind_Scene_Teleport &&
@@ -1113,6 +1123,18 @@ replication_send_gravity_updates :: proc(service: ^ReplicatorService) {
 	}
 }
 
+replication_send_dimension_updates :: proc(service: ^ReplicatorService) {
+	workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace")
+	if workspace == nil {return}
+	for &peer in service.peers {
+		if !peer.handshake_complete || peer.last_dimension == workspace.dimension {continue}
+		payload := [1]u8{u8(workspace.dimension)}
+		if replication_send(service, peer.peer, Replication_Kind_World_Dimension, payload[:]) {
+			peer.last_dimension = workspace.dimension
+		}
+	}
+}
+
 REPLICATION_LOG_FORWARD_MAX_ENTRIES :: 128
 REPLICATION_LOG_FORWARD_MAX_BYTES :: 32768
 REPLICATION_LOG_FORWARD_MAX_MESSAGE :: 16384
@@ -1248,6 +1270,24 @@ replication_apply_property :: proc "c" (L: ^vm.State) -> i32 {
 		weld := cast(^classes.WeldConstraint)object
 		weld.pose = datatypes.Arg_CFrame(L, 2, object.signal_registry.datatypes)
 		weld.pose_received = true
+		return 0
+	}
+	if object != nil && object.class == &classes.Path2D_Class && name == REPLICATION_PATH_POINTS {
+		data := transmute([]u8)vm.ArgString(L, 2)
+		points: [classes.PATH2D_MAX_CONTROL_POINTS]datatypes.Path2DControlPoint
+		count := len(data) / size_of(datatypes.Path2DControlPoint)
+		if count <= len(points) && len(data) % size_of(datatypes.Path2DControlPoint) == 0 {
+			copy(slice.to_bytes(points[:]), data)
+			classes.Path2D_Set_Control_Points(object, points[:count])
+			classes.path2d_changed(cast(^classes.Path2D)object, L)
+		}
+		return 0
+	}
+	if object != nil && object.class == &classes.Motor6D_Class && name == "Transform" {
+		motor := cast(^classes.Motor6D)object
+		previous := motor.transform
+		vm.SetField(L, -2, name)
+		classes.Motor6D_Receive(motor, previous)
 		return 0
 	}
 	vm.SetField(L, -2, name)
@@ -1673,14 +1713,13 @@ replication_receive_terrain :: proc(
 	if subtype != Replication_Terrain_Subtype_Batch {reader.valid = false; return}
 	if !service.terrain_header_seen {reader.valid = false; return}
 
+	// On failure decode_terrain_batch has already freed the cells it returns.
 	cells, ok := decode_terrain_batch(reader)
-
-
-	defer delete(cells)
 	if !ok {
 		service.terrain_rejections += 1
 		return
 	}
+	defer delete(cells)
 
 	for cell in cells {
 		if service.terrain_receiving {
@@ -2206,6 +2245,19 @@ replication_receive :: proc(
 			cast(^Physics)DataModel_Get_Service(service.data_model, "Physics"),
 			gravity,
 		)
+	case Replication_Kind_World_Dimension:
+		if service.mode != .Client ||
+		   peer != service.remote ||
+		   !service.handshake_complete {return}
+		dimension := enums.Dimension(replication_read_u8(&reader))
+		if !reader.valid ||
+		   reader.offset != len(reader.data) ||
+		   (dimension != .D2 && dimension != .D3) {
+			reader.valid = false
+			break
+		}
+		if workspace := cast(^Workspace)DataModel_Get_Service(service.data_model, "Workspace");
+		   workspace != nil {workspace.dimension = dimension}
 	case Replication_Kind_Finished_Replicating:
 		if service.mode != .Client || peer != service.remote {return}
 		if service.replication_finished {return}
@@ -2817,7 +2869,7 @@ replication_receive :: proc(
 		max_displacement := f64(service.owned_max_speed) * elapsed + 2.0
 		if !character_rides(part) &&
 		   delta_x * delta_x + delta_y * delta_y + delta_z * delta_z >
-		   max_displacement * max_displacement {
+			   max_displacement * max_displacement {
 			service.owned_states_rejected += 1
 			replication_send_owned_correction(service, connection, id, part.cframe)
 			return
@@ -2847,6 +2899,18 @@ replication_receive :: proc(
 		   angular.x * angular.x + angular.y * angular.y + angular.z * angular.z >
 			   f64(service.owned_max_speed) * f64(service.owned_max_speed) {
 			service.owned_states_rejected += 1
+			return
+		}
+		if !character_stays_on_ride(part) &&
+		   !character_speed_allowed(
+				   service,
+				   entity,
+				   part,
+				   datatypes.CFrame_Position(frame),
+				   accepted_ms,
+			   ) {
+			service.owned_states_rejected += 1
+			replication_send_owned_correction(service, connection, id, part.cframe)
 			return
 		}
 		entity.owned_updates_window += 1
@@ -3060,7 +3124,7 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 				for item in service.peers {
 					if item.peer != nil && !item.detached {live_peers += 1}
 				}
-				if live_peers >= 32 {
+				if live_peers >= service.max_players {
 					transport_peer_disconnect_now(event.peer)
 				} else {
 					append(

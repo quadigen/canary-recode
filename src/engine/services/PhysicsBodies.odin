@@ -324,24 +324,13 @@ physics_meshpart_shape :: proc(
 }
 
 physics_static_triangle_mesh_shape :: proc(
-	mesh_part: ^classes.MeshPart,
-	scale: datatypes.Vector3,
+	vertices: []kineffi.JPH_Vec3,
+	indices: []u32,
 ) -> kineffi.JPH_ShapeRef {
-	vertices: []kineffi.JPH_Vec3
-	indices: [dynamic]u32
-	ok: bool
-	if mesh_part.editable_mesh_id != 0 {
-		vertices, indices, ok = physics_editable_mesh_triangles(mesh_part)
-	} else {
-		vertices, indices, ok = physics_load_mesh_data(mesh_part)
-	}
-	if !ok {return nil}
-	defer delete(vertices)
-	defer delete(indices)
 	for &vertex in vertices {
-		vertex.x *= f32(scale.x)
-		vertex.y *= f32(scale.y)
-		vertex.z *= f32(scale.z)
+		vertex.x *= PHYSICS_MESH_BASE_SCALE
+		vertex.y *= PHYSICS_MESH_BASE_SCALE
+		vertex.z *= PHYSICS_MESH_BASE_SCALE
 	}
 	triangles := make([]kineffi.JPH_Triangle, len(indices) / 3)
 	defer delete(triangles)
@@ -368,6 +357,31 @@ physics_load_mesh_data :: proc(
 	)
 }
 
+mesh_data_load :: proc(uri: string, mesh_index: u32, subject: string) -> ^kineffi.KineFilamentMeshData {
+	if !assetstore.Loads_From_Folder(uri) {
+		if bytes, found := assetstore.Resolve_Bytes(uri); found && len(bytes) > 0 {
+			hint := assetstore.Format_Hint(uri)
+			defer delete(hint)
+			c_hint := strings.clone_to_cstring(hint)
+			defer delete(c_hint)
+			data := kineffi.Kine_Filament_LoadMeshDataFromMemoryIndexed(
+				raw_data(bytes),
+				uintptr(len(bytes)),
+				c_hint,
+				mesh_index,
+			)
+			if data != nil {return data}
+		}
+	}
+	resolved := assetstore.Resolve_C_Path(uri)
+	if resolved == nil {
+		assetstore.Report_Missing_Asset(uri, subject)
+		return nil
+	}
+	defer delete(resolved)
+	return kineffi.Kine_Filament_LoadMeshDataFromPathIndexed(resolved, mesh_index)
+}
+
 physics_load_mesh_asset :: proc(
 	uri: string,
 	mesh_index: u32,
@@ -377,34 +391,7 @@ physics_load_mesh_asset :: proc(
 	[dynamic]u32,
 	bool,
 ) {
-	data: ^kineffi.KineFilamentMeshData
-	when ODIN_OS != .JS {
-		hint := assetstore.Format_Hint(uri)
-		defer delete(hint)
-
-
-		if hint != "gltf" {
-			if bytes, found := assetstore.Resolve_Bytes(uri); found && len(bytes) > 0 {
-				c_hint := strings.clone_to_cstring(hint)
-				defer delete(c_hint)
-				data = kineffi.Kine_Filament_LoadMeshDataFromMemoryIndexed(
-					raw_data(bytes),
-					uintptr(len(bytes)),
-					c_hint,
-					mesh_index,
-				)
-			}
-		}
-	}
-	if data == nil {
-		resolved := assetstore.Resolve_C_Path(uri)
-		if resolved == nil {
-			assetstore.Report_Missing_Asset(uri, subject)
-			return nil, nil, false
-		}
-		defer delete(resolved)
-		data = kineffi.Kine_Filament_LoadMeshDataFromPathIndexed(resolved, mesh_index)
-	}
+	data := mesh_data_load(uri, mesh_index, subject)
 	if data == nil {
 		return nil, nil, false
 	}
@@ -436,10 +423,9 @@ physics_load_mesh_asset :: proc(
 	return verts, idx, true
 }
 
-physics_mesh_hull_shape :: proc(
-	mesh_part: ^classes.MeshPart,
-	scale: datatypes.Vector3,
-) -> kineffi.JPH_ShapeRef {
+// Points of the mesh's convex hull before the part's size is applied. The hull
+// keeps the same points at every size, so a resize only has to scale these.
+physics_mesh_hull_points :: proc(mesh_part: ^classes.MeshPart) -> ([]kineffi.JPH_Vec3, bool) {
 	verts: []kineffi.JPH_Vec3
 	ok := false
 	if mesh_part.editable_mesh_id != 0 {
@@ -449,21 +435,64 @@ physics_mesh_hull_shape :: proc(
 		verts, indices, ok = physics_load_mesh_data(mesh_part)
 		delete(indices)
 	}
-	if !ok {
-		return nil
-	}
-	defer delete(verts)
-	for i in 0 ..< len(verts) {
-		verts[i] = kineffi.JPH_Vec3 {
-			f32(f64(verts[i].x) * scale.x),
-			f32(f64(verts[i].y) * scale.y),
-			f32(f64(verts[i].z) * scale.z),
+	if !ok || len(verts) <= PHYSICS_HULL_POINT_LIMIT {return verts, ok}
+
+	// Built large, because Jolt's hull tolerance is an absolute distance.
+	enlarged := make([]kineffi.JPH_Vec3, len(verts))
+	defer delete(enlarged)
+	for vertex, i in verts {
+		enlarged[i] = {
+			vertex.x * PHYSICS_MESH_BASE_SCALE,
+			vertex.y * PHYSICS_MESH_BASE_SCALE,
+			vertex.z * PHYSICS_MESH_BASE_SCALE,
 		}
 	}
-	if len(verts) < 4 {
-		return nil
+	hull := kineffi.JPH_ConvexHullShape_Create(raw_data(enlarged), u32(len(enlarged)), 0)
+	if hull == nil {return verts, true}
+	defer kineffi.JPH_Shape_Destroy(hull)
+
+	corners: [PHYSICS_HULL_POINT_LIMIT * 2 * 3]kineffi.JPH_Vec3
+	origin: kineffi.JPH_RVec3
+	rotation := kineffi.JPH_Quat{0, 0, 0, 1}
+	truncated: i32
+	triangles := kineffi.JPH_Shape_CollectTriangles(
+		hull,
+		&origin,
+		&rotation,
+		&corners[0],
+		i32(len(corners) / 3),
+		&truncated,
+	)
+	if triangles < 4 || truncated != 0 {return verts, true}
+	points := make([dynamic]kineffi.JPH_Vec3, 0, PHYSICS_HULL_POINT_LIMIT)
+	next_corner: for corner in corners[:triangles * 3] {
+		for point in points {if point == corner {continue next_corner}}
+		append(&points, corner)
 	}
-	return kineffi.JPH_ConvexHullShape_Create(raw_data(verts), u32(len(verts)), 0)
+	for &point in points {
+		point.x /= PHYSICS_MESH_BASE_SCALE
+		point.y /= PHYSICS_MESH_BASE_SCALE
+		point.z /= PHYSICS_MESH_BASE_SCALE
+	}
+	delete(verts)
+	return points[:], true
+}
+
+physics_hull_shape_from_points :: proc(
+	points: []kineffi.JPH_Vec3,
+	scale: datatypes.Vector3,
+) -> kineffi.JPH_ShapeRef {
+	if len(points) < 4 {return nil}
+	scaled := make([]kineffi.JPH_Vec3, len(points))
+	defer delete(scaled)
+	for point, i in points {
+		scaled[i] = {
+			f32(f64(point.x) * scale.x),
+			f32(f64(point.y) * scale.y),
+			f32(f64(point.z) * scale.z),
+		}
+	}
+	return kineffi.JPH_ConvexHullShape_Create(raw_data(scaled), u32(len(scaled)), 0)
 }
 
 physics_editable_mesh_vertices :: proc(
@@ -555,18 +584,22 @@ physics_cached_mesh_shape :: proc(
 	}
 
 	shape: kineffi.JPH_ShapeRef
-	#partial switch fidelity {
-	case .TriangleMesh:
-		shape = physics_static_triangle_mesh_shape(mesh_part, scale)
-	case .Hull:
-		shape = physics_mesh_hull_shape(mesh_part, scale)
-	case .Default, .PreciseConvexDecomposition:
-		shape = physics_mesh_pcd_shape(mesh_part, scale, fidelity)
-		if shape == nil && fidelity == .Default {
-			shape = physics_mesh_hull_shape(mesh_part, scale)
+	if service == nil {
+		base, loaded := physics_mesh_base_create(mesh_part, fidelity)
+		if loaded {
+			shape = physics_mesh_base_shape(base, scale)
+			physics_mesh_base_destroy(base)
 		}
+	} else if base := physics_mesh_base(service, mesh_part, key); base != nil {
+		shape = physics_mesh_base_shape(base^, scale)
+	}
+	if shape == nil && fidelity == .Default {
+		return physics_cached_mesh_shape(service, mesh_part, scale, .Hull)
 	}
 	if shape != nil && service != nil {
+		if len(service.mesh_shape_cache) >= PHYSICS_MESH_SHAPE_CACHE_LIMIT {
+			physics_clear_mesh_shape_cache(service)
+		}
 		key.mesh_id = strings.clone(key.mesh_id)
 		service.mesh_shape_cache[key] = shape
 		kineffi.JPH_Shape_AddRef(shape)
@@ -574,30 +607,134 @@ physics_cached_mesh_shape :: proc(
 	return shape
 }
 
-physics_mesh_pcd_shape :: proc(
+// The slow part of a mesh's collision (reading the file and working out its
+// hull or decomposition), kept once for every size the mesh is used at.
+Physics_Mesh_Base :: struct {
+	hull_points: []kineffi.JPH_Vec3,
+	shape:       kineffi.JPH_ShapeRef,
+}
+
+PHYSICS_HULL_POINT_LIMIT :: 256
+PHYSICS_MESH_BASE_SCALE :: 50
+PHYSICS_MESH_SHAPE_CACHE_LIMIT :: 1024
+
+physics_mesh_base :: proc(
+	service: ^Physics,
 	mesh_part: ^classes.MeshPart,
+	shape_key: Physics_Shape_Cache_Key,
+) -> ^Physics_Mesh_Base {
+	key := shape_key
+	key.size = {}
+	if base, found := &service.mesh_base_cache[key]; found {return base}
+	base, loaded := physics_mesh_base_create(mesh_part, key.fidelity, service, key)
+	if !loaded {return nil}
+
+	// An edited mesh gets a new version, and its old one is never used again.
+	outdated: [dynamic]Physics_Shape_Cache_Key
+	defer delete(outdated)
+	for other in service.mesh_base_cache {
+		if other.mesh_id == key.mesh_id &&
+		   other.mesh_index == key.mesh_index &&
+		   other.editable_mesh_id == key.editable_mesh_id &&
+		   other.editable_mesh_version != key.editable_mesh_version {
+			append(&outdated, other)
+		}
+	}
+	for other in outdated {
+		_, old := delete_key(&service.mesh_base_cache, other)
+		physics_mesh_base_destroy(old)
+		delete(other.mesh_id)
+	}
+
+	key.mesh_id = strings.clone(key.mesh_id)
+	service.mesh_base_cache[key] = base
+	return &service.mesh_base_cache[key]
+}
+
+physics_mesh_base_create :: proc(
+	mesh_part: ^classes.MeshPart,
+	fidelity: enums.CollisionFidelity,
+	service: ^Physics = nil,
+	key: Physics_Shape_Cache_Key = {},
+) -> (
+	base: Physics_Mesh_Base,
+	loaded: bool,
+) {
+	#partial switch fidelity {
+	case .TriangleMesh, .Default, .PreciseConvexDecomposition:
+		vertices: []kineffi.JPH_Vec3
+		indices: [dynamic]u32
+		if mesh_part.editable_mesh_id != 0 {
+			vertices, indices, loaded = physics_editable_mesh_triangles(mesh_part)
+		} else {
+			vertices, indices, loaded = physics_load_mesh_data(mesh_part)
+		}
+		if !loaded {return}
+		if fidelity == .PreciseConvexDecomposition &&
+		   physics_decomposition_deferred(service, len(indices)) {
+			base.shape = physics_mesh_pcd_shape(vertices, indices[:], .Default)
+			if base.shape != nil {
+				physics_queue_decomposition(service, key, vertices, indices)
+				return
+			}
+		}
+		defer delete(vertices)
+		defer delete(indices)
+		if fidelity == .TriangleMesh {
+			base.shape = physics_static_triangle_mesh_shape(vertices, indices[:])
+		} else {
+			base.shape = physics_mesh_pcd_shape(vertices, indices[:], fidelity)
+		}
+	case .Hull:
+		base.hull_points, loaded = physics_mesh_hull_points(mesh_part)
+	}
+	return
+}
+
+physics_mesh_base_shape :: proc(
+	base: Physics_Mesh_Base,
 	scale: datatypes.Vector3,
+) -> kineffi.JPH_ShapeRef {
+	if base.shape == nil {return physics_hull_shape_from_points(base.hull_points, scale)}
+	relative := kineffi.JPH_Vec3 {
+		f32(scale.x / PHYSICS_MESH_BASE_SCALE),
+		f32(scale.y / PHYSICS_MESH_BASE_SCALE),
+		f32(scale.z / PHYSICS_MESH_BASE_SCALE),
+	}
+	return kineffi.JPH_ScaledShape_Create(base.shape, &relative)
+}
+
+physics_mesh_base_destroy :: proc(base: Physics_Mesh_Base) {
+	delete(base.hull_points)
+	if base.shape != nil {kineffi.JPH_Shape_Destroy(base.shape)}
+}
+
+// Bodies keep their own reference, so a shape in use survives this.
+physics_clear_mesh_shape_cache :: proc(service: ^Physics) {
+	for key, shape in service.mesh_shape_cache {
+		delete(key.mesh_id)
+		kineffi.JPH_Shape_Destroy(shape)
+	}
+	clear(&service.mesh_shape_cache)
+}
+
+physics_mesh_pcd_shape :: proc(
+	vertices: []kineffi.JPH_Vec3,
+	indices: []u32,
 	fidelity: enums.CollisionFidelity,
 ) -> kineffi.JPH_ShapeRef {
-	verts: []kineffi.JPH_Vec3
-	idx: [dynamic]u32
-	ok := false
-	if mesh_part.editable_mesh_id != 0 {
-		verts, idx, ok = physics_editable_mesh_triangles(mesh_part)
-	} else {
-		verts, idx, ok = physics_load_mesh_data(mesh_part)
-	}
-	if !ok {return nil}
-	defer delete(verts)
-	defer delete(idx)
 	decompose := kineffi.JPH_VHACD_Compound_Create
 	if fidelity == .Default {decompose = kineffi.JPH_VHACD_Compound_CreateDefault}
 	return decompose(
-		raw_data(verts),
-		u32(len(verts)),
-		raw_data(idx),
-		u32(len(idx)),
-		&kineffi.JPH_Vec3{f32(scale.x), f32(scale.y), f32(scale.z)},
+		raw_data(vertices),
+		u32(len(vertices)),
+		raw_data(indices),
+		u32(len(indices)),
+		&kineffi.JPH_Vec3 {
+			PHYSICS_MESH_BASE_SCALE,
+			PHYSICS_MESH_BASE_SCALE,
+			PHYSICS_MESH_BASE_SCALE,
+		},
 	)
 }
 
@@ -1345,6 +1482,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 	}
 
 
+	physics_poll_decompositions(service)
 	tracy.ZoneNC("Jolt Terrain Synchronize", 0xE06C75)
 	Physics_Synchronize_Terrain(service)
 	Physics_Synchronize_Scatter(service, workspace)
@@ -1364,6 +1502,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 	tracy.ZoneNC("Physics Ownership", 0xE06C75)
 
 	ownership := physics_ownership_context(service)
+	sim := simulation_of(service.data_model)
 
 
 	if structure_changed || service.scratch_parts_workspace != workspace {
@@ -1499,29 +1638,30 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 			}
 		}
 
-		if body.last_cframe != part.cframe && physics_valid_cframe(part.cframe) {
+		frame := simulation_exact_frame(sim, part)
+		if body.last_cframe != frame && physics_valid_cframe(frame) {
 			position := kineffi.JPH_RVec3 {
-				f64(part.cframe.x),
-				f64(part.cframe.y),
-				f64(part.cframe.z),
+				f64(frame.x),
+				f64(frame.y),
+				f64(frame.z),
 			}
 
 			activation: kineffi.JPH_ActivationMode =
 				(part.anchored || remote) ? .DontActivate : .Activate
 
 			rotation_changed :=
-				body.last_cframe.r00 != part.cframe.r00 ||
-				body.last_cframe.r01 != part.cframe.r01 ||
-				body.last_cframe.r02 != part.cframe.r02 ||
-				body.last_cframe.r10 != part.cframe.r10 ||
-				body.last_cframe.r11 != part.cframe.r11 ||
-				body.last_cframe.r12 != part.cframe.r12 ||
-				body.last_cframe.r20 != part.cframe.r20 ||
-				body.last_cframe.r21 != part.cframe.r21 ||
-				body.last_cframe.r22 != part.cframe.r22
+				body.last_cframe.r00 != frame.r00 ||
+				body.last_cframe.r01 != frame.r01 ||
+				body.last_cframe.r02 != frame.r02 ||
+				body.last_cframe.r10 != frame.r10 ||
+				body.last_cframe.r11 != frame.r11 ||
+				body.last_cframe.r12 != frame.r12 ||
+				body.last_cframe.r20 != frame.r20 ||
+				body.last_cframe.r21 != frame.r21 ||
+				body.last_cframe.r22 != frame.r22
 
 			if rotation_changed {
-				rotation := physics_quaternion_from_cframe(part.cframe)
+				rotation := physics_quaternion_from_cframe(frame)
 
 				kineffi.JPH_BodyInterface_SetPositionAndRotation(
 					service.system.body_interface,
@@ -1539,7 +1679,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 				)
 			}
 
-			body.last_cframe = part.cframe
+			body.last_cframe = frame
 			body.script_moved = true
 		}
 	}

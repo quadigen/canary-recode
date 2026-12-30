@@ -11,7 +11,6 @@ WS_HANDSHAKE_MAGIC :: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 WS_MAX_MESSAGE :: 1024 * 1024 + 5
 WS_MAX_SEND_QUEUE :: 8 * 1024 * 1024
 WS_MAX_HANDSHAKE :: 16 * 1024
-WS_MAX_CONNECTIONS :: 32
 WS_MAX_READ_CHUNKS_PER_PUMP :: 32
 WS_HANDSHAKE_TIMEOUT_MS :: 5000
 WS_MAX_FRAME_BUFFER :: WS_MAX_MESSAGE + 14
@@ -58,7 +57,7 @@ replication_ws_pump :: proc(host: ^Replication_Transport_Host) {
 				}
 				break
 			}
-			if len(host.ws_connections) >= WS_MAX_CONNECTIONS {
+			if len(host.ws_connections) >= REPLICATION_MAX_PLAYERS_LIMIT {
 				net.close(client)
 				continue
 			}

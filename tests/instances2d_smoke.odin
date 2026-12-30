@@ -102,6 +102,104 @@ main :: proc() {
 		130,
 	}
 	classes.ImageLabel_Register_Runtime_Image("memory://2d-test.png", string(png))
+	tile_png := []u8 {
+		137,
+		80,
+		78,
+		71,
+		13,
+		10,
+		26,
+		10,
+		0,
+		0,
+		0,
+		13,
+		73,
+		72,
+		68,
+		82,
+		0,
+		0,
+		0,
+		16,
+		0,
+		0,
+		0,
+		16,
+		8,
+		6,
+		0,
+		0,
+		0,
+		31,
+		243,
+		255,
+		97,
+		0,
+		0,
+		0,
+		38,
+		73,
+		68,
+		65,
+		84,
+		120,
+		156,
+		99,
+		248,
+		207,
+		192,
+		240,
+		31,
+		31,
+		102,
+		248,
+		255,
+		159,
+		0,
+		30,
+		53,
+		96,
+		56,
+		132,
+		1,
+		72,
+		9,
+		62,
+		72,
+		132,
+		253,
+		163,
+		6,
+		48,
+		12,
+		249,
+		48,
+		0,
+		0,
+		195,
+		234,
+		125,
+		159,
+		132,
+		35,
+		106,
+		70,
+		0,
+		0,
+		0,
+		0,
+		73,
+		69,
+		78,
+		68,
+		174,
+		66,
+		96,
+		130,
+	}
+	classes.ImageLabel_Register_Runtime_Image("memory://2d-tile.png", string(tile_png))
 	gif_fixture := [?]u8 {
 		0x47,
 		0x49,
@@ -220,6 +318,26 @@ assert(gifSprite.IsLoaded and gifSprite.Image==gifAnimation)
 local gifClone=gifSprite:Clone()
 assert(gifClone.IsLoaded and gifClone.Image==gifAnimation)
 gifClone:Destroy()
+tileSprite=Instance.new("Sprite2D",world)
+tileSprite.Name="TiledSprite"
+tileSprite.Image="memory://2d-tile.png"
+tileSprite.Position=UDim2.fromOffset(0,100)
+tileSprite.Size=UDim2.fromOffset(64,32)
+tileSprite.ScaleType=Enum.ScaleType.Tile
+tileSprite.TileSize=UDim2.fromOffset(32,32)
+assert(tileSprite.IsLoaded)
+local tileClone=tileSprite:Clone()
+assert(tileClone.ScaleType==Enum.ScaleType.Tile and tileClone.TileSize==UDim2.fromOffset(32,32))
+tileClone:Destroy()
+offsetSprite=Instance.new("Sprite2D",world)
+offsetSprite.Name="OffsetSprite"
+offsetSprite.Image="memory://2d-tile.png"
+offsetSprite.Position=UDim2.fromOffset(100,100)
+offsetSprite.Size=UDim2.fromOffset(64,32)
+offsetSprite.ScaleType=Enum.ScaleType.Tile
+offsetSprite.TileSize=UDim2.fromOffset(32,32)
+offsetSprite.TileOffset=Vector2.new(16,8)
+assert(offsetSprite.IsLoaded and offsetSprite.TileOffset==Vector2.new(16,8))
 
 line=Instance.new("Shape2D",world)
 line.Position=UDim2.fromOffset(5,60)
@@ -274,6 +392,15 @@ end
 	runtime.Environment_Render_2D(&e, &v, s, 320, 240, 0); kineffi.Kine_Skia_Surface_Flush(s)
 	assert(pixel(s, 40, 30) == [4]u8{0, 255, 0, 255}, "sprite sheet crop")
 	assert(pixel(s, 80, 30) == [4]u8{255, 0, 0, 255}, "animation first frame")
+	assert(pixel(s, 8, 108) == [4]u8{255, 0, 0, 255}, "Sprite2D tile top-left")
+	assert(pixel(s, 24, 108) == [4]u8{0, 255, 255, 255}, "Sprite2D tile top-right")
+	assert(pixel(s, 8, 124) == [4]u8{0, 255, 0, 255}, "Sprite2D tile bottom-left")
+	assert(pixel(s, 24, 124) == [4]u8{255, 255, 0, 255}, "Sprite2D tile bottom-right")
+	assert(pixel(s, 40, 108) == [4]u8{255, 0, 0, 255}, "Sprite2D tile repeats")
+	assert(pixel(s, 108, 104) == [4]u8{255, 255, 0, 255}, "Sprite2D tile offset bottom-right")
+	assert(pixel(s, 124, 104) == [4]u8{0, 255, 0, 255}, "Sprite2D tile offset bottom-left")
+	assert(pixel(s, 108, 120) == [4]u8{0, 255, 255, 255}, "Sprite2D tile offset top-right")
+	assert(pixel(s, 124, 120) == [4]u8{255, 0, 0, 255}, "Sprite2D tile offset top-left")
 	assert(pixel(s, 15, 60) == [4]u8{0, 0, 255, 255}, "line")
 	assert(pixel(s, 105, 65) == [4]u8{255, 255, 0, 255}, "polygon")
 	assert(
@@ -354,6 +481,10 @@ assert(#shapes[2].Points==3 and shapes[2].Points[3]==Vector2.new(0,20))
 assert(loaded:FindFirstChildOfClass("Camera2D").Zoom==2)
 local spr=loaded:FindFirstChildOfClass("Sprite2D")
 assert(spr.FrameGrid==Vector2.new(2,1) and spr.Frame==1 and spr.IsLoaded, spr.Image)
+local tiled=loaded:FindFirstChild("TiledSprite")
+assert(tiled.ScaleType==Enum.ScaleType.Tile and tiled.TileSize==UDim2.fromOffset(32,32), "Sprite2D tile roundtrip")
+local offset=loaded:FindFirstChild("OffsetSprite")
+assert(offset.TileOffset==Vector2.new(16,8), "Sprite2D tile offset roundtrip "..tostring(offset.TileOffset))
 assert(string.find(spr.Image,"kineasset://",1,true)==1, spr.Image)
 local restoredGif=loaded:FindFirstChild("AnimatedGifSprite")
 assert(restoredGif.IsLoaded and type(restoredGif.Image)=="string")

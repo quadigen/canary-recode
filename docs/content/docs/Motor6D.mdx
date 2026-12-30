@@ -57,7 +57,8 @@ The server's motors replicate to every client, and each client places the parts 
 
 ## Notes
 
-- `KeyframeSequence` animations play on skinned meshes. They don't drive `Motor6D`.
+- An [`Animator`](/docs/Animator) moves `Transform` for you: name each `Pose` after the motor's `Part1`. Motors that no playing track moves are left to your scripts.
+- To add motors to an imported model without writing them by hand, open it in the [Animation Editor](/docs/editor/building-tools#animation-editor).
 - `MaxVelocity` can't be negative, and angles must be finite numbers.
 
 ## See also

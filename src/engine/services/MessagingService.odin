@@ -202,7 +202,7 @@ messaging_service_namecall :: proc(
 		vm.NewTable(L, count, 0)
 		if signal != nil {
 			for listener, i in signal.listeners {
-				vm.PushInteger(L, i64(listener.id))
+				vm.PushNumber(L, f64(listener.id))
 				vm.SetArrayValue(L, -2, i + 1)
 			}
 		}

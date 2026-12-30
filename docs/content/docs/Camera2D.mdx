@@ -31,6 +31,31 @@ camera.CameraSubject = player
 game:GetService("Workspace2D").CurrentCamera = camera
 ```
 
+## Effects
+
+Parent an effect to the camera to change how the whole 2D world looks through it. ScreenGui elements aren't affected.
+
+```lua
+local bloom = Instance.new("BloomEffect", camera)
+bloom.Intensity = 0.8
+
+local grade = Instance.new("ColorCorrectionEffect", camera)
+grade.Saturation = 0.2
+```
+
+| Effect | In 2D |
+| --- | --- |
+| `BlurEffect` | Blurs the view. `Size` is the blur width in pixels. |
+| `BloomEffect` | Makes bright colors glow. `Size` is the width of the glow in pixels. 2D colors stop at 1, so a `Threshold` of 1 (the default) keeps only colors close to full brightness. Lower it to make more glow. `LensFlare` has no effect. |
+| `ColorCorrectionEffect` | Changes `Brightness`, `Contrast`, `Saturation` and `TintColor`. |
+| `VignetteEffect` | Darkens or colors the edges of the view. |
+
+With two effects of the same class, the last enabled one is used. Other effects do nothing in 2D, and effects inside `Lighting` only change the 3D world.
+
+A script can also parent an effect to the `Workspace2D` service to use it with every camera, or without one. Those aren't saved with the project. An effect on the camera replaces one of the same class there.
+
+For an effect with your own shader, use [PostProcess2D](/docs/PostProcess2D). It runs after the effects above.
+
 ## Methods
 
 ### WorldToScreenPoint

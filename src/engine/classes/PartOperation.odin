@@ -146,8 +146,7 @@ part_csg_input :: proc(part: ^Part) -> (input: kineffi.Csg_Input, valid: bool) {
 			input.mesh_index = mesh.mesh_index
 			hint := assetstore.Format_Hint(uri)
 			defer delete(hint)
-			if hint == "gltf" {
-				// GLTF JSON commonly references external buffers such as scene.bin.
+			if assetstore.Loads_From_Folder(uri) {
 				input.path = assetstore.Resolve_C_Path(uri)
 				return input, input.path != nil
 			}

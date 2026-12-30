@@ -46,6 +46,7 @@ Filesystem_Async_Operation :: enum {
 	Write_File_Atomic,
 	Delete_File,
 	Extract_Zip,
+	List_Directory,
 }
 
 Filesystem_Async_Job :: struct {
@@ -60,6 +61,7 @@ Filesystem_Async_Job :: struct {
 	result_nil:    bool,
 	result_string: string,
 	result_bytes:  []u8,
+	entries:       []Project_Entry,
 	error:         string,
 }
 
@@ -95,6 +97,8 @@ filesystem_async_operation :: proc(name: string) -> (Filesystem_Async_Operation,
 		return .Delete_File, true
 	case "ExtractZip":
 		return .Extract_Zip, true
+	case "ListDirectory":
+		return .List_Directory, true
 	}
 	return {}, false
 }
@@ -216,6 +220,10 @@ filesystem_async_worker :: proc(worker: ^thread.Thread) {
 			defer kineffi.Zip_Close(archive)
 			job.result_bool = kineffi.Zip_Extract_All(archive, job.argument)
 		}
+	case .List_Directory:
+		entries, ok := project_directory_scan(job.path, runtime.heap_allocator())
+		job.entries = entries
+		job.result_nil = !ok
 	}
 }
 
@@ -297,6 +305,7 @@ filesystem_async_job_destroy :: proc(job: ^Filesystem_Async_Job) {
 	delete(job.content, allocator)
 	delete(job.result_string, allocator)
 	delete(job.result_bytes, allocator)
+	project_directory_entries_free(job.entries)
 	delete(job.error, allocator)
 	free(job)
 }
@@ -438,6 +447,13 @@ Filesystem_namecall :: proc(
 					vm.PushNil(L)
 				} else {
 					vm.PushString(L, job.result_string)
+				}
+				vm.PushNil(L)
+			case .List_Directory:
+				if job.result_nil {
+					vm.PushNil(L)
+				} else {
+					Project_Push_Entries(L, job.entries)
 				}
 				vm.PushNil(L)
 			}

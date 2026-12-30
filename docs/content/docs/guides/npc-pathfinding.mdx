@@ -3,7 +3,7 @@ title: NPCs and pathfinding
 description: Compute navigation paths around obstacles and move characters or simple agents along the waypoints.
 ---
 
-`PathfindingService` builds a navigation mesh from the parts around a query and returns waypoints. You still have to move the agent yourself. There's no built-in pathfollowing, so a useful NPC is two pieces: a path query and a movement loop.
+`PathfindingService` builds a navigation mesh from parts and terrain, and returns waypoints. You still have to move the agent yourself. There's no built-in pathfollowing, so a useful NPC is two pieces: a path query and a movement loop.
 
 This guide shows both, starting with a simple part-based agent so the movement logic is easy to see, then adapting it to a character with a `Humanoid`.
 
@@ -39,7 +39,7 @@ end
 | --- | --- | --- |
 | `AgentRadius` | `2` | How much clearance the agent needs around obstacles. |
 | `AgentHeight` | `5` | How much vertical room the agent needs. |
-| `AgentCanJump` | `true` | Whether the path may include jump waypoints. |
+| `AgentCanJump` | `true` | Whether the path may include jump waypoints. Without it the agent still walks up slopes and low steps. |
 | `AgentCanClimb` | `false` | Stored on the path; the current mesh builder doesn't use it. |
 | `WaypointSpacing` | `4` | Approximate distance between waypoints. |
 

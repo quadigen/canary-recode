@@ -99,6 +99,8 @@ main :: proc() {
 		&script_vm,
 		`
 local workspace = game:GetService("Workspace")
+-- Otherwise the camera follows the character away from the part under the mouse.
+workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
 workspace.CurrentCamera.CFrame = CFrame.new(0, 0, 20)
 workspace.CurrentCamera.FieldOfView = 60
 

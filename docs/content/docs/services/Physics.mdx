@@ -37,6 +37,21 @@ Physics.CollisionSubsteps = 4
 
 Raising `CollisionSubsteps` improves collision accuracy for fast objects at the cost of frame time. Raising `SleepDelay` keeps idle bodies awake longer, which is useful when something will be pushed soon but wasteful otherwise.
 
+## Fixed steps
+
+Physics and characters advance 60 times per second at every frame rate, so a game gives the same result on a fast machine and a slow one. A frame can run no step, one step, or several.
+
+Frames between two steps show moving parts and characters part of the way from one step to the next. This keeps them smooth on screens faster than 60 Hz, and shows them up to one step (about 17 ms) after they were simulated.
+
+| Where your code runs | What `CFrame` and `Position` give |
+| --- | --- |
+| `Stepped`, `PostSimulation`, `Heartbeat`, `task` threads | The exact simulated pose. It changes only on frames that ran a step. |
+| `RenderStepped`, `BindToRenderStep()` | The pose shown on screen. Use it for cameras and anything that follows a moving part. |
+
+You can still move parts from `RenderStepped`. A change of less than one stud is added to the simulated pose; a longer one places the part exactly where you put it. Anchored parts always go exactly where you put them.
+
+If a scene is too heavy to keep up with real time, the game slows down instead of taking longer steps.
+
 ## Counting bodies
 
 `BodyCount` counts the bodies the simulation is tracking, including anchored parts. Parts that are parented to the world and support physics contribute to it; destroying or unparenting them removes them.

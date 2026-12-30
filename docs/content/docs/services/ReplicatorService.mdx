@@ -18,7 +18,10 @@ print(stats.connected, stats.replicatedEntities, stats.bytesSent)
 | `Connected` | false | Read-only connection status. |
 | `SceneReady` | false | Read-only; client has received the scene-ready notification. |
 | `RequireJoinToken` | false | Server-only boolean setting; requires a configured join token before starting. |
+| `MaxPlayers` | 32 | Server-only integer, 1–1000; how many connected players the server accepts. Applies to new connections straight away; lowering it disconnects nobody. |
 | `AllowClientOwnershipRequests` | false | Server-writable boolean; clients read the server's policy. |
+| `CheckCharacterSpeed` | false | Server-only boolean; players whose character covers more ground than its server-side `WalkSpeed` allows are moved back. See below. |
+| `CharacterSpeedTolerance` | 1.25 | Server-only; 1–10. How many times its `WalkSpeed` a character may move before `CheckCharacterSpeed` steps in. |
 | `SnapshotRate` | 30 | Read/write; snapshots per second, 1–120. |
 | `BandwidthBudget` | 49152 | Read/write integer bytes per client per snapshot for budgeted traffic, 1024–16777216; the effective budget adapts to traffic. |
 | `SendRate` | 4194304 | Read/write integer bytes per second, 16384–67108864; transport must support the setting. |
@@ -34,6 +37,14 @@ print(stats.connected, stats.replicatedEntities, stats.bytesSent)
 | `DisconnectReason` | `""` | Read-only; the message that came with the last disconnect. |
 | `IceServers` | `""` | Read/write; comma-separated STUN and TURN servers for P2P and browser WebRTC, at most 2048 characters. |
 | `P2PIdentity` | `""` | Read-only; the P2P session name being hosted or joined. |
+
+A player's computer moves its own character, so a changed client can report any position. Set `CheckCharacterSpeed` to true on the server to stop speed cheats:
+
+```lua
+game:GetService("ReplicatorService").CheckCharacterSpeed = true
+```
+
+The server then only trusts what it knows itself. Change `WalkSpeed` from a server script, because a sprint that sets it in a LocalScript alone is pulled back too, and so are dashes and teleports made only on the client. Moving platforms, seats and teleports made by the server are allowed for. The check covers movement along the ground, not height.
 
 Out-of-range assignments raise errors. See [networking](/docs/guides/networking) for how the settings interact.
 

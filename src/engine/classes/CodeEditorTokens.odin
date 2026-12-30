@@ -8,6 +8,7 @@ Code_Language :: enum u8 {
 	CSharp,
 	Json,
 	Plain,
+	Custom,
 }
 
 Code_Token_Kind :: enum u8 {
@@ -136,6 +137,14 @@ emit :: proc(set: ^Code_Token_Set, line_start, start: int, kind: Code_Token_Kind
 		if last.kind == kind {return}
 	}
 	append(&set.tokens, Code_Token{start = start, kind = kind})
+}
+
+code_emit :: proc(set: ^Code_Token_Set, line_start, start: int, kind: Code_Token_Kind) {
+	emit(set, line_start, start, kind)
+}
+
+code_emit_bracket :: proc(set: ^Code_Token_Set, text: string, position: int) {
+	emit_bracket(set, text, position)
 }
 
 @(private = "file")
@@ -672,7 +681,7 @@ code_tokenize :: proc(
 			scan_c_line(set, text, start, finish, &mode, true)
 		case .Json:
 			scan_json_line(set, text, start, finish, &mode)
-		case .Plain:
+		case .Plain, .Custom:
 			append(&set.tokens, Code_Token{start = start, kind = .Plain})
 		}
 	}

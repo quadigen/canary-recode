@@ -136,8 +136,9 @@ localization_service_namecall :: proc(
 		service.roblox_locale_id = strings.to_lower(locale, context.allocator)
 
 		if !vm.IsNoneOrNil(L, 3) {
+			replacement := strings.clone(vm.ArgString(L, 3))
 			delete(service.system_locale_id)
-			service.system_locale_id = strings.clone(vm.ArgString(L, 3))
+			service.system_locale_id = replacement
 		}
 
 		localization_changed(service)

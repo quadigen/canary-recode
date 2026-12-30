@@ -96,7 +96,6 @@ foreign lib {
 	lua_newstate :: proc(allocator: lua_Alloc, ud: rawptr) -> ^lua_State ---
 	lua_close :: proc(L: ^lua_State) ---
 	lua_newthread :: proc(L: ^lua_State) -> ^lua_State ---
-	lua_mainthread :: proc(L: ^lua_State) -> ^lua_State ---
 	lua_resetthread :: proc(L: ^lua_State) ---
 	lua_isthreadreset :: proc(L: ^lua_State) -> i32 ---
 	lua_getthreaddata :: proc(L: ^lua_State) -> rawptr ---
@@ -112,10 +111,8 @@ foreign lib {
 	lua_settop :: proc(L: ^lua_State, idx: i32) ---
 	lua_pushvalue :: proc(L: ^lua_State, idx: i32) ---
 	lua_remove :: proc(L: ^lua_State, idx: i32) ---
-	lua_insert :: proc(L: ^lua_State, idx: i32) ---
 	lua_replace :: proc(L: ^lua_State, idx: i32) ---
 	lua_checkstack :: proc(L: ^lua_State, sz: i32) -> i32 ---
-	lua_rawcheckstack :: proc(L: ^lua_State, sz: i32) ---
 	lua_xmove :: proc(from: ^lua_State, to: ^lua_State, n: i32) ---
 	lua_xpush :: proc(from: ^lua_State, to: ^lua_State, idx: i32) ---
 
@@ -123,7 +120,6 @@ foreign lib {
 	lua_isnumber :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_isstring :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_isinteger64 :: proc(L: ^lua_State, idx: i32) -> i32 ---
-	lua_iscfunction :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_isLfunction :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_isuserdata :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_type :: proc(L: ^lua_State, idx: i32) -> i32 ---
@@ -132,30 +128,21 @@ foreign lib {
 	lua_rawequal :: proc(L: ^lua_State, idx1: i32, idx2: i32) -> i32 ---
 	lua_lessthan :: proc(L: ^lua_State, idx1: i32, idx2: i32) -> i32 ---
 	lua_tonumberx :: proc(L: ^lua_State, idx: i32, isnum: ^i32) -> f64 ---
-	lua_tointegerx :: proc(L: ^lua_State, idx: i32, isnum: ^i32) -> i32 ---
 	lua_tounsignedx :: proc(L: ^lua_State, idx: i32, isnum: ^i32) -> u32 ---
-	lua_tovector :: proc(L: ^lua_State, idx: i32) -> ^f64 ---
-	lua_toboolean :: proc(L: ^lua_State, idx: i32) -> i32 ---
-	lua_tointeger64 :: proc(L: ^lua_State, idx: i32, isinteger: ^i32) -> i64 ---
 	lua_tolstring :: proc(L: ^lua_State, idx: i32, len: ^uintptr) -> cstring ---
 	lua_tostringatom :: proc(L: ^lua_State, idx: i32, atom: ^i32) -> cstring ---
 	lua_tolstringatom :: proc(L: ^lua_State, idx: i32, len: ^uintptr, atom: ^i32) -> cstring ---
 	lua_namecallatom :: proc(L: ^lua_State, atom: ^i32) -> cstring ---
 	lua_objlen :: proc(L: ^lua_State, idx: i32) -> i32 ---
-	lua_tocfunction :: proc(L: ^lua_State, idx: i32) -> lua_CFunction ---
 	lua_tolightuserdata :: proc(L: ^lua_State, idx: i32) -> rawptr ---
 	lua_tolightuserdatatagged :: proc(L: ^lua_State, idx: i32, tag: i32) -> rawptr ---
 	lua_touserdata :: proc(L: ^lua_State, idx: i32) -> rawptr ---
-	lua_touserdatatagged :: proc(L: ^lua_State, idx: i32, tag: i32) -> rawptr ---
 	lua_userdatatag :: proc(L: ^lua_State, idx: i32) -> i32 ---
-	lua_lightuserdatatag :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_tothread :: proc(L: ^lua_State, idx: i32) -> ^lua_State ---
-	lua_topointer :: proc(L: ^lua_State, idx: i32) -> rawptr ---
 
 
 	lua_pushnil :: proc(L: ^lua_State) ---
 	lua_pushnumber :: proc(L: ^lua_State, n: f64) ---
-	lua_pushinteger :: proc(L: ^lua_State, n: i32) ---
 	lua_pushinteger64 :: proc(L: ^lua_State, n: i64) ---
 	lua_pushunsigned :: proc(L: ^lua_State, n: u32) ---
 	lua_pushvector :: proc(L: ^lua_State, x: f64, y: f64, z: f64) ---
@@ -167,23 +154,19 @@ foreign lib {
 	lua_pushboolean :: proc(L: ^lua_State, b: i32) ---
 	lua_pushthread :: proc(L: ^lua_State) -> i32 ---
 	lua_pushlightuserdatatagged :: proc(L: ^lua_State, p: rawptr, tag: i32) ---
-	lua_newuserdatatagged :: proc(L: ^lua_State, sz: uintptr, tag: i32) -> rawptr ---
 	lua_newuserdatataggedwithmetatable :: proc(L: ^lua_State, sz: uintptr, tag: i32) -> rawptr ---
 	lua_newuserdatadtor :: proc(L: ^lua_State, sz: uintptr, dtor: lua_Destructor) -> rawptr ---
 
 
 	lua_gettable :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_getfield :: proc(L: ^lua_State, idx: i32, k: cstring) -> i32 ---
-	lua_rawgetfield :: proc(L: ^lua_State, idx: i32, k: cstring) -> i32 ---
 	lua_rawget :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_rawgeti :: proc(L: ^lua_State, idx: i32, n: i32) -> i32 ---
-	lua_rawgetptagged :: proc(L: ^lua_State, idx: i32, p: rawptr, tag: i32) -> i32 ---
 	lua_createtable :: proc(L: ^lua_State, narr: i32, nrec: i32) ---
 	lua_setreadonly :: proc(L: ^lua_State, idx: i32, enabled: i32) ---
 	lua_getreadonly :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_setsafeenv :: proc(L: ^lua_State, idx: i32, enabled: i32) ---
 	lua_getmetatable :: proc(L: ^lua_State, objindex: i32) -> i32 ---
-	lua_getfenv :: proc(L: ^lua_State, idx: i32) ---
 
 
 	lua_settable :: proc(L: ^lua_State, idx: i32) ---
@@ -191,7 +174,6 @@ foreign lib {
 	lua_rawsetfield :: proc(L: ^lua_State, idx: i32, k: cstring) ---
 	lua_rawset :: proc(L: ^lua_State, idx: i32) ---
 	lua_rawseti :: proc(L: ^lua_State, idx: i32, n: i32) ---
-	lua_rawsetptagged :: proc(L: ^lua_State, idx: i32, p: rawptr, tag: i32) ---
 	lua_setmetatable :: proc(L: ^lua_State, objindex: i32) -> i32 ---
 	lua_setfenv :: proc(L: ^lua_State, idx: i32) -> i32 ---
 
@@ -209,7 +191,6 @@ foreign lib {
 	lua_yield :: proc(L: ^lua_State, nresults: i32) -> i32 ---
 	lua_break :: proc(L: ^lua_State) -> i32 ---
 	lua_resume :: proc(L: ^lua_State, from: ^lua_State, narg: i32) -> i32 ---
-	lua_resumeerror :: proc(L: ^lua_State, from: ^lua_State) -> i32 ---
 	lua_status :: proc(L: ^lua_State) -> i32 ---
 	lua_isyieldable :: proc(L: ^lua_State) -> i32 ---
 	lua_costatus :: proc(L: ^lua_State, co: ^lua_State) -> i32 ---
@@ -238,6 +219,25 @@ foreign lib {
 	lua_next :: proc(L: ^lua_State, idx: i32) -> i32 ---
 	lua_setmemcat :: proc(L: ^lua_State, category: i32) ---
 	lua_newbuffer :: proc(L: ^lua_State, sz: uintptr) -> rawptr ---
+	lua_mainthread :: proc(L: ^lua_State) -> ^lua_State ---
+	lua_insert :: proc(L: ^lua_State, idx: i32) ---
+	lua_rawcheckstack :: proc(L: ^lua_State, sz: i32) ---
+	lua_iscfunction :: proc(L: ^lua_State, idx: i32) -> i32 ---
+	lua_tointegerx :: proc(L: ^lua_State, idx: i32, isnum: ^i32) -> i32 ---
+	lua_tovector :: proc(L: ^lua_State, idx: i32) -> ^f64 ---
+	lua_toboolean :: proc(L: ^lua_State, idx: i32) -> i32 ---
+	lua_tointeger64 :: proc(L: ^lua_State, idx: i32, isinteger: ^i32) -> i64 ---
+	lua_tocfunction :: proc(L: ^lua_State, idx: i32) -> lua_CFunction ---
+	lua_touserdatatagged :: proc(L: ^lua_State, idx: i32, tag: i32) -> rawptr ---
+	lua_lightuserdatatag :: proc(L: ^lua_State, idx: i32) -> i32 ---
+	lua_topointer :: proc(L: ^lua_State, idx: i32) -> rawptr ---
+	lua_pushinteger :: proc(L: ^lua_State, n: i32) ---
+	lua_newuserdatatagged :: proc(L: ^lua_State, sz: uintptr, tag: i32) -> rawptr ---
+	lua_rawgetfield :: proc(L: ^lua_State, idx: i32, k: cstring) -> i32 ---
+	lua_rawgetptagged :: proc(L: ^lua_State, idx: i32, p: rawptr, tag: i32) -> i32 ---
+	lua_getfenv :: proc(L: ^lua_State, idx: i32) ---
+	lua_rawsetptagged :: proc(L: ^lua_State, idx: i32, p: rawptr, tag: i32) ---
+	lua_resumeerror :: proc(L: ^lua_State, from: ^lua_State) -> i32 ---
 }
 
 lua_CategoryName :: proc "c" (L: ^lua_State, memcat: u8) -> cstring

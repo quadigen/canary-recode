@@ -124,13 +124,26 @@ Gltf_External_Uris :: proc(data: []u8) -> [dynamic]string {
 	return result
 }
 
-materialize_gltf :: proc(id: string, entry: ^Asset, directory: string) -> (string, bool) {
+model_needs_folder :: proc(entry: ^Asset) -> bool {
+	extension := extension_of(entry.path)
+	defer delete(extension)
+	return extension == "gltf" || len(find_companions(entry)) > 0
+}
+
+materialize_model :: proc(
+	id: string,
+	entry: ^Asset,
+	directory, extension: string,
+) -> (
+	string,
+	bool,
+) {
 	asset_dir, dir_err := filepath.join([]string{directory, id}, context.allocator)
 	if dir_err != nil {return "", false}
 	defer delete(asset_dir)
 	if !make_directories(asset_dir) {return "", false}
 
-	file_name := owned_tprintf("%s.gltf", id)
+	file_name := owned_tprintf("%s.%s", id, extension)
 	defer delete(file_name)
 	path, path_err := filepath.join([]string{asset_dir, file_name}, context.allocator)
 	if path_err != nil {return "", false}
@@ -140,7 +153,12 @@ materialize_gltf :: proc(id: string, entry: ^Asset, directory: string) -> (strin
 		return "", false
 	}
 
-	uris := Gltf_External_Uris(entry.bytes)
+	uris: [dynamic]string
+	if extension == "gltf" {
+		uris = Gltf_External_Uris(entry.bytes)
+	} else {
+		for name in find_companions(entry) {append(&uris, strings.clone(name))}
+	}
 	defer {
 		for uri in uris {delete(uri)}
 		delete(uris)
@@ -149,7 +167,13 @@ materialize_gltf :: proc(id: string, entry: ^Asset, directory: string) -> (strin
 		source_path := ""
 		source_dir := ""
 		if entry.path != "" && !strings.has_prefix(entry.path, KINE_ASSET_SCHEME) {
-			source_path = Resolve_Path(entry.path)
+			// The bundled copy of a project file is this very asset. Resolving it
+			// through the store again would never end.
+			if strings.has_prefix(entry.path, PROJECT_ASSET_SCHEME) {
+				source_path = resolve_project_path(entry.path)
+			} else {
+				source_path = strip_file_scheme(entry.path)
+			}
 			if source_path != "" {
 				source_dir = filepath.dir(source_path)
 			}
@@ -170,6 +194,9 @@ materialize_gltf :: proc(id: string, entry: ^Asset, directory: string) -> (strin
 			sidecar_key := Gltf_Sidecar_Key(id, uri)
 			sidecar_asset, found := Find_Path_File(sidecar_key)
 			delete(sidecar_key)
+			if !found {
+				sidecar_asset, found = Find_Project_Sibling(entry.path, uri)
+			}
 			if found {
 				cached_sidecar, extracted := Materialize(sidecar_asset.id)
 				if extracted {
@@ -219,12 +246,12 @@ Materialize :: proc(id: string) -> (string, bool) {
 	}
 	asset_extension := extension_of(entry.path)
 	defer delete(asset_extension)
-	if asset_extension == "gltf" {
+	if model_needs_folder(entry) {
 		directory := cache_directory()
 		if directory == "" || !make_directories(directory) {
 			return "", false
 		}
-		return materialize_gltf(id, entry, directory)
+		return materialize_model(id, entry, directory, asset_extension)
 	}
 	if len(entry.cached) > 0 {
 		if cached_file_matches(entry.cached, entry.bytes) {

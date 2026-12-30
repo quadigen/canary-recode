@@ -459,6 +459,7 @@ scene_expire_callbacks :: proc(registry: ^Registry, L: ^vm.State) {
 				vm.ReleaseValue(L, binding.callback_ref)
 				delete(binding.name)
 				delete(binding.plugin_id)
+				vm.ScriptRun_Release(binding.script_run)
 			} else {
 				run.callbacks[write] = binding
 				write += 1

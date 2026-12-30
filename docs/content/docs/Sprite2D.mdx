@@ -35,6 +35,53 @@ sprite:Play()
 
 A Sprite2D is visual only. Parent it under a Part2D to attach artwork to a physics object.
 
+## Tiling
+
+Because Sprite2D inherits the ImageLabel API, a sprite can repeat its texture across its rectangle instead of stretching it:
+
+```lua
+local ground = Instance.new("Sprite2D", workspace)
+ground.Image = "project://sprites/grass.png"
+ground.Size = UDim2.fromOffset(640, 480)
+ground.ScaleType = Enum.ScaleType.Tile
+ground.TileSize = UDim2.fromOffset(64, 64)
+ground.ResampleMode = Enum.ResampleMode.Nearest
+```
+
+`TileOffset` (a `Vector2` in destination pixels) shifts the repeating pattern right and down by that amount, which is how you scroll a tiled background:
+
+```lua
+ground.TileOffset = Vector2.new(16, 0)
+```
+
+With `FrameGrid` larger than 1, the current frame's rectangle is the part that tiles.
+
+
+## Lighting
+
+Give a sprite a map and [PointLight2D](/docs/PointLight2D) objects light it as if it had a surface:
+
+```lua
+sprite.NormalMap = "project://sprites/player_normal.png"
+
+local lamp = Instance.new("PointLight2D", workspace)
+lamp.Position = UDim2.fromOffset(140, 60)
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `NormalMap` | string | "" | Image that says which way each pixel faces. Green points up, as in OpenGL normal maps. |
+| `NormalStrength` | number | 1 | How strongly the normal map tilts the surface. 0 makes it flat. |
+| `HeightMap` | string | "" | Grayscale image of bumps. White is raised. |
+| `HeightScale` | number | 10 | How many pixels white is raised above black. Negative values turn bumps into dents. |
+| `DepthMap` | string | "" | Grayscale image of how near each pixel is. White is nearest. |
+| `DepthScale` | number | 50 | How many pixels nearer white is than black. |
+
+A height map shapes the surface, so its slopes catch the light. A depth map only moves pixels nearer or farther, so a light can shine on the background part of a sprite and pass behind the part in front of it. You can use all three together.
+
+Maps line up with `Image` and follow its frames and tiling, so a sprite sheet needs maps with the same layout. A sprite without a map, or in a scene without lights, looks the same as before.
+
+SVG images are drawn without lighting, and so are sprites with a `BlurImageFilter` or with `ScaleType` set to `Slice` and a `SliceCenter`. Sprites inside a ScreenGui aren't lit.
 
 ## Animated images
 

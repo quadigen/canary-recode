@@ -9,6 +9,8 @@ foreign import "kinemium_audio"
 foreign kinemium_audio {
 	host_play_sound :: proc(path: cstring) ---
 	host_pcm_load :: proc(samples: rawptr, frames, rate, channels: u32) -> u32 ---
+	host_sound_load :: proc(data: rawptr, size: u32) -> u32 ---
+	host_sound_length :: proc(id: u32) -> f64 ---
 	host_pcm_destroy :: proc(id: u32) ---
 	host_pcm_play :: proc(id: u32) -> i32 ---
 	host_pcm_pause :: proc(id: u32) ---
@@ -86,6 +88,21 @@ load_pcm :: proc(sound: ^Sound, samples: []f32, rate, channels: int) -> bool {
 	if id == 0 {return false}
 	sound.pcm_id, sound.pcm_rate, sound.pcm_frames = id, u32(rate), frames
 	sound.pcm_sample_bytes = u64(len(samples)) * u64(size_of(f32))
+	sound.loaded = true
+	return true
+}
+
+// WEB_SOUND_RATE turns seconds into frames for sound files. The browser decodes
+// them and only reports time.
+WEB_SOUND_RATE :: 48000
+
+load_sound_bytes :: proc(sound: ^Sound, data: []u8) -> bool {
+	if sound == nil || len(data) == 0 {return false}
+	unload_sound(sound)
+	id := host_sound_load(raw_data(data), u32(len(data)))
+	if id == 0 {return false}
+	sound.pcm_id, sound.pcm_rate = id, WEB_SOUND_RATE
+	sound.volume = 1
 	sound.loaded = true
 	return true
 }
@@ -170,14 +187,20 @@ get_cursor_frames :: proc(sound: ^Sound) -> u64 {
 }
 
 get_length_frames :: proc(sound: ^Sound) -> u64 {
-	if sound != nil {return u64(sound.pcm_frames)}
-	return 0
+	if sound == nil {return 0}
+	if sound.pcm_frames == 0 && sound.pcm_id != 0 {
+		return u64(host_sound_length(sound.pcm_id) * f64(sound.pcm_rate))
+	}
+	return u64(sound.pcm_frames)
 }
 
 seek_frames :: proc(sound: ^Sound, frame: u64) -> bool {
-	if sound != nil &&
-	   sound.pcm_id !=
-		   0 {host_pcm_seek(sound.pcm_id, f64(min(frame, u64(sound.pcm_frames))) / f64(sound.pcm_rate)); return true}
+	if sound != nil && sound.pcm_id != 0 {
+		target := frame
+		if length := get_length_frames(sound); length > 0 {target = min(target, length)}
+		host_pcm_seek(sound.pcm_id, f64(target) / f64(sound.pcm_rate))
+		return true
+	}
 	return false
 }
 

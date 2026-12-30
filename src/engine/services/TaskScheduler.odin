@@ -11,7 +11,6 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:sync"
-import "core:thread"
 
 TaskScheduler_Class := classes.Class_Info {
 	name   = "TaskScheduler",
@@ -28,6 +27,8 @@ Scheduled_Task :: struct {
 	wait_started_at:     f64,
 	resume_with_elapsed: bool,
 	parallel:            bool,
+	// The argument is an error to raise where the thread waits.
+	raise:               bool,
 }
 
 Instance_Handle_Waiter :: struct {
@@ -64,26 +65,13 @@ TaskScheduler :: struct {
 	frame:                     u64,
 	parallel_worker_thread_id: int,
 	parallel_worker_runs:      u64,
+	actors:                    Actor_Runtime,
+	waiter_lock:               sync.Mutex,
 }
 
 Task_Library_Entry :: struct {
 	name:     string,
 	callback: vm.CFunction,
-}
-
-Parallel_Task_Job :: struct {
-	scheduler: ^TaskScheduler,
-	tasks:     []Scheduled_Task,
-}
-
-parallel_task_worker :: proc(data: rawptr) {
-	job := cast(^Parallel_Task_Job)data
-	if job == nil || job.scheduler == nil {return}
-	job.scheduler.parallel_worker_thread_id = sync.current_thread_id()
-	job.scheduler.parallel_worker_runs += 1
-	for task in job.tasks {
-		task_resume(job.scheduler, task, job.scheduler.L)
-	}
 }
 
 task_scheduler_construct :: proc(
@@ -115,10 +103,36 @@ task_scheduler_get :: proc(
 }
 
 queue_task :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task) {
+	if parallel_actor != nil {
+		append(&parallel_actor.queued, task)
+		return
+	}
 	if len(scheduler.tasks) == 0 || task.wake_time < scheduler.next_wake_time {
 		scheduler.next_wake_time = task.wake_time
 	}
 	append(&scheduler.tasks, task)
+}
+
+TaskScheduler_Resume_Later :: proc(
+	registry: ^Registry,
+	thread: ^vm.State,
+	thread_ref: i32,
+	argument_count: int,
+	raise: bool,
+) -> bool {
+	descriptor := Find_Service(registry, "TaskScheduler")
+	if descriptor == nil || descriptor.object == nil {return false}
+	queue_task(
+		cast(^TaskScheduler)descriptor.object,
+		Scheduled_Task {
+			thread = thread,
+			thread_ref = thread_ref,
+			capabilities = vm.GetThreadSecurityCapabilities(thread),
+			argument_count = i32(argument_count),
+			raise = raise,
+		},
+	)
+	return true
 }
 
 cancel_all_tasks :: proc(scheduler: ^TaskScheduler) {
@@ -132,8 +146,50 @@ cancel_all_tasks :: proc(scheduler: ^TaskScheduler) {
 		for task in tasks {
 			vm.Debugger_ForgetThread(task.thread)
 			classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
-			vm.ReleaseValue(scheduler.L, task.thread_ref)
+			vm.ReleaseThread(task.thread, task.thread_ref)
 		}
+	}
+}
+
+// Drops everything that waits in a VM that is about to close.
+task_scheduler_forget_vm :: proc(scheduler: ^TaskScheduler, L: ^vm.State) {
+	for index := len(scheduler.tasks) - 1; index >= 0; index -= 1 {
+		if vm.MainThread(scheduler.tasks[index].thread) != L {continue}
+		vm.ReleaseThread(scheduler.tasks[index].thread, scheduler.tasks[index].thread_ref)
+		ordered_remove(&scheduler.tasks, index)
+	}
+	for index := len(scheduler.instance_waiters) - 1; index >= 0; index -= 1 {
+		if vm.MainThread(scheduler.instance_waiters[index].thread) != L {continue}
+		ordered_remove(&scheduler.instance_waiters, index)
+	}
+	for index := len(scheduler.ready_scratch) - 1; index >= 0; index -= 1 {
+		if vm.MainThread(scheduler.ready_scratch[index].thread) != L {continue}
+		ordered_remove(&scheduler.ready_scratch, index)
+	}
+}
+
+// Drops what the threads of a stopped script still wait for.
+task_scheduler_cancel_run :: proc(scheduler: ^TaskScheduler, run: ^vm.Script_Run) {
+	threads := make([dynamic]^vm.State)
+	defer delete(threads)
+	for task in scheduler.tasks {
+		if vm.ThreadScriptRun(task.thread) == run {append(&threads, task.thread)}
+	}
+	for thread in threads {_ = TaskScheduler_Cancel_Thread(scheduler, thread)}
+	for index := len(scheduler.instance_waiters) - 1; index >= 0; index -= 1 {
+		waiter := scheduler.instance_waiters[index]
+		if vm.ThreadScriptRun(waiter.thread) != run {continue}
+		ordered_remove(&scheduler.instance_waiters, index)
+		vm.Debugger_ForgetThread(waiter.thread)
+		vm.ReleaseThread(waiter.thread, waiter.thread_ref)
+	}
+	for index := len(scheduler.child_waiters) - 1; index >= 0; index -= 1 {
+		waiter := scheduler.child_waiters[index]
+		if vm.ThreadScriptRun(waiter.thread) != run {continue}
+		ordered_remove(&scheduler.child_waiters, index)
+		delete(waiter.target)
+		vm.Debugger_ForgetThread(waiter.thread)
+		vm.ReleaseThread(waiter.thread, waiter.thread_ref)
 	}
 }
 
@@ -154,15 +210,29 @@ TaskScheduler_Cancel_Thread :: proc(scheduler: ^TaskScheduler, thread: ^vm.State
 	if scheduler == nil || thread == nil {
 		return false
 	}
+	if parallel_actor != nil {
+		append(&parallel_actor.cancelled, thread)
+		return true
+	}
 	cancelled := false
+	if actor := cast(^Actor_VM)vm.ActorHost(thread); actor != nil {
+		cancelled = actor_cancel_waiting(actor, thread)
+		cancelled = actor_forget_module_thread(actor, thread) || cancelled
+	}
 	for index := len(scheduler.tasks) - 1; index >= 0; index -= 1 {
 		if scheduler.tasks[index].thread == thread {
 			thread_ref := scheduler.tasks[index].thread_ref
 			ordered_remove(&scheduler.tasks, index)
 			if !vm.Is_Closing() {
 				vm.Debugger_ForgetThread(thread)
-				vm.ReleaseValue(scheduler.L, thread_ref)
+				vm.ReleaseThread(thread, thread_ref)
 			}
+			cancelled = true
+		}
+	}
+	when ODIN_OS != .JS {
+		if DataStore_Forget_Thread(scheduler.data_model, scheduler.L, thread) {
+			if !vm.Is_Closing() {vm.Debugger_ForgetThread(thread)}
 			cancelled = true
 		}
 	}
@@ -197,6 +267,7 @@ task_scheduler_namecall :: proc(
 task_scheduler_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	scheduler := cast(^TaskScheduler)object
 	cancel_all_tasks(scheduler)
+	Actor_Runtime_Destroy(&scheduler.actors)
 	if registry := object.signal_registry;
 	   registry != nil && registry.require_retry_ctx == scheduler {
 		registry.require_schedule_retry = nil
@@ -217,14 +288,14 @@ task_scheduler_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rende
 	}
 	for waiter in scheduler.instance_waiters {
 		if scheduler.L != nil && !vm.Is_Closing() {
-			vm.ReleaseValue(scheduler.L, waiter.thread_ref)
+			vm.ReleaseThread(waiter.thread, waiter.thread_ref)
 		}
 	}
 	delete(scheduler.instance_waiters)
 	for waiter in scheduler.child_waiters {
 		delete(waiter.target)
 		if scheduler.L != nil && !vm.Is_Closing() {
-			vm.ReleaseValue(scheduler.L, waiter.thread_ref)
+			vm.ReleaseThread(waiter.thread, waiter.thread_ref)
 		}
 	}
 	delete(scheduler.child_waiters)
@@ -275,8 +346,10 @@ queue_function :: proc(
 			thread_name = fmt.tprintf("%s @ %s", label, describe)
 		}
 
-		source := profiling.callback_source(L, function_index)
-		profiling.set_thread_name(thread, thread_name, source if source != "" else describe)
+		if vm.ActorHost(L) == nil {
+			source := profiling.callback_source(L, function_index)
+			profiling.set_thread_name(thread, thread_name, source if source != "" else describe)
+		}
 
 		vm.CopyValueToThread(L, thread, function_index)
 
@@ -454,6 +527,7 @@ schedule_signal_callback :: proc(
 	parallel: bool,
 ) {
 	scheduler := cast(^TaskScheduler)ctx
+	if actor_take_callback(scheduler, thread, ref, arguments, parallel) {return}
 	queue_task(
 		scheduler,
 		Scheduled_Task {
@@ -485,6 +559,8 @@ schedule_instance_handle_wait :: proc(
 	vm.PushCurrentThread(L)
 	thread_ref := vm.RetainValue(L)
 	vm.Pop(L)
+	// Several Actors may start waiting at once during the parallel phase.
+	sync.mutex_lock(&scheduler.waiter_lock)
 	append(
 		&scheduler.instance_waiters,
 		Instance_Handle_Waiter {
@@ -497,6 +573,7 @@ schedule_instance_handle_wait :: proc(
 			parallel = vm.ThreadIsParallel(L),
 		},
 	)
+	sync.mutex_unlock(&scheduler.waiter_lock)
 	return vm.YieldThread(L)
 }
 
@@ -569,6 +646,11 @@ Install_Task_Library :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 	}
 	scheduler.signal_registry.wait_for_child = schedule_wait_for_child
 	scheduler.signal_registry.wait_for_child_ctx = scheduler
+	Actor_Runtime_Init(&scheduler.actors, scheduler, vm_state)
+	install_task_functions(scheduler, vm_state)
+}
+
+install_task_functions :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 	vm.NewTable(vm_state.L, 0, 7)
 	entries := [?]Task_Library_Entry {
 		Task_Library_Entry{name = "spawn", callback = task_spawn},
@@ -602,6 +684,7 @@ Install_Task_Library :: proc(scheduler: ^TaskScheduler, vm_state: ^vm.VM) {
 Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 	if scheduler == nil || scheduler.destroyed || scheduler.L == nil {return}
 	scheduler.elapsed += f64(max(delta_time, 0))
+	actor_runtime_step(&scheduler.actors)
 
 	if len(scheduler.instance_waiters) > 0 &&
 	   scheduler.signal_registry != nil &&
@@ -644,7 +727,7 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 			}
 		}
 		for i := len(ready_waiters) - 1; i >= 0; i -= 1 {
-			task_resume(scheduler, ready_waiters[i], scheduler.L)
+			task_resume(scheduler, ready_waiters[i], nil)
 		}
 	}
 
@@ -714,7 +797,7 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 			}
 		}
 		for i := len(ready_waiters) - 1; i >= 0; i -= 1 {
-			task_resume(scheduler, ready_waiters[i], scheduler.L)
+			task_resume(scheduler, ready_waiters[i], nil)
 		}
 	}
 
@@ -749,7 +832,7 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 
 
 	for task in ready {
-		if !task.parallel {task_resume(scheduler, task, scheduler.L)}
+		if !task.parallel {task_resume(scheduler, task, nil)}
 	}
 
 	parallel_count := 0
@@ -767,27 +850,17 @@ Task_Scheduler_Step :: proc(scheduler: ^TaskScheduler, delta_time: f32) {
 				Physics_Synchronize(cast(^Physics)physics.object, workspace.object)
 			}
 		}
-		parallel_tasks: [dynamic]Scheduled_Task
 		for task in ready {
-			if task.parallel {append(&parallel_tasks, task)}
-		}
-		defer delete(parallel_tasks)
-		if len(parallel_tasks) > 0 && thread.IS_SUPPORTED {
-			job := Parallel_Task_Job {
-				scheduler = scheduler,
-				tasks     = parallel_tasks[:],
+			if !task.parallel {continue}
+			actor := cast(^Actor_VM)vm.ActorHost(task.thread)
+			if actor == nil {
+				task_resume(scheduler, task, nil)
+				continue
 			}
-			worker := thread.create_and_start_with_data(&job, parallel_task_worker)
-			if worker != nil {
-
-
-				thread.destroy(worker)
-			} else {
-				for task in parallel_tasks {task_resume(scheduler, task, scheduler.L)}
-			}
-		} else {
-			for task in parallel_tasks {task_resume(scheduler, task, scheduler.L)}
+			if len(actor.ready) == 0 {append(&scheduler.actors.groups, actor)}
+			append(&actor.ready, task)
 		}
+		Actors_Run_Parallel(&scheduler.actors)
 	}
 
 	clear(&ready)
@@ -804,8 +877,10 @@ task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.S
 	actor := vm.ThreadActor(task.thread)
 	if vm.CapabilitiesRevoked(task.capabilities) ||
 	   (actor != 0 && !classes.Actor_Is_Alive(actor)) {
-		classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
-		vm.ReleaseValue(scheduler.L, task.thread_ref)
+		if vm.ActorHost(task.thread) == nil {
+			classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
+		}
+		vm.ReleaseThread(task.thread, task.thread_ref)
 		return
 	}
 	vm.SetThreadSecurityCapabilities(task.thread, task.capabilities)
@@ -827,8 +902,8 @@ task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.S
 		queue_task(scheduler, waiting)
 		return
 	}
-	defer vm.ReleaseValue(scheduler.L, task.thread_ref)
-	if finished || err != "" {
+	defer vm.ReleaseThread(task.thread, task.thread_ref)
+	if (finished || err != "") && vm.ActorHost(task.thread) == nil {
 		classes.Require_Forget_Thread(scheduler.signal_registry, task.thread)
 	}
 	if err != "" {
@@ -837,16 +912,10 @@ task_resume :: proc(scheduler: ^TaskScheduler, task: Scheduled_Task, from: ^vm.S
 		if len(traceback) > 0 {
 			detail = traceback
 		}
-		if len(describe) > 0 {
-			log_service_report_runtime_error(
-				&scheduler.service,
-				fmt.tprintf("Script error in %s:\n%s", describe, detail),
-			)
-		} else {
-			log_service_report_runtime_error(
-				&scheduler.service,
-				fmt.tprintf("Scheduled task failed: %s", detail),
-			)
+		message :=
+			len(describe) > 0 ? fmt.tprintf("Script error in %s:\n%s", describe, detail) : fmt.tprintf("Scheduled task failed: %s", detail)
+		if !parallel_log(.Error, message) {
+			log_service_report_runtime_error(&scheduler.service, message)
 		}
 		delete(err)
 		delete(traceback)
@@ -874,7 +943,12 @@ task_resume_profiled :: proc(
 		finished, _, err, traceback := vm.ResumeThreadTraceback(task.thread, from, argument_count)
 		return finished, err, traceback
 	}
-	finished, _, err, traceback := vm.ResumeThreadTraceback(task.thread, from, argument_count)
+	finished, _, err, traceback := vm.ResumeThreadTraceback(
+		task.thread,
+		from,
+		argument_count,
+		task.raise,
+	)
 	return finished, err, traceback
 }
 

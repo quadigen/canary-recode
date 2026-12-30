@@ -3,6 +3,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 run_own_events :: proc(script_vm: ^vm.VM, source, name: string) {
 	ok, err := vm.Run(script_vm, source, name)
@@ -23,6 +24,9 @@ own_events_step :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		// Real time matters here: packets cross a real socket, and the server drops a
+		// client that sends more than 480 packets per second.
+		time.sleep(4 * time.Millisecond)
 	}
 }
 

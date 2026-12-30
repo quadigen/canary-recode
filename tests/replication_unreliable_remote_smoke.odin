@@ -4,6 +4,7 @@ import engine_runtime "../src/engine/runtime"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 Peer :: struct {
 	env:       engine_runtime.Environment,
@@ -29,6 +30,8 @@ step :: proc(server, a, b: ^Peer, count: int) {
 		peers := [?]^Peer{server, a, b}
 		for p in peers {
 			services.Replication_Step(rep(p), p.script_vm.L, 1.0 / 60.0)
+			// Packets cross a real socket, so give them real time to arrive.
+			time.sleep(2 * time.Millisecond)
 		}
 	}
 }

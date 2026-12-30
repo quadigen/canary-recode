@@ -798,6 +798,8 @@ drawImageScaled :: proc(
 	transparency: f32,
 	blendMode: i32 = 3,
 	brightness: f32 = 1,
+	tileOffsetX: f32 = 0,
+	tileOffsetY: f32 = 0,
 ) {
 	if surface == nil || imageObject == nil {
 		return
@@ -828,6 +830,8 @@ drawImageScaled :: proc(
 		alphaToU8(transparency),
 		blendMode,
 		brightness,
+		tileOffsetX,
+		tileOffsetY,
 	)
 }
 

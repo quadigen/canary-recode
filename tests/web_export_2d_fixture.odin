@@ -5,10 +5,14 @@ import engine_runtime "../src/engine/runtime"
 import serializer "../src/engine/serializer"
 import services "../src/engine/services"
 import vm "../src/engine/vm"
+import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
 
 MARKER :: "KINEMIUM_WEB_2D_SMOKE_OK"
+
+GRAY :: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR42mM4ceLEf3yYYWQoAAAp2tXBIzzdcAAAAABJRU5ErkJggg=="
+LEFT :: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFUlEQVR42mNQbbj1HxnfQsMMI0MBAP7ctiFKZwEZAAAAAElFTkSuQmCC"
 
 main :: proc() {
 	if len(os.args) < 2 {
@@ -19,6 +23,13 @@ main :: proc() {
 	source_vm := vm.New()
 	source: engine_runtime.Environment
 	engine_runtime.Environment_Init(&source, &source_vm)
+	for image in ([2][2]string{{"runtime_gray", GRAY}, {"runtime_left", LEFT}}) {
+		pixels, _ := base64.decode(image[1])
+		classes.ImageLabel_Register_Runtime_Image(
+			fmt.tprintf("%s%s", classes.RUNTIME_IMAGE_PREFIX, image[0]),
+			string(pixels),
+		)
+	}
 	ok, err := vm.Run(
 		&source_vm,
 		`
@@ -81,12 +92,43 @@ triangle.Position = UDim2.fromOffset(600, 40)
 triangle.Points = {Vector2.new(0, 64), Vector2.new(64, 64), Vector2.new(32, 0)}
 triangle.Closed = true
 triangle.Color = Color3.new(0, 1, 1)
+local function art(name, x, y, svg)
+	local item = Instance.new("Sprite2D", world)
+	item.Name = name
+	item.Position = UDim2.fromOffset(x, y)
+	item.Size = UDim2.fromOffset(64, 64)
+	item.Image = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' " .. svg .. "</svg>"
+	return item
+end
+art("Shrunk", 700, 40, "width='512' height='512'><defs><pattern id='p' width='2' height='2' patternUnits='userSpaceOnUse'><rect width='1' height='2' fill='#ffffff'/></pattern></defs><rect width='512' height='512' fill='url(#p)'/>").BackgroundColor3 = Color3.new(0, 0, 1)
+world.Shrunk.BackgroundTransparency = 0
+local tiled = art("Tiled", 600, 150, "width='16' height='16'><rect width='8' height='16' fill='#ff0000'/><rect x='8' width='8' height='16' fill='#00ffff'/>")
+tiled.ScaleType = Enum.ScaleType.Tile
+tiled.TileSize = UDim2.fromOffset(32, 32)
+local fade = Instance.new("Part2D", world)
+fade.Name = "Fade"
+fade.Position = UDim2.fromOffset(700, 150)
+fade.Size = UDim2.fromOffset(64, 64)
+fade.BackgroundColor3 = Color3.new(1, 1, 1)
+Instance.new("UIGradient", fade).Color = ColorSequence.new(Color3.new(1, 0, 0), Color3.new(0, 0, 1))
 local hero = Instance.new("CharacterController2D", world)
 hero.Name = "Hero"
 hero.Position = UDim2.fromOffset(200, 200)
 hero.Size = UDim2.fromOffset(32, 32)
 hero.Anchored = false
 hero.BackgroundColor3 = Color3.new(1, 0.5, 0)
+local lit = Instance.new("Sprite2D", world)
+lit.Name = "Lit"
+lit.Position = UDim2.fromOffset(500, 150)
+lit.Size = UDim2.fromOffset(64, 64)
+lit.ResampleMode = Enum.ResampleMode.Nearest
+lit.Image = "memory://runtime_gray"
+lit.NormalMap = "memory://runtime_left"
+local lamp = Instance.new("PointLight2D", world)
+lamp.Position = UDim2.fromOffset(460, 182)
+lamp.Range = 150
+lamp.Height = 30
+world.Ambient = Color3.new(0, 0, 0)
 local camera = Instance.new("Camera2D", world)
 camera.Name = "Camera"
 camera.Enabled = false
@@ -130,10 +172,46 @@ game:GetService("RunService").Heartbeat:Connect(function()
 			frames = 0
 		end
 	elseif stage == "camera" and frames == 30 then
-		stage = "finished"
+		stage = "effects"
 		print("` +
 		MARKER +
 		` CAMERA", hero.Position.X.Offset, w2.ViewportSize.X, w2.ViewportSize.Y)
+	elseif stage == "effects" and frames == 150 then
+		Instance.new("ColorCorrectionEffect", camera).TintColor = Color3.new(0.5, 0.5, 1)
+		Instance.new("BlurEffect", camera).Size = 4
+		Instance.new("BloomEffect", camera).Size = 20
+		Instance.new("VignetteEffect", camera).Color = Color3.new(0, 0, 1)
+		local swap = Instance.new("PostProcess2D", camera)
+		swap.Source = "uniform shader inputTexture; half4 main(float2 p) { return inputTexture.eval(p).grba; }"
+		local white = game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(2, 2) })
+		local pixels = buffer.create(16)
+		buffer.fill(pixels, 0, 255)
+		white:WritePixelsBuffer(Vector2.zero, Vector2.new(2, 2), pixels)
+		local mix = Instance.new("PostProcess2D", workspace)
+		mix.Priority = 1
+		mix.Source = [[
+uniform shader sceneTexture; // uniform shader ignored;
+uniform shader pass0Texture;
+uniform shader mask;
+uniform float2 resolution;
+uniform float strength;
+half4 main(float2 p) {
+	half4 scene = sceneTexture.eval(p), swapped = pass0Texture.eval(p);
+	if (p.x > resolution.x || strength != 1 || scene.r != swapped.g) return half4(1, 1, 1, 1);
+	return swapped * mask.eval(p);
+}
+]]
+		mix:SetUniform("strength", 1)
+		mix:SetTexture("mask", white)
+		passes = { swap, mix }
+	elseif stage == "effects" and frames == 180 then
+		stage = "finished"
+		for _, pass in passes do
+			if pass.LastError ~= "" or not pass.Compiled then print("PASS ERROR", pass.LastError) end
+		end
+		print("` +
+		MARKER +
+		` EFFECTS")
 	end
 end)
 `,

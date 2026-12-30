@@ -62,6 +62,8 @@ LocalScript_get :: proc(
 			return true
 		}
 		vm.PushString(L, script.source)
+	case "Language":
+		vm.PushString(L, Script_Language_Name(&script.common))
 	case "Enabled":
 		vm.PushBoolean(L, script.enabled)
 	case "Disabled":
@@ -91,6 +93,17 @@ LocalScript_set :: proc(
 			return true
 		}
 		LocalScript_Set_Source(script, vm.ArgString(L, value_index))
+	case "Language":
+		if !vm.ThreadHasSecurityCapability(
+			L,
+			datatypes.SECURITY_CAPABILITY_INTERNAL_SCRIPT_SOURCE_WRITE,
+		) {
+			_ = vm.RaiseError(L, "LocalScript.Language requires trusted write permission")
+			return true
+		}
+		if !Script_Common_Set_Language(L, &script.common, vm.ArgString(L, value_index)) {
+			_ = vm.RaiseError(L, "LocalScript.Language is not a valid language name")
+		}
 	case "Enabled":
 		Script_Common_Set_Enabled(&script.common, vm.ArgBoolean(L, value_index))
 	case "Disabled":
@@ -108,8 +121,11 @@ LocalScript_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
 	Script_Release_Module(L, &script.common)
 	Script_Release_Thread(L, &script.common)
 	Script_Common_Clear_Plugin_Context(&script.common)
+	Script_Release_Runs(&script.common)
 	delete(script.source)
 	delete(script.bytecode)
+	delete(script.language)
+	script.language = ""
 	script.source = ""
 	script.bytecode = nil
 	Object_Destroy(object)
@@ -127,6 +143,9 @@ LocalScript_clone :: proc(source: ^Object, destination: ^Object) {
 	delete(dst.source)
 	delete(dst.bytecode)
 	dst.source = strings.clone(src.source)
+	delete(dst.language)
+	dst.language = strings.clone(src.language)
+	dst.remote_source = src.remote_source
 	dst.bytecode = make([]u8, len(src.bytecode))
 	copy(dst.bytecode, src.bytecode)
 	Script_Common_Copy_Plugin_Context(&dst.common, &src.common)
@@ -148,6 +167,6 @@ Register_LocalScript :: proc(registry: ^Registry) {
 		get = LocalScript_get,
 		set = LocalScript_set,
 		clone = LocalScript_clone,
-		properties = []string{"Source", "Enabled"},
+		properties = []string{"Language", "Source", "Enabled"},
 	)
 }

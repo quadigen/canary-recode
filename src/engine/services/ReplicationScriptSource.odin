@@ -105,6 +105,11 @@ replication_send_script_source :: proc(
 	if budget < 1 {return false}
 
 	source := transmute([]u8)script.source
+	mark: [SHIPPED_SCRIPT_MARK_SIZE]u8
+	if script.language != "" {
+		mark = shipped_script_mark(script.source)
+		source = mark[:]
+	}
 	if transfer.id != item.id || transfer.revision != revision {
 		replication_clear_script_send(transfer)
 		transfer.id = item.id
@@ -204,7 +209,9 @@ replication_receive_script_source :: proc(
 	defer replication_clear_script_receive(transfer)
 
 	if raw_size == wire_size {
+		if shipped_script_receive(service, L, object, transfer.bytes[:]) {return}
 		classes.Script_Common_Set_Source(L, script, string(transfer.bytes[:]))
+		script.remote_source = true
 		return
 	}
 	source := make([]u8, raw_size)
@@ -215,4 +222,5 @@ replication_receive_script_source :: proc(
 		return
 	}
 	classes.Script_Common_Set_Source(L, script, string(source))
+	script.remote_source = true
 }

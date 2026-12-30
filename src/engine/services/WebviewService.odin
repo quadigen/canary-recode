@@ -88,8 +88,15 @@ WebviewService :: struct {
 }
 
 
+// GTK and WebKitGTK only work on one thread per process, so on Linux every window
+// lives on a single UI thread. Other platforms give each window its own thread.
+WEBVIEW_SHARED_UI_THREAD :: ODIN_OS == .Linux && !#config(KINE_ANDROID, false)
+
 WebviewWindow :: struct {
 	service:        ^WebviewService,
+	native_window:  rawptr,
+	destroy_signal: u64,
+	closed:         sync.Sema,
 	id:             i64,
 	mutex:          sync.Mutex,
 	webview:        kineffi.Webview,
@@ -297,20 +304,33 @@ webview_service_open :: proc(
 	window.title = strings.clone(title)
 	window.oauth_allocator = context.allocator
 
-	window.thread = thread.create(webview_window_thread_main)
-	if window.thread == nil {
-		delete(window.url)
-		delete(window.title)
-		free(window)
-		return nil, false
+	when WEBVIEW_SHARED_UI_THREAD {
+		if !webview_ui_thread_start() {
+			delete(window.url)
+			delete(window.title)
+			free(window)
+			return nil, false
+		}
+	} else {
+		window.thread = thread.create(webview_window_thread_main)
+		if window.thread == nil {
+			delete(window.url)
+			delete(window.title)
+			free(window)
+			return nil, false
+		}
+		window.thread.data = window
 	}
-	window.thread.data = window
 
 	sync.mutex_lock(&service.mutex)
 	append(&service.windows, window)
 	sync.mutex_unlock(&service.mutex)
 
-	thread.start(window.thread)
+	when WEBVIEW_SHARED_UI_THREAD {
+		kineffi.g_idle_add(webview_ui_open, window)
+	} else {
+		thread.start(window.thread)
+	}
 
 
 	if !sync.wait_with_timeout(&window.created, WEBVIEW_CREATE_TIMEOUT) {
@@ -370,6 +390,20 @@ webview_window_thread_main :: proc(t: ^thread.Thread) {
 		return
 	}
 
+	webview_window_setup(window, webview)
+
+	kineffi.run(webview)
+
+	sync.mutex_lock(&window.mutex)
+	window.webview = nil
+	window.alive = false
+	window.finished = true
+	sync.mutex_unlock(&window.mutex)
+
+	kineffi.destroy(webview)
+}
+
+webview_window_setup :: proc(window: ^WebviewWindow, webview: kineffi.Webview) {
 	binding_name := strings.clone_to_cstring(WEBVIEW_OAUTH_BINDING_NAME)
 	bind_error := kineffi.bind(
 		webview,
@@ -398,16 +432,85 @@ webview_window_thread_main :: proc(t: ^thread.Thread) {
 		kineffi.navigate(webview, url)
 		delete(url)
 	}
+}
 
-	kineffi.run(webview)
+when WEBVIEW_SHARED_UI_THREAD {
+	webview_ui_thread: ^thread.Thread
+	webview_ui_mutex: sync.Mutex
 
-	sync.mutex_lock(&window.mutex)
-	window.webview = nil
-	window.alive = false
-	window.finished = true
-	sync.mutex_unlock(&window.mutex)
+	// The thread stays for the life of the process: WebKitGTK can't move to a new
+	// thread once the first window has been opened.
+	webview_ui_thread_start :: proc() -> bool {
+		sync.mutex_lock(&webview_ui_mutex)
+		defer sync.mutex_unlock(&webview_ui_mutex)
+		if webview_ui_thread == nil {
+			webview_ui_thread = thread.create(proc(_: ^thread.Thread) {
+				for {kineffi.g_main_context_iteration(nil, true)}
+			})
+			if webview_ui_thread != nil {thread.start(webview_ui_thread)}
+		}
+		return webview_ui_thread != nil
+	}
 
-	kineffi.destroy(webview)
+	webview_ui_open :: proc "c" (data: rawptr) -> b32 {
+		context = tracy.DefaultContext()
+		window := cast(^WebviewWindow)data
+		webview := kineffi.create(true)
+		if webview == nil {
+			fmt.eprintln("[WebviewService] webview_create failed (is a display available?)")
+		} else {
+			window.native_window = kineffi.get_native_handle(webview, .UI_Window)
+			window.destroy_signal = u64(
+				kineffi.g_signal_connect_data(
+					window.native_window,
+					"destroy",
+					rawptr(webview_ui_window_destroyed),
+					window,
+					nil,
+					0,
+				),
+			)
+			webview_window_setup(window, webview)
+		}
+		sync.mutex_lock(&window.mutex)
+		window.webview = webview
+		window.alive = webview != nil
+		window.finished = webview == nil
+		sync.mutex_unlock(&window.mutex)
+		sync.sema_post(&window.created)
+		return false
+	}
+
+	// The person closed the window. The webview itself is freed by webview_ui_close.
+	webview_ui_window_destroyed :: proc "c" (_: rawptr, data: rawptr) {
+		context = tracy.DefaultContext()
+		window := cast(^WebviewWindow)data
+		sync.mutex_lock(&window.mutex)
+		window.native_window = nil
+		window.alive = false
+		window.finished = true
+		sync.mutex_unlock(&window.mutex)
+	}
+
+	webview_ui_close :: proc "c" (data: rawptr) -> b32 {
+		context = tracy.DefaultContext()
+		window := cast(^WebviewWindow)data
+		if window.native_window != nil {
+			kineffi.g_signal_handler_disconnect(
+				window.native_window,
+				auto_cast window.destroy_signal,
+			)
+		}
+		sync.mutex_lock(&window.mutex)
+		webview := window.webview
+		window.webview = nil
+		window.alive = false
+		window.finished = true
+		sync.mutex_unlock(&window.mutex)
+		if webview != nil {kineffi.destroy(webview)}
+		sync.sema_post(&window.closed)
+		return false
+	}
 }
 
 webview_command_callback :: proc "c" (w: kineffi.Webview, arg: rawptr) {
@@ -471,6 +574,13 @@ webview_window_dispatch :: proc(
 
 webview_window_close :: proc(window: ^WebviewWindow) {
 	if window == nil {return}
+
+	when WEBVIEW_SHARED_UI_THREAD {
+		// Idle callbacks run in order, so this also waits for a window that is still opening.
+		kineffi.g_idle_add(webview_ui_close, window)
+		sync.sema_wait(&window.closed)
+		return
+	}
 
 	sync.mutex_lock(&window.mutex)
 	webview := window.webview

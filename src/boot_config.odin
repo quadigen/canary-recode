@@ -62,7 +62,7 @@ load_game_map :: proc(
 	if loaded {services.DataModel_Mark_Loaded(environment.services.data_model)}
 	return loaded
 }
-load_client_asset_bundle :: proc() -> bool {
+load_client_asset_bundle :: proc(environment: ^engine_runtime.Environment, L: ^vm.State) -> bool {
 	payload, ok := self_payload()
 	if !ok || len(payload.map_bytes) == 0 {return true}
 	err := serializer.Load_Embedded_Assets(payload.map_bytes)
@@ -71,6 +71,7 @@ load_client_asset_bundle :: proc() -> bool {
 		serializer.Error_Print(err, "Could not load the executable's embedded assets: ")
 		return false
 	}
+	services.Shipped_Scripts_Collect_Data(&environment.classes, L, payload.map_bytes)
 	return true
 }
 
