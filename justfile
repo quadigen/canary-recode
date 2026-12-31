@@ -371,7 +371,7 @@ _run-tests label tests:
     # 2 GB of RAM and a binary is ~300 MB, so each batch is deleted before the
     # next is built. KINE_TEST_JOBS overrides the batch size.
     export KINE_TEST_BIN="$PWD/.test-bin"
-    mkdir -p "$KINE_TEST_BIN"
+    mkdir -p "$KINE_TEST_BIN" build
     cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
     mem_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo 2>/dev/null || true)
     if [[ -z "$mem_kb" ]]; then mem_kb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 8589934592) / 1024 )); fi
@@ -947,7 +947,8 @@ test-postprocess-chain-headless:
 
 [linux]
 test-odin-compositor:
-    cmake --build vendor/build --target kine_vulkan_compositor KinemiumLibs --parallel 6
+    mkdir -p build
+    if [ -f vendor/build/CMakeCache.txt ] || [ ! -f vendor/build/lib/KinemiumLibs.a ]; then cmake --build vendor/build --target kine_vulkan_compositor KinemiumLibs --parallel 6; fi
     odin check src
     odin test src/engine/renderer/compositor '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'
     if [ "${KINE_SKIP_COMPOSITOR_GPU_TESTS:-0}" != "1" ]; then odin run tests/native_compositor_lifecycle_smoke.odin -file '-extra-linker-flags:-Lvendor/build/lib -Lvendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN/../vendor/build/lib -Wl,-rpath,$ORIGIN/../vendor/build/_deps/sdl3-build -Wl,-rpath,$ORIGIN -lvulkan -lstdc++ -lc++ -lc++abi -lEGL -lGL'; fi
