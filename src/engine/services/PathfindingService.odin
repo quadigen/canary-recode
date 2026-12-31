@@ -183,21 +183,15 @@ pathfinding_terrain :: proc(registry: ^Registry) -> ^Terrain {
 	return cast(^Terrain)descriptor.object
 }
 
-// Streamed terrain can load for thousands of studs, so only the part that also has
-// collision takes part in navigation.
-pathfinding_terrain_chunk_included :: proc(terrain: ^Terrain, key: Terrain_Chunk_Key) -> bool {
-	if terrain.stream == nil {return true}
-	return terrain_stream_chunk_distance(terrain, key) <= terrain.stream.config.collision_radius
-}
-
 pathfinding_append_terrain_geometry :: proc(terrain: ^Terrain, input: ^Pathfinding_Mesh_Input) {
 	if terrain == nil {return}
+	pathfinding_append_ground(terrain, input)
 	vertex_data: [dynamic]f32
 	indices: [dynamic]u16
 	defer delete(vertex_data)
 	defer delete(indices)
 	for key, chunk in terrain.chunks {
-		if chunk == nil || !pathfinding_terrain_chunk_included(terrain, key) {continue}
+		if chunk == nil {continue}
 		clear(&vertex_data)
 		clear(&indices)
 		if !Terrain_Build_Chunk_Mesh(terrain, key, &vertex_data, nil, &indices) {continue}
@@ -215,16 +209,14 @@ pathfinding_hash_terrain :: proc(terrain: ^Terrain, hash: ^Pathfinding_Hash) {
 	pathfinding_hash_raw(hash, &version)
 	pathfinding_hash_f32(hash, terrain.voxel_size)
 	if terrain.stream == nil {return}
-	// The included chunks follow the players, and a map has no fixed order.
 	included: u64
-	for key, chunk in terrain.chunks {
-		if chunk == nil || !pathfinding_terrain_chunk_included(terrain, key) {continue}
-		local := key
-		chunk_hash := Pathfinding_Hash {
+	for column in terrain.stream.patches {
+		local := column
+		patch_hash := Pathfinding_Hash {
 			state = PATHFINDING_FNV_OFFSET,
 		}
-		pathfinding_hash_raw(&chunk_hash, &local)
-		included += chunk_hash.state
+		pathfinding_hash_raw(&patch_hash, &local)
+		included += patch_hash.state
 	}
 	pathfinding_hash_raw(hash, &included)
 }

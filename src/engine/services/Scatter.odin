@@ -114,6 +114,7 @@ scatter_job_destroy :: proc(job: ^Scatter_Job) {
 		thread.join(job.worker)
 		thread.destroy(job.worker)
 	}
+	terrain_heightmap_release(job.rules.gen.height_map.source)
 	for result in job.results {delete(result)}
 	free(job)
 }
@@ -184,7 +185,8 @@ scatter_fill_cell :: proc(
 		if !rules.any_surface {
 			material := o.sdf_material
 			if !o.sdf_style {
-				material = terrain_gen_material(terrain_gen_pick_biome(o, &column), 0, slope > 1.1)
+				column.biome = terrain_gen_pick_biome(o, &column)
+				material = terrain_surface_material(o, &column, f32(x), f32(z), 0, slope > 1.1)
 			}
 			if !rules.surfaces[int(material)] {continue}
 		}
@@ -248,22 +250,10 @@ scatter_terrain :: proc(model: ^classes.ScatterModel) -> ^Terrain {
 	return cast(^Terrain)service
 }
 
-scatter_terrain_hides :: proc(terrain: ^Terrain, placement: ^classes.Scatter_Placement, sink: f64) -> bool {
-	voxel := f64(terrain.voxel_size)
-	x := int(math.round(placement.position.x / voxel))
-	z := int(math.round(placement.position.z / voxel))
-	column := Terrain_Column_Key {
-		terrain_floor_div(x, TERRAIN_CHUNK_SIZE),
-		terrain_floor_div(z, TERRAIN_CHUNK_SIZE),
-	}
-	edits, edited := terrain.stream.edits[column]
-	if !edited {return false}
-	ground := int(math.floor((placement.position.y + sink * f64(placement.scale)) / voxel))
-	for y in ground - 1 ..= ground {
-		if cell, found := edits[{x, y, z}]; found && cell.occupancy < 0.5 {return true}
-	}
-	cell, found := edits[{x, ground + 2, z}]
-	return found && cell.occupancy >= 0.5
+scatter_terrain_hides :: proc(terrain: ^Terrain, placement: ^classes.Scatter_Placement) -> bool {
+	x, z := f32(placement.position.x), f32(placement.position.z)
+	natural := terrain_gen_sample_column(&terrain.stream.config.gen, x, z).height * TERRAIN_GEN_REF
+	return abs(terrain_ground_height(terrain, x, z) - natural) > 0.5
 }
 
 scatter_refresh_hidden :: proc(
@@ -287,7 +277,7 @@ scatter_refresh_hidden :: proc(
 	for &placement in cell.terrain {
 		hidden :=
 			model.removed[placement.id] ||
-			(touched && scatter_terrain_hides(terrain, &placement, model.sink))
+			(touched && scatter_terrain_hides(terrain, &placement))
 		if hidden != placement.hidden {placement.hidden, changed = hidden, true}
 	}
 	if changed {cell.version = classes.scatter_next_serial()}
@@ -470,6 +460,7 @@ scatter_request_cells :: proc(
 	for next < len(wanted) && len(runtime.jobs) < SCATTER_JOB_LIMIT {
 		job := new(Scatter_Job)
 		job.rules = rules
+		terrain_heightmap_acquire(rules.gen.height_map.source)
 		for next < len(wanted) && job.count < SCATTER_JOB_CELLS {
 			cell := classes.ScatterModel_Get_Cell(model, wanted[next].key)
 			next += 1

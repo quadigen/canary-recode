@@ -124,6 +124,8 @@ foreign kine_filament {
 	Kine_Image_Decode :: proc(data: rawptr, size: uint, width, height: ^i32) -> [^]u8 ---
 	Kine_Image_DecodeFile :: proc(path: cstring, width, height: ^i32) -> [^]u8 ---
 	Kine_Image_Info :: proc(data: rawptr, size: uint, width, height: ^i32) -> bool ---
+	Kine_Image_DecodeExrHeights :: proc(data: rawptr, size: uint, width, height: ^i32) -> [^]f32 ---
+	Kine_Image_FreeHeights :: proc(heights: [^]f32) ---
 	Kine_Image_Free :: proc(pixels: [^]u8) ---
 
 
@@ -235,6 +237,12 @@ KineFilamentWaterParams :: struct {
 	oceanPatch:         f32,
 	planarReflection:   f32,
 	planarHeight:       f32,
+	depthShading:       f32,
+	scatterR:           f32,
+	scatterG:           f32,
+	scatterB:           f32,
+	scatterDensity:     f32,
+	rippleDetail:       f32,
 }
 
 KINE_MAX_RENDER_WATER_COMPARTMENTS :: 32
@@ -380,6 +388,7 @@ KINE_MAT_PARTICLE_FX :: 17
 KINE_MAT_PARTICLE_LIT :: 18
 KINE_MAT_PARTICLE_DISTORT :: 19
 KINE_MAT_DISTORTION :: 20
+KINE_MAT_TERRAIN_DETAIL :: 21
 
 
 KINE_GIZMO_AXIS_NONE :: 0
@@ -712,6 +721,9 @@ foreign kine_filament {
 	Kine_Filament_SetHalfResolutionLighting :: proc(ctx: ^KineFilamentContext, enabled: bool) ---
 	Kine_Filament_SetCloudResolutionScale :: proc(ctx: ^KineFilamentContext, scale: f32) ---
 	Kine_Filament_SetCloudShadowOptions :: proc(ctx: ^KineFilamentContext, cast_shadows: bool, intensity: f32, scale: f32, speed: f32, softness: f32, max_distance: f32) ---
+	Kine_Filament_SetCloudLook :: proc(ctx: ^KineFilamentContext, billow: f32, brightness: f32, scale: f32, seed: f32) ---
+
+
 	Kine_Filament_SetClouds :: proc(ctx: ^KineFilamentContext, enabled: bool, cover: f32, density: f32, height: f32, thickness: f32, r: f32, g: f32, b: f32) ---
 
 
@@ -913,11 +925,12 @@ foreign kine_filament {
 	Kine_Filament_CreateCustomMeshEx32 :: proc(ctx: ^KineFilamentContext, vertexData: ^f32, colorData: ^f32, vertexCount: i32, indices: ^u32, indexCount: i32) -> ^KineFilamentMesh ---
 
 
-	Kine_Filament_CreateTerrainMesh :: proc(ctx: ^KineFilamentContext, vertexData: ^f32, materialWeights: ^f32, vertexCount: i32, indices: ^u16, indexCount: i32) -> ^KineFilamentMesh ---
+	Kine_Filament_CreateTerrainMesh :: proc(ctx: ^KineFilamentContext, vertexData: ^f32, materialWeights: ^f32, vertexCount: i32, indices: ^u16, indexCount: i32, detailed: bool) -> ^KineFilamentMesh ---
 
 	Kine_Filament_UploadTerrainField :: proc(ctx: ^KineFilamentContext, mesh: ^KineFilamentMesh, samples: ^f32, layerSamples: ^f32, sampleSize, sampleOrigin, boundsMin, boundsMax: ^i32, voxelSize, isoLevel: f32) -> bool ---
 
 	Kine_Filament_CreateTerrainTextureSet :: proc(ctx: ^KineFilamentContext, layers: [^]^KineFilamentTex, count: i32) -> ^KineFilamentTex ---
+	Kine_Filament_CreateTerrainDetailSet :: proc(ctx: ^KineFilamentContext, size, layers: i32, albedoHeight, surface: rawptr, macroWidth, macroHeight: i32, macro: rawptr, rect: [^]f32, strata, ripples: f32) -> ^KineFilamentTex ---
 
 
 	Kine_Filament_ReadPixels :: proc(ctx: ^KineFilamentContext, outPixels: rawptr) -> i32 ---

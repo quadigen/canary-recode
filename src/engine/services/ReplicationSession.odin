@@ -379,9 +379,7 @@ replication_client_reset_world :: proc(service: ^ReplicatorService, L: ^vm.State
 	service.replication_finished = false
 	service.time_offset_measured = false
 	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
-	if L != nil && players != nil && players.local_player != nil {
-		Players_Remove(players, L, players.local_player)
-	}
+	players_remove_except(players, L, nil)
 }
 
 replication_put_resume :: proc(service: ^ReplicatorService, bytes: ^[dynamic]u8) {

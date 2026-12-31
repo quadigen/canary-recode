@@ -10,6 +10,8 @@ import "core:strings"
 KINE_ASSET_SCHEME :: "kineasset://"
 GLTF_SIDECAR_SCHEME :: "kinemium-gltf-sidecar://"
 PROJECT_ASSET_SCHEME :: "project://"
+KEPT_LIST_PATH :: "kinemium-kept-assets://list"
+TERRAIN_SETUP_PATH :: "kinemium-terrain://setup"
 
 
 ASSET_CACHE_SUBDIR :: "kinemium-assets"
@@ -41,6 +43,7 @@ Asset :: struct {
 	kind:   Asset_Kind,
 	bytes:  []u8,
 	cached: string,
+	kept:   bool,
 }
 
 assets: [dynamic]Asset
@@ -238,6 +241,17 @@ companions_forget :: proc(id: string) {
 	for name in known.names {delete(name)}
 	delete(known.names)
 	delete(key)
+}
+
+Is_Internal_Path :: proc(path: string) -> bool {
+	return path == KEPT_LIST_PATH || path == TERRAIN_SETUP_PATH
+}
+
+Set_Kept :: proc(id: string, kept: bool) -> bool {
+	entry, found := Find(id)
+	if !found {return false}
+	entry.kept = kept
+	return true
 }
 
 Clear :: proc() {

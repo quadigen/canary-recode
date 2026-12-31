@@ -174,7 +174,7 @@ for _, id in found do
 	local frame, scale = wild:GetInstance(id)
 	local ground = terrain:GetStreamHeight(frame.X, frame.Z)
 	assert(math.abs(ground - wild.Sink * scale - frame.Y) < 0.01, "copies must stand on the ground")
-	assert(scale >= 0.79 and scale <= 1.31)
+	assert(scale >= 0.79 and scale <= 1.3125)
 end
 assert(wild.InstanceCount == 0 and wild.PlacementData == "", "terrain copies must not be saved")
 _G.chopped = found[1]

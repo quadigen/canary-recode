@@ -271,6 +271,8 @@ Loaded_Service_Properties_Destroy :: proc(L: ^vm.State, properties: Loaded_Servi
 
 Reader :: struct {
 	data:                []u8,
+	kept_assets:         ^[dynamic]string,
+	terrain_setup:       string,
 	pos:                 int,
 	version:             u8,
 	replicated_value:    bool,
@@ -3899,6 +3901,19 @@ read_asset_table :: proc(r: ^Reader) -> bool {
 		if !bytes_ok {
 			return reader_context(r, "while reading the %d bytes of asset %q", length, id)
 		}
+		if path == assetstore.TERRAIN_SETUP_PATH {
+			r.terrain_setup = string(bytes)
+			continue
+		}
+		if path == assetstore.KEPT_LIST_PATH {
+			if r.kept_assets != nil {
+				lines := string(bytes)
+				for line in strings.split_iterator(&lines, "\n") {
+					if assetstore.Id_Is_Valid(line) {append(r.kept_assets, strings.clone(line))}
+				}
+			}
+			continue
+		}
 
 
 		if kind_byte == u8(assetstore.Asset_Kind.Data) && classes.Editable_Data_Is_Payload(bytes) {
@@ -3961,6 +3976,7 @@ Kine_Terrain :: struct {
 	water_wave_speed:   f32,
 	material_colours:   map[u32]datatypes.Color3,
 	variant_name:       string,
+	setup:              string,
 }
 
 
@@ -3972,6 +3988,7 @@ Kine_Terrain_Destroy :: proc(terrain: ^Kine_Terrain) {
 	delete(terrain.material_colours)
 	delete(terrain.material_variant)
 	delete(terrain.variant_name)
+	delete(terrain.setup)
 	terrain^ = Kine_Terrain{}
 }
 
@@ -4334,6 +4351,7 @@ Serialize :: proc(
 	start_scene := "",
 	live_editables := false,
 	carried_assets: []string = nil,
+	kept_assets: []string = nil,
 ) -> (
 	[]u8,
 	Error,
@@ -4362,6 +4380,7 @@ Serialize :: proc(
 		start_scene,
 		live_editables,
 		carried_assets,
+		kept_assets,
 	)
 }
 
@@ -4402,6 +4421,7 @@ serialize :: proc(
 	start_scene: string,
 	live_editables := false,
 	carried_assets: []string = nil,
+	kept_assets: []string = nil,
 ) -> (
 	[]u8,
 	Error,
@@ -4507,6 +4527,25 @@ serialize :: proc(
 
 	for id in carried_assets {
 		if _, found := assetstore.Find(id); found {note_asset(&tree, id)}
+	}
+	if terrain != nil && terrain.setup != "" && version >= KINE_ASSET_VERSION {
+		_ = note_path_asset(
+			&tree,
+			assetstore.TERRAIN_SETUP_PATH,
+			slice.clone(transmute([]u8)terrain.setup),
+		)
+	}
+	if len(kept_assets) > 0 && version >= KINE_ASSET_VERSION {
+		for id in kept_assets {
+			entry, found := assetstore.Find(id)
+			if !found {continue}
+			note_asset(&tree, id)
+			serializer_note_gltf_sidecars(&tree, id, entry.path, entry.bytes)
+		}
+		if !is_export_version(version) {
+			list := strings.join(kept_assets, "\n")
+			_ = note_path_asset(&tree, assetstore.KEPT_LIST_PATH, transmute([]u8)list)
+		}
 	}
 
 	if script_asset_root != "" && project_output_file != "" {
@@ -4686,6 +4725,7 @@ Deserialize :: proc(
 	start_scene: ^string = nil,
 	missing_classes: ^[dynamic]string = nil,
 	live_editables := false,
+	kept_assets: ^[dynamic]string = nil,
 ) -> (
 	^classes.Object,
 	Error,
@@ -4721,6 +4761,7 @@ Deserialize :: proc(
 		fresh_unique_ids   = fresh_unique_ids,
 		missing_classes    = missing_classes,
 		live_editables     = live_editables,
+		kept_assets        = kept_assets,
 	}
 	defer Error_Delete(&reader.err)
 	defer reader_references_destroy(&reader)
@@ -4762,6 +4803,7 @@ Deserialize :: proc(
 		classes.Destroy_Hierarchy(object)
 		return nil, reader_take(&reader)
 	}
+	if terrain != nil && reader.terrain_setup != "" {terrain.setup = strings.clone(reader.terrain_setup)}
 
 
 	if reader.pos != len(reader.data) {

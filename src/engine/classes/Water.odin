@@ -32,6 +32,10 @@ Water :: struct {
 	windDirection:      f32,
 	choppiness:         f32,
 	planarReflections:  bool,
+	depthShading:       bool,
+	scatterColor:       datatypes.Color3,
+	scatterDensity:     f32,
+	rippleDetail:       f32,
 }
 
 WATER_DEFAULT_HEIGHT :: f32(1.75)
@@ -58,6 +62,9 @@ Water_Init :: proc() -> Water {
 		windDirection = 30,
 		choppiness = 1,
 		planarReflections = false,
+		scatterColor = datatypes.Color3{R = 0.02, G = 0.16, B = 0.18},
+		scatterDensity = 0.12,
+		rippleDetail = 0.5,
 	}
 }
 
@@ -97,6 +104,10 @@ Water_clone :: proc(source: ^Object, destination: ^Object) {
 	dst.windDirection = src.windDirection
 	dst.choppiness = src.choppiness
 	dst.planarReflections = src.planarReflections
+	dst.depthShading = src.depthShading
+	dst.scatterColor = src.scatterColor
+	dst.scatterDensity = src.scatterDensity
+	dst.rippleDetail = src.rippleDetail
 }
 
 Water_get :: proc(
@@ -145,6 +156,17 @@ Water_get :: proc(
 		vm.PushNumber(L, f64(water.choppiness))
 	case "PlanarReflections":
 		vm.PushBoolean(L, water.planarReflections)
+	case "DepthShading":
+		vm.PushBoolean(L, water.depthShading)
+	case "ScatterDensity":
+		vm.PushNumber(L, f64(water.scatterDensity))
+	case "RippleDetail":
+		vm.PushNumber(L, f64(water.rippleDetail))
+	case "ScatterColor":
+		if datatype_registry == nil {
+			return false
+		}
+		datatypes.Push_Color3(L, datatype_registry, water.scatterColor)
 	case "Absorption":
 		if datatype_registry == nil {
 			return false
@@ -205,6 +227,17 @@ Water_set :: proc(
 		water.choppiness = math.clamp(f32(vm.ArgNumber(L, value_index)), 0, 3)
 	case "PlanarReflections":
 		water.planarReflections = vm.ArgBoolean(L, value_index)
+	case "DepthShading":
+		water.depthShading = vm.ArgBoolean(L, value_index)
+	case "ScatterDensity":
+		water.scatterDensity = math.clamp(f32(vm.ArgNumber(L, value_index)), 0, 10)
+	case "RippleDetail":
+		water.rippleDetail = math.clamp(f32(vm.ArgNumber(L, value_index)), 0, 4)
+	case "ScatterColor":
+		if datatype_registry == nil {
+			return false
+		}
+		water.scatterColor = datatypes.Arg_Color3(L, value_index, datatype_registry)
 	case "Absorption":
 		if datatype_registry == nil {
 			return false
@@ -250,6 +283,12 @@ Water_Render_Params :: proc(water: ^Water) -> kineffi.KineFilamentWaterParams {
 		oceanWindDirection = water.windDirection,
 		oceanChoppiness = water.choppiness,
 		planarReflection = water.planarReflections ? 1 : 0,
+		depthShading = water.depthShading ? 1 : 0,
+		scatterR = water.scatterColor.R,
+		scatterG = water.scatterColor.G,
+		scatterB = water.scatterColor.B,
+		scatterDensity = water.scatterDensity,
+		rippleDetail = water.rippleDetail,
 	}
 
 }
@@ -283,6 +322,10 @@ Register_Water :: proc(registry: ^Registry) {
 			"WindDirection",
 			"Choppiness",
 			"PlanarReflections",
+			"DepthShading",
+			"ScatterColor",
+			"ScatterDensity",
+			"RippleDetail",
 		},
 	)
 }

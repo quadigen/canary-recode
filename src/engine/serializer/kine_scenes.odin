@@ -400,7 +400,7 @@ Load_Embedded_Path_Assets :: proc(data: []u8) -> Error {
 		if !id_ok || !path_ok || !kind_ok || !length_ok {return reader_take(&reader)}
 		bytes, bytes_ok := read_bytes(&reader, int(length))
 		if !bytes_ok {return reader_take(&reader)}
-		if assetstore.Asset_Kind(kind) != .Path_File {continue}
+		if assetstore.Asset_Kind(kind) != .Path_File || assetstore.Is_Internal_Path(path) {continue}
 		if !assetstore.Register_As(id, clone_bytes(bytes), path, .Path_File) {
 			return Error_Make(
 				.Asset_Corrupt,

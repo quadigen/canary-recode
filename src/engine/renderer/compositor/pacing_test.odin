@@ -69,3 +69,14 @@ frame_waits_are_clamped_to_the_deadline :: proc(t: ^testing.T) {
 	testing.expect(t, frame_wait_ns(1_001, 1_000) == 0)
 	testing.expect(t, frame_wait_ns(1_000, 1_500) == 500)
 }
+
+@(test)
+server_window_draws_less_in_the_background :: proc(t: ^testing.T) {
+	interval := frame_interval_ns(SERVER_BACKGROUND_FPS)
+	testing.expect(t, server_window_draws(true, true, 1_001, 1_000))
+	testing.expect(t, server_window_draws(false, true, 1_000, 0))
+	testing.expect(t, !server_window_draws(false, true, 1_000 + interval - 1, 1_000))
+	testing.expect(t, server_window_draws(false, true, 1_000 + interval, 1_000))
+	testing.expect(t, server_window_draws(false, true, 500, 1_000))
+	testing.expect(t, !server_window_draws(true, false, 1_000, 0))
+}

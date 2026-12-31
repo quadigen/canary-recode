@@ -625,6 +625,7 @@ scene_process_multiplayer_teleport :: proc(
 			true,
 		)
 		delete(payload)
+		player_list_send_all(replicator, &connection)
 	}
 	if !data_stored {
 		if data_ref >= 0 && loaded {

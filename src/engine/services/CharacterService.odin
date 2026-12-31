@@ -568,7 +568,6 @@ CharacterService_Unbind :: proc(
 		if player.character != model {continue}
 		character_detach_camera(data_model, player, model)
 		Player_Set_Character(player, L, nil)
-		if player != players.local_player {Players_Remove(players, L, player)}
 		break
 	}
 }

@@ -280,6 +280,7 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 		frame_width, frame_height := width, height
 		resize_state: native_compositor.Resize_Settle_State
 		previous_ticks := sdl3.GetTicksNS()
+		server_last_draw: u64
 		running := true
 		drawable := true
 		frame_deadline: u64
@@ -329,6 +330,11 @@ when !#config(KINE_ANDROID, false) || KINE_RENDERER_GL {
 						drawable = true
 					}
 				}
+			}
+
+			if running &&
+			   server_window_step(renderer, window, drawable, &server_last_draw, &previous_ticks) {
+				continue
 			}
 
 			if !running || !drawable {

@@ -806,8 +806,8 @@ scatter_arg_scale :: proc(L: ^vm.State, index: int) -> (f32, bool) {
 }
 
 scatter_arg_variant :: proc(L: ^vm.State, index: int) -> (u8, bool) {
-	variant := vm.ArgOptionalInteger(L, index, 0)
-	if variant < 0 || variant > 255 {
+	variant := vm.ArgOptionalNumber(L, index, 0)
+	if !(variant >= 0 && variant <= 255) || variant != math.floor(variant) {
 		_ = vm.RaiseError(L, "variant must be between 1 and 255, or nil")
 		return 0, false
 	}

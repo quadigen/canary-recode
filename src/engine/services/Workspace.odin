@@ -235,6 +235,7 @@ workspace_meshpart_mesh :: proc(
 	   classes.MeshPart_Source_Current(part) {
 		return part.native_mesh
 	}
+	if classes.MeshPart_Load_Still_Fails(part, ctx, mesh_path) {return nil}
 
 	classes.MeshPart_Release_Native_Mesh(part)
 	tracy.ZoneNC("Workspace Load MeshPart", 0xB48EAD)
@@ -243,6 +244,7 @@ workspace_meshpart_mesh :: proc(
 	part.native_mesh_index = part.mesh_index
 	part.native_watch_epoch = classes.Mesh_Watch_Epoch()
 	part.native_watch_revision = classes.Mesh_Watch_Revision(mesh_path)
+	defer if part.native_mesh == nil {classes.MeshPart_Record_Load_Failure(part, ctx)}
 
 	from_folder := assetstore.Loads_From_Folder(mesh_path)
 	hint := assetstore.Format_Hint(mesh_path)
@@ -257,19 +259,16 @@ workspace_meshpart_mesh :: proc(
 				part.native_context = ctx
 				return shared
 			}
+			c_hint := strings.clone_to_cstring(hint == "" ? "glb" : hint)
+			defer delete(c_hint)
 			if part.mesh_index != 0 {
 				bundle := classes.Shared_Mesh_Bundle_Acquire(ctx, mesh_path, 0, true)
 				if bundle == nil {
-					bundle_hint: cstring = "glb"
-					if hint != "" {
-						bundle_hint = strings.clone_to_cstring(hint)
-						defer delete(bundle_hint)
-					}
 					bundle = kineffi.Kine_Filament_CreateMeshBundleFromMemory(
 						ctx,
 						raw_data(data),
 						uintptr(len(data)),
-						bundle_hint,
+						c_hint,
 					)
 					if bundle != nil {
 						classes.Shared_Mesh_Bundle_Store(ctx, mesh_path, 0, true, bundle)
@@ -287,8 +286,6 @@ workspace_meshpart_mesh :: proc(
 					return mesh
 				}
 			}
-			c_hint := hint == "" ? "glb" : strings.clone_to_cstring(hint)
-			defer delete(c_hint)
 			loaded := kineffi.Kine_Filament_CreateMeshFromMemoryIndexed(
 				ctx,
 				raw_data(data),

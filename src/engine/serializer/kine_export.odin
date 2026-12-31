@@ -37,6 +37,11 @@ Convert_To_Exported :: proc(
 	defer Kine_Scenes_Destroy(&scenes)
 	start_scene: string
 	defer delete(start_scene)
+	kept: [dynamic]string
+	defer {
+		for id in kept {delete(id)}
+		delete(kept)
+	}
 	root, err := Deserialize_From_Data(
 		registry,
 		L,
@@ -46,6 +51,7 @@ Convert_To_Exported :: proc(
 		nil,
 		&scenes,
 		&start_scene,
+		kept_assets = &kept,
 	)
 	if !Error_Is_None(err) {
 		return nil, err
@@ -79,6 +85,7 @@ Convert_To_Exported :: proc(
 		scenes = scenes[:],
 		start_scene = start_scene,
 		carried_assets = carried[:],
+		kept_assets = kept[:],
 	)
 }
 
@@ -131,6 +138,11 @@ Filter_Data :: proc(
 	start_scene: string
 	defer delete(start_scene)
 
+	kept: [dynamic]string
+	defer {
+		for id in kept {delete(id)}
+		delete(kept)
+	}
 	root, err := Deserialize_From_Data(
 		registry,
 		L,
@@ -140,6 +152,7 @@ Filter_Data :: proc(
 		nil,
 		&scenes,
 		&start_scene,
+		kept_assets = &kept,
 	)
 	if !Error_Is_None(err) {
 		return nil, Error_Take(&err)
@@ -173,6 +186,7 @@ Filter_Data :: proc(
 		scenes = scenes[:],
 		start_scene = start_scene,
 		carried_assets = carried[:],
+		kept_assets = kept[:],
 	)
 }
 

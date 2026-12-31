@@ -42,6 +42,7 @@ Terrain_Chunk_Gen_Options :: struct {
 	cave_size:        f32,
 	caves:            bool,
 	overhangs:        bool,
+	natural:          bool,
 	biomes:           bool,
 	workers:          int,
 	sdf_style:        bool,
@@ -56,6 +57,7 @@ Terrain_Chunk_Gen_Options :: struct {
 	sdf_rock_density: f32,
 	min_chunk_y:      int,
 	max_chunk_y:      int,
+	height_map:       Terrain_Heightmap_Placement,
 }
 
 Terrain_Gen_Column :: struct {
@@ -173,6 +175,11 @@ terrain_gen_sample_column :: proc(
 	s := o.feature_scale
 	sea := o.sea_level * k
 	vref := o.voxel_size * k
+	if o.height_map.source != nil {
+		height := terrain_heightmap_height(&o.height_map, world_x, world_z, o.voxel_size, o.seed)
+		return Terrain_Gen_Column{height = height * k, temp = 0.5, moist = 0.5}
+	}
+	if o.natural {return terrain_landscape_column(o, world_x, world_z)}
 	if o.sdf_style {
 		h := Terrain_SDF_Height(o, world_x, world_z) * k
 		return Terrain_Gen_Column{height = h, mountain = 0.5, temp = 0.5, moist = 0.5}
@@ -319,6 +326,7 @@ terrain_gen_fill_chunk :: proc(
 					0.5) *
 				0.5
 			steep := slope + jitter > 1.1
+			surface := terrain_surface_material(o, &col, f32(wx) * vs, f32(wz) * vs, 0, steep)
 
 			for ly in 0 ..< S {
 				wy := y0 + ly
@@ -374,7 +382,7 @@ terrain_gen_fill_chunk :: proc(
 				material := enums.Material.Water
 				if occ > 0 {
 					material =
-						o.sdf_material if o.sdf_style else terrain_gen_material(col.biome, max(depth * norm, 0) * scale, steep)
+						o.sdf_material if o.sdf_style else surface if o.height_map.source != nil else terrain_gen_material(col.biome, max(depth * norm, 0) * scale, steep)
 				}
 
 				idx := (lx * S + ly) * S + lz
@@ -447,6 +455,9 @@ terrain_gen_run_column :: proc(
 							terrain_gen_height(&cols, i + 1, j - 1))) *
 				inv
 			c.biome = terrain_gen_pick_biome(o, c)
+			if o.height_map.source != nil && o.overhangs {
+				c.mountain = terrain_smoothstep(0.8, 1.5, math.sqrt(c.gx * c.gx + c.gz * c.gz))
+			}
 			max_h = max(max_h, c.height)
 			min_h = min(min_h, c.height)
 			if o.sdf_style {
@@ -543,6 +554,7 @@ Terrain_Generate_Chunks :: proc(
 
 	gen := new(Terrain_Chunk_Generation)
 	gen.options = options
+	terrain_heightmap_acquire(options.height_map.source)
 	terrain_gen_apply_resolution(service, &gen.options)
 
 	count_x := max_cx - min_cx + 1
@@ -671,6 +683,7 @@ terrain_release_chunk_generation :: proc(service: ^Terrain) {
 		delete(job.chunks)
 	}
 	delete(gen.jobs)
+	terrain_heightmap_release(gen.options.height_map.source)
 	free(gen)
 	service.chunk_gen = nil
 }

@@ -125,3 +125,23 @@ bool decodeExr(Bytes source, Image &out) {
 }
 
 }
+
+extern "C" float *Kine_Image_DecodeExrHeights(const void *data, size_t size, int32_t *width, int32_t *height) {
+	float *pixels = nullptr;
+	const char *reason = nullptr;
+	int w = 0, h = 0;
+	const int status = LoadEXRFromMemory(&pixels, &w, &h, static_cast<const unsigned char *>(data), size, &reason);
+	if (reason)
+		FreeEXRErrorMessage(reason);
+	if (status != TINYEXR_SUCCESS || !pixels)
+		return nullptr;
+	for (size_t i = 1, count = size_t(w) * size_t(h); i < count; ++i)
+		pixels[i] = pixels[i * 4];
+	*width = w;
+	*height = h;
+	return pixels;
+}
+
+extern "C" void Kine_Image_FreeHeights(float *heights) {
+	free(heights);
+}

@@ -128,7 +128,7 @@ water_context_from_parts :: proc(
 		terrain = cast(^Terrain)DataModel_Get_Service(model, "Terrain"),
 	}
 	if result.terrain != nil {
-		has_liquid := false
+		has_liquid := result.terrain.stream != nil && result.terrain.stream.config.gen.sea_level > -TERRAIN_STREAM_HEIGHT_LIMIT
 		for _, chunk in result.terrain.chunks {
 			if chunk != nil &&
 			   chunk.data != nil &&
@@ -401,14 +401,16 @@ water_column_segment :: proc(
 		overlap := water_column_interval(bottom, top, low, high + f64(wave))
 		if overlap.depth > wet.depth {wet = overlap}
 	}
-	if terrain := water.terrain; terrain != nil && len(terrain.chunks) > 0 {
+	if terrain := water.terrain; terrain != nil && (len(terrain.chunks) > 0 || terrain.stream != nil) {
 		vs := terrain.voxel_size
 		cell_x, cell_z := int(math.floor(x / f64(vs))), int(math.floor(z / f64(vs)))
 		amplitude := 0.65 * water.params.strength * water.params.height
 		first := int(math.floor((bottom - f64(amplitude) - 0.15) / f64(vs) + 0.5)) - 1
 		last := int(math.ceil((top + f64(amplitude) - 0.15) / f64(vs) + 0.5)) + 1
 		terrain_wet: Water_Column
+		ground := terrain.stream != nil
 		for y in first ..= last {
+			if ground && f32(y) * vs >= terrain.stream.config.gen.sea_level {continue}
 			cell, exists := Terrain_Get_Cell(terrain, cell_x, y, cell_z)
 			if !exists || cell.water <= 0 || cell.material == .Glass {continue}
 			low := (f32(y) - 0.5) * vs + 0.15

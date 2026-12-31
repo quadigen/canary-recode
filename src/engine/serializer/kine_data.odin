@@ -192,6 +192,7 @@ Deserialize_From_Data :: proc(
 	scenes: ^[dynamic]Kine_Scene = nil,
 	start_scene: ^string = nil,
 	missing_classes: ^[dynamic]string = nil,
+	kept_assets: ^[dynamic]string = nil,
 ) -> (
 	^classes.Object,
 	Error,
@@ -219,6 +220,7 @@ Deserialize_From_Data :: proc(
 			scenes,
 			start_scene,
 			missing_classes,
+			kept_assets = kept_assets,
 		)
 	}
 
@@ -233,5 +235,6 @@ Deserialize_From_Data :: proc(
 		scenes,
 		start_scene,
 		missing_classes,
+		kept_assets = kept_assets,
 	)
 }

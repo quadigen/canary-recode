@@ -68,7 +68,6 @@ Physics :: struct {
 	terrain_chunk_triangles:      map[Terrain_Chunk_Key]int,
 	terrain_body_ids:             map[kineffi.JPH_BodyID]bool,
 	terrain_version:              u64,
-	terrain_job:                  ^Physics_Terrain_Job,
 	terrain_ticks:                u64,
 	scatter:                      Physics_Scatter,
 	terrain_triangles:            int,
@@ -216,7 +215,6 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	for body in service.bodies {physics_destroy_body(service, body, false)}
 
 	physics_scatter_destroy(service)
-	physics_release_terrain_job(service)
 	physics_release_decompositions(service)
 	physics_destroy_terrain_body(service)
 	delete(service.terrain_bodies)

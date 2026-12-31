@@ -311,7 +311,10 @@ encode_terrain_stream :: proc(bytes: ^[dynamic]u8, terrain: ^Terrain) {
 	if config.gen.biomes {flags |= 4}
 	if config.gen.sdf_style {flags |= 8}
 	if terrain.flat_shading {flags |= 16}
+	if config.gen.height_map.source != nil {flags |= 32}
+	if terrain.detailed {flags |= 64}
 	append(bytes, flags, u8(config.gen.sdf_octaves), u8(config.gen.sdf_material))
+	if config.gen.height_map.source != nil {encode_terrain_heightmap(bytes, &config.gen.height_map)}
 }
 
 decode_terrain_stream :: proc(
@@ -349,6 +352,8 @@ decode_terrain_stream :: proc(
 	config.gen.biomes = flags & 4 != 0
 	config.gen.sdf_style = flags & 8 != 0
 	config.gen.flat_shading = flags & 16 != 0
+	config.detailed = flags & 64 != 0
+	if flags & 32 != 0 && !decode_terrain_heightmap(reader, &config.gen) {return config, false, false}
 	return config, true, true
 }
 

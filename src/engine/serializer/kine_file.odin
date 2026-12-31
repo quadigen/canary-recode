@@ -179,6 +179,13 @@ Deserialize_From_File :: proc(
 	^classes.Object,
 	Error,
 ) {
+	data, err := Read_File_Data(path)
+	if !Error_Is_None(err) {return nil, err}
+	defer delete(data)
+	return Deserialize_From_Data(registry, L, parent, data, terrain)
+}
+
+Read_File_Data :: proc(path: string) -> ([]u8, Error) {
 	if path == "" {
 		return nil, Error_Make(.Invalid_Argument, -1, "the source path is empty")
 	}
@@ -207,7 +214,8 @@ Deserialize_From_File :: proc(
 		)
 	}
 	data := make([]u8, int(info.size))
-	defer delete(data)
+	complete := false
+	defer if !complete {delete(data)}
 	read := 0
 	for read < len(data) {
 		count, read_err := os.read(file, data[read:read + min(len(data) - read, 1 << 20)])
@@ -226,5 +234,6 @@ Deserialize_From_File :: proc(
 	if n != 0 || (probe_err != nil && probe_err != .EOF) {
 		return nil, Error_Make(.Stream_Too_Large, 0, "file %s grew while it was being read", path)
 	}
-	return Deserialize_From_Data(registry, L, parent, data, terrain)
+	complete = true
+	return data, Error_None
 }

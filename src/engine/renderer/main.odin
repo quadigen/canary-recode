@@ -384,6 +384,7 @@ when !#config(KINE_ANDROID, false) {
 		requested_width, requested_height := width, height
 		resize_state: native_compositor.Resize_Settle_State
 		previous_ticks := sdl3.GetTicksNS()
+		server_last_draw: u64
 		background_fps := 10
 		background_override := -1
 		if value := os.get_env("KINE_PLAYTEST_BACKGROUND_FPS", context.temp_allocator);
@@ -478,6 +479,11 @@ when !#config(KINE_ANDROID, false) {
 					"[Kine] Vulkan device lost; stopping renderer to avoid repeated GPU submissions",
 				)
 				break
+			}
+
+			if running &&
+			   server_window_step(renderer, window, drawable, &server_last_draw, &previous_ticks) {
+				continue
 			}
 
 			if !running || !drawable {

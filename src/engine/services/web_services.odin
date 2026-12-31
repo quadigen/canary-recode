@@ -1493,6 +1493,8 @@ web_datamodel_stream :: proc(
 			project_path = project.active
 		}
 	}
+	kept := Embedded_Kept_Assets(Scene_Service_Of(model.registry))
+	defer delete(kept)
 	return serializer.Serialize(
 		model.registry.classes,
 		L,
@@ -1504,6 +1506,7 @@ web_datamodel_stream :: proc(
 		"",
 		scenes = scenes,
 		start_scene = start_scene,
+		kept_assets = kept[:],
 	)
 }
 

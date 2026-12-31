@@ -1,11 +1,14 @@
 ---
 title: Terrain
-description: Generate, carve, and edit voxel terrain from Luau.
+description: Build landscapes from height maps or voxels, and edit them from Luau.
 ---
 
-`Terrain` is the engine's voxel world. It can generate hills, mountains, caves, and biomes, and you can edit individual voxels, fill shapes, or copy regions. It's a service, so get it with `game:GetService("Terrain")`.
+`Terrain` holds the ground of your world. It's a service, so get it with `game:GetService("Terrain")`. There are two ways to use it:
 
-Terrain is stored in a sparse voxel grid. Coordinates are cell indices, and `VoxelSize` sets how many studs each cell represents. The default grid is 4 studs per cell with a chunk size of 16 cells.
+- [`StartStreaming()`](#endless-worlds) builds the ground from a height map: a generated world with no edges, or an image you supply. Use it for large, realistic landscapes.
+- `GenerateArea()`, `GenerateChunk()`, and the fill methods build voxel terrain, which can have caves, overhangs, and floating pieces.
+
+Voxel terrain is stored in a sparse grid. Coordinates are cell indices, and `VoxelSize` sets how many studs each cell represents. The default grid is 4 studs per cell with a chunk size of 16 cells.
 
 ## Getting started
 
@@ -31,6 +34,7 @@ Generation runs in the background. Large areas take time to appear, and the serv
 | Property | Type | Access | Default | Description |
 | --- | --- | --- | --- | --- |
 | `Decoration` | `boolean` | Read/write | `true` | Enables grass and ground decoration. |
+| `DetailedMaterials` | `boolean` | Read/write | `false`; `true` after `StartStreaming()` | Draws the ground with full material textures and soft borders between materials. Has no effect in web builds. |
 | `FlatShading` | `boolean` | Read/write | `false` | Uses flat shading for terrain meshes. |
 | `GrassLength` | `number` | Read/write | `0.1` | Grass length, clamped between `0` and `1`. |
 | `GrassDensity` | `number` | Read/write | `6` | Grass density, clamped between `0` and `24`. |
@@ -50,8 +54,8 @@ Generation runs in the background. Large areas take time to appear, and the serv
 | `ChunkSize` | `number` | Read-only | `16` | Cells per chunk edge. |
 | `QueuedChunkCount` | `number` | Read-only | `0` | Chunks waiting to be processed. |
 | `IsStreaming` | `boolean` | Read-only | `false` | Whether an endless streamed world is active. |
-| `StreamingRadius` | `number` | Read/write | `512` while streaming | Studs of editable voxel terrain kept around each focus. Can only be set while streaming. |
-| `ViewDistance` | `number` | Read/write | `8192` while streaming | Studs of distant terrain drawn past the voxels. `0` turns it off. Can only be set while streaming. |
+| `StreamingRadius` | `number` | Read/write | `512` while streaming | Studs around each focus drawn in full detail. Can only be set while streaming. |
+| `ViewDistance` | `number` | Read/write | `8192` while streaming | How far terrain is drawn, in studs. `0` draws only the area inside `StreamingRadius`. Can only be set while streaming. |
 
 Changing `VoxelSize`, `IsoLevel`, `FlatShading`, or `Raymarching` queues a terrain rebuild. `FlatShading` and a resolved custom material variant select mesh rendering. `WaterWaveSize` and `WaterWaveSpeed` control the water surface.
 
@@ -125,48 +129,143 @@ The `detail` presets set a voxel size and flat shading before explicit fields ar
 
 ### StartStreaming
 
-`StartStreaming()` replaces the current terrain with a world that has no edges. Full voxel terrain is kept around the camera and player characters, and simplified terrain is drawn out to `viewDistance`.
+`StartStreaming()` replaces the current terrain with a landscape made from heights. The ground is built around the camera and every player as they move, and gets simpler with distance out to `viewDistance`. Without a `heightMap`, the world is generated from `seed` and has no edges.
 
 ```lua
 local Terrain = game:GetService("Terrain")
 
 Terrain:StartStreaming({
     seed = 12,
-    mountainHeight = 620,
-    maxY = 1100,
-    featureScale = 0.4,
-    radius = 512,
+    mountainHeight = 700,
     viewDistance = 8192,
 })
 ```
 
-It accepts every generation option above, plus:
+The area around the world origin is always dry land, so you can place a spawn there. Use `GetStreamHeight()` to find the ground.
+
+`seed`, `seaLevel`, `baseHeight`, `mountainHeight`, `hillHeight`, `snowLine`, `featureScale`, `biomes`, `voxelSize`, and `flatShading` work as described in [Generation options](#generation-options), except that `mountainHeight` defaults to `620` and `snowLine` to `400`. `caves` and `overhangs` do nothing here. These fields are specific to streaming:
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `radius` | 128 voxels | Voxel terrain radius in studs. The upper limit is 512 voxels. |
-| `viewDistance` | `8192`, or four times `radius` if larger | Distant terrain radius in studs, up to `131072`. |
+| `radius` | 128 voxels | Studs around each focus drawn in full detail. The upper limit is 512 voxels. |
+| `viewDistance` | `8192`, or four times `radius` if larger | How far terrain is drawn, in studs, up to `131072`. |
 | `collisionRadius` | `192` | Studs around each focus that have collision. Never larger than `radius`. |
+| `detailedMaterials` | `true` | Sets `DetailedMaterials`. |
 
 The camera's far plane is extended automatically while streaming.
+
+### Height maps
+
+Pass a `heightMap` to build the ground from an image. Black is the lowest point and white the highest.
+
+```lua
+Terrain:StartStreaming({
+    heightMap = "assets/canyon.png",
+    heightMapSize = Vector3.new(4096, 700, 4096),
+    surface = "desert",
+})
+```
+
+PNG, EXR, RAW, and R16 files work. Use 16-bit files where you can; 8-bit images only have 256 heights, which can show up as steps on gentle slopes. The image is stored in the `.kine` map when you save.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `heightMap` | none | File path, or the result of `GenerateHeightmap()`. |
+| `heightMapSize` | `4096, 600, 4096` | Width, height, and depth of the landscape in studs. |
+| `heightMapPosition` | `0, 0, 0` | Center of the landscape on X and Z, and its lowest height on Y. |
+| `heightMapDetail` | Depends on the size | Studs of small bumps added between pixels. `0` turns them off. |
+| `surface` | `"mountain"` | Paints the ground by slope and height: `"mountain"`, `"desert"`, or `"snow"`. |
+| `layers` | none | Your own paint rules. Replaces the ones from `surface`. |
+| `strata` | Depends on `surface` | Strength of the rock bands on cliffs. |
+| `ripples` | Depends on `surface` | Strength of wind ripples on sand. |
+| `seaLevel` | none | Adds water up to this height. |
+
+`layers` holds up to eight rules, checked in order. The first rule that matches a spot paints it. Only `material` is required.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `material` | required | Any solid `Enum.Material`. |
+| `minSlope`, `maxSlope` | `0`, `90` | Slope in degrees. |
+| `minHeight`, `maxHeight` | no limit | World height in studs. |
+| `amount` | `1` | Share of the matching ground to cover, from `0` to `1`. |
+| `patchSize` | `60` | Size of the patches in studs when `amount` is below `1`. |
+
+```lua
+Terrain:StartStreaming({
+    heightMap = "assets/island.png",
+    layers = {
+        { material = Enum.Material.Rock, minSlope = 38 },
+        { material = Enum.Material.Snow, minHeight = 420 },
+        { material = Enum.Material.Grass },
+    },
+})
+```
+
+### GenerateHeightmap
+
+```lua
+GenerateHeightmap(options: HeightmapOptions?): string
+GenerateHeightmap(heightAt: (x: number, z: number) -> number): string
+```
+
+Creates a height map and returns a value you can pass as `heightMap`.
+
+```lua
+local map = Terrain:GenerateHeightmap({ style = "mountain", seed = 11, erosion = 0.6 })
+
+Terrain:StartStreaming({
+    heightMap = map,
+    heightMapSize = Vector3.new(6000, 1500, 6000),
+    surface = "snow",
+})
+```
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `style` | `"mountain"` | `"mountain"`, `"mesa"`, `"dunes"`, or `"hills"`. |
+| `seed` | `1` | The same settings and seed always give the same map. |
+| `resolution` | `1024` | Pixels per side, clamped to `64`-`2048`. |
+| `scale` | `1` | Feature frequency, clamped to `0.25`-`8`. |
+| `roughness` | `0.5` | Amount of small detail, from `0` to `1`. |
+| `erosion` | `0.5` | How strongly rain carves gullies, from `0` to `1`. |
+| `heightAt` | none | Your own shape function. Replaces `style`. |
+
+Pass a function to shape the land yourself. `x` and `z` run from `0` to `1` across the map. Return heights between `0` and `1`; if any value falls outside that range, the whole map is stretched to fit it.
+
+```lua
+local crater = Terrain:GenerateHeightmap(function(x, z)
+    local distance = math.sqrt((x - 0.5) ^ 2 + (z - 0.5) ^ 2)
+    return math.exp(-((distance - 0.25) / 0.06) ^ 2)
+end)
+```
+
+A bare function uses 512 pixels per side and no erosion. To change that, put it in the options table as `heightAt`. The call runs until the map is finished, so make maps while loading.
+
+### Editing a streamed landscape
+
+The fill methods, `SetVoxel()`, and the other editing methods work on streamed ground by changing its height and material.
+
+- Removing terrain lowers the ground, so digging always makes an open pit.
+- Adding terrain raises the ground up to the top of the shape. A shape placed in the air becomes a pillar.
+- Filling existing ground with another material repaints it.
+- You can't add water; use `seaLevel`.
 
 ### Streaming methods
 
 | Method | Result |
 | --- | --- |
-| `StopStreaming()` | Stops streaming and keeps the voxels that are loaded. |
-| `IsStreamReady(position)` | `true` when voxels are loaded at a world position. |
-| `GetStreamHeight(x, z)` | Generated surface height in studs, or `nil` when not streaming. Works at any distance. |
+| `StopStreaming()` | Removes the streamed landscape and its edits. |
+| `IsStreamReady(position)` | `true` when the ground at a world position has collision. |
+| `GetStreamHeight(x, z)` | Surface height in studs, including edits, or `nil` when not streaming. Works at any distance. |
 
-Wait for `IsStreamReady()` before you place a character or read cells somewhere new.
+Wait for `IsStreamReady()` before you place a character somewhere new.
 
 ### Streaming limits
 
-- Edits are remembered when an area unloads and come back when it loads again. Distant terrain is drawn from the generator, so edits don't show until voxels load there.
-- Distant terrain has no caves or overhangs.
+- Streamed ground has one height at each point, so it has no caves or overhangs. Build those from parts or meshes.
 - Parts outside `collisionRadius` have no terrain to land on.
-- Saving a `.kine` map stores only the voxels that are loaded.
-- In multiplayer, the server sends the generation options and the edits, and each client generates the terrain itself.
+- A saved `.kine` map keeps the settings, the height map, and every edit.
+- In multiplayer, the server sends the settings and edits, and each client builds the same ground.
 
 ## Editing voxels
 
@@ -312,7 +411,7 @@ CreateHeightfield(
 ```
 
 - `Clear()` removes every terrain cell. It doesn't change the service's properties.
-- `CountCells()` returns the number of stored cells.
+- `CountCells()` returns the number of stored cells. Streamed ground has none.
 - `GenerateMesh()` marks all terrain chunks dirty so their meshes rebuild.
 - `CreateHeightfield()` bakes a height function into a `MeshPart` named `Heightfield` under `Workspace`. `spacing` defaults to `1`, and at most 256 segments are allowed per axis. The method returns no useful value. The origin is the corner, `size` is the X/Z extent, and `heightAt(x, z)` returns the height relative to the origin.
 

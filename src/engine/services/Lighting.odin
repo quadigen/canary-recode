@@ -763,6 +763,7 @@ Lighting_Apply :: proc(
 			clouds.shadow_softness,
 			clouds.shadow_distance,
 		)
+		when ODIN_OS != .JS {kineffi.Kine_Filament_SetCloudLook(filament, clouds.billow, clouds.brightness, clouds.scale, clouds.seed)}
 		kineffi.Kine_Filament_SetClouds(
 			filament,
 			true,

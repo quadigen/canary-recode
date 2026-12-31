@@ -112,6 +112,7 @@
 #include "kine_distortion_package.h"
 #include "kine_mirror_package.h"
 #include "kine_terrain_package.h"
+#include "kine_terrain_detail_package.h"
 #include "kine_terrain_raymarch_package.h"
 #include "kine_water_package.h"
 
@@ -166,6 +167,7 @@ struct VkQueue_T;
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -600,6 +602,7 @@ struct KineMesh {
 	std::vector<math::float4> vertexColors;
 	std::vector<KineTerrainWeights> terrainWeights;
 	bool compactTerrain = false;
+	bool detailedTerrain = false;
 	KineTerrainField *terrainField = nullptr;
 	std::vector<KineSkinVertex> skinVertices;
 	std::vector<uint32_t> indices;
@@ -635,8 +638,18 @@ struct KineCpuMeshData {
 	std::vector<uint32_t> indices;
 };
 
+struct KineTerrainDetail {
+	Texture *albedo = nullptr;
+	Texture *surface = nullptr;
+	Texture *macro = nullptr;
+	math::float4 rect{0.0f, 0.0f, 1.0f, 1.0f};
+	float strata = 0.0f;
+	float ripples = 0.0f;
+};
+
 struct KineTexHandle {
 	Texture *tex = nullptr;
+	KineTerrainDetail *detail = nullptr;
 	Texture *normalTex = nullptr;
 	Texture *ormTex = nullptr;
 	Texture *heightTex = nullptr;
@@ -659,6 +672,8 @@ struct KineTexHandle {
 };
 
 constexpr size_t KINE_MAX_INSTANCE_COLORS = 64;
+constexpr size_t KINE_CHUNK_TRIANGLES = 40960;
+constexpr size_t KINE_MIN_CHUNK_INSTANCES = 4;
 
 static constexpr double KINE_RENDER_CELL_SIZE = 1024.0;
 static double kine_render_cell(double value) {
@@ -783,6 +798,7 @@ struct KinePersistentBatch {
 	uint64_t uvHash = 0;
 	uint64_t particleFxHash = 0;
 	uint64_t boundsRevision = 0;
+	size_t chunkInstances = 1;
 	std::vector<uint32_t> order;
 	std::vector<math::mat4f> occluders;
 	std::vector<math::mat4f> rainCovers;
@@ -1084,6 +1100,7 @@ struct KineFilamentContext {
 	bool cloudEnabled = false;
 	bool cloudInScene = false;
 	float cloudCover = 0.5f;
+	float cloudBillow = 0.0f, cloudBrightness = 1.0f, cloudScale = 1.0f, cloudSeed = 0.0f;
 	float cloudDensity = 0.5f;
 	float cloudHeight = 700.0f;
 	float cloudThickness = 220.0f;
@@ -1105,6 +1122,7 @@ struct KineFilamentContext {
 	Material *mirrorMaterial = nullptr;
 	Material *terrainMaterial = nullptr;
 	Material *terrainRaymarchMaterial = nullptr;
+	Material *terrainDetailMaterial = nullptr;
 	KineFilamentShader *grassShader = nullptr;
 	KineFilamentShader *foliageShader = nullptr;
 	std::unordered_set<KineMesh *> grassOwners;
@@ -3765,6 +3783,28 @@ static KineMesh *buildMeshFromAssimpScene(
 	return m;
 }
 
+static std::string kine_memory_mesh_name(const void *data, size_t size, const char *hint) {
+	const size_t digest = std::hash<std::string_view>{}({static_cast<const char *>(data), size});
+	char name[96];
+	snprintf(name, sizeof(name), "from memory (%.16s, %zu bytes, %016llx)", hint ? hint : "unknown format", size,
+		static_cast<unsigned long long>(digest));
+	return name;
+}
+
+static void kine_report_mesh_failure(const std::string &name, const aiScene *scene, const Assimp::Importer &importer) {
+	static std::mutex mutex;
+	static std::unordered_set<std::string> reported;
+	const char *error = importer.GetErrorString();
+	if (scene)
+		error = "the file was read, but it contains no mesh geometry";
+	else if (!error || !*error)
+		error = "the importer gave no reason";
+	const std::string message = name + ": " + error;
+	std::lock_guard<std::mutex> lock(mutex);
+	if (reported.insert(message).second)
+		fprintf(stderr, "[Kine] Assimp failed to load mesh %s\n", message.c_str());
+}
+
 static KineMesh *loadMeshWithAssimp(const char *path, bool loadMaterials, uint32_t meshIndex) {
 	Assimp::Importer importer;
 
@@ -3774,11 +3814,7 @@ static KineMesh *loadMeshWithAssimp(const char *path, bool loadMaterials, uint32
 		KINE_ASSIMP_FLAGS);
 
 	if (!scene || !scene->HasMeshes()) {
-		fprintf(
-			stderr,
-			"[Kine] Assimp failed to load mesh '%s': %s\n",
-			path,
-			importer.GetErrorString());
+		kine_report_mesh_failure("'" + std::string(path) + "'", scene, importer);
 		return nullptr;
 	}
 
@@ -3811,10 +3847,7 @@ static KineMesh *loadMeshWithAssimpMemory(
 		KINE_ASSIMP_FLAGS);
 
 	if (!scene || !scene->HasMeshes()) {
-		fprintf(
-			stderr,
-			"[Kine] Assimp failed to load mesh from memory: %s\n",
-			importer.GetErrorString());
+		kine_report_mesh_failure(kine_memory_mesh_name(data, dataSize, hint), scene, importer);
 		return nullptr;
 	}
 
@@ -3851,11 +3884,7 @@ static std::vector<KineMesh *> loadMeshBundleWithAssimp(const char *path) {
 		KINE_ASSIMP_FLAGS);
 
 	if (!scene || !scene->HasMeshes()) {
-		fprintf(
-			stderr,
-			"[Kine] Assimp failed to load mesh '%s': %s\n",
-			path,
-			importer.GetErrorString());
+		kine_report_mesh_failure("'" + std::string(path) + "'", scene, importer);
 		return meshes;
 	}
 
@@ -3889,10 +3918,7 @@ static std::vector<KineMesh *> loadMeshBundleWithAssimpMemory(
 		KINE_ASSIMP_FLAGS);
 
 	if (!scene || !scene->HasMeshes()) {
-		fprintf(
-			stderr,
-			"[Kine] Assimp failed to load mesh from memory: %s\n",
-			importer.GetErrorString());
+		kine_report_mesh_failure(kine_memory_mesh_name(data, dataSize, hint), scene, importer);
 		return meshes;
 	}
 
@@ -4025,6 +4051,7 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 	const bool hasSkin = !m->bones.empty() && m->skinVertices.size() == m->vertices.size();
 	const bool hasVertexColors = !m->vertexColors.empty() && m->vertexColors.size() == m->vertices.size();
 	const bool compactTerrain = m->compactTerrain && hasTerrainWeights && !hasVertexColors;
+	const uint8_t terrainLayers = m->detailedTerrain ? 16 : 8;
 
 	int bufferCount = 2;
 	if (hasTerrainWeights || hasSkin)
@@ -4054,10 +4081,16 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 	}
 	if (compactTerrain) {
 		vertexBufferBuilder
-			.attribute(VertexAttribute::CUSTOM0, 2, VertexBuffer::AttributeType::UBYTE4, 0, 8)
+			.attribute(VertexAttribute::CUSTOM0, 2, VertexBuffer::AttributeType::UBYTE4, 0, terrainLayers)
 			.normalized(VertexAttribute::CUSTOM0)
-			.attribute(VertexAttribute::CUSTOM1, 2, VertexBuffer::AttributeType::UBYTE4, 4, 8)
+			.attribute(VertexAttribute::CUSTOM1, 2, VertexBuffer::AttributeType::UBYTE4, 4, terrainLayers)
 			.normalized(VertexAttribute::CUSTOM1);
+		if (m->detailedTerrain)
+			vertexBufferBuilder
+				.attribute(VertexAttribute::CUSTOM2, 2, VertexBuffer::AttributeType::UBYTE4, 8, terrainLayers)
+				.normalized(VertexAttribute::CUSTOM2)
+				.attribute(VertexAttribute::CUSTOM3, 2, VertexBuffer::AttributeType::UBYTE4, 12, terrainLayers)
+				.normalized(VertexAttribute::CUSTOM3);
 	} else if (hasTerrainWeights) {
 		vertexBufferBuilder
 			.attribute(VertexAttribute::CUSTOM0, 2, VertexBuffer::AttributeType::FLOAT4, 0, sizeof(KineTerrainWeights))
@@ -4085,11 +4118,11 @@ static void uploadMesh(KineMesh *m, Engine *engine) {
 					   VertexBuffer::BufferDescriptor(qcopy, qsize, [](void *buf, size_t, void *) { free(buf); }, nullptr));
 
 	if (compactTerrain) {
-		const size_t weightSize = m->terrainWeights.size() * 8;
+		const size_t weightSize = m->terrainWeights.size() * terrainLayers;
 		auto *weightCopy = (uint8_t *)malloc(weightSize);
 		for (size_t i = 0; i < m->terrainWeights.size(); ++i)
-			for (size_t c = 0; c < 8; ++c)
-				weightCopy[i * 8 + c] = uint8_t(std::clamp(m->terrainWeights[i].values[c], 0.0f, 1.0f) * 255.0f + 0.5f);
+			for (size_t c = 0; c < terrainLayers; ++c)
+				weightCopy[i * terrainLayers + c] = uint8_t(std::clamp(m->terrainWeights[i].values[c], 0.0f, 1.0f) * 255.0f + 0.5f);
 		m->vb->setBufferAt(*engine, 2,
 						   VertexBuffer::BufferDescriptor(weightCopy, weightSize, [](void *buf, size_t, void *) { free(buf); }, nullptr));
 	} else if (hasTerrainWeights) {
@@ -4353,7 +4386,7 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 								   TextureSampler::MagFilter::NEAREST, TextureSampler::WrapMode::CLAMP_TO_EDGE);
 		mi->setParameter("compartmentAtlas", ctx->waterMeshAtlas ? ctx->waterMeshAtlas : whiteTex, meshSampler);
 		Texture *depth = nullptr;
-		if (inheritGlobalShader && ctx->renderWorld && w.foamAmount > 0.0f) {
+		if (inheritGlobalShader && ctx->renderWorld && (w.foamAmount > 0.0f || w.depthShading > 0.5f)) {
 			depth = kine_prepare_water_contact(ctx, ctx->waterContact);
 		}
 		kine_set_water_contact(mi, depth, whiteTex);
@@ -4362,6 +4395,10 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 										? Color::toLinear<ACCURATE>(ctx->skyColor.rgb)
 										: math::float3{0.22f, 0.34f, 0.50f});
 		mi->setParameter("absorption", math::float3{w.absorptionR, w.absorptionG, w.absorptionB});
+		mi->setParameter("depthShading", w.depthShading > 0.5f);
+		mi->setParameter("scatterColor", math::float3{w.scatterR, w.scatterG, w.scatterB});
+		mi->setParameter("scatterDensity", w.scatterDensity);
+		mi->setParameter("rippleDetail", w.rippleDetail);
 		mi->setParameter("clearCoat", w.clearCoat);
 		mi->setParameter("clearCoatRoughness", w.clearCoatRoughness);
 		kine_apply_water_extras(ctx, mi, inheritGlobalShader);
@@ -4387,6 +4424,23 @@ static void kine_apply_material_params(KineFilamentContext *ctx, MaterialInstanc
 		mi->setParameter("edgeFade", key.param3);
 		mi->setParameter("rounded", key.param4 > 0.5f);
 		mi->setParameter("phase", std::fmod(ctx->time * key.param5, 1000.0f));
+	} else if (key.materialKind == KINE_MAT_TERRAIN_DETAIL) {
+		if (const KineTerrainDetail *detail = key.texture ? key.texture->detail : nullptr) {
+			TextureSampler layerSampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR,
+										TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::REPEAT);
+			layerSampler.setAnisotropy(8.0f);
+			TextureSampler macroSampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR,
+										TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::CLAMP_TO_EDGE);
+			macroSampler.setAnisotropy(8.0f);
+			mi->setParameter("albedoLayers", detail->albedo, layerSampler);
+			mi->setParameter("surfaceLayers", detail->surface, layerSampler);
+			mi->setParameter("macroMap", detail->macro, macroSampler);
+			mi->setParameter("macroRect", detail->rect);
+			mi->setParameter("strata", detail->strata);
+			mi->setParameter("ripples", detail->ripples);
+		}
+		mi->setParameter("macroNormal", key.param2);
+		mi->setParameter("tileScale", key.param3 > 0.0f ? key.param3 : 0.25f);
 	} else if (key.materialKind == KINE_MAT_TERRAIN) {
 		if (mi->getMaterial() == ctx->terrainRaymarchMaterial) {
 			const KineTerrainField &field = *key.mesh->terrainField;
@@ -4615,6 +4669,8 @@ static Material *kine_select_material(
 		return ctx->gizmoMaterial;
 	if (materialKind == KINE_MAT_PARTICLE)
 		return ctx->particleMaterial;
+	if (materialKind == KINE_MAT_TERRAIN_DETAIL)
+		return ctx->terrainDetailMaterial;
 	if (materialKind == KINE_MAT_TERRAIN) {
 		if (mesh && mesh->terrainField && ctx->terrainRaymarchMaterial)
 			return ctx->terrainRaymarchMaterial;
@@ -4676,6 +4732,13 @@ static size_t kine_max_chunk_instances(KineFilamentContext *ctx) {
 		maxInstances = 1;
 
 	return std::min(maxInstances, KINE_MAX_INSTANCE_COLORS);
+}
+
+static size_t kine_batch_chunk_instances(const KineBatchKey &key, size_t maxInstances, bool divisible) {
+	const size_t triangles = key.mesh->indexCount / 3;
+	if (!divisible || triangles == 0)
+		return maxInstances;
+	return std::clamp(KINE_CHUNK_TRIANGLES / triangles, std::min(KINE_MIN_CHUNK_INSTANCES, maxInstances), maxInstances);
 }
 
 static void kine_set_chunk_colors(
@@ -5434,7 +5497,7 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 	ctx->movingInstances.clear();
 	std::fill_n(ctx->batchCreatesByKind, 16, 0u);
 	std::fill_n(ctx->batchDestroysByKind, 16, 0u);
-	size_t maxInstances = kine_max_chunk_instances(ctx);
+	const size_t instanceLimit = kine_max_chunk_instances(ctx);
 
 	std::vector<std::pair<KineBatchKey, KinePendingBatch *>> &sortedBatches =
 		ctx->pendingSortScratch;
@@ -5478,6 +5541,9 @@ static void kine_update_batches(KineFilamentContext *ctx) {
 		KinePersistentBatch &batch = ctx->builtBatches[key];
 		batch.lastUsedFrame = ctx->batchFrame;
 
+		if (batch.chunks.empty())
+			batch.chunkInstances = kine_batch_chunk_instances(key, instanceLimit, kine_chunks_can_be_reordered(key));
+		const size_t maxInstances = batch.chunkInstances;
 		const std::vector<math::mat4f> &transforms = pending->transforms;
 		const size_t requiredChunks = (transforms.size() + maxInstances - 1) / maxInstances;
 
@@ -5985,7 +6051,7 @@ static void kine_set_water_contact(MaterialInstance *material, Texture *depth, T
 }
 
 static void kine_render_world_water_contact(KineFilamentContext *ctx) {
-	if (ctx->water.foamAmount <= 0.0f)
+	if (ctx->water.foamAmount <= 0.0f && ctx->water.depthShading < 0.5f)
 		return;
 	for (auto &[key, batch] : ctx->builtBatches) {
 		if (key.materialKind == KINE_MAT_WATER && !key.shader && !ctx->globalShader &&
@@ -6109,7 +6175,10 @@ static void kine_update_cloud_for_camera(KineFilamentContext *ctx, Camera *camer
 	mi->setParameter("cover", ctx->cloudCover);
 	mi->setParameter("density", ctx->cloudDensity);
 	mi->setParameter("detail", 1.0f);
-	mi->setParameter("noiseScale", std::max(thickness * 4.0f, 240.0f));
+	mi->setParameter("noiseScale", std::max(thickness * 4.0f, 240.0f) * ctx->cloudScale);
+	mi->setParameter("billow", ctx->cloudBillow);
+	mi->setParameter("seedOffset", math::float3{std::fmod(ctx->cloudSeed * 3.3719f, 100.0f), 0.0f, std::fmod(ctx->cloudSeed * 7.1933f, 100.0f)});
+	mi->setParameter("brightness", ctx->cloudBrightness);
 	mi->setParameter("absorption", 1.4f);
 	mi->setParameter("slabCentre", math::float3{0.0f, ctx->cloudHeight, 0.0f});
 	mi->setParameter("halfThickness", thickness * 0.5f);
@@ -6337,6 +6406,23 @@ KINE_API void Kine_Filament_SetCloudShadowOptions(
 	ctx->cloudShadowMaxDistance = std::clamp(maxDistance, 1.0f, 10000.0f);
 }
 
+KINE_API void Kine_Filament_SetCloudLook(KineFilamentContext *ctx, float billow, float brightness, float scale, float seed) {
+	if (!ctx)
+		return;
+	billow = std::isfinite(billow) ? std::clamp(billow, 0.0f, 1.0f) : 0.0f;
+	brightness = std::isfinite(brightness) ? std::clamp(brightness, 0.0f, 8.0f) : 1.0f;
+	scale = std::isfinite(scale) ? std::clamp(scale, 0.1f, 10.0f) : 1.0f;
+	seed = std::isfinite(seed) ? std::clamp(seed, 0.0f, 10000.0f) : 0.0f;
+	if (ctx->cloudBillow == billow && ctx->cloudBrightness == brightness && ctx->cloudScale == scale && ctx->cloudSeed == seed)
+		return;
+	ctx->cloudBillow = billow;
+	ctx->cloudBrightness = brightness;
+	ctx->cloudScale = scale;
+	ctx->cloudSeed = seed;
+	ctx->cloudLowValid = false;
+	ctx->reflectionDirty = true;
+}
+
 KINE_API void Kine_Filament_SetClouds(
 	KineFilamentContext *ctx,
 	bool enabled,
@@ -6500,6 +6586,15 @@ KINE_API void Kine_Filament_SetWaterParams(
 	w.clearCoatRoughness = std::clamp(w.clearCoatRoughness, 0.0f, 1.0f);
 	w.ocean = w.ocean > 0.5f ? 1.0f : 0.0f;
 	w.oceanPatch = std::isfinite(w.oceanPatch) ? std::clamp(w.oceanPatch, 1.0f, 10000.0f) : 100.0f;
+	auto finite = [](float value, float low, float high) {
+		return std::isfinite(value) ? std::clamp(value, low, high) : low;
+	};
+	w.depthShading = w.depthShading > 0.5f ? 1.0f : 0.0f;
+	w.scatterR = finite(w.scatterR, 0.0f, 1.0f);
+	w.scatterG = finite(w.scatterG, 0.0f, 1.0f);
+	w.scatterB = finite(w.scatterB, 0.0f, 1.0f);
+	w.scatterDensity = finite(w.scatterDensity, 0.0f, 10.0f);
+	w.rippleDetail = finite(w.rippleDetail, 0.0f, 4.0f);
 	w.planarReflection = w.planarReflection > 0.5f && std::isfinite(w.planarHeight) ? 1.0f : 0.0f;
 	ctx->water = w;
 
@@ -7057,6 +7152,9 @@ static KineFilamentContext *Kine_Filament_CreateInternal(
 	ctx->distortionMaterial = buildDistortionMaterial(ctx->engine);
 	ctx->mirrorMaterial = buildMirrorMaterial(ctx->engine);
 	ctx->terrainMaterial = buildTerrainMaterial(ctx->engine);
+	ctx->terrainDetailMaterial = Material::Builder()
+		.package(KINE_TERRAIN_DETAIL_PACKAGE_KINE_TERRAIN_DETAIL_DATA, KINE_TERRAIN_DETAIL_PACKAGE_KINE_TERRAIN_DETAIL_SIZE)
+		.build(*ctx->engine);
 	if (ctx->engine->getActiveFeatureLevel() >= Engine::FeatureLevel::FEATURE_LEVEL_1 &&
 		Texture::isTextureFormatSupported(*ctx->engine, Texture::InternalFormat::RGBA16F)) {
 		ctx->terrainRaymarchMaterial = Material::Builder()
@@ -8522,6 +8620,8 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 			ctx->engine->destroy(ctx->mirrorMaterial);
 		if (ctx->terrainMaterial)
 			ctx->engine->destroy(ctx->terrainMaterial);
+		if (ctx->terrainDetailMaterial)
+			ctx->engine->destroy(ctx->terrainDetailMaterial);
 		if (ctx->terrainRaymarchMaterial)
 			ctx->engine->destroy(ctx->terrainRaymarchMaterial);
 		if (ctx->hlOutlineMaterial)
@@ -10144,7 +10244,8 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateTerrainMesh(
 	const float *materialWeights,
 	int vertexCount,
 	const uint16_t *indices,
-	int indexCount) {
+	int indexCount,
+	bool detailed) {
 	if (!ctx || !ctx->engine || !vertexData || !materialWeights || vertexCount <= 0 ||
 		!indices || indexCount <= 0) {
 		return nullptr;
@@ -10160,6 +10261,7 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateTerrainMesh(
 	m->terrainWeights.resize(vertexCount);
 	memcpy(m->terrainWeights.data(), materialWeights, vertexCount * sizeof(KineTerrainWeights));
 	m->compactTerrain = true;
+	m->detailedTerrain = detailed;
 	m->indices.assign(indices, indices + indexCount);
 	m->indexCount = (uint32_t)indexCount;
 	uploadMesh(m, ctx->engine);
@@ -11156,6 +11258,60 @@ KINE_API KineFilamentTex *Kine_Filament_CreateTerrainTextureSet(
 	return (KineFilamentTex *)set;
 }
 
+static void kine_release_texture(KineFilamentContext *ctx, KineTexHandle *th);
+
+static Texture *kine_upload_layers(Engine *engine, int size, int layers, const void *pixels, bool srgb) {
+	Texture *texture = Texture::Builder()
+						   .width(uint32_t(size))
+						   .height(uint32_t(size))
+						   .depth(uint32_t(layers))
+						   .levels(0xff)
+						   .sampler(Texture::Sampler::SAMPLER_2D_ARRAY)
+						   .usage(Texture::Usage::UPLOADABLE | Texture::Usage::SAMPLEABLE | Texture::Usage::GEN_MIPMAPPABLE)
+						   .format(srgb ? Texture::InternalFormat::SRGB8_A8 : Texture::InternalFormat::RGBA8)
+						   .build(*engine);
+	if (!texture)
+		return nullptr;
+	const size_t bytes = size_t(size) * size * layers * 4;
+	void *copy = malloc(bytes);
+	if (!copy) {
+		engine->destroy(texture);
+		return nullptr;
+	}
+	memcpy(copy, pixels, bytes);
+	texture->setImage(*engine, 0, 0, 0, 0, uint32_t(size), uint32_t(size), uint32_t(layers),
+					  Texture::PixelBufferDescriptor(copy, bytes, Texture::Format::RGBA, Texture::Type::UBYTE,
+													 [](void *buffer, size_t, void *) { free(buffer); }));
+	texture->generateMipmaps(*engine);
+	return texture;
+}
+
+KINE_API KineFilamentTex *Kine_Filament_CreateTerrainDetailSet(
+	KineFilamentContext *ctx,
+	int32_t size, int32_t layers,
+	const void *albedoHeight, const void *surface,
+	int32_t macroWidth, int32_t macroHeight, const void *macro,
+	const float *rect,
+	float strata, float ripples) {
+	if (!ctx || !ctx->engine || !ctx->terrainDetailMaterial || size <= 0 || layers <= 0 || layers > 16 ||
+		!albedoHeight || !surface || macroWidth <= 0 || macroHeight <= 0 || !macro || !rect)
+		return nullptr;
+	auto *set = new KineTexHandle();
+	auto *detail = set->detail = new KineTerrainDetail();
+	detail->albedo = kine_upload_layers(ctx->engine, size, layers, albedoHeight, true);
+	detail->surface = kine_upload_layers(ctx->engine, size, layers, surface, false);
+	detail->macro = kine_create_uploaded_rgba_texture(
+		ctx->engine, macroWidth, macroHeight, macroWidth * 4, macro, false, true);
+	detail->rect = {rect[0], rect[1], rect[2], rect[3]};
+	detail->strata = strata;
+	detail->ripples = ripples;
+	if (!detail->albedo || !detail->surface || !detail->macro) {
+		kine_release_texture(ctx, set);
+		return nullptr;
+	}
+	return (KineFilamentTex *)set;
+}
+
 KINE_API void Kine_Filament_DestroyMesh(KineFilamentContext *ctx, KineFilamentMesh *mesh) {
 	if (!ctx || !mesh)
 		return;
@@ -11221,6 +11377,12 @@ KINE_API KineFilamentTex *Kine_Filament_CreateTex(KineFilamentContext *ctx, cons
 static void kine_release_texture(KineFilamentContext *ctx, KineTexHandle *th) {
 	if (--th->references != 0)
 		return;
+	if (th->detail) {
+		for (Texture *texture : {th->detail->albedo, th->detail->surface, th->detail->macro})
+			if (texture)
+				ctx->engine->destroy(texture);
+		delete th->detail;
+	}
 	for (auto *layer : th->terrainLayerSources)
 		if (layer)
 			kine_release_texture(ctx, layer);
@@ -11418,7 +11580,7 @@ static void kine_queue_mesh(
 		}
 	}
 
-	if (materialKind == KINE_MAT_TERRAIN && streamId == 0) {
+	if ((materialKind == KINE_MAT_TERRAIN || materialKind == KINE_MAT_TERRAIN_DETAIL) && streamId == 0) {
 		std::vector<KineMesh *> cells;
 		kine_grass_collect(ctx, (KineMesh *)mesh, mat4, worldPosition, cells);
 		for (KineMesh *grass : cells) {
@@ -11659,7 +11821,7 @@ KINE_API void Kine_Filament_DrawMeshListVersioned(
 
 		if (!key.mesh)
 			continue;
-		if (item.materialKind == KINE_MAT_TERRAIN && item.mesh && !(item.flags & KINE_FILAMENT_DRAW_NO_GRASS)) {
+		if ((item.materialKind == KINE_MAT_TERRAIN || item.materialKind == KINE_MAT_TERRAIN_DETAIL) && item.mesh && !(item.flags & KINE_FILAMENT_DRAW_NO_GRASS)) {
 			KineRetainedTerrainGrassDraw draw;
 			draw.terrain = (KineMesh *)item.mesh;
 			draw.texture = item.tex;

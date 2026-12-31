@@ -40,6 +40,11 @@ typedef struct KineFilamentWaterParams {
 
 	float planarReflection;
 	float planarHeight;
+
+	float depthShading;
+	float scatterR, scatterG, scatterB;
+	float scatterDensity;
+	float rippleDetail;
 } KineFilamentWaterParams;
 
 #define KINE_MAX_RENDER_WATER_COMPARTMENTS 32
@@ -190,6 +195,7 @@ typedef struct KineFilamentVulkanBackend {
 #define KINE_MAT_PARTICLE_LIT 18
 #define KINE_MAT_PARTICLE_DISTORT 19
 #define KINE_MAT_DISTORTION 20
+#define KINE_MAT_TERRAIN_DETAIL 21
 
 #define KINE_GIZMO_AXIS_NONE 0
 #define KINE_GIZMO_AXIS_X 1
@@ -481,6 +487,7 @@ KINE_API void Kine_Filament_SetCloudShadowOptions(
 	KineFilamentContext *ctx, bool castShadows, float intensity,
 	float scale, float speed, float softness, float maxDistance);
 KINE_API int Kine_Filament_GetCloudNoiseSource(KineFilamentContext *ctx);
+KINE_API void Kine_Filament_SetCloudLook(KineFilamentContext *ctx, float billow, float brightness, float scale, float seed);
 KINE_API void Kine_Filament_SetClouds(
 	KineFilamentContext *ctx,
 	bool enabled,
@@ -536,6 +543,13 @@ KINE_API KineFilamentTex *Kine_Filament_CreateTerrainTextureSet(
 	KineFilamentContext *ctx,
 	KineFilamentTex *const *layers,
 	int32_t layerCount);
+KINE_API KineFilamentTex *Kine_Filament_CreateTerrainDetailSet(
+	KineFilamentContext *ctx,
+	int32_t size, int32_t layers,
+	const void *albedoHeight, const void *surface,
+	int32_t macroWidth, int32_t macroHeight, const void *macro,
+	const float *rect,
+	float strata, float ripples);
 KINE_API void *Kine_Filament_GetEngine(KineFilamentContext *ctx);
 KINE_API bool Kine_Filament_IsOpenGL(KineFilamentContext *ctx);
 KINE_API void *Kine_Filament_GetScene(KineFilamentContext *ctx);
@@ -688,7 +702,8 @@ KINE_API KineFilamentMesh *Kine_Filament_CreateTerrainMesh(
 	const float *materialWeights,
 	int vertexCount,
 	const uint16_t *indices,
-	int indexCount);
+	int indexCount,
+	bool detailed);
 
 KINE_API bool Kine_Filament_UploadTerrainField(
 	KineFilamentContext *ctx,

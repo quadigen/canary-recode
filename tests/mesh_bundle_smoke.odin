@@ -172,6 +172,35 @@ main :: proc() {
 	embedded_handle := services.workspace_meshpart_mesh(embedded, ctx)
 	assert(embedded_handle != nil && embedded_handle != handle_c, "embedded bundle load failed")
 
+	empty_gltf := `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]}`
+	empty_id := assetstore.Register(transmute([]u8)empty_gltf, "empty.glb", .Mesh)
+	defer delete(empty_id)
+	empty_uri := assetstore.Make_Uri(empty_id)
+	defer delete(empty_uri)
+	for index in u32(0) ..= 1 {
+		empty := new_bundle_meshpart(empty_uri, index)
+		assert(services.workspace_meshpart_mesh(empty, ctx) == nil)
+		serial := empty.native_mesh_serial
+		for _ in 0 ..< 100 {assert(services.workspace_meshpart_mesh(empty, ctx) == nil)}
+		assert(empty.native_mesh_serial == serial, "a failed mesh must not load again every frame")
+		delete(empty.mesh_id)
+		empty.mesh_id = strings.clone(path)
+		empty.mesh_index = 1
+		assert(services.workspace_meshpart_mesh(empty, ctx) == handle_a)
+		free_bundle_meshpart(empty)
+	}
+
+	late_path, late_err := os.join_path([]string{temp_dir, "late.obj"}, context.allocator)
+	assert(late_err == nil)
+	defer delete(late_path)
+	late := new_bundle_meshpart(late_path, 0)
+	assert(services.workspace_meshpart_mesh(late, ctx) == nil)
+	assert(os.write_entire_file(late_path, transmute([]u8)obj_text) == nil)
+	classes.Mesh_Watch_Poll(true)
+	classes.Mesh_Watch_Poll(true)
+	assert(services.workspace_meshpart_mesh(late, ctx) != nil, "a repaired file must load")
+	free_bundle_meshpart(late)
+
 	free_bundle_meshpart(part_a)
 	free_bundle_meshpart(part_b)
 	free_bundle_meshpart(part_c)

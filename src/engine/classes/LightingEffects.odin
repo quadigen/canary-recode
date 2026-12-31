@@ -130,6 +130,10 @@ Clouds :: struct {
 	shadow_speed:     f32,
 	shadow_softness:  f32,
 	shadow_distance:  f32,
+	billow:           f32,
+	brightness:       f32,
+	scale:            f32,
+	seed:             f32,
 }
 
 Atmosphere :: struct {
@@ -315,6 +319,8 @@ Clouds_Init :: proc() -> Clouds {
 		shadow_speed = 1,
 		shadow_softness = 1,
 		shadow_distance = 1500,
+		brightness = 1,
+		scale = 1,
 	}
 }
 
@@ -514,6 +520,14 @@ lighting_effect_get :: proc(
 			vm.PushNumber(L, f64(value.shadow_softness))
 		case "ShadowMaxDistance":
 			vm.PushNumber(L, f64(value.shadow_distance))
+		case "Billow":
+			vm.PushNumber(L, f64(value.billow))
+		case "Brightness":
+			vm.PushNumber(L, f64(value.brightness))
+		case "Scale":
+			vm.PushNumber(L, f64(value.scale))
+		case "Seed":
+			vm.PushNumber(L, f64(value.seed))
 		case:
 			return false
 		}; return true
@@ -703,7 +717,11 @@ lighting_effect_set :: proc(
 		     "ShadowScale",
 		     "ShadowSpeed",
 		     "ShadowSoftness",
-		     "ShadowMaxDistance":
+		     "ShadowMaxDistance",
+		     "Billow",
+		     "Brightness",
+		     "Scale",
+		     "Seed":
 			number := vm.ArgNumber(L, index)
 			if !scene_lighting_finite(L, number) {return true}
 			switch key {
@@ -717,6 +735,14 @@ lighting_effect_set :: proc(
 				value.shadow_softness = f32(clamp(number, 0, 4))
 			case "ShadowMaxDistance":
 				value.shadow_distance = f32(clamp(number, 1, 10000))
+			case "Billow":
+				value.billow = f32(clamp(number, 0, 1))
+			case "Brightness":
+				value.brightness = f32(clamp(number, 0, 8))
+			case "Scale":
+				value.scale = f32(clamp(number, 0.1, 10))
+			case "Seed":
+				value.seed = f32(clamp(number, 0, 10000))
 			}
 		case:
 			return false
@@ -812,6 +838,8 @@ lighting_effect_clone :: proc(source: ^Object, destination: ^Object) {
 		dst.shadow_scale = src.shadow_scale
 		dst.shadow_speed = src.shadow_speed
 		dst.shadow_softness = src.shadow_softness
+		dst.billow, dst.brightness = src.billow, src.brightness
+		dst.scale, dst.seed = src.scale, src.seed
 		dst.shadow_distance = src.shadow_distance
 	case "Atmosphere":
 		src, dst := cast(^Atmosphere)source, cast(^Atmosphere)destination
@@ -954,6 +982,10 @@ Register_Lighting_Effect :: proc(registry: ^Registry) {
 			"ShadowSpeed",
 			"ShadowSoftness",
 			"ShadowMaxDistance",
+			"Billow",
+			"Brightness",
+			"Scale",
+			"Seed",
 		},
 	)
 	Register_Class(

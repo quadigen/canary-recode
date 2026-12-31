@@ -198,6 +198,7 @@ tests_services := '''
     terrain_stream_smoke
     replication_terrain_stream_smoke
     terrain_sdf_smoke
+    terrain_heightmap_smoke
     terrain_collision_smoke
     pathfinding_service_smoke
     pathfinding_service2d_smoke
@@ -271,6 +272,7 @@ tests_serializer := '''
     part_operation_smoke
     kine_map_smoke
     kine_terrain_smoke
+    embedded_assets_smoke
     kine_export_smoke
     export_assets_smoke
 '''
@@ -752,6 +754,10 @@ test-python:
 
 test-cli binary="build/kinemium" templates="":
     {{python}} tests/cli_smoke.py {{binary}} {{templates}}
+
+[unix]
+test-multiplayer binary="build/kinemium" *args:
+    {{python}} tests/multiplayer_datastore_smoke.py {{binary}} {{args}}
 
 [linux]
 test-extension-cli binary="build/kinemium" templates="":

@@ -533,6 +533,7 @@ replication_receive_hello :: proc(
 			_ = replication_send(service, peer, 8, bytes[:])
 			delete(bytes)
 		}
+		player_list_send_all(service, connection)
 		service.connected = true
 		fmt.printf(
 			"[Replication] %s resumed their session (user %d)\n",
@@ -586,6 +587,8 @@ replication_receive_hello :: proc(
 		connection.session_token,
 		false,
 	)
+	player_list_send_all(service, connection)
+	player_list_announce(service, player)
 	service.connected = true
 	fmt.printf("Network server accepted %s (user %d)\n", name, id)
 
@@ -928,6 +931,9 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != 7 &&
 		kind != 8 &&
 		kind != 10 &&
+		kind != 16 &&
+		kind != 17 &&
+		kind != 18 &&
 		kind != 20 &&
 		kind != Replication_Kind_Asset &&
 		kind != Replication_Kind_Cloth_Config &&
@@ -943,6 +949,7 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != Replication_Kind_Class_Undefine &&
 		kind != Replication_Kind_Log_Forward &&
 		kind != Replication_Kind_Character_Assignment &&
+		kind != Replication_Kind_Player_List &&
 		kind != Replication_Kind_Mod_Unload \
 	)
 }
@@ -1364,7 +1371,7 @@ replication_send_asset_table :: proc(service: ^ReplicatorService, connection: ^R
 			if found && entry != nil {
 				budget := REPLICATION_ASSET_TICK_BYTES
 				if replication_send_asset_entry(service, connection, entry, &budget) {
-					if entry.kind == .Mesh && !connection.mesh_assets[entry.id] {
+					if (entry.kind == .Mesh || entry.kind == .Data) && !connection.mesh_assets[entry.id] {
 						connection.mesh_assets[strings.clone(entry.id)] = true
 					}
 					service.assets_sent += 1
@@ -1399,7 +1406,7 @@ replication_send_asset_table :: proc(service: ^ReplicatorService, connection: ^R
 			continue
 		}
 		if !replication_send_asset_entry(service, connection, entry, &budget) {return}
-		if entry.kind == .Mesh && !connection.mesh_assets[entry.id] {
+		if (entry.kind == .Mesh || entry.kind == .Data) && !connection.mesh_assets[entry.id] {
 			connection.mesh_assets[strings.clone(entry.id)] = true
 		}
 		connection.asset_table_count += 1
@@ -1452,6 +1459,15 @@ replication_send_terrain :: proc(service: ^ReplicatorService, connection: ^Repli
 	if (connection.client_capabilities & Replication_Capability_Terrain) == 0 {return}
 	terrain := cast(^Terrain)DataModel_Get_Service(service.data_model, "Terrain")
 	if terrain == nil {return}
+	if terrain.stream != nil && terrain.stream.config.gen.height_map.source != nil {
+		id := terrain.stream.config.gen.height_map.source.id
+		if entry, found := assetstore.Find(id); found && !connection.mesh_assets[id] {
+			if !connection.asset_table_sent {return}
+			budget := REPLICATION_ASSET_TICK_BYTES
+			if !replication_send_asset_entry(service, connection, entry, &budget) {return}
+			connection.mesh_assets[strings.clone(id)] = true
+		}
+	}
 	if !connection.terrain_snapshot_active {
 		connection.terrain_snapshot_active = true
 		connection.terrain_snapshot_header = false
@@ -1462,7 +1478,7 @@ replication_send_terrain :: proc(service: ^ReplicatorService, connection: ^Repli
 		terrain.dirty_tracking = true
 		entries: [dynamic]Terrain_Cell_Entry
 		if terrain.stream != nil {
-			entries = terrain_stream_collect_edits(terrain)
+			entries = terrain_ground_collect_edits(terrain)
 		} else {
 			entries = Terrain_Collect_Cells(terrain)
 		}
@@ -1686,6 +1702,10 @@ replication_receive_terrain :: proc(
 			delete(old)
 		}
 		for key, cell in service.terrain_pending {
+			if terrain.stream != nil {
+				terrain_ground_restore(terrain, key.x, key.y, key.z, cell.occupancy, cell.material)
+				continue
+			}
 			previous, exists := Terrain_Get_Cell(terrain, key.x, key.y, key.z)
 			if exists &&
 			   previous.material == cell.material &&
@@ -1731,6 +1751,10 @@ replication_receive_terrain :: proc(
 				return
 			}
 			service.terrain_pending[key] = cell
+			continue
+		}
+		if terrain.stream != nil {
+			terrain_ground_restore(terrain, int(cell.x), int(cell.y), int(cell.z), cell.occupancy, cell.material)
 			continue
 		}
 		terrain_set_cell(
@@ -2205,6 +2229,8 @@ replication_receive :: proc(
 		reader.offset = 1
 	case Replication_Kind_Character_Ride:
 		character_receive_ride(service, peer, &reader)
+	case Replication_Kind_Player_List:
+		player_list_receive(service, L, peer, &reader)
 	case Replication_Kind_Character_Assignment:
 		character_receive_assignment(service, L, peer, &reader)
 	case Replication_Kind_Log_Forward:

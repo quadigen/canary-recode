@@ -34,6 +34,15 @@ frame_wait_ns :: proc(now, deadline: u64) -> u64 {
 	return deadline - now
 }
 
+SERVER_BACKGROUND_FPS :: 10
+SERVER_BACKGROUND_STEP_NS :: u64(1_000_000_000 / 60)
+
+server_window_draws :: proc(focused, drawable: bool, now, last_draw: u64) -> bool {
+	if !drawable {return false}
+	if focused || last_draw == 0 || now < last_draw {return true}
+	return now - last_draw >= frame_interval_ns(SERVER_BACKGROUND_FPS)
+}
+
 RESIZE_SETTLE_NS :: u64(32_000_000)
 
 Resize_Settle_State :: struct {

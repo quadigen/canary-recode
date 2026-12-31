@@ -51,6 +51,8 @@ end
 | `PlayerAdded` | `player: Player` | A player object is added to the service. |
 | `PlayerRemoving` | `player: Player` | A player is about to be removed. |
 
+Clients see everyone too. Each client gets a `Player` for every connected player, whether or not that player has a character, and `PlayerAdded` and `PlayerRemoving` fire there as people come and go.
+
 Both events fire with the player object. `PlayerRemoving` fires before the player is destroyed, so you can still read its properties and children inside the callback.
 
 ```lua

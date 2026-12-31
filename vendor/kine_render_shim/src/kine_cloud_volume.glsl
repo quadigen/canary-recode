@@ -9,13 +9,25 @@ float kineCloudVolumeDensity(vec3 p, vec3 q, float threshold,
             fract(position * vec3(0.21, 0.10, 0.21) + vec3(0.11, 0.35, 0.17)),
             min(noiseMip + 1.0, 5.0)).r;
     float base = mix(shape.r, weather, 0.38);
+    float rise = clamp((p.y - materialParams.slabCentre.y) * inverseHeight * 0.5 + 0.5, 0.0, 1.0);
+    float billow = materialParams.billow;
+    threshold += billow * 0.17 * rise;
     if (base <= threshold) return 0.0;
     vec4 detail = textureLod(materialParams_detailNoise,
             fract(position * 2.0 + vec3(0.05)), min(noiseMip, 4.0));
     float erosion = dot(detail.rgb, vec3(0.5, 0.3, 0.2));
+    if (materialParams.billow > 0.0) {
+        vec3 fine = textureLod(materialParams_detailNoise,
+                fract(position * 5.3 + vec3(0.31, 0.07, 0.62)), min(noiseMip, 3.0)).rgb;
+        erosion = mix(erosion, dot(fine, vec3(0.5, 0.3, 0.2)), 0.45 * materialParams.billow);
+    }
     float vertical = 1.0 - smoothstep(0.84, 1.0, height);
-    return smoothstep(threshold, threshold + 0.18, base) *
-            mix(1.0, erosion, 0.16 * detailWeight) * vertical;
+    vertical *= mix(1.0, smoothstep(0.0, 0.10, rise), billow);
+    float body = smoothstep(threshold, threshold + mix(0.18, 0.09, billow), base);
+    float rough = mix(1.0, erosion, 0.16 * detailWeight);
+    if (billow <= 0.0) return body * rough * vertical;
+    float carved = clamp((body - (1.0 - erosion) * 0.95) / max(1.0 - (1.0 - erosion) * 0.95, 0.001), 0.0, 1.0);
+    return mix(body * rough, carved, billow) * vertical;
 }
 
 float kineCloudVolumeShadow(vec3 p, vec3 q, vec3 sun, float threshold,

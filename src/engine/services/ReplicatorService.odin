@@ -646,10 +646,7 @@ replication_stop :: proc(service: ^ReplicatorService) {
 	service.clock = 0
 	service.next_id = REPLICATION_DYNAMIC_ID_BASE
 	service.next_user_id = 1
-	if was_client &&
-	   L != nil &&
-	   players != nil &&
-	   players.local_player != nil {Players_Remove(players, L, players.local_player)}
+	if was_client {players_remove_except(players, L, nil)}
 	if service.transport_initialized {
 		transport_deinit()
 		service.transport_initialized = false

@@ -1143,7 +1143,7 @@ physics_replace_chunk_body :: proc(
 	body_id := physics_create_terrain_body(
 		service,
 		shape,
-		terrain_chunk_world_origin(terrain, key),
+		terrain_patch_origin(terrain.voxel_size, {key.x, key.z}) if key.y == TERRAIN_PATCH_LAYER else terrain_chunk_world_origin(terrain, key),
 	)
 	if body_id == kineffi.JPH_BODY_ID_INVALID {return}
 
@@ -1160,9 +1160,8 @@ Physics_Synchronize_Terrain :: proc(service: ^Physics) {
 	if terrain_object == nil {return}
 	terrain := cast(^Terrain)terrain_object
 	if terrain == nil {return}
-	if service.terrain_job != nil {physics_poll_terrain_job(service, terrain)}
 	if terrain.stream != nil {
-		physics_sync_streamed_terrain(service, terrain)
+		physics_sync_ground(service, terrain)
 		return
 	}
 
@@ -1174,7 +1173,7 @@ Physics_Synchronize_Terrain :: proc(service: ^Physics) {
 
 	stale: [dynamic]Terrain_Chunk_Key
 	for key, _ in service.terrain_bodies {
-		if _, ok := terrain.chunks[key]; !ok {
+		if _, ok := terrain.chunks[key]; !ok || key.y == TERRAIN_PATCH_LAYER {
 			append(&stale, key)
 		}
 	}

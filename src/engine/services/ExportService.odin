@@ -294,6 +294,8 @@ export_datamodel_stream :: proc(
 		if active := Project_Get_Active(project); active != nil {project_path = active.path}
 	}
 
+	kept := Embedded_Kept_Assets(Scene_Service_Of(model.registry))
+	defer delete(kept)
 	return serializer.Serialize(
 		model.registry.classes,
 		L,
@@ -305,6 +307,7 @@ export_datamodel_stream :: proc(
 		output_directory,
 		scenes = scenes,
 		start_scene = start_scene,
+		kept_assets = kept[:],
 	)
 }
 
@@ -485,10 +488,13 @@ export_service_namecall :: proc(
 		if model == nil || model.registry == nil || model.registry.classes == nil {
 			return vm.RaiseError(L, "ExportService:ImportFile has no DataModel"), true
 		}
+		source := path
+		if assetstore.Is_Uri(path) {path = assetstore.Resolve_Path(path)}
+		defer if raw_data(source) != raw_data(path) {delete(path)}
 		extension := filepath.ext(path)
 		mesh_extension := strings.to_lower(strings.trim_prefix(extension, "."), context.temp_allocator)
 		if assetstore.Is_Mesh_Extension(mesh_extension) {
-			if message := export_import_mesh_file(L, model.registry.classes, path); message != "" {
+			if message := export_import_mesh_file(L, model.registry.classes, path, source); message != "" {
 				return vm.RaiseError(L, message), true
 			}
 			return 1, true
@@ -528,7 +534,7 @@ export_meshes_share_skeleton :: proc(registry: ^classes.Registry, path: cstring)
 export_import_mesh_file :: proc(
 	L: ^vm.State,
 	registry: ^classes.Registry,
-	path: string,
+	path, source: string,
 ) -> string {
 	absolute, path_err := filepath.abs(path)
 	if path_err != nil {
@@ -562,7 +568,7 @@ export_import_mesh_file :: proc(
 		}
 		vm.Pop(L)
 		part := cast(^classes.MeshPart)object
-		part.mesh_id = strings.clone(absolute)
+		part.mesh_id = strings.clone(source if assetstore.Is_Uri(source) else absolute)
 		part.mesh_index = u32(index)
 
 		part.size = datatypes.Vector3{2, 2, 2}

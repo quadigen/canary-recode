@@ -1,5 +1,6 @@
 package classes
 
+import assetstore "../assetstore"
 import kineffi "../bindings"
 import datatypes "../datatypes"
 import enums "../enum"
@@ -24,6 +25,9 @@ MeshPart :: struct {
 	native_mesh_serial:      u64,
 	native_watch_epoch:      u64,
 	native_watch_revision:   u64,
+	native_failed_context:   ^kineffi.KineFilamentContext,
+	native_failed_data:      rawptr,
+	native_failed_assets:    int,
 	native_texture:          ^kineffi.KineFilamentTex,
 	native_texture_context:  ^kineffi.KineFilamentContext,
 	native_texture_epoch:    u64,
@@ -88,6 +92,7 @@ MeshPart_Release_Native_Mesh :: proc(part: ^MeshPart) {
 	}
 	part.native_mesh = nil
 	part.native_context = nil
+	part.native_failed_context = nil
 	part.native_mesh_serial = Next_Native_Mesh_Serial()
 	part.native_is_editable = false
 	MeshPart_Reset_Bone_Transforms(part)
@@ -122,6 +127,36 @@ MeshPart_Source_Current :: proc(part: ^MeshPart) -> bool {
 	   Mesh_Watch_Revision(MeshPart_Source_Path(part)) {return false}
 	part.native_watch_epoch = epoch
 	return true
+}
+
+mesh_part_failure_source :: proc(source: string) -> (data: rawptr, assets: int) {
+	bytes, _ := assetstore.Resolve_Bytes(source)
+	if assetstore.Loads_From_Folder(source) {assets = assetstore.Count()}
+	return raw_data(bytes), assets
+}
+
+MeshPart_Record_Load_Failure :: proc(part: ^MeshPart, ctx: ^kineffi.KineFilamentContext) {
+	part.native_failed_context = ctx
+	part.native_failed_data, part.native_failed_assets = mesh_part_failure_source(
+		part.native_mesh_id,
+	)
+}
+
+MeshPart_Load_Still_Fails :: proc(
+	part: ^MeshPart,
+	ctx: ^kineffi.KineFilamentContext,
+	source: string,
+) -> bool {
+	if part.native_failed_context == nil ||
+	   part.native_failed_context != ctx ||
+	   part.native_mesh_id != source ||
+	   part.native_mesh_index != part.mesh_index {return false}
+	data, assets := mesh_part_failure_source(source)
+	return(
+		data == part.native_failed_data &&
+		assets == part.native_failed_assets &&
+		MeshPart_Source_Current(part) \
+	)
 }
 
 mesh_part_get :: proc(

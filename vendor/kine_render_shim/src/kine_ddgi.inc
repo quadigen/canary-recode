@@ -487,7 +487,7 @@ static KineDdgiScene kine_ddgi_scene(KineFilamentContext* ctx, KineDdgiState* st
         if (!key.mesh || !active ||
                 (key.materialKind != KINE_MAT_DEFAULT &&
                  key.materialKind != KINE_MAT_NEON &&
-                 key.materialKind != KINE_MAT_TERRAIN)) continue;
+                 key.materialKind != KINE_MAT_TERRAIN && key.materialKind != KINE_MAT_TERRAIN_DETAIL)) continue;
         const bool imported = kine_uses_imported_materials(ctx, key);
         const KineDdgiBlas* blas = kine_ddgi_blas(ctx, state, key.mesh, imported);
         if (!blas || blas->nodes.empty()) continue;

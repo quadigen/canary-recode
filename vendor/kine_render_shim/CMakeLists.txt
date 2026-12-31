@@ -323,7 +323,8 @@ if(KINE_WITH_FILAMENT)
     kine_add_material(kine_particle_distort "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_soft.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_particle_fx.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_scene_color.glsl")
     kine_add_material(kine_distortion "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_scene_color.glsl")
     kine_add_material(kine_mirror)
-    kine_add_material(kine_terrain)
+    kine_add_material(kine_terrain "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_terrain_lights.glsl")
+    kine_add_material(kine_terrain_detail "${CMAKE_CURRENT_SOURCE_DIR}/src/kine_terrain_lights.glsl")
     kine_add_material(kine_terrain_raymarch)
                                                                               
                                                                                 
@@ -455,6 +456,7 @@ if(KINE_WITH_FILAMENT)
         ${kine_distortion_GEN_CPP}
         ${kine_mirror_GEN_CPP}
         ${kine_terrain_GEN_CPP}
+        ${kine_terrain_detail_GEN_CPP}
         ${kine_terrain_raymarch_GEN_CPP}
         ${kine_hl_outline_GEN_CPP}
         ${kine_hl_outline_top_GEN_CPP}

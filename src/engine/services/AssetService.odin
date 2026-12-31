@@ -40,6 +40,12 @@ asset_service_get :: proc(
 ) -> bool {
 	switch key {
 	case "ImportFile",
+	     "GetEmbeddedAssets",
+	     "ImportEmbeddedAsset",
+	     "ReleaseEmbeddedAssets",
+	     "SaveEmbeddedAsset",
+	     "UploadEmbeddedAsset",
+	     "SetEmbeddedAssetKept",
 	     "CreateImage",
 	     "CreateImageAsync",
 	     "CreateEditableImage",
@@ -86,6 +92,22 @@ asset_service_namecall :: proc(
 			return 1, true
 		} else {
 			return vm.RaiseError(L, "AssetService:ImportFile is unavailable in the browser"), true
+		}
+	case "GetEmbeddedAssets",
+	     "ImportEmbeddedAsset",
+	     "ReleaseEmbeddedAssets",
+	     "SaveEmbeddedAsset",
+	     "UploadEmbeddedAsset",
+	     "SetEmbeddedAssetKept":
+		if !vm.ThreadHasSecurityCapability(L, PROJECT_INTERNALS_CAPABILITY) {
+			return vm.RaiseError(L, fmt.tprintf("AssetService:%s requires internal privileges", method)),
+				true
+		}
+		when ODIN_OS != .JS {
+			return asset_service_embedded(L, cast(^Service)object, method)
+		} else {
+			return vm.RaiseError(L, fmt.tprintf("AssetService:%s is unavailable in the browser", method)),
+				true
 		}
 	case "CreateSurfaceAppearanceAsync":
 		if !vm.IsTable(L, 2) {return vm.RaiseError(L, "expected surface appearance content"), true}

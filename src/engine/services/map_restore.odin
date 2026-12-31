@@ -72,6 +72,11 @@ Restore_Map :: proc(
 
 	service_properties: serializer.Loaded_Service_Properties
 	defer serializer.Loaded_Service_Properties_Destroy(L, service_properties)
+	kept: [dynamic]string
+	defer {
+		for id in kept {delete(id)}
+		delete(kept)
+	}
 	root, err := serializer.Deserialize_From_Data(
 		registry.classes,
 		L,
@@ -82,6 +87,7 @@ Restore_Map :: proc(
 		scenes_out,
 		start_out,
 		&registry.missing_map_classes,
+		&kept,
 	)
 	if root == nil || !serializer.Error_Is_None(err) {
 		if clear_assets {assetstore.Clear()}
@@ -98,6 +104,7 @@ Restore_Map :: proc(
 		return false
 	}
 
+	for id in kept {_ = assetstore.Set_Kept(id, true)}
 	clear_editor_selection(registry, L)
 	classes.Object_Replace_Metadata(L, root, &registry.data_model.object)
 

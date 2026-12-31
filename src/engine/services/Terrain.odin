@@ -11,6 +11,7 @@ import serializer "../serializer"
 import marching_cubes "../util/marching_cubes"
 import tracy "../util/odin-tracy"
 import vm "../vm"
+import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:sync"
@@ -202,8 +203,6 @@ Terrain_Chunk :: struct {
 	key:             Terrain_Chunk_Key,
 	dirty:           bool,
 	collision_dirty: bool,
-	stream_pending:  bool,
-	deferred:        bool,
 	lod_index:       int,
 	meshes:          [dynamic]^kineffi.KineFilamentMesh,
 	surface_meshes:  [Terrain_Surface_Kind]^kineffi.KineFilamentMesh,
@@ -273,6 +272,7 @@ Terrain :: struct {
 	generation_cursor:     int,
 	chunk_gen:             ^Terrain_Chunk_Generation,
 	flat_shading:          bool,
+	detailed:              bool,
 	raymarching:           bool,
 	voxel_size:            f32,
 	iso_level:             f32,
@@ -352,7 +352,6 @@ terrain_get_or_create_chunk :: proc(service: ^Terrain, key: Terrain_Chunk_Key) -
 	service.chunks[key] = chunk
 	chunk.lod_index = len(service.lod_keys)
 	append(&service.lod_keys, key)
-	terrain_stream_note_chunk(service, key)
 	return chunk
 }
 
@@ -696,6 +695,7 @@ terrain_release_snapshot :: proc(snapshot: ^Terrain) {
 }
 
 terrain_get_cell :: proc(service: ^Terrain, x, y, z: int) -> (Terrain_Cell, bool) {
+	if service.stream != nil {return terrain_ground_cell(service, x, y, z)}
 	data, index, _ := terrain_chunk_data_at(service, x, y, z, false)
 	if data == nil {
 		return {}, false
@@ -783,8 +783,8 @@ terrain_store_cell :: proc(
 		occ = 0
 	}
 
-	if service.stream != nil && !terrain_stream_has_column(service, x, z) {
-		terrain_note_change(service, x, y, z, occ, wat, material, variant)
+	if service.stream != nil {
+		terrain_ground_store(service, x, y, z, occ, material)
 		return false
 	}
 
@@ -945,7 +945,6 @@ terrain_note_change :: proc(
 	material: enums.Material,
 	variant: u8 = 0,
 ) {
-	if terrain_stream_note_edit(service, x, y, z, occupancy, water, material, variant) {return}
 	if !service.dirty_tracking {return}
 	service.change_serial += 1
 	service.replication_dirty[Terrain_Voxel_Key{x, y, z}] = Terrain_Dirty_Cell {
@@ -967,7 +966,6 @@ terrain_note_change :: proc(
 }
 
 terrain_set_water :: proc(service: ^Terrain, x, y, z: int, water: f32) {
-	terrain_stream_require_voxels(service, x, z, x, z)
 	occurred, ok := terrain_get_cell(service, x, y, z)
 	material := enums.Material.Water
 	if ok {
@@ -1068,7 +1066,7 @@ terrain_fill_cache :: proc(
 					if !terrain_material_is_liquid(mat) {
 						v = cur_data.occupancy[idx]
 						if v > 0 {
-							layer = u8(terrain_material_layer(mat))
+							layer = u8(terrain_layer_of(service, mat))
 							if mat == .Grass || mat == .LeafyGrass {layer |= 0x80}
 							if enums.Material_Is_Valid(int(mat)) {material_id = u8(mat)}
 						}
@@ -1194,16 +1192,16 @@ terrain_material_weights_at_world :: proc(
 				} else if cell, ok := terrain_get_cell(service, x0 + dx, y0 + dy, z0 + dz);
 				   ok && !terrain_material_is_liquid(cell.material) {
 					occupancy = cell.occupancy
-					layer = u8(terrain_material_layer(cell.material))
+					layer = u8(terrain_layer_of(service, cell.material))
 					variant_id = cell.variant
 					if cell.material == .Grass || cell.material == .LeafyGrass {layer |= 0x80}
 				}
 				if occupancy <= 0 {continue}
 				weight := wx * wy * wz * f64(occupancy)
-				if variant_id > 0 && variant_id <= 6 {
+				if variant_id > 0 && variant_id <= 6 && !service.detailed {
 					weights[7 + int(variant_id)] += f32(weight)
 				} else {
-					weights[int(layer & 7)] += f32(weight)
+					weights[int(layer & 15)] += f32(weight)
 					if (layer & 0x80) != 0 {weights[6] += f32(weight)}
 				}
 				total += f32(weight)
@@ -1504,6 +1502,7 @@ terrain_upload_chunk_meshes :: proc(
 	indices: []u16,
 	brick: ^Terrain_Raymarch_Brick,
 	voxel_size, iso_level: f32,
+	detailed: bool,
 ) -> u64 {
 	vertex_count := len(vertex_data) / 8
 	index_count := len(indices)
@@ -1525,6 +1524,7 @@ terrain_upload_chunk_meshes :: proc(
 		i32(vertex_count),
 		cast(^u16)raw_data(indices),
 		i32(index_count),
+		detailed,
 	)
 	if mesh != nil {
 		if len(brick.samples) != 0 {
@@ -1905,6 +1905,7 @@ terrain_commit_job :: proc(
 				&job.brick,
 				service.voxel_size,
 				service.iso_level,
+				service.detailed,
 			)
 			valid = len(replacement.meshes) > 0
 		}
@@ -1928,9 +1929,7 @@ terrain_commit_job :: proc(
 			terrain_destroy_chunk_meshes(chunk, renderer)
 			chunk.meshes, chunk.surface_meshes = replacement.meshes, replacement.surface_meshes
 			chunk.mesh_lod = job.lod
-			chunk.deferred = false
 			chunk.dirty = false
-			terrain_stream_chunk_meshed(service, chunk)
 		} else {
 			terrain_destroy_chunk_meshes(&replacement, renderer)
 			chunk.dirty = true
@@ -1965,6 +1964,11 @@ terrain_ensure_texture_set :: proc(service: ^Terrain, renderer: ^classes.Rendere
 		return
 	}
 	tracy.ZoneNC("Terrain Texture Setup", 0xB48EAD)
+	if service.detailed {
+		terrain_drop_texture_set(service)
+		terrain_create_detail_set(service, renderer)
+		return
+	}
 
 	if service.texture_set != nil && service.texture_context != nil {
 		kineffi.Kine_Filament_DestroyTex(service.texture_context, service.texture_set)
@@ -2111,7 +2115,6 @@ terrain_refresh_draw_items :: proc(service: ^Terrain) {
 		if chunk == nil {
 			continue
 		}
-		if !terrain_stream_chunk_visible(service, chunk.key) {continue}
 		origin := terrain_chunk_world_origin(service, chunk.key)
 		terrain_append_chunk_surfaces(service, chunk, identity, origin)
 		for mesh in chunk.meshes {
@@ -2131,7 +2134,7 @@ terrain_refresh_draw_items :: proc(service: ^Terrain) {
 					param2 = 0,
 					param3 = 0.25,
 					transmission = 0,
-					materialKind = kineffi.KINE_MAT_TERRAIN,
+					materialKind = kineffi.KINE_MAT_TERRAIN_DETAIL if service.detailed else kineffi.KINE_MAT_TERRAIN,
 					worldPosition = {origin.x, origin.y, origin.z},
 					flags = u32(
 						kineffi.KINE_FILAMENT_DRAW_CAST_SHADOWS |
@@ -2586,7 +2589,6 @@ terrain_sdf_apply :: proc(
 		depth := max(i64(bounds.Max.Z) - i64(bounds.Min.Z) + 1, 0)
 		if width * height * depth > serializer.KINE_TERRAIN_MAX_CELLS {return false}
 	}
-	terrain_stream_require_voxels(service, bounds.Min.X, bounds.Min.Z, bounds.Max.X, bounds.Max.Z)
 	world_to_local := datatypes.CFrame_Inverse(shape.cframe)
 
 	changed := false
@@ -2769,15 +2771,6 @@ terrain_replace_material :: proc(
 	if !ok {
 		return
 	}
-	first_x, _, first_z := terrain_cell_from_world(
-		service,
-		terrain_region_cell_center(cells, 0, 0, 0),
-	)
-	last_x, _, last_z := terrain_cell_from_world(
-		service,
-		terrain_region_cell_center(cells, cells.count_x - 1, 0, cells.count_z - 1),
-	)
-	terrain_stream_require_voxels(service, first_x, first_z, last_x, last_z)
 	for x in 0 ..< cells.count_x {
 		for y in 0 ..< cells.count_y {
 			for z in 0 ..< cells.count_z {
@@ -3395,9 +3388,10 @@ Terrain_Write_Kine_Table :: proc(service: ^Terrain, out: ^serializer.Kine_Terrai
 		out.material_colours[u32(material)] = colour
 	}
 	out.variant_name = strings.clone(service.variant_name)
+	out.setup = terrain_setup_text(service)
 
 
-	entries := Terrain_Collect_Cells(service)
+	entries := terrain_ground_collect_edits(service) if service.stream != nil else Terrain_Collect_Cells(service)
 	defer delete(entries)
 	out.cells = make([dynamic]serializer.Kine_Terrain_Cell, 0, len(entries))
 	for entry in entries {
@@ -3449,6 +3443,17 @@ Terrain_Read_Kine_Table :: proc(
 	}
 	delete(service.variant_name)
 	service.variant_name = strings.clone(table.variant_name)
+
+	terrain_set_detailed(service, strings.has_prefix(table.setup, "1"))
+	if len(table.setup) > 1 {
+		if config, ok := terrain_stream_load_text(table.setup[1:]); ok {
+			Terrain_Start_Streaming(service, config)
+			for cell in table.cells {
+				terrain_ground_restore(service, int(cell.x), int(cell.y), int(cell.z), cell.occupancy, enums.Material(cell.material))
+			}
+			return true
+		}
+	}
 
 	reserve(&service.chunks, len(table.cells) / 64 + 64)
 	reserve(&service.lod_keys, len(table.cells) / 64 + 64)
@@ -3666,6 +3671,8 @@ terrain_service_get :: proc(
 		vm.PushBoolean(L, service.flat_shading)
 	case "Raymarching":
 		vm.PushBoolean(L, service.raymarching)
+	case "DetailedMaterials":
+		vm.PushBoolean(L, service.detailed)
 	case "GrassLength":
 		vm.PushNumber(L, f64(service.grass_length))
 	case "GrassDensity":
@@ -3779,6 +3786,8 @@ terrain_service_set :: proc(
 			service.flat_shading = value
 			terrain_mark_all_dirty(service)
 		}
+	case "DetailedMaterials":
+		terrain_set_detailed(service, vm.ArgBoolean(L, value_index))
 	case "Raymarching":
 		terrain_set_raymarching(service, vm.ArgBoolean(L, value_index))
 	case "Decoration":
@@ -3874,7 +3883,16 @@ terrain_service_namecall :: proc(
 		z := f32(vm.ArgOptionalNumber(L, 3, 0))
 		radius := f32(vm.ArgOptionalNumber(L, 4, 256))
 		options := terrain_default_chunk_gen_options()
-		if vm.IsTable(L, 5) {options = terrain_read_chunk_gen_options(L, 5, enum_registry)}
+		if vm.IsTable(L, 5) {
+			options = terrain_read_chunk_gen_options(L, 5, enum_registry)
+			if message := terrain_read_heightmap_options(L, 5, &options, enum_registry); message != "" {
+				return vm.RaiseError(L, fmt.tprintf("Terrain:%s: %s", method, message)), true
+			}
+			terrain_set_detailed(
+				service,
+				terrain_table_bool(L, 5, "detailedMaterials", service.detailed || options.height_map.source != nil),
+			)
+		}
 		Terrain_Generate_Area(service, x, z, radius, options)
 		return 0, true
 
@@ -3883,7 +3901,16 @@ terrain_service_namecall :: proc(
 		cz := int(math.floor(vm.ArgOptionalNumber(L, 3, 0)))
 		radius := clamp(int(math.floor(vm.ArgOptionalNumber(L, 4, 0))), 0, 32)
 		options := terrain_default_chunk_gen_options()
-		if vm.IsTable(L, 5) {options = terrain_read_chunk_gen_options(L, 5, enum_registry)}
+		if vm.IsTable(L, 5) {
+			options = terrain_read_chunk_gen_options(L, 5, enum_registry)
+			if message := terrain_read_heightmap_options(L, 5, &options, enum_registry); message != "" {
+				return vm.RaiseError(L, fmt.tprintf("Terrain:%s: %s", method, message)), true
+			}
+			terrain_set_detailed(
+				service,
+				terrain_table_bool(L, 5, "detailedMaterials", service.detailed || options.height_map.source != nil),
+			)
+		}
 		Terrain_Generate_Chunks(
 			service,
 			cx - radius,
@@ -3894,8 +3921,32 @@ terrain_service_namecall :: proc(
 		)
 		return 0, true
 
+	case "GenerateHeightmap":
+		uri, message := terrain_generate_heightmap(L)
+		if message != "" {
+			defer delete(message)
+			return vm.RaiseError(L, fmt.tprintf("Terrain:GenerateHeightmap: %s", message)), true
+		}
+		defer delete(uri)
+		vm.PushString(L, uri)
+		return 1, true
+
 	case "StartStreaming":
-		Terrain_Start_Streaming(service, terrain_read_stream_config(L, 2, enum_registry))
+		config := terrain_read_stream_config(L, 2, enum_registry)
+		detailed := true
+		if vm.IsTable(L, 2) {
+			if message := terrain_read_heightmap_options(L, 2, &config.gen, enum_registry); message != "" {
+				return vm.RaiseError(L, fmt.tprintf("Terrain:StartStreaming: %s", message)), true
+			}
+			detailed = terrain_table_bool(
+				L,
+				2,
+				"detailedMaterials",
+				true,
+			)
+		}
+		config.detailed = detailed
+		Terrain_Start_Streaming(service, config)
 		return 0, true
 
 	case "StopStreaming":
@@ -4547,6 +4598,7 @@ Register_Terrain_Class :: proc(registry: ^classes.Registry) {
 		methods = []string {
 			"GenerateChunk",
 			"GenerateArea",
+			"GenerateHeightmap",
 			"StartStreaming",
 			"StopStreaming",
 			"IsStreamReady",
@@ -4596,6 +4648,7 @@ Register_Terrain_Class :: proc(registry: ^classes.Registry) {
 			"WaterColor",
 			"WaterReflectance",
 			"FlatShading",
+			"DetailedMaterials",
 			"Raymarching",
 			"WaterTransparency",
 			"WaterWaveSize",
