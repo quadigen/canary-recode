@@ -23,10 +23,12 @@ step_pair :: proc(
 	client_vm: ^vm.VM,
 	frames: int,
 ) {
+	frame_time := time.Second / 60
 	for _ in 0 ..< frames {
+		started := time.tick_now()
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
-		time.sleep(time.Millisecond)
+		time.sleep(max(frame_time - time.tick_since(started), time.Millisecond))
 	}
 }
 

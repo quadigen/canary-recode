@@ -41,6 +41,7 @@ local editorUI = {
         return instance ~= nil and pcall(function() return instance:IsDescendantOf(instance) end)
     end,
     isEditorSceneObject = function() return false end,
+    svgIcon = function(body) return "svg:" .. body end,
     toast = function(_, options) table.insert(notices, options) end,
     confirm = function(_, _, callback) callback() end,
     history = {
@@ -274,6 +275,7 @@ print("VIEWPORT_SELECTION_ACTIONS_SMOKE_PASSED", #history)
 local Selection = game:GetService("Selection")
 local calledAction = nil
 local actions = {
+    ICONS = {},
     execute = function(action, selection)
         calledAction = action
     end,
