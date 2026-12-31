@@ -561,6 +561,17 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageRect(
 	uint8_t alpha);
 
 
+KINE_SKIA_API void Kine_Skia_Surface_DrawSprite(
+	KineSkiaSurface *surface,
+	KineSkiaImage *image,
+	float srcX, float srcY, float srcWidth, float srcHeight,
+	float x, float y, float width, float height,
+	float rotation,
+	int resample,
+	uint8_t r, uint8_t g, uint8_t b, uint8_t alpha);
+
+KINE_SKIA_API void Kine_Skia_Surface_FlushSprites(KineSkiaSurface *surface);
+
 KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaled(
 	KineSkiaSurface *surface,
 	KineSkiaImage *image,

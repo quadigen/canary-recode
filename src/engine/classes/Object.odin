@@ -42,6 +42,7 @@ Class_Info :: struct {
 	gui_render:  Class_Step,
 	gui_input:   Class_Gui_Input_Fn,
 	render_kind: u8,
+	world2d:     World2D_Traits,
 }
 
 

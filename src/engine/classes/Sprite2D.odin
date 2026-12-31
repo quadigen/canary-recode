@@ -197,6 +197,12 @@ Sprite2D_Update :: proc(o: ^Object, dt: f32) {
 	if s.looped {next %= count} else if next >= count {next = count - 1; s.playing = false; s.elapsed = 0}
 	if next != s.frame {s.frame = next; gui_invalidate_draw(o); Gui_Render_Mark_Dirty()}
 }
+sprite2d_frame_rect :: proc(s: ^Sprite2D) -> (x, y, width, height: f32) {
+	cols := i32(s.frame_grid.X)
+	width = f32(kineffi.Kine_Skia_Image_GetWidth(s.stored_image)) / s.frame_grid.X
+	height = f32(kineffi.Kine_Skia_Image_GetHeight(s.stored_image)) / s.frame_grid.Y
+	return width * f32(s.frame % cols), height * f32(s.frame / cols), width, height
+}
 Sprite2D_render :: proc(o: ^Object, ctx: ^Class_Step_Context) {
 	s := cast(^Sprite2D)o
 	_, visible := GuiObject_get_rect(o, ctx)
@@ -206,10 +212,8 @@ Sprite2D_render :: proc(o: ^Object, ctx: ^Class_Step_Context) {
 
 
 	if !s.animated_source && s.stored_image != nil && (s.frame_grid.X > 1 || s.frame_grid.Y > 1) {
-		cols := i32(s.frame_grid.X)
-		width := f32(kineffi.Kine_Skia_Image_GetWidth(s.stored_image)) / s.frame_grid.X
-		height := f32(kineffi.Kine_Skia_Image_GetHeight(s.stored_image)) / s.frame_grid.Y
-		s.image_rect_offset = {width * f32(s.frame % cols), height * f32(s.frame / cols)}
+		x, y, width, height := sprite2d_frame_rect(s)
+		s.image_rect_offset = {x, y}
 		s.image_rect_size = {width, height}
 	}
 	ImageLabel_render(o, ctx)

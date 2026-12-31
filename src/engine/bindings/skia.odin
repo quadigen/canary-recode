@@ -232,5 +232,7 @@ when ODIN_OS == .JS {
 when ODIN_OS != .JS {
 	foreign kine_skia {
 		Kine_Skia_Typeface_SetFallback :: proc(typeface: ^KineSkiaTypeface) ---
+		Kine_Skia_Surface_DrawSprite :: proc(surface: ^KineSkiaSurface, image: ^KineSkiaImage, srcX, srcY, srcWidth, srcHeight, x, y, width, height, rotation: f32, resample: i32, r, g, b, alpha: u8) ---
+		Kine_Skia_Surface_FlushSprites :: proc(surface: ^KineSkiaSurface) ---
 	}
 }

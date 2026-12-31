@@ -41,6 +41,8 @@ Part2D :: struct {
 	filter_dirty:            bool,
 	mass:                    f32,
 	assembly_mass:           f32,
+	assembly_index:          int,
+	assembly_epoch:          u64,
 	touched, touch_ended:    ^signals.Signal,
 	touching:                map[datatypes.UniqueId]i32,
 	physics_owner:           rawptr,

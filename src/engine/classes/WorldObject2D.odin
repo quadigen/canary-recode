@@ -62,6 +62,7 @@ Camera2D_construct :: proc(r: ^Renderer_Object, dm: rawptr) -> ^Object {
 	n.enabled = true
 	n.zoom = 1
 	Physics2D_Track_References(&n.object)
+	append(&cameras_2d, n)
 	return &n.object
 }
 WorldObject2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
@@ -71,6 +72,16 @@ Attachment2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
 	GuiObject_Free_Signals(cast(^GuiObject)o); Object_Destroy(o); free(cast(^Attachment2D)o)
 }
 Camera2D_destroy :: proc(o: ^Object, r: ^Renderer_Object) {
+	for entry, i in cameras_2d {
+		if entry == cast(^Camera2D)o {
+			unordered_remove(&cameras_2d, i)
+			break
+		}
+	}
+	if len(cameras_2d) == 0 {
+		delete(cameras_2d)
+		cameras_2d = nil
+	}
 	Physics2D_Untrack_References(o)
 	GuiObject_Free_Signals(cast(^GuiObject)o); Object_Destroy(o); free(cast(^Camera2D)o)
 }
@@ -223,9 +234,9 @@ Camera2D_namecall :: proc(
 	datatypes.Push_Vector2(L, dr, {result[0], result[1]})
 	return 1, true
 }
-Camera2D_Apply :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) {
+Camera2D_Apply :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) -> bool {
 	point, rotation := Camera2D_Focus(n, ctx)
-	if !part2d_finite(point[0]) || !part2d_finite(point[1]) || !part2d_finite(rotation) {return}
+	if !part2d_finite(point[0]) || !part2d_finite(point[1]) || !part2d_finite(rotation) {return false}
 	n.view_center, n.view_rotation = point, rotation
 	n.view_size = {f32(ctx.viewport_width), f32(ctx.viewport_height)}
 	surface := ctx.renderer.SkiaSurface
@@ -233,6 +244,7 @@ Camera2D_Apply :: proc(n: ^Camera2D, ctx: ^Class_Step_Context) {
 	guilib.scale(surface, n.zoom, n.zoom)
 	guilib.rotate(surface, -rotation)
 	guilib.translate(surface, -point[0], -point[1])
+	return true
 }
 Register_WorldObject2D :: proc(registry: ^Registry) {
 	Register_Class(

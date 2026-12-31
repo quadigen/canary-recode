@@ -125,41 +125,50 @@ workspace2d_find :: proc(parent: []int, i: int) -> int {
 }
 
 workspace2d_compute_assemblies :: proc(ws: ^Workspace2D) {
-	clear(&ws.assembly_of)
+	ws.assembly_epoch += 1
 	count := len(ws.parts)
 	if count == 0 {return}
 	parent := make([]int, count, context.temp_allocator)
-	index := make(map[^classes.Part2D]int, count, context.temp_allocator)
-	for part, i in ws.parts {parent[i] = i; index[part] = i}
+	for part, i in ws.parts {
+		parent[i] = i
+		part.assembly_index = i
+		part.assembly_epoch = ws.assembly_epoch
+	}
 	join :: proc(parent: []int, a, b: int) {
 		ra, rb := workspace2d_find(parent, a), workspace2d_find(parent, b)
 		if ra != rb {parent[ra] = rb}
 	}
-	group_first := make(map[i32]int, 8, context.temp_allocator)
-	for part, i in ws.parts {
-		group := ws.part_groups[i]
-		if group >= 0 {continue}
-		if first, found := group_first[group];
-		   found {join(parent, i, first)} else {group_first[group] = i}
+	if len(ws.group_roots) > 0 {
+		group_first := make(map[i32]int, 8, context.temp_allocator)
+		for group, i in ws.part_groups {
+			if group >= 0 {continue}
+			if first, found := group_first[group];
+			   found {join(parent, i, first)} else {group_first[group] = i}
+		}
 	}
 	for c in ws.constraints {
 		if c.kind != .Weld || !c.active {continue}
 		a, b := classes.Constraint2D_Endpoint_Part(c, 0), classes.Constraint2D_Endpoint_Part(c, 1)
-		ia, found_a := index[a]
-		ib, found_b := index[b]
+		ia, found_a := workspace2d_assembly(ws, a)
+		ib, found_b := workspace2d_assembly(ws, b)
 		if found_a && found_b {join(parent, ia, ib)}
 	}
 	totals := make([]f32, count, context.temp_allocator)
 	for part, i in ws.parts {
-		body, found := ws.body_map[part]
-		part.mass = workspace2d_part_mass(part, body.size) if found else 0
+		body := &ws.body_map[part]
+		part.mass = workspace2d_part_mass(part, body.size) if body != nil else 0
 		totals[workspace2d_find(parent, i)] += part.mass
 	}
 	for part, i in ws.parts {
 		root := workspace2d_find(parent, i)
 		part.assembly_mass = totals[root]
-		ws.assembly_of[part] = root
+		part.assembly_index = root
 	}
+}
+
+workspace2d_assembly :: proc(ws: ^Workspace2D, part: ^classes.Part2D) -> (index: int, found: bool) {
+	if part == nil || part.assembly_epoch != ws.assembly_epoch {return -1, false}
+	return part.assembly_index, true
 }
 
 Workspace2D_Touch_Query :: struct {
@@ -175,7 +184,7 @@ workspace2d_touch_callback :: proc "c" (id: box2d.ShapeId, data: rawptr) -> bool
 	other := cast(^classes.Part2D)box2d.Shape_GetUserData(id)
 	if other == nil || other == q.self || other.destroyed {return true}
 	if other.anchored && q.self.anchored {return true}
-	if assembly, found := q.ws.assembly_of[other]; found && assembly == q.assembly {return true}
+	if assembly, found := workspace2d_assembly(q.ws, other); found && assembly == q.assembly {return true}
 	for existing in q.results {if existing == other {return true}}
 	append(q.results, other)
 	return true
@@ -193,7 +202,7 @@ workspace2d_touching :: proc(
 	q := Workspace2D_Touch_Query {
 		ws       = ws,
 		self     = part,
-		assembly = ws.assembly_of[part] or_else -1,
+		assembly = workspace2d_assembly(ws, part) or_else -1,
 		results  = results,
 	}
 	id := workspace2d_group_id(ws, part.collision_group)
@@ -650,9 +659,7 @@ workspace2d_camera_valid :: proc(object: ^classes.Object) -> bool {
 }
 
 workspace2d_active_camera :: proc(ws: ^Workspace2D, workspace: ^Workspace) -> ^classes.Camera2D {
-	camera: ^classes.Camera2D
-	workspace2d_find_camera(&workspace.object, &camera)
-	workspace2d_find_camera(&ws.object, &camera)
+	camera := workspace2d_scene_camera(&workspace.object, &ws.object)
 	if camera != nil && camera.editor_scene_helper {return camera}
 	if workspace2d_camera_valid(
 		ws.current_camera,

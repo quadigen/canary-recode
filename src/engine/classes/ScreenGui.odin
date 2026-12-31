@@ -196,7 +196,12 @@ ScreenGui_RenderChild :: proc(child: ^Object, ctx: ^Class_Step_Context) {
 
 screen_gui_draw_child :: proc(child: ^Object, ctx: ^Class_Step_Context) {
 	gui := cast(^GuiObject)child
+	if ctx.world2d_scene && gui.visible && len(child.children) == 0 && world2d_draw_leaf(child, ctx) {
+		return
+	}
 	previous_transform := ctx.gui_transform
+	previous_cull := ctx.world2d_cull
+	defer ctx.world2d_cull = previous_cull
 
 	if gui.visible {
 		x, y, width, height := GuiObject_get_absolute_transform(child, ctx)
@@ -219,6 +224,7 @@ screen_gui_draw_child :: proc(child: ^Object, ctx: ^Class_Step_Context) {
 	defer if transformed {guilib.restore(ctx.renderer.SkiaSurface)}
 	rotated := GuiObject_push_rotation(gui, ctx)
 	defer if rotated {GuiObject_pop_rotation(ctx)}
+	if rotated || shader_ready {ctx.world2d_cull = false}
 
 	shader_layer :=
 		shader_ready && shader.samples_content && UIShader_Apply(shader, ctx, rect, true)

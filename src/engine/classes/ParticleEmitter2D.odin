@@ -887,8 +887,8 @@ ParticleEmitter2D_Render_Children :: proc(parent_object: ^Object, ctx: ^Class_St
 	   ctx.renderer.SkiaSurface == nil ||
 	   !Is_A_Class(parent_object, &GuiObject_Class) {return}
 	parent := cast(^GuiObject)parent_object
-	if !GuiObject_effectively_visible(parent) {return}
 	if len(parent_object.children) == 0 {return}
+	if !GuiObject_effectively_visible(parent) {return}
 	center, _, _, ok := particle_emitter2d_parent_transform(parent_object, ctx)
 	if !ok {return}
 	emitters: [dynamic]^ParticleEmitter2D

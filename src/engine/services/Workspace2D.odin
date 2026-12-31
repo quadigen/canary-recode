@@ -51,7 +51,8 @@ Workspace2D :: struct {
 	constraints:    [dynamic]^classes.Constraint2D,
 	movers:         [dynamic]World2D_Mover,
 	group_masks:    [classes.PHYSICS2D_GROUP_COUNT]u64,
-	assembly_of:    map[^classes.Part2D]int,
+	assembly_epoch: u64,
+	welds_active:   bool,
 	current_camera: ^classes.Object,
 	touch_scratch:  [dynamic]^classes.Part2D,
 	body_map:       map[^classes.Part2D]World2D_Body,
@@ -133,7 +134,8 @@ Workspace2D_Clear :: proc(ws: ^Workspace2D) {
 	clear(&ws.joints)
 	clear(&ws.constraints)
 	clear(&ws.movers)
-	clear(&ws.assembly_of)
+	ws.assembly_epoch += 1
+	ws.welds_active = false
 	clear(&ws.body_map)
 	clear(&ws.parts)
 	clear(&ws.part_groups)
@@ -154,30 +156,24 @@ workspace2d_collect :: proc(
 ) {
 	for child in parent.children {
 		if child == nil || child.destroyed {continue}
-		if classes.Is_A_Class(child, &classes.World2D_Class) &&
-		   !(cast(^classes.World2D)child).enabled {continue}
-		if classes.Is_A_Class(child, &classes.ScreenGui_Class) ||
-		   classes.Is_A_Class(child, &classes.SurfaceGui_Class) {continue}
-		classes.Query2D_Set_World(child, ws.world, ws.width, ws.height)
-		if classes.Is_A_Class(child, &classes.Sprite2D_Class) {classes.Sprite2D_Update(child, dt)}
+		traits := classes.World2D_Object_Traits(child)
+		if .Screen in traits {continue}
+		if .World in traits && !(cast(^classes.World2D)child).enabled {continue}
+		if .Trigger in traits {classes.Query2D_Set_World(child, ws.world, ws.width, ws.height)}
+		if .Sprite in traits {classes.Sprite2D_Update(child, dt)}
 		group := group_index
 
-		if classes.Is_A_Class(child, &classes.RigidBody2D_Class) {
+		if .Rigid_Body in traits {
 			append(&ws.groups, cast(^classes.RigidBody2D)child)
 			append(&ws.group_roots, nil)
 			group = -i32(len(ws.group_roots))
 		}
-		if classes.Is_A_Class(child, &classes.Constraint2D_Class) {
-			append(&ws.constraints, cast(^classes.Constraint2D)child)
-		}
-		if classes.Is_A_Class(child, &classes.Part2D_Class) {
+		if .Constraint in traits {append(&ws.constraints, cast(^classes.Constraint2D)child)}
+		if .Part in traits {
 			append(&ws.parts, cast(^classes.Part2D)child)
-			append(
-				&ws.part_groups,
-				0 if classes.Is_A_Class(child, &classes.CharacterController2D_Class) else group,
-			)
+			append(&ws.part_groups, 0 if .Character in traits else group)
 		}
-		workspace2d_collect(ws, child, dt, group)
+		if len(child.children) > 0 {workspace2d_collect(ws, child, dt, group)}
 	}
 }
 
@@ -217,7 +213,7 @@ workspace2d_sync :: proc(
 	part: ^classes.Part2D,
 	ctx: ^classes.Class_Step_Context,
 	group_index: i32,
-) {
+) -> bool {
 	center, size, angle := classes.Part2D_Resolve_Transform(part, ctx)
 	if !world2d_bounded(center[0], WORLD2D_MAX_POSITION_PIXELS) ||
 	   !world2d_bounded(center[1], WORLD2D_MAX_POSITION_PIXELS) ||
@@ -232,7 +228,7 @@ workspace2d_sync :: proc(
 	   !world2d_bounded(part.velocity[1], WORLD2D_MAX_SPEED_PIXELS) ||
 	   !world2d_bounded(part.angular_velocity, WORLD2D_MAX_ANGULAR_SPEED_DEGREES) {
 		if part.physics_owner == ws {workspace2d_release(ws, part)}
-		return
+		return false
 	}
 	part.absolute_position = {center[0] - size[0] * 0.5, center[1] - size[1] * 0.5}
 	part.absolute_size = {size[0], size[1]}
@@ -240,8 +236,8 @@ workspace2d_sync :: proc(
 	kinematic := character
 	body_type :=
 		box2d.BodyType.staticBody if part.anchored else (box2d.BodyType.kinematicBody if kinematic else box2d.BodyType.dynamicBody)
-	body, exists := ws.body_map[part]
-	if !exists {
+	body := &ws.body_map[part]
+	if body == nil {
 		if part.physics_owner != nil &&
 		   part.physics_release != nil {part.physics_release(part.physics_owner, part)}
 		def := box2d.DefaultBodyDef()
@@ -252,14 +248,16 @@ workspace2d_sync :: proc(
 			def.linearVelocity = part.velocity / WORLD2D_PIXELS_PER_METER
 			def.angularVelocity = part.angular_velocity * (math.PI / 180)
 		}
-		body = {
+		created := World2D_Body {
 			id          = box2d.CreateBody(ws.world, def),
 			center      = center,
 			size        = size,
 			angle       = angle,
 			group_index = group_index,
 		}
-		workspace2d_shape(ws, part, &body)
+		workspace2d_shape(ws, part, &created)
+		ws.body_map[part] = created
+		body = &ws.body_map[part]
 		part.physics_owner = ws
 		part.physics_release = workspace2d_release
 		if character {(cast(^classes.CharacterController2D)part).move_and_slide = workspace2d_character_move}
@@ -274,7 +272,7 @@ workspace2d_sync :: proc(
 		if body.size != size || part.shape_dirty {
 			box2d.DestroyShape(body.shape, true)
 			body.size = size
-			workspace2d_shape(ws, part, &body)
+			workspace2d_shape(ws, part, body)
 		} else if filter := workspace2d_part_filter(ws, part, body.group_index);
 		   filter != body.filter {
 			box2d.Shape_SetFilter(body.shape, filter)
@@ -299,10 +297,12 @@ workspace2d_sync :: proc(
 		part.velocity_dirty, part.angular_dirty = false, false
 	}
 	body.center, body.angle, body.epoch = center, angle, ws.epoch
-	ws.body_map[part] = body
+	return true
 }
 
 workspace2d_sync_welds :: proc(ws: ^Workspace2D) {
+	if len(ws.group_roots) == 0 && !ws.welds_active {return}
+	ws.welds_active = len(ws.group_roots) > 0
 
 	for part, i in ws.parts {
 		group := ws.part_groups[i]
@@ -375,10 +375,15 @@ Workspace2D_Step :: proc(
 		viewport_width  = ws.width,
 		viewport_height = ws.height,
 	}
-	for part, i in ws.parts {workspace2d_sync(ws, part, &ctx, ws.part_groups[i])}
+	synced := 0
+	for part, i in ws.parts {
+		if workspace2d_sync(ws, part, &ctx, ws.part_groups[i]) {synced += 1}
+	}
 	clear(&ws.stale)
-	for part, body in ws.body_map {
-		if body.epoch != ws.epoch {append(&ws.stale, part)}
+	if synced != len(ws.body_map) {
+		for part, body in ws.body_map {
+			if body.epoch != ws.epoch {append(&ws.stale, part)}
+		}
 	}
 	for part in ws.stale {workspace2d_release(ws, part)}
 	workspace2d_sync_welds(ws)
@@ -396,6 +401,7 @@ Workspace2D_Step :: proc(
 	ws.accumulator += min(delta_time, 0.1)
 	if ws.accumulator >= WORLD2D_STEP {
 		for part in ws.parts {
+			if part.pending_impulse == {} && part.pending_angular_impulse == 0 {continue}
 			body, found := ws.body_map[part]
 			if !found {continue}
 			if !part.anchored && box2d.Body_GetType(body.id) == .dynamicBody {
@@ -426,10 +432,10 @@ Workspace2D_Step :: proc(
 	}
 	workspace2d_read_constraints(ws)
 	for part in ws.parts {
-		body, found := ws.body_map[part]
-		if !found ||
-		   part.anchored ||
-		   classes.Is_A_Class(&part.object, &classes.CharacterController2D_Class) {continue}
+		if part.anchored ||
+		   .Character in classes.World2D_Object_Traits(&part.object) {continue}
+		body := &ws.body_map[part]
+		if body == nil {continue}
 		transform := box2d.Body_GetTransform(body.id)
 		center := transform.p * WORLD2D_PIXELS_PER_METER
 		angle := box2d.Rot_GetAngle(transform.q) * (180 / math.PI)
@@ -460,7 +466,6 @@ Workspace2D_Step :: proc(
 		part.velocity = box2d.Body_GetLinearVelocity(body.id) * WORLD2D_PIXELS_PER_METER
 		part.angular_velocity = box2d.Body_GetAngularVelocity(body.id) * (180 / math.PI)
 		body.center, body.angle = center, angle
-		ws.body_map[part] = body
 	}
 }
 
@@ -481,11 +486,10 @@ workspace2d_render_roots :: proc(
 workspace2d_find_camera :: proc(parent: ^classes.Object, camera: ^^classes.Camera2D) {
 	for child in parent.children {
 		if child == nil || child.destroyed {continue}
-		if classes.Is_A_Class(child, &classes.World2D_Class) &&
-		   !(cast(^classes.World2D)child).enabled {continue}
-		if classes.Is_A_Class(child, &classes.ScreenGui_Class) ||
-		   classes.Is_A_Class(child, &classes.SurfaceGui_Class) {continue}
-		if classes.Is_A_Class(child, &classes.Camera2D_Class) {
+		traits := classes.World2D_Object_Traits(child)
+		if .Screen in traits {continue}
+		if .World in traits && !(cast(^classes.World2D)child).enabled {continue}
+		if .Camera in traits {
 			candidate := cast(^classes.Camera2D)child
 
 			if candidate.enabled &&
@@ -494,20 +498,32 @@ workspace2d_find_camera :: proc(parent: ^classes.Object, camera: ^^classes.Camer
 				camera^ = candidate
 			}
 		}
-		workspace2d_find_camera(child, camera)
+		if len(child.children) > 0 {workspace2d_find_camera(child, camera)}
 	}
+}
+workspace2d_scene_camera :: proc(first, second: ^classes.Object) -> ^classes.Camera2D {
+	found: ^classes.Camera2D
+	for camera in classes.cameras_2d {
+		if !camera.enabled || !classes.Camera2D_Reachable(camera, first, second) {continue}
+		if found != nil {
+			found = nil
+			workspace2d_find_camera(first, &found)
+			if second != nil {workspace2d_find_camera(second, &found)}
+			return found
+		}
+		found = camera
+	}
+	return found
 }
 workspace2d_find_roots :: proc(parent: ^classes.Object, roots: ^[dynamic]^classes.Object) {
 	for child in parent.children {
 		if child == nil || child.destroyed {continue}
-		if classes.Is_A_Class(child, &classes.World2D_Class) &&
-		   !(cast(^classes.World2D)child).enabled {continue}
-		if classes.Is_A_Class(child, &classes.ScreenGui_Class) ||
-		   classes.Is_A_Class(child, &classes.SurfaceGui_Class) {continue}
-		if classes.Is_A_Class(child, &classes.WorldObject2D_Class) ||
-		   classes.Is_A_Class(child, &classes.Sprite2D_Class) {
+		traits := classes.World2D_Object_Traits(child)
+		if .Screen in traits {continue}
+		if .World in traits && !(cast(^classes.World2D)child).enabled {continue}
+		if .Root in traits {
 			append(roots, child)
-		} else if !classes.Is_A_Class(child, &classes.GuiObject_Class) {
+		} else if .Gui not_in traits && len(child.children) > 0 {
 			workspace2d_find_roots(child, roots)
 		}
 	}
@@ -565,7 +581,7 @@ Render_2D :: proc(
 	if world_object != nil {
 		camera = workspace2d_active_camera(cast(^Workspace2D)world_object, ws)
 	} else {
-		workspace2d_find_camera(&ws.object, &camera)
+		camera = workspace2d_scene_camera(&ws.object, nil)
 	}
 	effects: World2D_Effects
 	workspace2d_gather_effects(world_object, &effects)
@@ -594,8 +610,9 @@ Render_2D :: proc(
 	guilib.save(r.SkiaSurface)
 	defer guilib.restore(r.SkiaSurface)
 	guilib.translate(r.SkiaSurface, viewport.x, viewport.y)
+	view_valid := true
 	if camera != nil {
-		classes.Camera2D_Apply(camera, &ctx)
+		view_valid = classes.Camera2D_Apply(camera, &ctx)
 		view.camera_position = camera.view_center
 		view.camera_zoom = camera.zoom
 		view.camera_rotation = camera.view_rotation
@@ -605,7 +622,9 @@ Render_2D :: proc(
 	defer delete(lights)
 	classes.PointLights2D_Collect(&ws.object, world_object, &ctx, &lights)
 	ctx.world2d_lights = lights[:]
+	if view_valid {ctx.world2d_view, ctx.world2d_cull = classes.World2D_View_Bounds(camera, &ctx)}
 	workspace2d_render_roots(&ws.object, world_object, &ctx)
+	when ODIN_OS != .JS {kineffi.Kine_Skia_Surface_FlushSprites(r.SkiaSurface)}
 }
 
 Workspace2D_get :: proc(
@@ -703,7 +722,6 @@ Workspace2D_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer
 	delete(ws.joints)
 	delete(ws.constraints)
 	delete(ws.movers)
-	delete(ws.assembly_of)
 	delete(ws.touch_scratch)
 	delete(ws.body_map)
 	delete(ws.parts)

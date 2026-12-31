@@ -32,6 +32,7 @@
 #include "include/core/SkTextBlob.h"
 #include "include/core/SkTileMode.h"
 #include "include/core/SkTypeface.h"
+#include "include/core/SkVertices.h"
 #include "include/core/SkFontArguments.h"
 #include "include/effects/SkColorMatrix.h"
 #if __has_include("include/effects/SkGradient.h")
@@ -53,7 +54,11 @@
 #include <vector>
 #include <tuple>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <optional>
 
 #if defined(_WIN32)
@@ -139,9 +144,27 @@ struct KineSkiaUIShaderCapture {
 
 
 static SkCanvas *kine_skia_canvas(KineSkiaSurface *surface);
+static void kine_skia_flush_sprites(KineSkiaSurface *surface);
+extern "C" {
 static void kine_skia_image_advance_animation(KineSkiaImage *image);
+}
+
+struct KineSkiaSpriteBatch {
+	std::vector<SkCanvas::ImageSetEntry> entries;
+	std::vector<SkMatrix> matrices;
+	std::vector<SkPoint> positions;
+	std::vector<SkPoint> coordinates;
+	std::vector<SkColor> colors;
+	std::vector<uint16_t> indices;
+	sk_sp<SkImage> image;
+	SkSamplingOptions sampling;
+	int cleanDepth = -1;
+
+	bool empty() const { return entries.empty() && positions.empty(); }
+};
 
 struct KineSkiaSurface {
+	KineSkiaSpriteBatch sprites;
 	sk_sp<SkSurface> surface;
 	sk_sp<SkImage> backdrop;
 	sk_sp<SkImage> viewportBackdrop;
@@ -191,8 +214,17 @@ struct KineSkiaPicture {
 	uint64_t lastFrame = 0;
 };
 
+struct KineSkiaSharedImage {
+	sk_sp<SkData> data;
+	sk_sp<SkImage> image;
+	sk_sp<SkPicture> svg;
+	float width = 0.0f;
+	float height = 0.0f;
+};
+
 struct KineSkiaImage {
     bool strictSourceRect = false;
+	std::shared_ptr<KineSkiaSharedImage> shared;
 	sk_sp<SkImage> image;
 	sk_sp<SkPicture> svg;
 	sk_sp<SkAnimatedImage> animated;
@@ -508,6 +540,7 @@ static bool kine_skia_begin_offscreen(
 		!surface->uiShaderCaptures.empty() || *previous) {
 		return false;
 	}
+	kine_skia_flush_sprites(surface);
 	SkCanvas *canvas = surface->surface->getCanvas();
 	SkIRect bounds;
 	if (!canvas->getDeviceClipBounds(&bounds) || bounds.isEmpty()) return false;
@@ -540,6 +573,7 @@ KINE_SKIA_API bool Kine_Skia_Surface_BeginShaderPasses2D(KineSkiaSurface *surfac
 }
 
 static bool kine_skia_capture_shader_pass_scene(KineSkiaSurface *surface) {
+	kine_skia_flush_sprites(surface);
 	if (surface->shaderPassImages.empty()) {
 		auto image = surface->surface->makeImageSnapshot(surface->shaderPassBounds);
 		if (!image) return false;
@@ -661,6 +695,7 @@ KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_CreateFromPixels(const uint8_t *pix
 KINE_SKIA_API void Kine_Skia_Surface_EndPostProcess2D(
 	KineSkiaSurface *surface, const float *values, int valueCount) {
 	if (!surface || !surface->postProcessTarget) return;
+	kine_skia_flush_sprites(surface);
 	const SkIRect bounds = surface->postProcessBounds;
 	auto image = surface->surface->makeImageSnapshot(bounds);
 	surface->surface = std::move(surface->postProcessTarget);
@@ -764,6 +799,7 @@ static void kine_skia_bind_ui_shader(
     Kine_Skia_RuntimeShader_SetUniform(shader, "size", size, 2);
     Kine_Skia_RuntimeShader_SetUniform(shader, "backgroundColor", backgroundColor, 4);
     if (shader->effect->findChild("backdrop")) {
+        kine_skia_flush_sprites(surface);
         auto image = surface->backdrop ? surface->backdrop : surface->surface->makeImageSnapshot();
         sk_sp<SkShader> backdrop;
         const SkMatrix worldMatrix = kine_skia_total_matrix(surface);
@@ -879,6 +915,7 @@ static bool kine_skia_can_supersample_ui_shader(
 
 static bool kine_skia_begin_ui_shader_capture(
     KineSkiaSurface *surface, KineSkiaUIShaderCapture capture) {
+    kine_skia_flush_sprites(surface);
     capture.recorder = std::make_unique<SkPictureRecorder>();
     constexpr SkScalar limit = 100000000;
     capture.recordingCanvas = capture.recorder->beginRecording(
@@ -892,6 +929,7 @@ static bool kine_skia_begin_ui_shader_capture(
 
 static void kine_skia_finish_ui_shader_capture(KineSkiaSurface *surface) {
     if (!surface || surface->uiShaderCaptures.empty()) return;
+    kine_skia_flush_sprites(surface);
     KineSkiaUIShaderCapture capture = std::move(surface->uiShaderCaptures.back());
     surface->uiShaderCaptures.pop_back();
     auto picture = capture.recorder->finishRecordingAsPicture();
@@ -1401,7 +1439,7 @@ KINE_SKIA_API void Kine_Skia_GL_ResetContext(KineSkiaGLContext *context) {
 
 
 extern "C++" {
-static SkCanvas *kine_skia_canvas(KineSkiaSurface *surface) {
+static SkCanvas *kine_skia_raw_canvas(KineSkiaSurface *surface) {
 	if (!surface) {
 		return nullptr;
 	}
@@ -1414,6 +1452,52 @@ static SkCanvas *kine_skia_canvas(KineSkiaSurface *surface) {
         return surface->uiShaderCaptures.back().recordingCanvas;
     }
 	return surface->surface ? surface->surface->getCanvas() : nullptr;
+}
+
+static SkCanvas *kine_skia_canvas(KineSkiaSurface *surface) {
+	kine_skia_flush_sprites(surface);
+	return kine_skia_raw_canvas(surface);
+}
+
+static SkCanvas *kine_skia_state_canvas(KineSkiaSurface *surface) {
+	SkCanvas *canvas = kine_skia_raw_canvas(surface);
+	if (canvas && surface->sprites.cleanDepth < 0) surface->sprites.cleanDepth = canvas->getSaveCount();
+	return canvas;
+}
+
+static void kine_skia_flush_sprites(KineSkiaSurface *surface) {
+	if (!surface) return;
+	KineSkiaSpriteBatch &batch = surface->sprites;
+	batch.cleanDepth = -1;
+	if (batch.empty()) return;
+	SkCanvas *canvas = kine_skia_raw_canvas(surface);
+	if (canvas) {
+		SkPaint paint;
+		paint.setAntiAlias(true);
+		canvas->save();
+		canvas->resetMatrix();
+		if (!batch.entries.empty()) {
+			canvas->experimental_DrawEdgeAAImageSet(
+				batch.entries.data(), static_cast<int>(batch.entries.size()), nullptr,
+				batch.matrices.data(), batch.sampling, &paint, SkCanvas::kFast_SrcRectConstraint);
+		} else {
+			paint.setShader(batch.image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, batch.sampling));
+			canvas->drawVertices(
+				SkVertices::MakeCopy(
+					SkVertices::kTriangles_VertexMode, static_cast<int>(batch.positions.size()),
+					batch.positions.data(), batch.coordinates.data(), batch.colors.data(),
+					static_cast<int>(batch.indices.size()), batch.indices.data()),
+				SkBlendMode::kModulate, paint);
+		}
+		canvas->restore();
+	}
+	batch.entries.clear();
+	batch.matrices.clear();
+	batch.positions.clear();
+	batch.coordinates.clear();
+	batch.colors.clear();
+	batch.indices.clear();
+	batch.image.reset();
 }
 }
 
@@ -1549,6 +1633,7 @@ KINE_SKIA_API KineSkiaPicture *Kine_Skia_Surface_EndPicture(KineSkiaSurface *sur
 	if (!surface || !surface->recorder) {
 		return nullptr;
 	}
+	kine_skia_flush_sprites(surface);
 	sk_sp<SkPicture> picture = surface->recorder->finishRecordingAsPicture();
 	surface->recorder.reset();
 	if (!picture) {
@@ -1806,6 +1891,7 @@ KINE_SKIA_API uint32_t Kine_Skia_Surface_GetRowBytes(const KineSkiaSurface *surf
 }
 
 KINE_SKIA_API void *Kine_Skia_Surface_GetPixels(KineSkiaSurface *surface) {
+	kine_skia_flush_sprites(surface);
 	if (!surface || !surface->surface) {
 		return nullptr;
 	}
@@ -1819,6 +1905,7 @@ KINE_SKIA_API void *Kine_Skia_Surface_GetPixels(KineSkiaSurface *surface) {
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_Flush(KineSkiaSurface *surface) {
+	kine_skia_flush_sprites(surface);
 	if (!surface || !surface->surface || surface->recorder) {
 		return;
 	}
@@ -1854,6 +1941,7 @@ KINE_SKIA_API int Kine_Skia_Surface_ReadPixels(
 	KineSkiaSurface *surface,
 	int x, int y, int width, int height,
 	void *destination, uint32_t rowBytes) {
+	kine_skia_flush_sprites(surface);
 	if (!surface || !surface->surface || !destination || width <= 0 || height <= 0 ||
 		rowBytes < uint32_t(width) * 4u) {
 		return 0;
@@ -1863,6 +1951,7 @@ KINE_SKIA_API int Kine_Skia_Surface_ReadPixels(
 }
 
 KINE_SKIA_API int Kine_Skia_Surface_FlushVulkanLayout(KineSkiaSurface *surface, uint32_t layout) {
+	kine_skia_flush_sprites(surface);
 #if KINE_SKIA_BUILD_VULKAN
     if (!surface || !surface->surface || !surface->vulkanContext) return 0;
     const auto state = skgpu::MutableTextureStates::MakeVulkan(
@@ -1966,6 +2055,7 @@ KINE_SKIA_API void Kine_Skia_Surface_GetPixel(
 	KineSkiaSurface *surface,
 	int x, int y,
 	uint8_t *outR, uint8_t *outG, uint8_t *outB, uint8_t *outA) {
+	kine_skia_flush_sprites(surface);
 	if (outR)
 		*outR = 0;
 	if (outG)
@@ -3169,7 +3259,7 @@ KINE_SKIA_API bool Kine_Skia_Surface_SetPixelSnap(KineSkiaSurface *surface, bool
 KINE_SKIA_API void Kine_Skia_Surface_Save(KineSkiaSurface *surface) {
 	if (!surface || !surface->surface)
 		return;
-	kine_skia_canvas(surface)->save();
+	kine_skia_state_canvas(surface)->save();
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_SaveLayerAlpha(KineSkiaSurface *surface, float alpha) {
@@ -3180,8 +3270,9 @@ KINE_SKIA_API void Kine_Skia_Surface_SaveLayerAlpha(KineSkiaSurface *surface, fl
 
 KINE_SKIA_API void Kine_Skia_Surface_Restore(KineSkiaSurface *surface) {
     if (!surface || !surface->surface) return;
-    SkCanvas *canvas = kine_skia_canvas(surface);
+    SkCanvas *canvas = kine_skia_raw_canvas(surface);
     if (!canvas) return;
+    if (canvas->getSaveCount() <= surface->sprites.cleanDepth) kine_skia_flush_sprites(surface);
     canvas->restore();
     if (!surface->uiShaderCaptures.empty()) {
         const auto &capture = surface->uiShaderCaptures.back();
@@ -3195,19 +3286,19 @@ KINE_SKIA_API void Kine_Skia_Surface_Restore(KineSkiaSurface *surface) {
 KINE_SKIA_API void Kine_Skia_Surface_Translate(KineSkiaSurface *surface, float dx, float dy) {
 	if (!surface || !surface->surface)
 		return;
-	kine_skia_canvas(surface)->translate(dx, dy);
+	kine_skia_state_canvas(surface)->translate(dx, dy);
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_Rotate(KineSkiaSurface *surface, float degrees) {
 	if (!surface || !surface->surface)
 		return;
-	kine_skia_canvas(surface)->rotate(degrees);
+	kine_skia_state_canvas(surface)->rotate(degrees);
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_Scale(KineSkiaSurface *surface, float sx, float sy) {
 	if (!surface || !surface->surface)
 		return;
-	kine_skia_canvas(surface)->scale(sx, sy);
+	kine_skia_state_canvas(surface)->scale(sx, sy);
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_ClipRect(
@@ -4143,6 +4234,81 @@ static KineSkiaImage *kine_skia_load_external(const sk_sp<SkData> &data) {
 	return wrapper;
 }
 
+static std::mutex kine_skia_shared_images_mutex;
+
+static std::unordered_multimap<size_t, std::weak_ptr<KineSkiaSharedImage>> &kine_skia_shared_images() {
+	static auto *images = new std::unordered_multimap<size_t, std::weak_ptr<KineSkiaSharedImage>>();
+	return *images;
+}
+
+static std::shared_ptr<KineSkiaSharedImage> kine_skia_find_shared_image(size_t key, const SkData *data) {
+	std::lock_guard<std::mutex> lock(kine_skia_shared_images_mutex);
+	auto [entry, end] = kine_skia_shared_images().equal_range(key);
+	for (; entry != end; ++entry) {
+		auto shared = entry->second.lock();
+		if (shared && shared->data->equals(data)) return shared;
+	}
+	return nullptr;
+}
+
+static std::shared_ptr<KineSkiaSharedImage> kine_skia_share_image(
+	size_t key, sk_sp<SkData> data, KineSkiaSharedImage content) {
+	content.data = std::move(data);
+	std::shared_ptr<KineSkiaSharedImage> shared(
+		new KineSkiaSharedImage(std::move(content)),
+		[key](KineSkiaSharedImage *image) {
+			{
+				std::lock_guard<std::mutex> lock(kine_skia_shared_images_mutex);
+				auto &images = kine_skia_shared_images();
+				auto [entry, end] = images.equal_range(key);
+				while (entry != end) {
+					entry = entry->second.expired() ? images.erase(entry) : std::next(entry);
+				}
+			}
+			delete image;
+		});
+	std::lock_guard<std::mutex> lock(kine_skia_shared_images_mutex);
+	kine_skia_shared_images().emplace(key, shared);
+	return shared;
+}
+
+static KineSkiaImage *kine_skia_wrap_shared_image(std::shared_ptr<KineSkiaSharedImage> shared) {
+	auto *wrapper = new KineSkiaImage();
+	wrapper->image = shared->image;
+	wrapper->svg = shared->svg;
+	wrapper->width = shared->width;
+	wrapper->height = shared->height;
+	wrapper->shared = std::move(shared);
+	return wrapper;
+}
+
+static KineSkiaImage *kine_skia_load_image(const sk_sp<SkData> &data) {
+	const size_t key = std::hash<std::string_view>{}(
+		std::string_view(static_cast<const char *>(data->data()), data->size()));
+	if (auto shared = kine_skia_find_shared_image(key, data.get())) {
+		return kine_skia_wrap_shared_image(std::move(shared));
+	}
+
+	if (KineSkiaImage *animated = kine_skia_load_animated_gif(data)) {
+		return animated;
+	}
+
+	KineSkiaSharedImage content;
+	content.image = SkImages::DeferredFromEncodedData(data);
+	if (content.image) {
+		content.width = static_cast<float>(content.image->width());
+		content.height = static_cast<float>(content.image->height());
+		return kine_skia_wrap_shared_image(kine_skia_share_image(key, data, std::move(content)));
+	}
+
+	content.svg = kine_skia_decode_svg(data, &content.width, &content.height);
+	if (content.svg) {
+		return kine_skia_wrap_shared_image(kine_skia_share_image(key, data, std::move(content)));
+	}
+
+	return kine_skia_load_external(data);
+}
+
 KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_LoadFromFile(const char *path) {
 	if (!path || path[0] == '\0') {
 		return nullptr;
@@ -4154,42 +4320,7 @@ KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_LoadFromFile(const char *path) {
 		return nullptr;
 	}
 
-	if (KineSkiaImage *animated = kine_skia_load_animated_gif(data)) {
-		return animated;
-	}
-
-	sk_sp<SkImage> raster = SkImages::DeferredFromEncodedData(data);
-
-	if (raster) {
-		auto *wrapper = new KineSkiaImage();
-
-		wrapper->width = static_cast<float>(raster->width());
-		wrapper->height = static_cast<float>(raster->height());
-		wrapper->image = std::move(raster);
-
-		return wrapper;
-	}
-
-	float width = 0.0f;
-	float height = 0.0f;
-
-	sk_sp<SkPicture> svg = kine_skia_decode_svg(
-		data,
-		&width,
-		&height);
-
-	if (svg) {
-		auto *wrapper = new KineSkiaImage();
-
-		wrapper->svg = std::move(svg);
-		wrapper->width = width;
-		wrapper->height = height;
-
-		return wrapper;
-	}
-
-	if (KineSkiaImage *external = kine_skia_load_external(data))
-		return external;
+	if (KineSkiaImage *image = kine_skia_load_image(data)) return image;
 
 	fprintf(
 		stderr,
@@ -4206,45 +4337,7 @@ KINE_SKIA_API KineSkiaImage *Kine_Skia_Image_LoadFromMemory(
 		return nullptr;
 	}
 
-	sk_sp<SkData> skData = SkData::MakeWithCopy(data, size);
-
-	if (KineSkiaImage *animated = kine_skia_load_animated_gif(skData)) {
-		return animated;
-	}
-
-	sk_sp<SkImage> raster =
-		SkImages::DeferredFromEncodedData(skData);
-
-	if (raster) {
-		auto *wrapper = new KineSkiaImage();
-
-		wrapper->width = static_cast<float>(raster->width());
-		wrapper->height = static_cast<float>(raster->height());
-		wrapper->image = std::move(raster);
-
-		return wrapper;
-	}
-
-	float width = 0.0f;
-	float height = 0.0f;
-
-	sk_sp<SkPicture> svg = kine_skia_decode_svg(
-		skData,
-		&width,
-		&height);
-
-	if (svg) {
-		auto *wrapper = new KineSkiaImage();
-
-		wrapper->svg = std::move(svg);
-		wrapper->width = width;
-		wrapper->height = height;
-
-		return wrapper;
-	}
-
-	if (KineSkiaImage *external = kine_skia_load_external(skData))
-		return external;
+	if (KineSkiaImage *image = kine_skia_load_image(SkData::MakeWithCopy(data, size))) return image;
 
 	fprintf(
 		stderr,
@@ -5028,6 +5121,158 @@ KINE_SKIA_API void Kine_Skia_Surface_DrawImageScaledEx(
 	canvas->drawImageRect(
 		image->image, src, dst, sampling,
 		&paint, sourceConstraint);
+}
+
+static bool kine_skia_batch_tinted_sprite(
+	KineSkiaSurface *surface, const sk_sp<SkImage> &image, const SkSamplingOptions &sampling,
+	const SkRect &src, const SkPoint corners[4], SkColor color) {
+	const SkVector across = corners[1] - corners[0];
+	const SkVector down = corners[3] - corners[0];
+	const float acrossLength = across.length();
+	const float downLength = down.length();
+	const float area = std::abs(across.x() * down.y() - across.y() * down.x());
+	if (!std::isfinite(area) || area < std::max(acrossLength, downLength) * 1.5f) return false;
+
+	KineSkiaSpriteBatch &batch = surface->sprites;
+	if (!batch.entries.empty() || batch.positions.size() > 65000 ||
+		(!batch.positions.empty() && (batch.image != image || batch.sampling != sampling))) {
+		kine_skia_flush_sprites(surface);
+		kine_skia_state_canvas(surface);
+	}
+	batch.image = image;
+	batch.sampling = sampling;
+
+	bool aligned = (across.y() == 0.0f && down.x() == 0.0f) || (across.x() == 0.0f && down.y() == 0.0f);
+	for (int i = 0; aligned && i < 4; ++i) {
+		aligned = std::abs(corners[i].x() - std::round(corners[i].x())) < 0.001f &&
+			std::abs(corners[i].y() - std::round(corners[i].y())) < 0.001f;
+	}
+
+	const float insetAcross = aligned ? 0.0f : 0.5f * downLength / area;
+	const float insetDown = aligned ? 0.0f : 0.5f * acrossLength / area;
+	const auto add = [&](float inset, SkColor vertexColor) {
+		const float left = inset * insetAcross, right = 1.0f - left;
+		const float top = inset * insetDown, bottom = 1.0f - top;
+		const SkPoint units[4] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
+		for (const SkPoint &unit : units) {
+			batch.positions.push_back({
+				corners[0].x() + across.x() * unit.x() + down.x() * unit.y(),
+				corners[0].y() + across.y() * unit.x() + down.y() * unit.y()});
+			batch.coordinates.push_back({
+				src.left() + src.width() * unit.x(), src.top() + src.height() * unit.y()});
+			batch.colors.push_back(vertexColor);
+		}
+	};
+	const auto first = static_cast<uint16_t>(batch.positions.size());
+	add(1.0f, color);
+	const auto triangle = [&](int a, int b, int c) {
+		batch.indices.push_back(static_cast<uint16_t>(first + a));
+		batch.indices.push_back(static_cast<uint16_t>(first + b));
+		batch.indices.push_back(static_cast<uint16_t>(first + c));
+	};
+	triangle(0, 1, 2);
+	triangle(0, 2, 3);
+	if (!aligned) {
+		add(-1.0f, SkColorSetA(color, 0));
+		for (int i = 0; i < 4; ++i) {
+			const int next = (i + 1) % 4;
+			triangle(4 + i, 4 + next, next);
+			triangle(4 + i, next, i);
+		}
+	}
+	return true;
+}
+
+KINE_SKIA_API void Kine_Skia_Surface_DrawSprite(
+	KineSkiaSurface *surface,
+	KineSkiaImage *image,
+	float srcX, float srcY, float srcWidth, float srcHeight,
+	float x, float y, float width, float height,
+	float rotation,
+	int resample,
+	uint8_t r, uint8_t g, uint8_t b, uint8_t alpha) {
+	if (!surface || !surface->surface || !image || !(width > 0.0f) || !(height > 0.0f) || alpha == 0) {
+		return;
+	}
+	const bool tinted = r != 255 || g != 255 || b != 255;
+	const auto direct = [&]() {
+		SkCanvas *canvas = kine_skia_canvas(surface);
+		if (!canvas) return;
+		SkAutoCanvasRestore restore(canvas, true);
+		if (rotation != 0.0f) canvas->rotate(rotation, x + width * 0.5f, y + height * 0.5f);
+		Kine_Skia_Surface_DrawImageScaledEx(
+			surface, image, srcX, srcY, srcWidth, srcHeight, x, y, width, height,
+			0.0f, 0.0f, 0, resample, r, g, b, tinted ? 255 : 0, alpha, 3, 1.0f, 0.0f, 0.0f);
+	};
+	if (!image->image || image->animated || image->strictSourceRect || surface->pixelSnap ||
+		image->image->isTextureBacked()) {
+		direct();
+		return;
+	}
+
+	if (srcWidth <= 0.0f) srcWidth = image->width - srcX;
+	if (srcHeight <= 0.0f) srcHeight = image->height - srcY;
+	if (srcWidth <= 0.0f || srcHeight <= 0.0f) {
+		srcX = srcY = 0.0f;
+		srcWidth = image->width;
+		srcHeight = image->height;
+	}
+	srcX = std::clamp(srcX, 0.0f, std::max(0.0f, image->width - 1.0f));
+	srcY = std::clamp(srcY, 0.0f, std::max(0.0f, image->height - 1.0f));
+	srcWidth = std::min(srcWidth, image->width - srcX);
+	srcHeight = std::min(srcHeight, image->height - srcY);
+	if (srcWidth <= 0.0f || srcHeight <= 0.0f) return;
+
+	SkCanvas *canvas = kine_skia_state_canvas(surface);
+	if (!canvas) return;
+	SkMatrix matrix = canvas->getTotalMatrix();
+	if (matrix.hasPerspective()) {
+		direct();
+		return;
+	}
+	if (rotation != 0.0f) matrix.preRotate(rotation, x + width * 0.5f, y + height * 0.5f);
+
+	const SkRect src = SkRect::MakeXYWH(srcX, srcY, srcWidth, srcHeight);
+	const SkRect dst = SkRect::MakeXYWH(x, y, width, height);
+	const float acrossScale = std::hypot(matrix.getScaleX(), matrix.getSkewY()) * width / srcWidth;
+	const float downScale = std::hypot(matrix.getSkewX(), matrix.getScaleY()) * height / srcHeight;
+	const bool magnified = acrossScale >= 0.999f && downScale >= 0.999f;
+	const SkSamplingOptions sampling = resample == 2
+		? SkSamplingOptions(SkFilterMode::kNearest)
+		: magnified ? SkSamplingOptions(SkFilterMode::kLinear) : kine_skia_image_sampling(image);
+
+	KineSkiaSpriteBatch &batch = surface->sprites;
+	const bool joinsTinted = !batch.positions.empty() && batch.image == image->image && batch.sampling == sampling;
+	if (tinted || joinsTinted || sampling.mipmap != SkMipmapMode::kNone) {
+		if (canvas->recordingContext()) {
+			SkPoint corners[4] = {
+				{dst.left(), dst.top()}, {dst.right(), dst.top()},
+				{dst.right(), dst.bottom()}, {dst.left(), dst.bottom()}};
+			for (SkPoint &corner : corners) corner = matrix.mapPoint(corner);
+			if (kine_skia_batch_tinted_sprite(
+					surface, image->image, sampling, src, corners, SkColorSetARGB(alpha, r, g, b))) {
+				return;
+			}
+		}
+		if (tinted || sampling.mipmap != SkMipmapMode::kNone) {
+			direct();
+			return;
+		}
+	}
+
+	if (!batch.positions.empty() || (!batch.entries.empty() && batch.sampling != sampling)) {
+		kine_skia_flush_sprites(surface);
+		kine_skia_state_canvas(surface);
+	}
+	batch.sampling = sampling;
+	if (batch.matrices.empty() || batch.matrices.back() != matrix) batch.matrices.push_back(matrix);
+	batch.entries.emplace_back(
+		image->image, src, dst, static_cast<int>(batch.matrices.size()) - 1, alpha / 255.0f,
+		static_cast<unsigned>(SkCanvas::kAll_QuadAAFlags), false);
+}
+
+KINE_SKIA_API void Kine_Skia_Surface_FlushSprites(KineSkiaSurface *surface) {
+	kine_skia_flush_sprites(surface);
 }
 
 KINE_SKIA_API void Kine_Skia_Surface_DrawShaderParticles(

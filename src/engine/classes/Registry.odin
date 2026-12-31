@@ -3,6 +3,7 @@ package classes
 import datatypes "../datatypes"
 import debuglog "../debuglog"
 import enums "../enum"
+import guilib "../gui"
 import renderer "../renderer"
 import signals "../signals"
 import target "../target"
@@ -102,6 +103,8 @@ Class_Step_Context :: struct {
 	gui_recording:            bool,
 	world2d_scene:            bool,
 	world2d_lights:           []World2D_Light,
+	world2d_view:             guilib.Rect,
+	world2d_cull:             bool,
 }
 
 Class_Step :: proc(object: ^Object, ctx: ^Class_Step_Context)
