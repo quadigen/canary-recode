@@ -168,6 +168,7 @@ tests_services := '''
     actor_vm_smoke
     actor_parallel_smoke
     script_stop_smoke
+    script_close_smoke
     destroyed_event_smoke
     character_controller_smoke
     camera_startercharacter_follow_smoke

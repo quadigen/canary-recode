@@ -215,9 +215,11 @@ TaskScheduler_Cancel_Thread :: proc(scheduler: ^TaskScheduler, thread: ^vm.State
 		return true
 	}
 	cancelled := false
-	if actor := cast(^Actor_VM)vm.ActorHost(thread); actor != nil {
-		cancelled = actor_cancel_waiting(actor, thread)
-		cancelled = actor_forget_module_thread(actor, thread) || cancelled
+	if !vm.Is_Closing() {
+		if actor := cast(^Actor_VM)vm.ActorHost(thread); actor != nil {
+			cancelled = actor_cancel_waiting(actor, thread)
+			cancelled = actor_forget_module_thread(actor, thread) || cancelled
+		}
 	}
 	for index := len(scheduler.tasks) - 1; index >= 0; index -= 1 {
 		if scheduler.tasks[index].thread == thread {
