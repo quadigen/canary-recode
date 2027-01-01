@@ -98,6 +98,11 @@ Replication_Entity :: struct {
 	part_source:              Replication_Part_Property_Source,
 	part_source_token:        u32,
 	part_source_valid:        bool,
+	waiting:                  bool,
+	ready:                    bool,
+	waiting_parent:           Replication_Parent,
+	waiting_since:            f32,
+	waiting_children:         [dynamic]u32,
 }
 
 Replication_Part_Property_Source :: struct {
@@ -381,6 +386,9 @@ ReplicatorService :: struct {
 	property_serial:                        u64,
 	terrain_sync_due:                       bool,
 	ack_elapsed:                            f32,
+	sync_active:                            bool,
+	waiting_count:                          int,
+	waiting_checked:                        f32,
 	ack_full_elapsed:                       f32,
 	diag_kind_counts:                       [REPLICATION_DIAG_KINDS]u64,
 	diag_kind_bytes:                        [REPLICATION_DIAG_KINDS]u64,
@@ -568,6 +576,7 @@ replication_stop :: proc(service: ^ReplicatorService) {
 		delete(item.recipients)
 		delete(item.samples)
 		delete(item.pose)
+		delete(item.waiting_children)
 		free(item)
 	}
 	delete(service.entity_list)

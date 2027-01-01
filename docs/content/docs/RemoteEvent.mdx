@@ -69,6 +69,12 @@ remote:FireServer("interact", doorId)
 
 When the game isn't running as a networked session, events loop back locally: `FireServer()` fires `OnServerEvent` with `nil` as the player argument, and `FireClient()` fires `OnClientEvent` on the same runtime.
 
+## What can be sent
+
+Arguments can be `nil`, booleans, numbers, strings, buffers, tables, enum items, instances, and the engine's datatypes, such as `Vector3`, `CFrame`, `Color3`, `UDim2`, `NumberRange`, `BrickColor`, `DateTime`, and `TweenInfo`. An argument that can't be sent raises an error that names it.
+
+An instance has to exist on both sides. One that the server made in the same frame is sent ahead of the event. An instance that isn't replicated, such as one in `ServerStorage`, raises an error.
+
 ## Network payload limits
 
 A networked event supports up to 256 arguments, with tables nested no deeper than eight levels. The serialized payload is limited to 1 MiB, and the native transport packet is slightly below 512 KiB. An event larger than the native transport limit can be delivered when it compresses sufficiently and both peers support remote Zstd compression. Otherwise, sending it raises an error instead of silently discarding it.

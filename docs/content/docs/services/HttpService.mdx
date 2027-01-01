@@ -166,7 +166,7 @@ local text = HttpService:JSONEncode({
 })
 ```
 
-Supported values are booleans, numbers, strings, and tables. Arrays are detected by consecutive integer keys starting at `1`; other tables become objects. Object keys must be strings or numbers. Integers and integer-valued floats encode as integers; other numbers encode as floats.
+Supported values are booleans, numbers, strings, and tables. Arrays are detected by consecutive integer keys starting at `1`; other tables become objects. An empty table encodes as `[]`. Object keys must be strings or numbers. Integers and integer-valued floats encode as integers; other numbers encode as floats.
 
 Encoding raises an error for functions, userdata that isn't handled as a datatype, mixed array/object tables that can't be represented, cyclic tables, tables nested more than 64 levels deep, and `NaN` or infinity.
 

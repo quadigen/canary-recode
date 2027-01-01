@@ -396,7 +396,11 @@ enum_table_index :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	registry := cast(^Registry)vm.UpvaluePointer(L)
 	name, _ := vm.ToString(L, 2)
-	push_enum_type(L, registry, find_type(registry, name))
+	enum_type := find_type(registry, name)
+	if enum_type == nil && !vm.ThreadHasSecurityCapability(L, INTERNAL_STUDIO_CAPABILITY) {
+		return vm.RaiseError(L, fmt.tprintf("%s is not a valid member of Enum", name))
+	}
+	push_enum_type(L, registry, enum_type)
 	return 1
 }
 
@@ -434,6 +438,12 @@ Install :: proc(registry: ^Registry, vm_state: ^vm.VM, on_demand := false) {
 		_ = vm.SetMetatable(vm_state.L, -2)
 	} else {
 		push_enum_types(vm_state.L, registry)
+		vm.NewTable(vm_state.L, 0, 1)
+		vm.PushLightUserdata(vm_state.L, registry)
+		vm.PushFunction(vm_state.L, "Enum.__index", enum_table_index, 1)
+		vm.SetField(vm_state.L, -2, "__index")
+		vm.SetReadOnly(vm_state.L, -1)
+		_ = vm.SetMetatable(vm_state.L, -2)
 	}
 	vm.PushLightUserdata(vm_state.L, registry)
 	vm.PushFunction(vm_state.L, "GetEnums", enum_table_get_enums, 1)

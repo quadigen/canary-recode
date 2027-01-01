@@ -205,6 +205,11 @@ New :: proc(open_libraries := true) -> VM {
 
 		luauh.lua_pushnil(L)
 		luauh.lua_setfield(L, luauh.LUA_GLOBALSINDEX, "os")
+		if Value_Type(luauh.lua_getfield(L, luauh.LUA_REGISTRYINDEX, "_LOADED")) == .Table {
+			luauh.lua_pushnil(L)
+			luauh.lua_setfield(L, -2, "os")
+		}
+		luauh.lua_settop(L, -2)
 
 
 		libraries := [8]cstring {

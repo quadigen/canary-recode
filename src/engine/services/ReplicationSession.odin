@@ -361,9 +361,11 @@ replication_client_reset_world :: proc(service: ^ReplicatorService, L: ^vm.State
 		delete(item.recipients)
 		delete(item.samples)
 		delete(item.pose)
+		delete(item.waiting_children)
 		free(item)
 	}
 	clear(&service.entity_list)
+	service.waiting_count = 0
 	clear(&service.entity_by_id)
 	clear(&service.entity_ids)
 	for object in objects {

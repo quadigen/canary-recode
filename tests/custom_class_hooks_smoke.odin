@@ -122,9 +122,9 @@ assert(keeper.ClassName == "Folder" and keeper:IsA("Folder"), "instances become 
 assert(keeper.Name == "Keeper" and keeper:GetAttribute("Tag") == "kept", "built-in state survives")
 Instance.new("Folder").Parent = keeper
 assert(seen == 1, "built-in connections survive")
-assert(keeper.Health == nil, "custom properties are gone")
+assert(not pcall(function() return keeper.Health end), "custom properties are gone")
 assert(not pcall(function() return keeper:Hit(1) end), "methods are gone")
-assert(keeper.Percent == nil, "hooks are gone")
+assert(not pcall(function() return keeper.Percent end), "hooks are gone")
 assert(not pcall(Instance.new, "Crate"), "the class can't be created")
 assert(not pcall(Classes.undefine, "Folder"), "built-in classes can't be undefined")
 assert(not pcall(Classes.undefine, "Crate"), "undefining twice fails")

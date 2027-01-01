@@ -14,7 +14,7 @@ import "core:sort"
 import "core:strings"
 
 
-Replication_Protocol_Version: u32 = 14
+Replication_Protocol_Version: u32 = 15
 
 
 Replication_Max_Frame_Payload: u32 = 1048576
@@ -935,6 +935,7 @@ replication_budgeted :: proc(service: ^ReplicatorService, kind: u8) -> bool {
 		kind != 17 &&
 		kind != 18 &&
 		kind != 20 &&
+		kind != Replication_Kind_Instance_Ready &&
 		kind != Replication_Kind_Asset &&
 		kind != Replication_Kind_Cloth_Config &&
 		kind != Replication_Kind_Terrain &&
@@ -1288,6 +1289,31 @@ replication_apply_property :: proc "c" (L: ^vm.State) -> i32 {
 			classes.Path2D_Set_Control_Points(object, points[:count])
 			classes.path2d_changed(cast(^classes.Path2D)object, L)
 		}
+		return 0
+	}
+	if object != nil && name == "PrimaryPart" && classes.Is_A_Class(object, &classes.Model_Class) {
+		// The part may not be parented yet. Model checks that it is a descendant when it is read.
+		part := classes.Object_From_Argument(L, 2)
+		if part != nil && classes.Is_A_Class(part, &classes.Part_Class) {
+			model := cast(^classes.Model)object
+			if model.primary_part != part {
+				model.primary_part = part
+				classes.Object_Fire_Property_Changed(object, name, L)
+			}
+			return 0
+		}
+	}
+	if object != nil && name == REPLICATION_PLAYBACK {
+		reader := Replication_Reader {
+			data  = transmute([]u8)vm.ArgString(L, 2),
+			valid = true,
+		}
+		state := classes.Audio_Playback {
+			position = replication_read_f64(&reader),
+			playing  = replication_read_u8(&reader) != 0,
+			revision = replication_read_u32(&reader),
+		}
+		if reader.valid {classes.Audio_Playback_Apply(object, state)}
 		return 0
 	}
 	if object != nil && object.class == &classes.Motor6D_Class && name == "Transform" {
@@ -2229,6 +2255,8 @@ replication_receive :: proc(
 		reader.offset = 1
 	case Replication_Kind_Character_Ride:
 		character_receive_ride(service, peer, &reader)
+	case Replication_Kind_Instance_Ready:
+		replication_receive_ready(service, L, peer, &reader)
 	case Replication_Kind_Player_List:
 		player_list_receive(service, L, peer, &reader)
 	case Replication_Kind_Character_Assignment:
@@ -2340,7 +2368,7 @@ replication_receive :: proc(
 		name := ""
 		if subtype != REPLICATION_QUANT_SUBTYPE {name = replication_read_string(&reader)}
 		entity := replication_entity_by_id(service, id)
-		if entity == nil {return}
+		if entity == nil || entity.object == nil || entity.object.destroyed {return}
 		object := entity.object
 		if subtype == 2 {
 			if entity.last_property_tick != 0 &&
@@ -2432,6 +2460,9 @@ replication_receive :: proc(
 				   (reader.capabilities & Replication_Capability_Compact_Physics) ==
 					   0) {reader.valid = false; break}
 		part := cast(^classes.Part)object
+		watched := replication_property_watched(object)
+		before: Replication_Part_Values
+		if watched {before = replication_part_values(part)}
 		frame: datatypes.CFrame
 		size: datatypes.Vector3
 		color: datatypes.Color3
@@ -2639,6 +2670,7 @@ replication_receive :: proc(
 			}
 
 			classes.Render_Static_Part_Changed(part)
+			renamed := object.name != name
 			classes.Set_Name(object, name)
 			entity.last_state_tick = tick
 
@@ -2649,6 +2681,7 @@ replication_receive :: proc(
 			}
 			entity.applied_state_token = replication_read_u32(&reader)
 			service.states_applied += 1
+			if watched {replication_fire_part_changes(service, L, id, before, renamed)}
 		}
 	case 7:
 		if service.mode != .Client || peer != service.remote {return}
@@ -2658,33 +2691,32 @@ replication_receive :: proc(
 		name := replication_read_string(&reader)
 		root_name := replication_read_string(&reader)
 		owner_user_id := replication_read_u32(&reader)
+		only_moved := reader.offset < len(reader.data) && replication_read_u8(&reader) != 0
+		target := Replication_Parent {
+			id      = parent_id,
+			user_id = owner_user_id,
+		}
+		if parent_id == 0 {
+			target.root = replication_parent_root(root_name)
+			if target.root == 0 {break}
+			if int(target.root) <= len(REPLICATION_ROOT_NAMES) {target.user_id = 0}
+		} else if root_name != "" {break}
+		if reader.valid && id != 0 {
+			if moved := replication_entity_by_id(service, id); moved != nil {
+				if moved.object != nil && classes.Get_Class_Name(moved.object) == class_name {
+					replication_receive_move(service, L, moved, target)
+				}
+				break
+			}
+			// A script on this client destroyed it.
+			if only_moved {break}
+		}
 		if !reader.valid ||
 		   id == 0 ||
-		   replication_entity_object(service, id) != nil ||
 		   service.data_model == nil ||
 		   len(service.entity_list) >= REPLICATION_MAX_ENTITIES {break}
 		if !replication_class_known(service, class_name) {break}
-		parent: ^classes.Object
-		if (root_name == "PlayerGui" || root_name == "Backpack" || root_name == "StarterGear") &&
-		   parent_id == 0 {
-			if !replication_uses_server_player_gui(service) {break}
-			players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
-			if players == nil ||
-			   players.local_player == nil ||
-			   owner_user_id != players.local_player.user_id {break}
-			switch root_name {
-			case "PlayerGui":
-				parent = PlayerGui_Prepare(players.local_player, L)
-			case "Backpack":
-				parent = Backpack_Prepare(players.local_player, L)
-			case "StarterGear":
-				parent = StarterGear_Prepare(players.local_player, L)
-			}
-		} else if parent_id == 0 && replication_root_allowed(root_name) {
-			parent = DataModel_Get_Service(service.data_model, root_name)
-		} else if parent_id != 0 && root_name == "" {
-			parent = replication_entity_object(service, parent_id)
-		}
+		parent := replication_resolve_parent(service, L, target)
 		if parent == nil || service.data_model.registry == nil {break}
 		depth := 0
 		for ancestor := parent; ancestor != nil; ancestor = ancestor.parent {
@@ -2729,8 +2761,12 @@ replication_receive :: proc(
 			(cast(^classes.CharacterModel)object).owner_user_id = owner_user_id
 		}
 		object.network_id = id
-		_ = replication_entity_new(service, id, object)
-		classes.Set_Parent(object, parent)
+		created := replication_entity_new(service, id, object)
+		if replication_in_character(object) || replication_in_character(parent) {
+			classes.Set_Parent(object, parent)
+		} else {
+			replication_hold_parent(service, created, target)
+		}
 		vm.Pop(L)
 		if parent != nil &&
 		   classes.Is_A(parent, "CharacterModel") &&
@@ -2751,7 +2787,10 @@ replication_receive :: proc(
 
 
 			_ = replication_entity_remove(service, id)
-			if object != nil && !object.destroyed {classes.Destroy_Hierarchy(object)}
+			if object != nil && !object.destroyed {
+				replication_keep_entities(service, object)
+				classes.Destroy_Hierarchy(object)
+			}
 		}
 	case 9:
 		character_receive_input(service, peer, &reader)
@@ -3305,5 +3344,6 @@ Replication_Step :: proc(service: ^ReplicatorService, L: ^vm.State, delta_time: 
 	}
 	replication_character_pose_step(service, delta_time)
 	replication_render_interpolated(service, delta_time)
+	replication_attach_overdue(service, L)
 	transport_host_flush(service.host)
 }

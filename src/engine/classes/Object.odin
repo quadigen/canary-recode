@@ -641,7 +641,7 @@ Get_Parent :: proc(self: ^Object) -> ^Object {
 	return self.parent
 }
 
-Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
+Set_Parent :: proc(self: ^Object, new_parent: ^Object, index: int = -1) {
 	if self == nil || self == new_parent || self.parent == new_parent {
 		return
 	}
@@ -672,7 +672,11 @@ Set_Parent :: proc(self: ^Object, new_parent: ^Object) {
 	Hierarchy_Structure_Touched()
 
 	if new_parent != nil {
-		append(&new_parent.children, self)
+		if index >= 0 && index < len(new_parent.children) {
+			inject_at(&new_parent.children, index, self)
+		} else {
+			append(&new_parent.children, self)
+		}
 	}
 	Gui_Object_Children_Changed(previous)
 	Gui_Object_Children_Changed(new_parent)
@@ -1760,9 +1764,18 @@ remap_cloned_instance_refs :: proc(
 			adornee = &(cast(^SphereHandleAdornment)copy).adornee
 		case &ObjectValue_Class:
 			adornee = &(cast(^ObjectValue)copy).value
+		case &Handles_Class:
+			adornee = &(cast(^Handles)copy).Adornee
+		case &ArcHandles_Class:
+			adornee = &(cast(^ArcHandles)copy).Adornee
 		}
 		if adornee != nil {
 			if endpoint := clones[adornee^]; endpoint != nil {adornee^ = endpoint}
+		}
+		if original.class == &ViewportFrame_Class {
+			frame := cast(^ViewportFrame)copy
+			if camera := clones[cast(^Object)frame.current_camera];
+			   camera != nil {frame.current_camera = cast(^Camera)camera}
 		}
 		if original.class == &NoCollisionConstraint_Class {
 			c := cast(^NoCollisionConstraint)copy

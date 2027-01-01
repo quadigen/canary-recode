@@ -83,7 +83,7 @@ for name, enum in Enum do
 		assert(Enum[name] == enum)
 	end
 end
-assert(count == #Enum:GetEnums() and Enum.NotAnEnum == nil)
+assert(count == #Enum:GetEnums() and not pcall(function() return Enum.NotAnEnum end))
 local params = RaycastParams.new()
 params.FilterDescendantsInstances = { part }
 params.FilterType = Enum.RaycastFilterType.Include

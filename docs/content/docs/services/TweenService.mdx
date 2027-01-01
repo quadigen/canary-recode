@@ -1,6 +1,6 @@
 ---
 title: TweenService
-description: Animate numbers, UDim2 values, and colors over time with eased, repeating tweens.
+description: Animate numbers, positions, sizes, and colors over time with eased, repeating tweens.
 ---
 
 `TweenService` animates properties for you: give it an instance, a `TweenInfo`, and the values you want to reach, and it interpolates from the current value over time.
@@ -44,7 +44,7 @@ TweenInfo.new(
 | `easingStyle` | `Enum.EasingStyle.Quad` | The curve applied to progress. |
 | `easingDirection` | `Enum.EasingDirection.Out` | Which end of the curve the easing is applied to. |
 | `repeatCount` | `0` | Extra cycles after the first. Use `-1` to repeat forever. Must be `>= -1`. |
-| `reverses` | `false` | Whether alternate cycles play backwards. |
+| `reverses` | `false` | Whether every cycle also plays back to the start. |
 | `delayTime` | `0` | Seconds to wait before the first cycle starts. Must be `>= 0`. |
 
 Negative durations or delays, non-finite values, and repeat counts below `-1` raise an error.
@@ -56,7 +56,7 @@ Available easing styles are `Linear`, `Sine`, `Back`, `Quad`, `Quart`, `Quint`, 
 ### Create
 
 ```lua
-Create(instance: Instance, info: TweenInfo, goals: { [string]: number | UDim2 | Color3 }): Tween
+Create(instance: Instance, info: TweenInfo, goals: { [string]: number | boolean | Vector2 | Vector3 | CFrame | UDim2 | Color3 }): Tween
 ```
 
 Creates a tween for the listed properties. The goal table maps property names to target values, and the tween reads each property's value when you call `Create()` to use as the start. Later changes to those properties don't move the start point.
@@ -67,7 +67,7 @@ local tween = TweenService:Create(part, TweenInfo.new(2), {
 })
 ```
 
-Only `number`, `UDim2`, and `Color3` goals are supported, and each goal must match the type the property currently holds. Creating a tween raises an error when:
+Goals can be a `number`, `boolean`, `Vector2`, `Vector3`, `CFrame`, `UDim2`, or `Color3`. A boolean switches halfway. Each goal must match the type the property currently holds. Creating a tween raises an error when:
 
 - The first argument isn't an accessible `Instance`.
 - The goal table is empty.
@@ -154,7 +154,7 @@ Assigning `TimePosition` moves the tween's playback cursor, clamped to `>= 0`. T
 
 ## Repeat and reverse behavior
 
-`repeatCount` counts extra cycles, not total runs. `0` plays once; `2` plays three times. With `reverses` enabled, every second cycle runs backwards, so a value that eases out to its goal comes back in the next cycle. When the last cycle finishes, the tween applies the goal values and fires `Completed`.
+`repeatCount` counts extra cycles, not total runs. `0` plays once; `2` plays three times. With `reverses` enabled, each cycle runs to the goal and back, so it takes twice as long and ends at the start values. Without it, the tween ends at the goal values. Then `Completed` fires.
 
 With an infinite repeat count, the tween keeps cycling until you cancel it or the target is destroyed.
 

@@ -29,6 +29,12 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 	changed := false
 	defer {if changed {classes.Render_3D_Mark_Dirty()}}
 	players := cast(^Players)DataModel_Get_Service(service.data_model, "Players")
+	Moved_Part :: struct {
+		id:     u32,
+		before: Replication_Part_Values,
+	}
+	moved: [dynamic]Moved_Part
+	defer delete(moved)
 
 
 	DR_MAX_AGE :: f32(0.3)
@@ -71,6 +77,11 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 		latest := entity.samples[len(entity.samples) - 1]
 		if model != nil && !model.interpolation_enabled {
 			changed = changed || part.cframe != latest.frame
+			if part.anchored &&
+			   part.cframe != latest.frame &&
+			   replication_property_watched(entity.object) {
+				append(&moved, Moved_Part{entity.id, replication_part_values(part)})
+			}
 			part.cframe = latest.frame
 			part.position = datatypes.CFrame_Position(latest.frame)
 			classes.Render_Static_Part_Changed(part)
@@ -233,6 +244,11 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 			frame = datatypes.CFrame_Add_Vector3(frame, entity.render_correction)
 		}
 		changed = changed || part.cframe != frame
+		if part.anchored &&
+		   part.cframe != frame &&
+		   replication_property_watched(entity.object) {
+			append(&moved, Moved_Part{entity.id, replication_part_values(part)})
+		}
 		part.cframe = frame
 		part.position = datatypes.Vector3{part.cframe.x, part.cframe.y, part.cframe.z}
 		classes.Render_Static_Part_Changed(part)
@@ -242,5 +258,8 @@ replication_render_interpolated :: proc(service: ^ReplicatorService, delta_time:
 	characters := cast(^CharacterService)DataModel_Get_Service(service.data_model, "CharacterService")
 	if characters != nil && characters.joints.loose == .Remote {
 		Character_Joints_Step(characters, 0)
+	}
+	for item in moved {
+		replication_fire_part_changes(service, nil, item.id, item.before)
 	}
 }

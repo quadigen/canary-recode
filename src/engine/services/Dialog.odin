@@ -196,6 +196,21 @@ DialogService_PickFiles :: proc(
 	return vm.YieldThread(L)
 }
 
+DialogService_PickSaveFile :: proc(
+	L: ^vm.State,
+	service: ^DialogService,
+	default_location: string,
+) -> i32 {
+	window, location, ok := dialog_begin(L, service, default_location, "PickSaveFile")
+	if !ok {
+		return 0
+	}
+
+	sdl3.ShowSaveFileDialog(dialog_result_callback, service, window, nil, 0, location)
+
+	return vm.YieldThread(L)
+}
+
 dialog_service_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Context) {
 	service := cast(^DialogService)object
 
@@ -303,7 +318,7 @@ dialog_service_get :: proc(
 	key: string,
 ) -> bool {
 	switch key {
-	case "PickFolder", "PickFile", "PickFiles":
+	case "PickFolder", "PickFile", "PickFiles", "PickSaveFile":
 		if !vm.ThreadHasSecurityCapability(L, DIALOG_INTERNALS_CAPABILITY) {
 			return false
 		}
@@ -355,6 +370,14 @@ dialog_service_namecall :: proc(
 		}
 
 		return DialogService_PickFiles(L, service, vm.ArgOptionalString(L, 2, "")), true
+
+	case "PickSaveFile":
+		if !vm.ThreadHasSecurityCapability(L, DIALOG_INTERNALS_CAPABILITY) {
+			return vm.RaiseError(L, "DialogService:PickSaveFile() requires Internals capability"),
+				true
+		}
+
+		return DialogService_PickSaveFile(L, service, vm.ArgOptionalString(L, 2, "")), true
 	}
 
 	return 0, false

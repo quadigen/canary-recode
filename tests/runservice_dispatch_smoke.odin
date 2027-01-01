@@ -79,8 +79,8 @@ end)
 b=s:Connect(function(x) order ..= "B"; total+=x end)
 s:Once(function(x) order ..= "C"; total+=x*10 end)
 s:Fire(1)
-assert(order=="AABC",order)
-assert(total==11,total)
+assert(order=="AAC",order)
+assert(total==10,total)
 local large=Signal.new()
 local count=0
 for i=1,300 do large:Connect(function(x) count+=x end) end

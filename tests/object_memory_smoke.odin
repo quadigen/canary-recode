@@ -59,7 +59,7 @@ end)
 	for _ in 0 ..< 8 {services.Task_Scheduler_Step(scheduler, 0.05)}
 	ok, err = vm.Run(
 		&script_vm,
-		`assert(#order == 4 and order[1] == "delay" and order[2] == "defer" and order[3] == "wait" and order[4] == "nested", table.concat(order, ","))`,
+		`assert(#order == 4 and order[1] == "defer" and order[2] == "nested" and order[3] == "delay" and order[4] == "wait", table.concat(order, ","))`,
 		"object_memory_order",
 	)
 	if !ok {fmt.eprintln(err); delete(err); panic("scheduler failed")}

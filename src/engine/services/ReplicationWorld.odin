@@ -123,6 +123,8 @@ replication_entity_remove :: proc(service: ^ReplicatorService, id: u32) -> bool 
 		ordered_remove(&service.entity_list, index)
 		break
 	}
+	replication_release_parent(service, entity)
+	delete(entity.waiting_children)
 	delete(entity.recipients)
 	delete(entity.samples)
 	delete(entity.pose)
@@ -291,6 +293,9 @@ replication_schema :: proc(
 		   classes.Is_Class_A(descriptor.info, &classes.Part2D_Class) {continue}
 		if property == "ShaderCompiled" || property == "ShaderError" {continue}
 
+		if descriptor != nil &&
+		   classes.Audio_Class_Runtime_Property(descriptor.info, property) {continue}
+
 		if class_name == "Camera" &&
 		   (property == "ViewportSize" || property == "DiagonalFieldOfView") {continue}
 		// CameraSubject is per-client local state (bound to the local
@@ -400,6 +405,9 @@ replication_schema :: proc(
 	if class_name == "Path2D" {
 		append(&schema.properties, strings.clone(REPLICATION_PATH_POINTS))
 	}
+	if class_name == "Sound" || class_name == "AudioPlayer" {
+		append(&schema.properties, strings.clone(REPLICATION_PLAYBACK))
+	}
 	if len(schema.properties) == 0 {
 		delete(schema.class_name)
 		return nil
@@ -476,11 +484,16 @@ REPLICATION_WELD_POSE :: "WeldPose"
 // The control points of a Path2D are not a script property, so they travel as
 // the bytes of the point list.
 REPLICATION_PATH_POINTS :: "ControlPoints"
+// Where a sound plays from. It is sent again after a play, a stop or a seek.
+REPLICATION_PLAYBACK :: "Playback"
 
 replication_builtin_property :: proc(object: ^classes.Object, property: string) -> bool {
 	return(
 		object != nil &&
-		((classes.Is_A_Class(object, &classes.Attachment_Class) && property == "CFrame") ||
+		((property == "Name" &&
+						!classes.Is_A_Class(object, &classes.Part_Class) &&
+						!classes.Is_A(object, "Service")) ||
+				(classes.Is_A_Class(object, &classes.Attachment_Class) && property == "CFrame") ||
 				(object.class == &classes.WeldConstraint_Class &&
 						property == REPLICATION_WELD_POSE) ||
 				(object.class == &classes.BoneAttachment_Class && property == "BoneName") ||
@@ -828,6 +841,7 @@ replication_send_spawn :: proc(
 	service: ^ReplicatorService,
 	peer: ^Replication_Transport_Peer,
 	object: ^classes.Object,
+	moved: bool = false,
 ) -> bool {
 	id := replication_entity_id(service, object)
 	if id == 0 {return false}
@@ -846,6 +860,9 @@ replication_send_spawn :: proc(
 		if gui_owner != nil {
 			root_name = object.parent.name
 			owner_user_id = gui_owner.user_id
+		} else if player := replication_player_of_child(service, object); player != nil {
+			root_name = REPLICATION_PLAYERS_ROOT
+			owner_user_id = player.user_id
 		} else {
 			root_name = object.parent.name
 		}
@@ -855,9 +872,11 @@ replication_send_spawn :: proc(
 		owner_user_id = (cast(^classes.CharacterModel)object).owner_user_id
 	}
 	replication_put_u32(&bytes, owner_user_id)
+	append(&bytes, u8(moved))
 
 
 	if !replication_send(service, peer, 7, bytes[:]) {return false}
+	if moved {return true}
 	entity := replication_entity(service, object)
 	if entity != nil && entity.owner_id != 0 {
 		ownership: [dynamic]u8
@@ -1256,6 +1275,15 @@ replication_encode_pushed_property :: proc(
 		)
 	} else if object.class == &classes.Path2D_Class && property == REPLICATION_PATH_POINTS {
 		vm.PushBytes(L, slice.to_bytes(classes.Path2D_Control_Points(object)))
+	} else if property == REPLICATION_PLAYBACK {
+		playback, ok := classes.Audio_Playback_Of(object)
+		if !ok {return false}
+		state: [dynamic]u8
+		defer delete(state)
+		replication_put_f64(&state, playback.position)
+		append(&state, u8(playback.playing))
+		replication_put_u32(&state, playback.revision)
+		vm.PushBytes(L, state[:])
 	} else {
 		_ = vm.GetField(L, -1, property)
 	}
@@ -1378,7 +1406,10 @@ replication_send_property_batch :: proc(
 				&value,
 				property_peer,
 			) {continue}
-			for byte in value {hash = (hash ~ u64(byte)) * 1099511628211}
+			hashed := value[:]
+			// The position moves all the time, and only the revision after it says something changed.
+			if name == REPLICATION_PLAYBACK {hashed = value[len(value) - 4:]}
+			for byte in hashed {hash = (hash ~ u64(byte)) * 1099511628211}
 			append(&packet, 2)
 			replication_put_u32(&packet, item.id)
 			replication_put_u32(&packet, tick)
@@ -1473,6 +1504,7 @@ replication_scope :: proc(
 		if owner := replication_player_gui_owner(service, current); owner != nil {
 			return current != object, owner
 		}
+		if replication_player_of_child(service, current) != nil {return true, nil}
 		if current.parent == &service.data_model.object &&
 		   classes.Is_A(current, "Service") &&
 		   replication_root_allowed(current.name) {return true, nil}
@@ -1532,20 +1564,28 @@ replication_spawn_entity :: proc(
 		connection.known[item.id] = 1
 		return true
 	}
-	parent_key: u64
-	if replication_player_gui_owner(service, object.parent) != nil {
-		parent_key = u64(max(u32)) + 2
-	} else {
-		parent_id := replication_entity_id(service, object.parent)
-		if parent_id != 0 && connection.known[parent_id] == 0 {return false}
-		parent_key = u64(parent_id) + 1
-	}
+	parent_key := replication_parent_key(service, object)
 	if connection.known[item.id] == parent_key {return false}
+	if holder := replication_entity(service, object.parent); holder != nil {
+		// The parent goes first, so a peer never sees a loop of parents.
+		if connection.known[holder.id] != replication_parent_key(service, object.parent) {
+			_ = replication_spawn_entity(
+				service,
+				connection,
+				object.parent,
+				focus_x,
+				focus_y,
+				focus_z,
+				has_focus,
+			)
+		}
+		if connection.known[holder.id] == 0 {return false}
+	}
 	if connection.known[item.id] != 0 {
-		bytes: [dynamic]u8
-		replication_put_u32(&bytes, item.id)
-		_ = replication_send(service, connection.peer, 8, bytes[:])
-		delete(bytes)
+		if replication_send_spawn(service, connection.peer, object, moved = true) {
+			connection.known[item.id] = parent_key
+		}
+		return false
 	}
 	if !replication_send_custom_classes_for(service, connection, object) ||
 	   !replication_send_instance_mesh(service, connection, object) ||
@@ -1640,7 +1680,9 @@ replication_initialise_entity :: proc(
 	script := replication_peer_script(service, connection, item.object)
 	if script != nil {
 		if connection.script_send.id == item.id {
-			sent := replication_send_script_source(service, connection, item, script)
+			sent :=
+				replication_send_script_source(service, connection, item, script) &&
+				replication_send_ready(service, connection, item.id)
 			if sent {connection.initialized[item.id] = true}
 			return sent
 		}
@@ -1709,6 +1751,7 @@ replication_initialise_entity :: proc(
 		sent = ownership_sent && sent
 		delete(ownership_bytes)
 	}
+	if sent {sent = replication_send_ready(service, connection, item.id)}
 	if sent {connection.initialized[item.id] = true}
 	replication_send_character_ack(service, connection, item.object)
 	return sent
@@ -1862,12 +1905,15 @@ replication_sync :: proc(service: ^ReplicatorService) {
 	service.property_serial += 1
 	service.terrain_sync_due = service.terrain_sync_tick % 2 == 0
 	if service.mode != .Server || service.data_model == nil {return}
+	service.sync_active = true
+	defer service.sync_active = false
 
 
 	service.tick = u32(f64(service.clock) * f64(service.snapshot_rate))
 	for root_name in REPLICATION_ROOT_NAMES {
 		replication_sync_tree(service, DataModel_Get_Service(service.data_model, root_name))
 	}
+	replication_sync_player_children(service)
 	for &connection in service.peers {
 		if connection.player == nil || connection.player.destroyed {continue}
 		gui := classes.Find_First_Child_Of_Class(&connection.player.object, "PlayerGui")

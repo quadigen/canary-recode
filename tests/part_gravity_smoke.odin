@@ -53,8 +53,8 @@ clone:Destroy()
 assert(not pcall(function() side.Gravity = Vector3.new(math.huge, 0, 0) end))
 assert(side.Gravity == Vector3.new(60, 0, 30))
 assert(not pcall(function() side.Gravity = 123 end))
--- The non-part solver setting must not affect rigid part gravity.
-game:GetService("Physics").Gravity = 0
+-- Parts that set no Gravity follow the world, the others keep their own.
+workspace.Gravity = 98.1
 `,
 	)
 	physics := cast(^services.Physics)services.Ensure_Service(&env.services, "Physics")
@@ -62,7 +62,7 @@ game:GetService("Physics").Gravity = 0
 	run(
 		&v,
 		`
-assert(down.AssemblyLinearVelocity.Y < -90)
+assert(down.AssemblyLinearVelocity.Y < -45 and down.AssemblyLinearVelocity.Y > -52)
 assert(up.AssemblyLinearVelocity.Y > 27)
 assert(side.AssemblyLinearVelocity.X > 27 and side.AssemblyLinearVelocity.Z > 13)
 assert(math.abs(side.AssemblyLinearVelocity.Y) < 0.001)
@@ -73,7 +73,7 @@ assert(fixed.Position == Vector3.new(120, 100, 0))
 local previous = side.AssemblyLinearVelocity
 side.Gravity = Vector3.new(-60, 0, 0)
 assert(side.AssemblyLinearVelocity == previous)
-game:GetService("Physics").Gravity = 100
+workspace.Gravity = 100
 `,
 	)
 	for _ in 0 ..< 30 {services.Physics_Step(physics, 1.0 / 60.0)}

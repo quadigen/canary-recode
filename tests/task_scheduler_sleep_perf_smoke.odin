@@ -62,14 +62,14 @@ task.cancel(c)
 	)
 	assert(len(scheduler.tasks) == 12003)
 	services.Task_Scheduler_Step(scheduler, 0.0625)
-	run(&v, `assert(#order==0)`)
+	run(&v, `assert(table.concat(order,",")=="defer,nested",table.concat(order,","))`)
 	services.Task_Scheduler_Step(scheduler, 0.0625)
-	run(&v, `assert(table.concat(order,",")=="delay,defer,wait",table.concat(order,","))`)
+	run(&v, `assert(table.concat(order,",")=="defer,nested,delay,wait",table.concat(order,","))`)
 	services.Task_Scheduler_Step(scheduler, 0.0625)
 	services.Task_Scheduler_Step(scheduler, 0.0625)
 	run(
 		&v,
-		`assert(table.concat(order,",")=="delay,defer,wait,nested"); game:GetService("TaskScheduler"):CancelAll()`,
+		`assert(table.concat(order,",")=="defer,nested,delay,wait"); game:GetService("TaskScheduler"):CancelAll()`,
 	)
 	assert(len(scheduler.tasks) == 0)
 	run(&v, `task.delay(0,function() table.insert(order,"reset") end)`)

@@ -134,7 +134,7 @@ gui = player.PlayerGui
 local other = players.Other.PlayerGui
 assert(gui == player:FindFirstChild("PlayerGui") and gui.Parent == player)
 assert(gui.Hud ~= game.StarterGui.Hud and gui.Hud ~= other.Hud)
-assert(gui.Hud.Panel ~= game.StarterGui.Hud.Panel and gui.Unclonable == nil)
+assert(gui.Hud.Panel ~= game.StarterGui.Hud.Panel and gui:FindFirstChild("Unclonable") == nil)
 assert(gui.Hud.ResetOnSpawn == false and gui.ResetHud.ResetOnSpawn)
 gui.Hud.Panel.Position = UDim2.fromOffset(40, 0)
 other.Hud.Panel.Position = UDim2.fromOffset(100, 0)

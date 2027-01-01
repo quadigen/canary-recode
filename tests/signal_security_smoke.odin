@@ -29,14 +29,20 @@ main :: proc() {
 	environment: engine_runtime.Environment
 	engine_runtime.Environment_Init(&environment, &script_vm, &renderer_object)
 
-	// Normal scripts have no internal capability and cannot mutate Signals.
+	// Normal scripts can fire signals they make, but not the engine's.
 	run_user_script(
 		&script_vm,
 		`
 local current = SecurityCapabilities.fromCurrent()
 assert(not current:Contains(Enum.SecurityCapability.RunClientScript))
 
-signal = Signal.new()
+local own = Signal.new()
+local received
+own:Connect(function(value) received = value end)
+own:Fire("own")
+assert(received == "own")
+
+signal = workspace.ChildAdded
 normalCallbackRan = false
 normalCallbackCouldFire = nil
 

@@ -23,6 +23,7 @@ MessageBoxFlag :: sdl.MessageBoxFlag
 DialogFileCallback :: sdl.DialogFileCallback
 ShowOpenFolderDialog :: sdl.ShowOpenFolderDialog
 ShowOpenFileDialog :: sdl.ShowOpenFileDialog
+ShowSaveFileDialog :: sdl.ShowSaveFileDialog
 
 INIT_VIDEO :: sdl.INIT_VIDEO
 INIT_EVENTS :: sdl.INIT_EVENTS

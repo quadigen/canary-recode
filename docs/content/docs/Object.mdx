@@ -76,14 +76,14 @@ An object isn't considered its own ancestor or descendant. `GetFullName()` is us
 | `FindFirstChildOfClass(className: string): Object?` | Finds the first direct child whose class matches or inherits from the requested class. |
 | `FindFirstChildWhichIsA(className: string, recursive: boolean?): Object?` | Finds a child by class or inheritance, optionally searching descendants. |
 | `FindFirstAncestor(name: string): Object?` | Searches upward for the nearest ancestor with the given name. |
-| `FindFirstAncestorOfClass(className: string): Object?` | Searches upward for an ancestor whose class matches or inherits from the requested class. |
-| `FindFirstAncestorWhichIsA(className: string): Object?` | Searches upward for an ancestor with exactly the requested class name currently. |
-| `WaitForChild(name: string, timeout: number?): Object?` | Checks for a direct child by name. See the limitation below. |
-| `WaitForChildOfClass(className: string, timeout: number?): Object?` | Checks for a direct child by class or inheritance. See the limitation below. |
+| `FindFirstAncestorOfClass(className: string): Object?` | Searches upward for an ancestor with exactly the requested class name. |
+| `FindFirstAncestorWhichIsA(className: string): Object?` | Searches upward for an ancestor whose class matches or inherits from the requested class. |
+| `WaitForChild(name: string, timeout: number?): Object?` | Returns a direct child by name, and waits for it if it isn't there yet. |
+| `WaitForChildOfClass(className: string, timeout: number?): Object?` | Returns a direct child by class or inheritance, and waits for it if it isn't there yet. |
 
-Searches return `nil` when no matching accessible object can be returned. Recursive searches default to `false` and check direct children first. The current `OfClass` and `WhichIsA` behavior is not interchangeable for ancestor searches.
+Searches return `nil` when no matching accessible object can be returned. Recursive searches default to `false` and check direct children first. For ancestors, `OfClass` needs the exact class name and `WhichIsA` also accepts a parent class.
 
-Both `WaitForChild` methods default to a timeout of `10`, but currently poll without yielding or measuring real elapsed time. They can return immediately or consume CPU instead of waiting for future children. Don't rely on them to synchronize asynchronous creation; observe `ChildAdded` instead.
+Both `WaitForChild` methods return the child right away when it exists. Otherwise they yield the calling thread until the child is added or the timeout runs out, and then return `nil`. The timeout defaults to `10` seconds; pass `math.huge` to wait without a limit. They can only wait in a thread that can yield.
 
 ### Lifecycle
 

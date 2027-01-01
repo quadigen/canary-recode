@@ -102,6 +102,8 @@ AudioInstance :: struct {
 	access_list:       [dynamic]i64,
 	chain:             Audio_Chain_Signature,
 	entry:             ^audio.Node,
+	playback_revision: u32,
+	playback_received: u32,
 }
 
 Wire_Class := Class_Info {
@@ -316,7 +318,6 @@ audio_instance_construct_with_spec :: proc(
 	return &a.object
 }
 
-@(private = "file")
 audio_instance_bind :: proc(a: ^AudioInstance) -> bool {
 	if a.spec != nil {return true}
 	spec := audio_spec_of(&a.object)
@@ -630,7 +631,6 @@ audio_instance_set :: proc(
 			a.refs[index] = target
 		}
 		audio_instance_after_set(a, key)
-		Object_Fire_Property_Changed(object, key, L)
 		return true
 	}
 
@@ -646,7 +646,6 @@ audio_instance_set :: proc(
 			a.asset = path
 			audio_player_unload(a)
 			if audio_instance_bool(a, "AutoLoad") {audio_player_load(a)}
-			Object_Fire_Property_Changed(object, key, L)
 			return true
 		}
 	case .Emitter, .Listener:
@@ -654,7 +653,6 @@ audio_instance_set :: proc(
 			replacement := strings.clone(vm.ArgString(L, value_index))
 			delete(a.interaction_group)
 			a.interaction_group = replacement
-			Object_Fire_Property_Changed(object, key, L)
 			return true
 		}
 	}
@@ -670,6 +668,7 @@ audio_instance_after_set :: proc(a: ^AudioInstance, key: string) {
 		case "PlaybackSpeed":
 			audio.set_pitch(&a.sound, f32(max(audio_instance_value(a, "PlaybackSpeed"), 0.01)))
 		case "TimePosition":
+			a.playback_revision += 1
 			if audio.is_loaded(&a.sound) {
 				_ = audio.seek_seconds(&a.sound, audio_instance_value(a, "TimePosition"))
 				a.last_cursor = audio_instance_value(a, "TimePosition")
@@ -857,12 +856,14 @@ audio_player_play :: proc(a: ^AudioInstance) {
 	}
 	if audio.at_end(&a.sound) {_ = audio.seek_seconds(&a.sound, 0)}
 	if audio.play(&a.sound) {
+		a.playback_revision += 1
 		a.playing = true
 		a.last_cursor = audio.get_cursor_seconds(&a.sound)
 	}
 }
 
 audio_player_stop :: proc(a: ^AudioInstance) {
+	a.playback_revision += 1
 	if audio.is_loaded(&a.sound) {
 		_ = audio.pause(&a.sound)
 	}

@@ -353,6 +353,7 @@ remote_call_dispatch :: proc(
 			switch replicator.mode {
 			case .Server:
 				peer, _ := remote_find_player_peer(replicator, target)
+				remote_prepare_instances(replicator, L, instance, first_arg, top, peer)
 				bytes: [dynamic]u8
 				defer delete(bytes)
 				if !remote_encode_args(
@@ -487,6 +488,7 @@ remote_call_dispatch :: proc(
 			switch replicator.mode {
 			case .Server:
 				peer, _ := remote_find_player_peer(replicator, target)
+				remote_prepare_instances(replicator, L, instance, first_arg, top, peer)
 				bytes: [dynamic]u8
 				defer delete(bytes)
 				if !remote_encode_args(
@@ -654,6 +656,7 @@ remote_invoke_done :: proc(ctx: rawptr, L: ^vm.State, first, count: int, err: st
 	defer delete(results)
 	if count > 0 {
 		capabilities := remote_common_capabilities(service, call.peer)
+		remote_prepare_instances(service, L, nil, first, first + count - 1, call.peer)
 		if !remote_encode_args(L, first, first + count - 1, &results, capabilities) {
 			_ = remote_send_invoke_error(
 				service,

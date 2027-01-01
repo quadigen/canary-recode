@@ -7,9 +7,11 @@ import enums "../enum"
 import signals "../signals"
 import vm "../vm"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 
 CHANGE_HISTORY_MAX_WAYPOINTS :: 256
+CHANGE_HISTORY_INTERNALS_CAPABILITY :: datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS
 
 ChangeHistoryService_Class := classes.Class_Info {
 	name   = "ChangeHistoryService",
@@ -134,6 +136,16 @@ change_history_signal_active :: proc(signal: ^signals.Signal) -> bool {
 	)
 }
 
+// Undo puts a deleted object back where it was among its parent's children.
+change_history_set_child_index :: proc(child: ^classes.Object, index: int) {
+	if child.parent == nil {return}
+	siblings := &child.parent.children
+	current, found := slice.linear_search(siblings[:], child)
+	if !found {return}
+	ordered_remove(siblings, current)
+	inject_at(siblings, clamp(index - 1, 0, len(siblings)), child)
+}
+
 change_history_push_optional_string :: proc(L: ^vm.State, value: string) {
 	if value == "" {
 		vm.PushNil(L)
@@ -186,6 +198,9 @@ changehistory_get :: proc(
 	     "TryBeginRecording",
 	     "FinishRecording",
 	     "IsRecordingInProgress":
+		vm.PushUserdataMethod(L, key)
+	case "SetChildIndex":
+		if !vm.ThreadHasSecurityCapability(L, CHANGE_HISTORY_INTERNALS_CAPABILITY) {return false}
 		vm.PushUserdataMethod(L, key)
 	case:
 		return false
@@ -359,6 +374,20 @@ changehistory_namecall :: proc(
 		if fire {
 			signals.Fire(L, service.on_recording_finished, 5)
 		}
+		return 0, true
+
+	case "SetChildIndex":
+		if !vm.ThreadHasSecurityCapability(L, CHANGE_HISTORY_INTERNALS_CAPABILITY) {
+			return vm.RaiseError(
+				L,
+				"ChangeHistoryService:SetChildIndex() requires Internals capability",
+			), true
+		}
+		child := classes.object_from_argument(L, 2)
+		if child == nil {
+			return vm.RaiseError(L, "ChangeHistoryService:SetChildIndex expects an Instance"), true
+		}
+		change_history_set_child_index(child, int(vm.ArgNumber(L, 3)))
 		return 0, true
 
 	case "IsRecordingInProgress":

@@ -82,6 +82,7 @@ Not every property or instance type is eligible for replication. Where you paren
 | `Lighting` and `SoundService` | Supported environment and audio objects. |
 | `StarterGui`, `StarterPack`, and `StarterPlayer` | Supported templates and player configuration. |
 | `PlayerGui` | Server-authored descendants are sent to their owning player when supported by the connection. |
+| `Player` | Other children, such as a `leaderstats` folder, go to every client. `Backpack` and `StarterGear` go to their owner. |
 | `ServerStorage` and `ServerScriptService` | Server-only objects and code. |
 
 A server-side change to a replicated object can reach eligible clients without a remote event. For example, a server script can create a part:
@@ -95,7 +96,7 @@ part.Position = Vector3.new(0, 4, 0)
 part.Parent = workspace
 ```
 
-Clients receive their own representation of the part. Creating or editing an ordinary instance on a client doesn't automatically make that change authoritative on the server.
+Clients receive their own representation of the part. It gets its first values and attributes before it is parented, so a `ChildAdded` handler can read them. Moving an instance to another parent keeps the same object on the client. Creating or editing an ordinary instance on a client doesn't automatically make that change authoritative on the server.
 
 ## Control replication visibility
 

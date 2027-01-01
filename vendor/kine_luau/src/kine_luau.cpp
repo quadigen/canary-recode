@@ -268,6 +268,14 @@ int kine_lua_costatus(
 {
     return lua_costatus(L, co);
 }
+
+int kine_lua_status(
+    lua_State* L
+)
+{
+    return lua_status(L);
+}
+
 int kine_lua_error(lua_State* L)
 
 {

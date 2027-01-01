@@ -31,7 +31,7 @@ end)
 b=s:Connect(function() order ..= "B" end)
 local once=s:Once(function() order ..= "C" end)
 s:Fire(1)
-assert(order=="AABC",order)
+assert(order=="AAC",order)
 assert(not once.Connected and not b.Connected)
 local large=Signal.new()
 local total=0

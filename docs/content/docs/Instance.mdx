@@ -77,10 +77,10 @@ The following methods are available through the common object API. Searches retu
 | `FindFirstChildOfClass(className: string): Object?` | Finds a direct child by class or inheritance. |
 | `FindFirstChildWhichIsA(className: string, recursive: boolean?): Object?` | Finds a child by class or inheritance, optionally searching deeper. |
 | `FindFirstAncestor(name: string): Object?` | Finds the nearest ancestor with a matching name. |
-| `FindFirstAncestorOfClass(className: string): Object?` | Finds an ancestor by class or inheritance. |
-| `FindFirstAncestorWhichIsA(className: string): Object?` | Currently finds an ancestor by exact class name. |
-| `WaitForChild(name: string, timeout: number?): Object?` | Looks for a direct child by name; currently does not yield. |
-| `WaitForChildOfClass(className: string, timeout: number?): Object?` | Looks for a direct child by class or inheritance; currently does not yield. |
+| `FindFirstAncestorOfClass(className: string): Object?` | Finds an ancestor with exactly this class name. |
+| `FindFirstAncestorWhichIsA(className: string): Object?` | Finds an ancestor by class or inheritance. |
+| `WaitForChild(name: string, timeout: number?): Object?` | Returns a direct child by name, and yields until it exists. |
+| `WaitForChildOfClass(className: string, timeout: number?): Object?` | Returns a direct child by class or inheritance, and yields until it exists. |
 | `GetChildren(): {Object}` | Returns a new array of accessible direct children. |
 | `GetDescendants(): {Object}` | Returns a new array of accessible descendants, including nested children. |
 | `GetFullName(): string` | Returns a dot-separated path of names. |
@@ -99,7 +99,7 @@ local function showAllGuiObjects(container)
 end
 ```
 
-`WaitForChild()` and `WaitForChildOfClass()` have a default timeout argument of `10`, but these methods don't actually wait for elapsed time or yield to other scripts. For objects created later, prefer `ChildAdded` instead.
+`WaitForChild()` and `WaitForChildOfClass()` yield until the child exists or the timeout, `10` seconds by default, runs out. They return `nil` after a timeout. Pass `math.huge` to wait without a limit.
 
 ### Clone
 

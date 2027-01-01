@@ -3,6 +3,7 @@ package main
 import engine_runtime "../src/engine/runtime"
 import vm "../src/engine/vm"
 import "core:fmt"
+import "core:time"
 
 DOOR_SCHEMA :: `
 local function schema(methods)
@@ -41,6 +42,7 @@ step_pair :: proc(
 	for _ in 0 ..< frames {
 		engine_runtime.Environment_Render_Step(server, server_vm, 1.0 / 60.0)
 		engine_runtime.Environment_Render_Step(client, client_vm, 1.0 / 60.0)
+		time.sleep(3 * time.Millisecond)
 	}
 }
 
@@ -151,7 +153,7 @@ local old = workspace:FindFirstChild("Lamp")
 assert(old and old.ClassName == "Folder", "converted instances replicate as the base class")
 local fresh = workspace:FindFirstChild("FreshLamp")
 assert(fresh and fresh.ClassName == "Lamp" and fresh.Watts == 75, "a redefined class reaches the client with its new schema")
-assert(fresh.Lit == nil, "the old schema is gone on the client")
+assert(not pcall(function() return fresh.Lit end), "the old schema is gone on the client")
 `,
 		"custom_client_undefine",
 	)

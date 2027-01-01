@@ -6,7 +6,13 @@ import "core:compress/lz4"
 REPLICATION_JOIN_BATCH_MAX :: 12 * 1024
 
 replication_join_batch_kind :: proc(kind: u8) -> bool {
-	return kind == 5 || kind == 7 || kind == 8 || kind == Replication_Kind_Metadata
+	return(
+		kind == 5 ||
+		kind == 7 ||
+		kind == 8 ||
+		kind == Replication_Kind_Metadata ||
+		kind == Replication_Kind_Instance_Ready \
+	)
 }
 
 replication_flush_join_batch :: proc(

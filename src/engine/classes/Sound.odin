@@ -55,6 +55,8 @@ Sound :: struct {
 	meter_routed:             bool,
 	chain:                    Audio_Chain_Signature,
 	spatial_gain:             f64,
+	playback_revision:        u32,
+	playback_received:        u32,
 }
 
 
@@ -246,6 +248,7 @@ Sound_update :: proc(object: ^Object, ctx: ^Class_Step_Context) {
 }
 
 Sound_Play :: proc(sound: ^Sound) -> bool {
+	sound.playback_revision += 1
 	was_playing := sound.is_playing && audio.is_playing(&sound.sound)
 	if sound.content.object_kind == 2 &&
 	   sound.sound_path == "" &&
@@ -288,6 +291,7 @@ Sound_Pause :: proc(sound: ^Sound) {
 		return
 	}
 
+	sound.playback_revision += 1
 	audio.pause(&sound.sound)
 	sound.is_playing = false
 	sound.is_paused = true
@@ -302,6 +306,7 @@ Sound_Resume :: proc(sound: ^Sound) {
 	}
 
 	if !audio.play(&sound.sound) {return}
+	sound.playback_revision += 1
 	sound.is_playing = true
 	sound.is_paused = false
 	sound.playing = true
@@ -311,6 +316,7 @@ Sound_Resume :: proc(sound: ^Sound) {
 }
 
 Sound_Stop :: proc(sound: ^Sound) {
+	sound.playback_revision += 1
 	was_started := sound.has_started
 	if audio.is_loaded(&sound.sound) {
 		audio.stop_sound(&sound.sound)
@@ -570,6 +576,7 @@ Sound_set :: proc(
 	case "TimePosition":
 		position := vm.ArgNumber(L, value_index)
 		if math.is_nan(position) || math.is_inf(position) {return true}
+		sound.playback_revision += 1
 		sound.time_position = max(0, position)
 		sound.cursor_valid = false
 		if sound.editable_sample_rate > 0 && audio.is_loaded(&sound.sound) {

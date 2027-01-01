@@ -150,7 +150,7 @@ A cloned part copies its gravity, size, shape, color, transparency, material, va
 ## Notes
 
 - `Gravity` is independent of other parts and of `Physics.Gravity`. Use a zero vector for weightlessness, positive Y for upward gravity, or X/Z for sideways gravity. `PhysicsModel.GravityScale` multiplies the vector. Anchored parts retain the value without moving.
-- `CollisionGroup` only matters if collision groups are configured; the string itself doesn't create the group.
+- `CollisionGroup` only matters if collision groups are configured; the string itself doesn't create the group. A name that isn't registered logs a warning, and the part uses `Default` until it is.
 - Changing `Size` or `Shape` rebuilds the part's collision geometry, so avoid doing it every frame.
 - Pivot-style movement of a whole assembly belongs on `Model`, not on individual parts.
 

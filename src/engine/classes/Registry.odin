@@ -670,7 +670,18 @@ descriptor_script_set :: proc(
 	key: string,
 	value_index: int,
 ) -> bool {
-	return descriptor_write(L, value, ctx, key, value_index, true)
+	if descriptor_write(L, value, ctx, key, value_index, true) {return true}
+	object := cast(^Object)value
+	top := vm.StackTop(L)
+	known := descriptor_read(L, value, ctx, key, true)
+	vm.SetStackTop(L, top)
+	problem := "%s is not a valid member of %s %q"
+	if known {problem = "%s cannot be set on %s %q"}
+	_ = vm.RaiseError(
+		L,
+		fmt.tprintf(problem, key, Get_Class_Name(object), Get_Full_Name(object)),
+	)
+	return true
 }
 
 descriptor_write :: proc(

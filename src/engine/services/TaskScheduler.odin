@@ -300,6 +300,19 @@ task_scheduler_namecall :: proc(
 task_scheduler_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {
 	scheduler := cast(^TaskScheduler)object
 	cancel_all_tasks(scheduler)
+	for waiter in scheduler.instance_waiters {
+		if scheduler.L != nil && !vm.Is_Closing() {
+			vm.ReleaseThread(waiter.thread, waiter.thread_ref)
+		}
+	}
+	clear(&scheduler.instance_waiters)
+	for waiter in scheduler.child_waiters {
+		delete(waiter.target)
+		if scheduler.L != nil && !vm.Is_Closing() {
+			vm.ReleaseThread(waiter.thread, waiter.thread_ref)
+		}
+	}
+	clear(&scheduler.child_waiters)
 	Actor_Runtime_Destroy(&scheduler.actors)
 	if registry := object.signal_registry;
 	   registry != nil && registry.require_retry_ctx == scheduler {
@@ -320,18 +333,7 @@ task_scheduler_destroy :: proc(object: ^classes.Object, renderer: ^classes.Rende
 			registry.wait_for_child_ctx = nil
 		}
 	}
-	for waiter in scheduler.instance_waiters {
-		if scheduler.L != nil && !vm.Is_Closing() {
-			vm.ReleaseThread(waiter.thread, waiter.thread_ref)
-		}
-	}
 	delete(scheduler.instance_waiters)
-	for waiter in scheduler.child_waiters {
-		delete(waiter.target)
-		if scheduler.L != nil && !vm.Is_Closing() {
-			vm.ReleaseThread(waiter.thread, waiter.thread_ref)
-		}
-	}
 	delete(scheduler.child_waiters)
 	delete(scheduler.tasks)
 	delete(scheduler.ready_scratch)
