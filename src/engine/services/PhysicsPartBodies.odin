@@ -60,6 +60,48 @@ physics_hook_remote_velocity :: proc(
 	return
 }
 
+physics_hook_pending :: proc(
+	ctx: rawptr,
+	object: ^classes.Object,
+) -> ^classes.Part_Pending_Motion {
+	if object == nil ||
+	   object.destroyed ||
+	   !classes.Is_A_Class(object, &classes.Part_Class) {return nil}
+	part := cast(^classes.Part)object
+	if part.material == .Water {return nil}
+	physics := physics_hook_service(ctx)
+	if physics == nil {return nil}
+	index := physics_find_body_index(physics, object)
+	if index >= 0 {
+		body := &physics.bodies[index]
+		if body.remote || body.motion_properties != nil || part.anchored {return nil}
+	}
+	return &part.pending_motion
+}
+
+physics_forget_pending_part :: proc(service: ^Physics, part: ^classes.Part) {
+	for index := len(service.pending_parts) - 1; index >= 0; index -= 1 {
+		if service.pending_parts[index] == part {unordered_remove(&service.pending_parts, index)}
+	}
+}
+
+physics_apply_pending_motion :: proc(service: ^Physics) {
+	if len(service.pending_parts) == 0 {return}
+	ctx := service.data_model != nil ? rawptr(service.data_model.registry) : nil
+	for part in service.pending_parts {
+		motion := part.pending_motion
+		part.pending_motion = {}
+		if ctx == nil || part.anchored || physics_hook_pending(ctx, &part.object) != nil {continue}
+		if motion.set_linear {physics_hook_set_linear_velocity(ctx, &part.object, motion.linear)}
+		if motion.set_angular {physics_hook_set_angular_velocity(ctx, &part.object, motion.angular)}
+		if motion.impulse != {} {_ = physics_hook_apply_impulse(ctx, &part.object, motion.impulse)}
+		if motion.angular_impulse != {} {
+			_ = physics_hook_apply_angular_impulse(ctx, &part.object, motion.angular_impulse)
+		}
+	}
+	clear(&service.pending_parts)
+}
+
 physics_hook_get_linear_velocity :: proc(
 	ctx: rawptr,
 	object: ^classes.Object,
@@ -79,6 +121,9 @@ physics_hook_get_linear_velocity :: proc(
 				&velocity,
 			)
 		return velocity, ok
+	}
+	if pending := physics_hook_pending(ctx, object); pending != nil && pending.set_linear {
+		return pending.linear, true
 	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {
@@ -108,6 +153,13 @@ physics_hook_set_linear_velocity :: proc(
 			handle,
 			&velocity,
 		)
+		return
+	}
+	if pending := physics_hook_pending(ctx, object); pending != nil {
+		pending.waiting = true
+		pending.set_linear = true
+		pending.linear = value
+		pending.impulse = {}
 		return
 	}
 	physics, body := physics_hook_body(ctx, object)
@@ -196,6 +248,9 @@ physics_hook_get_angular_velocity :: proc(
 			)
 		return velocity, ok
 	}
+	if pending := physics_hook_pending(ctx, object); pending != nil && pending.set_angular {
+		return pending.angular, true
+	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {
 		_, angular, ok := physics_hook_remote_velocity(ctx, object)
@@ -226,6 +281,13 @@ physics_hook_set_angular_velocity :: proc(
 		)
 		return
 	}
+	if pending := physics_hook_pending(ctx, object); pending != nil {
+		pending.waiting = true
+		pending.set_angular = true
+		pending.angular = value
+		pending.angular_impulse = {}
+		return
+	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {return}
 	velocity := kineffi.JPH_Vec3{f32(value.x), f32(value.y), f32(value.z)}
@@ -251,6 +313,11 @@ physics_hook_apply_impulse :: proc(
 			handle != 0 &&
 			backend.apply_impulse(backend.backend_context, backend.user_data, handle, &value) \
 		)
+	}
+	if pending := physics_hook_pending(ctx, object); pending != nil {
+		pending.waiting = true
+		pending.impulse = datatypes.Vec3_Add(pending.impulse, impulse)
+		return true
 	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil {return false}
@@ -280,6 +347,11 @@ physics_hook_apply_angular_impulse :: proc(
 				&value,
 			) \
 		)
+	}
+	if pending := physics_hook_pending(ctx, object); pending != nil {
+		pending.waiting = true
+		pending.angular_impulse = datatypes.Vec3_Add(pending.angular_impulse, impulse)
+		return true
 	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil ||
@@ -314,6 +386,17 @@ physics_hook_apply_impulse_at_position :: proc(
 				&position_value,
 			) \
 		)
+	}
+	if pending := physics_hook_pending(ctx, object); pending != nil {
+		part := cast(^classes.Part)object
+		arm := datatypes.Vec3_Subtract(position, part.position)
+		pending.waiting = true
+		pending.impulse = datatypes.Vec3_Add(pending.impulse, impulse)
+		pending.angular_impulse = datatypes.Vec3_Add(
+			pending.angular_impulse,
+			datatypes.Vec3_Cross(arm, impulse),
+		)
+		return true
 	}
 	physics, body := physics_hook_body(ctx, object)
 	if physics == nil ||

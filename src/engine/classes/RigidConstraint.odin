@@ -31,6 +31,7 @@ RigidConstraint_release :: proc(rc: ^RigidConstraint) {
 	if rc == nil {return}
 	if rc.joint != nil {
 		if rc.system != nil {
+			Joint_Wake_Bodies(rc.system, rc.frames[0].body, rc.frames[1].body)
 			kineffi.JPH_PhysicsSystem_RemoveConstraint(rc.system, rc.joint)
 		}
 		kineffi.JPH_Constraint_Destroy(rc.joint)

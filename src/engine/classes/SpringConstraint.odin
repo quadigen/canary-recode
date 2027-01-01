@@ -60,6 +60,7 @@ SpringConstraint_construct :: proc(renderer: ^Renderer_Object, data_model: rawpt
 
 SpringConstraint_release :: proc(spring: ^SpringConstraint) {
 	if spring.joint != nil {
+		Joint_Wake_Bodies(spring.system, spring.frames[0].body, spring.frames[1].body)
 		kineffi.JPH_PhysicsSystem_RemoveConstraint(spring.system, spring.joint)
 		kineffi.JPH_Constraint_Destroy(spring.joint)
 		spring.joint = nil

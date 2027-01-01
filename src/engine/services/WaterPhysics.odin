@@ -690,7 +690,7 @@ physics_apply_displacement :: proc(
 	if fraction <= 0 {return}
 
 	displaced_mass := density * volume * fraction
-	gravity := physics_part_gravity(cast(^classes.Part)body.object)
+	gravity := physics_part_gravity(physics, cast(^classes.Part)body.object)
 	force := k.JPH_Vec3 {
 		-f32(gravity.x) * displaced_mass,
 		-f32(gravity.y) * displaced_mass,

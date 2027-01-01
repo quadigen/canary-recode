@@ -3,6 +3,7 @@ package services
 
 import ffi "../bindings"
 import jolt "../physics"
+import "core:fmt"
 import "core:strings"
 
 import classes "../classes"
@@ -28,6 +29,7 @@ physics_service_construct :: proc(
 	service := new(PhysicsService)
 	service.service = Service_Init(&PhysicsService_Class, "PhysicsService", data_model)
 	service.collision_groups[0] = strings.clone("Default")
+	classes.Warn_Collision_Group = physics_service_warn_collision_group
 	return &service.object
 }
 
@@ -39,6 +41,20 @@ physics_service_group_id :: proc(service: ^PhysicsService, name: string) -> int 
 
 physics_service_has_group :: proc(service: ^PhysicsService, name: string) -> bool {
 	return physics_service_group_id(service, name) >= 0
+}
+
+physics_service_warn_collision_group :: proc(part: ^classes.Object, group: string) {
+	if part == nil || part.signal_registry == nil || part.signal_registry.data_model == nil {return}
+	model := cast(^DataModel)part.signal_registry.data_model
+	groups := physics_service_groups_for(model)
+	if groups == nil || physics_service_has_group(groups, group) {return}
+	log := cast(^LogService)DataModel_Get_Service(model, "LogService")
+	message := fmt.tprintf(
+		"CollisionGroup %q is not registered, so %s uses Default until PhysicsService:RegisterCollisionGroup is called",
+		group,
+		classes.Get_Full_Name(part),
+	)
+	if log == nil {fmt.eprintln(message)} else {log_service_write(log, message, "warn")}
 }
 
 physics_service_groups_for :: proc(model: ^DataModel) -> ^PhysicsService {

@@ -29,6 +29,9 @@ for tool in odin emcc em++ emcmake em-config embuilder cmake ninja npm python3; 
   fi
 done
 
+llvm_root="$(em-config LLVM_ROOT)"
+if [[ -x "$llvm_root/wasm-ld" ]]; then export PATH="$llvm_root:$PATH"; fi
+
 odin_root="$(odin root)"
 runtime="$odin_root/core/sys/wasm/js/odin.js"
 if [[ ! -f "$runtime" ]]; then echo "Odin JS runtime not found: $runtime" >&2; exit 1; fi
@@ -44,7 +47,7 @@ for dep in jolt vhacd recastnavigation; do
   fi
 done
 emcmake cmake -S "$repo/cmake/web-native" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cmake_args[@]}"
-cmake --build "$native" --config Release --parallel "${KINE_WEB_JOBS:-4}" --target kine_luau JoltWrapper RecastWrapper
+cmake --build "$native" --config Release --parallel "${KINE_WEB_JOBS:-4}" --target kine_luau JoltWrapper RecastWrapper libzstd_static
 
 emcc -r -Wl,--whole-archive "$lib/libkine_luau.a" -Wl,--no-whole-archive \
   "$native/luau/libLuau.VM.a" "$native/luau/libLuau.Compiler.a" \
@@ -54,6 +57,8 @@ emcc -r -Wl,--whole-archive "$lib/libJoltWrapper.a" -Wl,--no-whole-archive \
   "$lib/libJolt.a" -o "$lib/kine_jolt_web.o"
 emcc -r -Wl,--whole-archive "$lib/libRecastWrapper.a" -Wl,--no-whole-archive \
   "$lib/libRecast.a" "$lib/libDetour.a" -o "$lib/kine_recast_web.o"
+emcc -O0 -I "$repo/vendor/zstd/lib" -c "$repo/cmake/web-native/zstd_link.c" -o "$lib/kine_zstd_link.o"
+emcc -r "$lib/kine_zstd_link.o" "$lib/libzstd.a" -o "$lib/kine_zstd_web.o"
                                                                            
 bash "$repo/tools/build_web_filament.sh"
 for source in luacode_link lualib_link lexer_link webview_link web_allocator; do

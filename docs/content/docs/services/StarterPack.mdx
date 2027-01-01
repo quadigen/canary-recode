@@ -12,4 +12,6 @@ for _, item in ipairs(pack:GetChildren()) do
 end
 ```
 
-StarterPack has no dedicated properties, methods or events beyond its inherited instance API. The service does not implement automatic equipment cloning into a player's backpack, so do not assume that parenting an item here grants it to a player. Implement equipment assignment explicitly in your game.
+StarterPack has no dedicated properties, methods or events beyond its inherited instance API.
+
+When a player's character spawns, the engine copies everything in StarterPack and in the player's StarterGear into the player's Backpack. Scripts run in the Backpack copy, never in StarterPack itself. An item whose `Archivable` is false is not copied.

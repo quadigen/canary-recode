@@ -14,6 +14,16 @@ Part_Class := Class_Info {
 
 PART_DEFAULT_GRAVITY :: datatypes.Vector3{0, -196.2, 0}
 
+Part_Pending_Motion :: struct {
+	waiting:         bool,
+	set_linear:      bool,
+	set_angular:     bool,
+	linear:          datatypes.Vector3,
+	angular:         datatypes.Vector3,
+	impulse:         datatypes.Vector3,
+	angular_impulse: datatypes.Vector3,
+}
+
 Part :: struct {
 	using object:                   Object,
 	cframe:                         datatypes.CFrame,
@@ -21,6 +31,7 @@ Part :: struct {
 	color:                          datatypes.Color3,
 	size:                           datatypes.Vector3,
 	gravity:                        datatypes.Vector3,
+	pending_motion:                 Part_Pending_Motion,
 	transparency:                   f64,
 	anchored:                       bool,
 	can_collide:                    bool,
@@ -300,6 +311,8 @@ part_get :: proc(
 	return true
 }
 
+Warn_Collision_Group: proc(part: ^Object, group: string)
+
 part_set :: proc(
 	L: ^vm.State,
 	object: ^Object,
@@ -319,7 +332,11 @@ part_set :: proc(
 	case "CanTouch":
 		part.can_touch = vm.ArgBoolean(L, value_index)
 	case "CollisionGroup":
-		replacement := strings.clone(vm.ArgString(L, value_index))
+		group := vm.ArgString(L, value_index)
+		if Warn_Collision_Group != nil && group != part.collision_group {
+			Warn_Collision_Group(object, group)
+		}
+		replacement := strings.clone(group)
 		delete(part.collision_group)
 		part.collision_group = replacement
 		Hierarchy_Touched()
@@ -400,6 +417,10 @@ part_set :: proc(
 	case "Size":
 		size := datatypes.Arg_Vector3(L, value_index)
 
+		if !datatypes.Vec3_Is_Finite(size) {
+			_ = vm.RaiseError(L, "Size components must be finite numbers")
+			return true
+		}
 		if size.x <= 0 || size.y <= 0 || size.z <= 0 {
 			_ = vm.RaiseError(L, "Size components must be greater than zero")
 			return true
@@ -410,6 +431,10 @@ part_set :: proc(
 		part.castshadow = vm.ArgBoolean(L, value_index)
 	case "Position":
 		v := datatypes.Arg_Vector3(L, value_index)
+		if !datatypes.Vec3_Is_Finite(v) {
+			_ = vm.RaiseError(L, "Position components must be finite numbers")
+			return true
+		}
 		part.position = v
 		part.cframe.x = v.x
 		part.cframe.y = v.y

@@ -3,6 +3,7 @@ package services
 import enums "../enum"
 import tracy "../util/odin-tracy"
 import vm "../vm"
+import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:sync"
@@ -540,6 +541,36 @@ Terrain_Generate_Area :: proc(
 		int(math.floor((z + r) / span)),
 		options,
 	)
+}
+
+
+TERRAIN_GEN_COLUMN_LIMIT :: 262144
+TERRAIN_GEN_CHUNK_LIMIT :: 262144
+
+terrain_gen_area_error :: proc(
+	service: ^Terrain,
+	x, z, radius: f32,
+	options: Terrain_Chunk_Gen_Options,
+) -> string {
+	for value in ([5]f32{x, z, radius, options.min_y, options.max_y}) {
+		if math.is_nan(value) || math.is_inf(value) {return "the position, size and heights must be finite numbers"}
+	}
+	vs := options.voxel_size > 0 ? clamp(options.voxel_size, 1, 64) : service.voxel_size
+	span := f64(TERRAIN_CHUNK_SIZE) * f64(vs)
+	side := math.floor(2 * f64(max(radius, 0)) / span) + 2
+	layers := math.floor(max(f64(options.max_y) - f64(options.min_y), 0) / span) + 1
+	if math.abs(f64(x)) + f64(max(radius, 0)) > 1e7 || math.abs(f64(z)) + f64(max(radius, 0)) > 1e7 {
+		return "the area is too far from the origin (the limit is 10000000 studs)"
+	}
+	if side * side > TERRAIN_GEN_COLUMN_LIMIT || side * side * layers > TERRAIN_GEN_CHUNK_LIMIT {
+		return fmt.tprintf(
+			"the area is too large: it needs about %.0f chunks, and the limit is %d chunks in at most %d columns. Use a smaller radius, a larger voxelSize, or StartStreaming",
+			side * side * layers,
+			TERRAIN_GEN_CHUNK_LIMIT,
+			TERRAIN_GEN_COLUMN_LIMIT,
+		)
+	}
+	return ""
 }
 
 

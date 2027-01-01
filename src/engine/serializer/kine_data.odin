@@ -1,5 +1,6 @@
 package serializer
 
+import "core:bytes"
 import assetstore "../assetstore"
 import kineffi "../bindings"
 import classes "../classes"
@@ -156,6 +157,18 @@ Load_Embedded_Assets :: proc(data: []u8) -> Error {
 		load_scene_path_assets(scenes[:])
 	}
 	return Error_None
+}
+
+File_Data_Equal :: proc(a, b: []u8) -> bool {
+	if bytes.equal(a, b) {return true}
+	raw_a, err_a := Repack_File_Data(a, 0)
+	defer Error_Delete(&err_a)
+	defer delete(raw_a)
+	if !Error_Is_None(err_a) {return false}
+	raw_b, err_b := Repack_File_Data(b, 0)
+	defer Error_Delete(&err_b)
+	defer delete(raw_b)
+	return Error_Is_None(err_b) && bytes.equal(raw_a, raw_b)
 }
 
 Repack_File_Data :: proc(data: []u8, level: c.int) -> ([]u8, Error) {

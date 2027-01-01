@@ -310,7 +310,7 @@ date_time_equal :: proc(value, other, ctx: rawptr) -> bool {
 
 date_time_string :: proc(value, ctx: rawptr) -> string {
 	date_time := cast(^DateTime)value
-	return fmt.tprintf("%d", date_time.UnixTimestampMillis)
+	return fmt.tprintf("%d", i64(date_time.UnixTimestampMillis))
 }
 
 date_time_destroy :: proc(value, ctx: rawptr) {

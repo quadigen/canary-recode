@@ -115,11 +115,24 @@ joint_quat_from_cframe :: proc(cf: datatypes.CFrame) -> kineffi.JPH_Quat {
 	}
 }
 
+Joint_Wake_Bodies :: proc(system: kineffi.JPH_PhysicsSystemRef, bodies: ..kineffi.JPH_BodyID) {
+	if system == nil {return}
+	bi := kineffi.JPH_PhysicsSystem_GetBodyInterface(system)
+	if bi == nil {return}
+	for body in bodies {
+		if body == kineffi.JPH_BODY_ID_INVALID ||
+		   kineffi.JPH_BodyInterface_IsAdded(bi, body) == 0 ||
+		   kineffi.JPH_BodyInterface_GetMotionType(bi, body) != .Dynamic {continue}
+		kineffi.JPH_BodyInterface_ActivateBody(bi, body)
+	}
+}
+
 Weld_release :: proc(joint: ^JointInstance) {
 	if joint == nil {return}
 	if joint.jolt_constraint != nil {
 		Weld_Revision += 1
 		if joint.jolt_system != nil {
+			Joint_Wake_Bodies(joint.jolt_system, joint.jolt_body0, joint.jolt_body1)
 			kineffi.JPH_PhysicsSystem_RemoveConstraint(joint.jolt_system, joint.jolt_constraint)
 		}
 		kineffi.JPH_Constraint_Destroy(joint.jolt_constraint)

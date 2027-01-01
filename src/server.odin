@@ -8,6 +8,7 @@ import "core:os"
 import "core:sync"
 import "core:time"
 import classes "engine/classes"
+import profiling "engine/profiling"
 import engine_runtime "engine/runtime"
 import services "engine/services"
 import target "engine/target"
@@ -59,6 +60,7 @@ headless_close :: proc(environment: ^engine_runtime.Environment, script_vm: ^vm.
 run_headless :: proc(options: Startup_Options) -> bool {
 	tracy.SetThreadName("Main/Headless")
 	services.Log_Pause_On_Playtest_Error(options.playtest && options.pause_on_error)
+	profiling.set_tracking_default(false)
 	script_vm := vm.New()
 	environment: engine_runtime.Environment
 	target.set_playtest(options.playtest)
@@ -77,6 +79,7 @@ run_headless :: proc(options: Startup_Options) -> bool {
 		&environment.services,
 		options.native_extension_dir,
 		true,
+		options.playtest,
 	)
 	if !extensions_loaded {
 		fmt.eprintf("Could not load game native extensions: %s\n", extension_error)

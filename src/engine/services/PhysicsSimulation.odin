@@ -159,8 +159,9 @@ Physics_Apply_Aerodynamics :: proc(
 }
 
 
-physics_part_gravity :: proc(part: ^classes.Part) -> datatypes.Vector3 {
+physics_part_gravity :: proc(service: ^Physics, part: ^classes.Part) -> datatypes.Vector3 {
 	gravity := part.gravity
+	if gravity == classes.PART_DEFAULT_GRAVITY {gravity = {0, -f64(service.gravity), 0}}
 	if model := classes.PhysicsModel_For(&part.object); model != nil {
 		gravity = datatypes.Vector3 {
 			gravity.x * f64(model.gravity_scale),
@@ -194,7 +195,7 @@ physics_apply_part_gravity :: proc(service: ^Physics) {
 			service.max_linear_speed = math.sqrt(speed2)
 		}
 		physics_update_body_speed_limit(service, &body)
-		gravity := physics_part_gravity(cast(^classes.Part)body.object)
+		gravity := physics_part_gravity(service, cast(^classes.Part)body.object)
 		factor := physics_part_gravity_factor(service, gravity)
 		if body.gravity_factor != factor {
 			kineffi.JPH_BodyInterface_SetGravityFactor(bi, body.body_id, factor)
@@ -276,6 +277,8 @@ Physics_Step :: proc(service: ^Physics, delta_time: f32) {
 
 	tracy.ZoneNC("Jolt Synchronize", 0xE06C75)
 	Physics_Synchronize(service, workspace)
+	physics_apply_pending_motion(service)
+	physics_wake_regions(service)
 
 
 	for &body in service.bodies {

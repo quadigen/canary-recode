@@ -741,6 +741,7 @@ run_desktop :: proc(options: Startup_Options) -> bool {
 		&environment.services,
 		options.native_extension_dir,
 		!target.is_editor(),
+		options.playtest,
 	)
 	if !extensions_loaded {
 		fmt.eprintf("Could not load game native extensions: %s\n", extension_error)

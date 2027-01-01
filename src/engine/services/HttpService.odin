@@ -806,7 +806,6 @@ http_service_ws_private_url :: proc(url: string) -> bool {
 	if colon := strings.index_byte(host, ':'); colon >= 0 {host = host[:colon]}
 	if strings.equal_fold(host, "localhost") {return true}
 	parts := strings.split(host, ".", context.temp_allocator)
-	defer delete(parts)
 	if len(parts) != 4 {return false}
 	nums: [4]int
 	for part, index in parts {
@@ -1127,7 +1126,7 @@ http_lua_to_json :: proc(
 	err: string,
 ) {
 	if depth > JSON_MAX_DEPTH || (depth == JSON_MAX_DEPTH && vm.IsTable(L, index)) {
-		return nil, "tables are nested too deeply (is there a cycle?)"
+		return nil, "tables are nested more than 64 levels deep (is there a cycle?)"
 	}
 
 	#partial switch vm.TypeOf(L, index) {
@@ -1184,7 +1183,7 @@ http_lua_table_to_json :: proc(
 
 	length := vm.RawLen(L, index)
 
-	if count > 0 && count == length {
+	if count == length {
 		array := make(json.Array, 0, length)
 
 		for position in 1 ..= length {

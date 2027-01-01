@@ -185,6 +185,24 @@ syntax_highlighter_add_rule :: proc(
 	highlighter.spans_valid = false
 }
 
+SyntaxHighlighter_Restore_Rule :: proc(
+	object: ^Object,
+	kind: Syntax_Rule_Kind,
+	color3: datatypes.Color3,
+	head, tail: string,
+) {
+	highlighter := cast(^SyntaxHighlighter)object
+	rule := Syntax_Rule {
+		kind   = kind,
+		head   = strings.clone(head),
+		color3 = color3,
+	}
+	if tail != "" {rule.tail = strings.clone(tail)}
+	append(&highlighter.rules, rule)
+	highlighter.rules_version += 1
+	highlighter.spans_valid = false
+}
+
 syntax_highlighter_add_keyword :: proc(
 	highlighter: ^SyntaxHighlighter,
 	word: string,

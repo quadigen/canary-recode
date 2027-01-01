@@ -817,6 +817,25 @@ YieldThread :: proc(L: ^State, result_count: int = 0) -> i32 {
 	return luauh.lua_yield(L, i32(result_count))
 }
 
+thread_is_dead :: proc(thread: ^State, argument_count: int) -> bool {
+	if luauh.lua_status(thread) != 0 || int(luauh.lua_gettop(thread)) > argument_count {return false}
+	main := luauh.lua_mainthread(thread)
+	if thread == main {return false}
+	#partial switch ThreadStatus(main, thread) {
+	case .Suspended, .Finished:
+		return true
+	}
+	return false
+}
+
+CloseThread :: proc(thread: ^State) {
+	if thread == nil {return}
+	main := luauh.lua_mainthread(thread)
+	if thread == main || ThreadStatus(main, thread) != .Suspended {return}
+	Debugger_ForgetThread(thread)
+	luauh.lua_resetthread(thread)
+}
+
 ResumeThread :: proc(
 	thread, from: ^State,
 	argument_count: int = 0,
@@ -826,6 +845,10 @@ ResumeThread :: proc(
 ) {
 	if ScriptRun_Ended(ThreadScriptRun(thread)) {
 		Debugger_ForgetThread(thread)
+		return true, false, ""
+	}
+	if thread_is_dead(thread, argument_count) {
+		luauh.lua_settop(thread, 0)
 		return true, false, ""
 	}
 	status := luauh.lua_Status(luauh.lua_resume(thread, from, i32(argument_count)))
@@ -860,6 +883,10 @@ ResumeThreadTraceback :: proc(
 ) {
 	if ScriptRun_Ended(ThreadScriptRun(thread)) {
 		Debugger_ForgetThread(thread)
+		return true, false, "", ""
+	}
+	if thread_is_dead(thread, argument_count) {
+		luauh.lua_settop(thread, 0)
 		return true, false, "", ""
 	}
 	status: luauh.lua_Status
@@ -1887,7 +1914,11 @@ get_stack_error :: proc(L: ^State) -> string {
 	ptr := luauh.lua_tolstring(L, -1, &size)
 
 	if ptr == nil {
-		return strings.clone("Unknown Luau error")
+		#partial switch TypeOf(L, -1) {
+		case .Nil, .None:
+			return strings.clone("error was called with no message")
+		}
+		return strings.concatenate({"error object is a ", TypeName(L, -1), " value"})
 	}
 
 	return strings.clone_from_ptr(cast(^u8)ptr, int(size))

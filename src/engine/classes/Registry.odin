@@ -437,6 +437,7 @@ Registry_Init :: proc(
 }
 
 Set_Data_Model :: proc(registry: ^Registry, data_model: rawptr) {
+	datatypes.Font_Enum_Family = TextLabel_Font_Enum_To_Family
 	if registry == nil {return}
 	registry.data_model = data_model
 }
@@ -534,12 +535,12 @@ parallel_base_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool
 	     "IsInSandbox":
 		return Object_Get_Property(L, value, ctx, key)
 	}
-	if child := Find_First_Child(object, key); child != nil && Object_Is_Accessible(L, child) {
-		Push_Object(L, child)
-		return true
-	}
 	if parallel_base_method(key) {
 		vm.PushUserdataMethod(L, key)
+		return true
+	}
+	if child := Find_First_Child(object, key); child != nil && Object_Is_Accessible(L, child) {
+		Push_Object(L, child)
 		return true
 	}
 	return false
@@ -550,7 +551,16 @@ descriptor_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 }
 
 descriptor_script_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
-	return descriptor_read(L, value, ctx, key, true)
+	if descriptor_read(L, value, ctx, key, true) {return true}
+	if vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) {
+		return false
+	}
+	object := cast(^Object)value
+	_ = vm.RaiseError(
+		L,
+		fmt.tprintf("%s is not a valid member of %s %q", key, Get_Class_Name(object), Get_Full_Name(object)),
+	)
+	return true
 }
 
 descriptor_read :: proc(
@@ -609,8 +619,7 @@ descriptor_read :: proc(
 	}
 
 	if imported_property_get(L, descriptor, object, key) {return true}
-	if Object_Get_Property(L, value, ctx, key) {return true}
-	if descriptor != nil && descriptor.namecall != nil {
+	if descriptor != nil && descriptor.namecall != nil && !is_object_method(key) {
 		for method in descriptor.methods {
 			if method == key {
 				vm.PushUserdataMethod(L, key)
@@ -618,7 +627,37 @@ descriptor_read :: proc(
 			}
 		}
 	}
-	return false
+	return Object_Get_Property(L, value, ctx, key)
+}
+
+descriptor_has_property :: proc(L: ^vm.State, object: ^Object, ctx: rawptr, key: string) -> bool {
+	descriptor := cast(^Class_Descriptor)ctx
+	if descriptor == nil {return true}
+	switch key {
+	case "ClassName",
+	     "Name",
+	     "Archivable",
+	     "CanReplicate",
+	     "Parent",
+	     "NetworkId",
+	     "ReplicationGroup",
+	     "ReplicationMode",
+	     "UniqueId",
+	     "Capabilities",
+	     "Sandboxed",
+	     "IsInSandbox":
+		return true
+	}
+	for property in descriptor.properties {if property == key {return true}}
+	if key in descriptor.imported_properties {return true}
+	top := vm.StackTop(L)
+	defer vm.SetStackTop(L, top)
+	if Custom_Hook_Get(L, object, key) {return true}
+	if descriptor.get != nil &&
+	   descriptor.get(L, object, descriptor.registry.datatypes, descriptor.registry.enums, key) {
+		return true
+	}
+	return imported_property_get(L, descriptor, object, key)
 }
 
 descriptor_set :: proc(L: ^vm.State, value, ctx: rawptr, key: string, value_index: int) -> bool {
@@ -653,6 +692,23 @@ descriptor_write :: proc(
 	if !descriptor_set_apply(L, value, ctx, key, value_index, from_script) {return false}
 	Custom_Hook_Changed(L, object, key)
 	return true
+}
+
+descriptor_fire_changed :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	ctx: rawptr,
+	key: string,
+	before: int,
+) {
+	if before > 0 {
+		top := vm.StackTop(L)
+		defer vm.SetStackTop(L, top)
+		if descriptor_read(L, object, ctx, key, false) &&
+		   vm.StackTop(L) == top + 1 &&
+		   vm.ValuesEqual(L, before, top + 1) {return}
+	}
+	Object_Fire_Property_Changed(object, key, L)
 }
 
 descriptor_set_apply :: proc(
@@ -696,6 +752,20 @@ descriptor_set_apply :: proc(
 		_ = vm.RaiseError(L, "Instance writes require task.synchronize()")
 		return true
 	}
+
+	value_index := value_index
+	watched := Object_Has_Changed_Signal(object) || Object_Find_Property_Signal(object, key) != nil
+	before := 0
+	if watched && vm.CheckStack(L, 8) {
+		if value_index < 0 {value_index = vm.StackTop(L) + value_index + 1}
+		top := vm.StackTop(L)
+		if descriptor_read(L, value, ctx, key, false) && vm.StackTop(L) == top + 1 {
+			before = top + 1
+		} else {
+			vm.SetStackTop(L, top)
+		}
+	}
+	defer if before > 0 {vm.SetStackTop(L, before - 1)}
 
 	private := custom_find_private(object, key) != nil
 	if private && from_script {
@@ -745,7 +815,7 @@ descriptor_set_apply :: proc(
 		if render_known {
 			after, known := descriptor.render_state(object, key)
 			if known && after == render_before {
-				Object_Fire_Property_Changed(object, key, L)
+				descriptor_fire_changed(L, object, ctx, key, before)
 				return true
 			}
 		}
@@ -780,7 +850,7 @@ descriptor_set_apply :: proc(
 			Render_3D_Mark_Object_Dirty(object)
 		}
 
-		if !private {Object_Fire_Property_Changed(object, key, L)}
+		if !private {descriptor_fire_changed(L, object, ctx, key, before)}
 		return true
 	}
 
@@ -796,7 +866,7 @@ descriptor_set_apply :: proc(
 			Render_3D_Mark_Object_Dirty(object)
 		}
 
-		Object_Fire_Property_Changed(object, key, L)
+		descriptor_fire_changed(L, object, ctx, key, before)
 		return true
 	}
 
@@ -1858,6 +1928,12 @@ require_script :: proc "c" (L: ^vm.State) -> i32 {
 		}
 		if require_resolve_alias(L, registry, path) {
 			return require_script_body(L, registry)
+		}
+		if strings.has_prefix(path, "@game/") || strings.has_prefix(path, "@self/") {
+			return vm.RaiseError(
+				L,
+				fmt.tprintf("cannot find module %q: nothing exists at that path", path),
+			)
 		}
 		if registry != nil &&
 		   registry.require_resolver != nil &&

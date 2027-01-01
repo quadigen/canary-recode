@@ -76,6 +76,8 @@ Font_Clone :: proc(font: Font) -> Font {
 	return result
 }
 
+Font_Enum_Family: proc(font: engine_enums.Font) -> string
+
 Font_From_Enum :: proc(font: engine_enums.Font) -> Font {
 	family := "SourceSans"
 	weight := engine_enums.FontWeight.Regular
@@ -125,6 +127,9 @@ Font_From_Enum :: proc(font: engine_enums.Font) -> Font {
 		family = "NotoSans"
 	case .BuilderSans:
 		family = "SourceSans"
+	}
+	if Font_Enum_Family != nil {
+		if named := Font_Enum_Family(font); named != "" {family = named}
 	}
 
 	return Font_New(family, weight, style)

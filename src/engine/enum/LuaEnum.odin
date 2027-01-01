@@ -2,11 +2,13 @@ package engine_enums
 
 import tracy "../util/odin-tracy"
 import vm "../vm"
+import "core:fmt"
 import "core:reflect"
 import "core:strings"
 
 ENUM_TAG :: 47
 ENUM_ITEM_TAG :: 48
+INTERNAL_STUDIO_CAPABILITY :: i64(122)
 
 Enum_Type :: struct {
 	name:         string,
@@ -95,8 +97,6 @@ enum_type_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	}
 
 	switch key {
-	case "Name":
-		vm.PushString(L, enum_type.name)
 	case "GetEnumItems", "FromName", "FromValue":
 		vm.PushUserdataMethod(L, key)
 	case:
@@ -106,8 +106,17 @@ enum_type_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 		if item == nil && enum_type.name == "KeyCode" && key == "BackSlash" {
 			item = find_item_by_name(enum_type, "Backslash")
 		}
+		if item == nil && key == "Name" {
+			vm.PushString(L, enum_type.name)
+			return true
+		}
 		if item == nil {
-			return false
+			if vm.ThreadHasSecurityCapability(L, INTERNAL_STUDIO_CAPABILITY) {return false}
+			_ = vm.RaiseError(
+				L,
+				fmt.tprintf("%s is not a valid member of %s", key, enum_type.display_name),
+			)
+			return true
 		}
 		push_enum_item(L, registry, item)
 	}
@@ -170,10 +179,23 @@ enum_item_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 		   "Material" {vm.PushNumber(L, f64(Material_Roblox_Value(Material(item.value))))} else {vm.PushNumber(L, f64(item.value))}
 	case "EnumType":
 		push_enum_type(L, registry, item.enum_type)
+	case "IsA":
+		vm.PushUserdataMethod(L, key)
 	case:
 		return false
 	}
 	return true
+}
+
+enum_item_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i32, bool) {
+	item := cast(^Enum_Item)value
+	if item == nil || method != "IsA" {return 0, false}
+	name := vm.ArgString(L, 2)
+	vm.PushBoolean(
+		L,
+		name == "EnumItem" || name == item.enum_type.name || name == item.enum_type.display_name,
+	)
+	return 1, true
 }
 
 enum_item_string :: proc(value, ctx: rawptr) -> string {
@@ -274,6 +296,7 @@ Registry_Init :: proc(registry: ^Registry) {
 		tag    = ENUM_ITEM_TAG,
 		ctx    = registry,
 		get    = enum_item_get,
+		namecall = enum_item_namecall,
 		string = enum_item_string,
 		equal  = enum_pointer_equal,
 	}
@@ -293,6 +316,12 @@ Push_Item_By_Value :: proc(
 	}
 	push_enum_item(L, registry, item)
 	return true
+}
+
+Push_Type_By_Name :: proc(L: ^vm.State, registry: ^Registry, name: string) -> bool {
+	enum_type := find_type(registry, name)
+	push_enum_type(L, registry, enum_type)
+	return enum_type != nil
 }
 
 Arg_Item :: proc(

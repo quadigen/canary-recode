@@ -60,6 +60,7 @@ HingeConstraint_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr
 
 HingeConstraint_release :: proc(hinge: ^HingeConstraint) {
 	if hinge.joint != nil {
+		Joint_Wake_Bodies(hinge.system, hinge.frames[0].body, hinge.frames[1].body)
 		kineffi.JPH_PhysicsSystem_RemoveConstraint(hinge.system, hinge.joint)
 		kineffi.JPH_Constraint_Destroy(hinge.joint)
 		hinge.joint = nil

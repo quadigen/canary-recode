@@ -47,6 +47,8 @@ Physics_Body :: struct {
 
 Physics :: struct {
 	using service:                Service,
+	wake_regions:                 [dynamic]Physics_Region,
+	pending_parts:                [dynamic]^classes.Part,
 	system:                       jolt.System,
 	bodies:                       [dynamic]Physics_Body,
 	body_to_part:                 map[kineffi.JPH_BodyID]^classes.Part,
@@ -232,6 +234,8 @@ physics_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Obj
 	delete(service.dormant_contacts)
 	delete(service.removed_contact_bodies)
 	delete(service.bodies)
+	delete(service.wake_regions)
+	delete(service.pending_parts)
 	delete(service.body_ids)
 
 	delete(service.scratch_parts)

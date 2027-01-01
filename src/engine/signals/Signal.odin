@@ -43,6 +43,8 @@ Waiter :: struct {
 }
 
 Pending_Callback :: struct {
+	listener_id:       u64,
+	once:              bool,
 	callback_ref:      i32,
 	callback_source:   string,
 	capabilities:      vm.Thread_Security_Capabilities,
@@ -57,8 +59,10 @@ Signal :: struct {
 	listeners:      [dynamic]Listener,
 	waiters:        [dynamic]Waiter,
 	next_id:        u64,
+	removals:       u64,
 	destroyed:      bool,
 	external_owner: bool,
+	script_owned:   bool,
 	// Lua handles and connections that point here. A destroyed signal is used again for another
 	// object only once there are none, so a script that holds an old event never reaches a new one.
 	handles:        int,
@@ -86,6 +90,7 @@ Registry :: struct {
 		parallel: bool,
 	),
 	schedule_ctx:       rawptr,
+	resume_later:       proc(ctx: rawptr, thread: ^vm.State, ref: i32, arguments: int, raise: bool),
 	report_error:       proc(ctx: rawptr, message: string),
 	session:            u32,
 	plugin_generations: map[string]u32,
@@ -147,6 +152,10 @@ signal_has_internal_fire_capability :: proc(L: ^vm.State) -> bool {
 	return vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_SIGNAL_FIRE)
 }
 
+signal_can_fire :: proc(L: ^vm.State, signal: ^Signal) -> bool {
+	return (signal != nil && signal.script_owned) || signal_has_internal_fire_capability(L)
+}
+
 find_listener :: proc(signal: ^Signal, id: u64) -> ^Listener {
 	if signal == nil {return nil}
 	for listener, index in signal.listeners {
@@ -176,6 +185,19 @@ release_waiter :: proc(signal: ^Signal, waiter: Waiter) {
 	}
 	delete(waiter.plugin_context_id)
 	detach_script_run(signal, waiter.script_run)
+}
+
+purge_closed_waiters :: proc(signal: ^Signal) {
+	write := 0
+	for waiter in signal.waiters {
+		if vm.ThreadStatus(vm.MainThread(waiter.thread), waiter.thread) == .Finished {
+			release_waiter(signal, waiter)
+			continue
+		}
+		signal.waiters[write] = waiter
+		write += 1
+	}
+	resize(&signal.waiters, write)
 }
 
 // Disconnects every handler of the run and drops its threads that wait for a signal.
@@ -212,6 +234,7 @@ End_Script_Run :: proc(run: ^vm.Script_Run) {
 }
 
 detach_listener :: proc(signal: ^Signal, listener: Listener) {
+	signal.removals += 1
 	if listener.native == nil && signal.registry != nil && signal.registry.L != nil {
 		vm.ReleaseValue(signal.registry.L, listener.callback_ref)
 	}
@@ -332,7 +355,7 @@ signal_get :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bool {
 	case "Connect", "ConnectParallel", "Once", "Wait":
 		vm.PushUserdataMethod(L, key)
 	case "Fire", "DisconnectAll":
-		if !signal_has_internal_fire_capability(L) {
+		if !signal_can_fire(L, cast(^Signal)value) {
 			return false
 		}
 		vm.PushUserdataMethod(L, key)
@@ -517,6 +540,8 @@ signal_fire_arguments :: proc(
 			vm.Pop(L)
 		}
 		callbacks[ci] = {
+			listener_id       = listener.id,
+			once              = listener.once,
 			callback_ref      = ref,
 			callback_source   = listener.callback_source,
 			capabilities      = listener.capabilities,
@@ -530,6 +555,7 @@ signal_fire_arguments :: proc(
 
 
 	if has_once {disconnect_matching_listeners(signal, true)}
+	removals := signal.removals
 
 	waiters := signal.waiters
 	signal.waiters = nil
@@ -563,16 +589,25 @@ signal_fire_arguments :: proc(
 			)
 			continue
 		}
-		_, _, err := vm.ResumeThread(waiter.thread, L, argument_count)
+		_, _, err, traceback := vm.ResumeThreadTraceback(waiter.thread, L, argument_count)
+		defer delete(traceback)
 		vm.ReleaseValue(registry.L, waiter.thread_ref)
 		if err != "" {
-			fmt.eprintf("Signal waiter failed: %s\n", err)
+			report_callback_error(registry, "Signal waiter", err)
 			delete(err)
 		}
 	}
 	delete(waiters)
 
 	for callback in callbacks[:ci] {
+		if signal.removals != removals &&
+		   !callback.once &&
+		   find_listener(signal, callback.listener_id) == nil {
+			delete(callback.plugin_context_id)
+			vm.ScriptRun_Release(callback.script_run)
+			if !stack_snapshot {vm.ReleaseValue(registry.L, callback.callback_ref)}
+			continue
+		}
 		callback_index := int(callback.callback_ref)
 		if !stack_snapshot {
 			vm.PushRegistryReference(L, callback.callback_ref)
@@ -601,6 +636,7 @@ signal_fire_arguments :: proc(
 	}
 	for listener in native_listeners[:ni] {
 		if listener.native == nil {continue}
+		if signal.removals != removals && !listener.once && find_listener(signal, listener.id) == nil {continue}
 		if !vm.CheckStack(L, 8) {continue}
 		native_top := vm.StackTop(L)
 		thread := vm.NewThread(L)
@@ -681,6 +717,9 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		vm.PushCurrentThread(L)
 		thread_ref := vm.RetainValue(L)
 		vm.Pop(L)
+		if count := len(signal.waiters); count >= 16 && count & (count - 1) == 0 {
+			purge_closed_waiters(signal)
+		}
 		append(
 			&signal.waiters,
 			Waiter {
@@ -698,7 +737,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		return vm.YieldThread(L), true
 	case "Fire":
 		if vm.ThreadIsParallel(L) {return vm.RaiseError(L, "Fire requires the serial phase"), true}
-		if !signal_has_internal_fire_capability(L) {
+		if !signal_can_fire(L, signal) {
 			return vm.RaiseError(L, "Signal:Fire is restricted to internal scripts"), true
 		}
 		argument_count := max(vm.StackTop(L) - 1, 0)
@@ -708,7 +747,7 @@ signal_namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		if vm.ThreadIsParallel(
 			L,
 		) {return vm.RaiseError(L, "DisconnectAll requires the serial phase"), true}
-		if !signal_has_internal_fire_capability(L) {
+		if !signal_can_fire(L, signal) {
 			return vm.RaiseError(L, "Signal:DisconnectAll is restricted to internal scripts"), true
 		}
 		disconnect_matching_listeners(signal, false)
@@ -767,6 +806,7 @@ signal_new :: proc "c" (L: ^vm.State) -> i32 {
 	registry := cast(^Registry)vm.UpvaluePointer(L)
 	signal := new(Signal)
 	signal.registry = registry
+	signal.script_owned = true
 	vm.PushUserdata(&vm.VM{L = L}, signal, &registry.signal_binding)
 	return 1
 }
@@ -778,9 +818,10 @@ Create :: proc(registry: ^Registry, _ignored: ..any) -> ^Signal {
 		signal = pop(&registry.free_signals)
 
 
-		next_id := signal.next_id
+		next_id, removals := signal.next_id, signal.removals
 		signal^ = Signal{}
 		signal.next_id = next_id
+		signal.removals = removals + 1
 	} else {
 		signal = new(Signal)
 	}

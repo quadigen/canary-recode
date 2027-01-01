@@ -1,5 +1,6 @@
 package datatypes
 
+import engine_enums "../enum"
 import tracy "../util/odin-tracy"
 import vm "../vm"
 import "core:fmt"
@@ -40,6 +41,27 @@ require_physical_properties :: proc(
 physical_properties_new :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 
+	binding := binding_from_upvalue(L)
+	registry := registry_from_binding(binding)
+	if registry != nil &&
+	   registry.enums != nil &&
+	   vm.IsUserdataType(L, 1, &registry.enums.item_binding) {
+		item := engine_enums.Arg_Item(L, 1, registry.enums, "Material")
+		material := engine_enums.Material_Physical_Properties[engine_enums.Material(item.value)]
+		push_physical_properties(
+			L,
+			binding,
+			PhysicalProperties_New(
+				material.density,
+				material.friction,
+				material.restitution,
+				material.friction_weight,
+				material.restitution_weight,
+			),
+		)
+		return 1
+	}
+
 	value := PhysicalProperties_New(
 		f32(vm.ArgNumber(L, 1)),
 		f32(vm.ArgNumber(L, 2)),
@@ -52,7 +74,7 @@ physical_properties_new :: proc "c" (L: ^vm.State) -> i32 {
 		return vm.RaiseError(L, "invalid PhysicalProperties values")
 	}
 
-	push_physical_properties(L, binding_from_upvalue(L), value)
+	push_physical_properties(L, binding, value)
 
 	return 1
 }

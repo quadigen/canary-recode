@@ -79,6 +79,7 @@ WeldConstraint_release :: proc(object: ^WeldConstraint) {
 	if object.jolt_constraint != nil {
 		Weld_Revision += 1
 		if object.jolt_system != nil {
+			Joint_Wake_Bodies(object.jolt_system, object.jolt_body0, object.jolt_body1)
 			kineffi.JPH_PhysicsSystem_RemoveConstraint(object.jolt_system, object.jolt_constraint)
 		}
 		kineffi.JPH_Constraint_Destroy(object.jolt_constraint)

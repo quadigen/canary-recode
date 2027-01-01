@@ -3882,6 +3882,10 @@ terrain_service_namecall :: proc(
 		x := f32(vm.ArgOptionalNumber(L, 2, 0))
 		z := f32(vm.ArgOptionalNumber(L, 3, 0))
 		radius := f32(vm.ArgOptionalNumber(L, 4, 256))
+		if message := terrain_gen_area_error(service, x, z, radius, terrain_read_chunk_gen_options(L, 5, enum_registry));
+		   message != "" {
+			return vm.RaiseError(L, fmt.tprintf("Terrain:%s: %s", method, message)), true
+		}
 		options := terrain_default_chunk_gen_options()
 		if vm.IsTable(L, 5) {
 			options = terrain_read_chunk_gen_options(L, 5, enum_registry)

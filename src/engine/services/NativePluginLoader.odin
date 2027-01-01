@@ -3416,6 +3416,7 @@ NativePluginLoader_Load_Embedded :: proc(
 NativePluginLoader_Load_From_Directory :: proc(
 	registry: ^Registry,
 	root: string,
+	skip_failures := false,
 ) -> (
 	bool,
 	string,
@@ -3469,6 +3470,11 @@ NativePluginLoader_Load_From_Directory :: proc(
 			message := fmt.aprintf("could not load bundled extension %s: %s", id, load_error)
 			delete(id)
 			delete(load_error)
+			if skip_failures {
+				fmt.eprintf("[NativePluginLoader] %s; continuing without it\n", message)
+				delete(message)
+				continue
+			}
 			return false, message
 		}
 		delete(id)
@@ -3507,6 +3513,11 @@ NativePluginLoader_Load_From_Directory :: proc(
 			message := fmt.aprintf("could not load bundled extension %s: %s", id, load_error)
 			delete(id)
 			delete(load_error)
+			if skip_failures {
+				fmt.eprintf("[NativePluginLoader] %s; continuing without it\n", message)
+				delete(message)
+				continue
+			}
 			return false, message
 		}
 		delete(id)
@@ -3523,6 +3534,7 @@ NativePluginLoader_Load_Startup :: proc(
 	registry: ^Registry,
 	explicit_root: string = "",
 	use_executable_sibling := true,
+	skip_failures := false,
 ) -> (
 	bool,
 	string,
@@ -3572,7 +3584,7 @@ NativePluginLoader_Load_Startup :: proc(
 	if !os.is_directory(explicit_root) {
 		return false, fmt.aprintf("native extension directory does not exist: %s", explicit_root)
 	}
-	return NativePluginLoader_Load_From_Directory(registry, explicit_root)
+	return NativePluginLoader_Load_From_Directory(registry, explicit_root, skip_failures)
 }
 
 native_plugin_loader_destroy :: proc(object: ^classes.Object, renderer: ^classes.Renderer_Object) {

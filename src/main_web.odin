@@ -11,6 +11,7 @@ import crash "engine/crash"
 import globals "engine/global"
 import material_manager "engine/material"
 import sdl3 "engine/platform"
+import profiling "engine/profiling"
 import renderer "engine/renderer"
 import engine_runtime "engine/runtime"
 import services "engine/services"
@@ -67,6 +68,7 @@ runtime_input_event :: proc(user_data: rawptr, event: sdl3.Event) {
 
 main :: proc() {
 	sdl3.DebugPhase(100)
+	profiling.set_tracking_default(target.is_editor())
 	script_vm = vm.New()
 	sdl3.DebugPhase(101)
 	render_context = {

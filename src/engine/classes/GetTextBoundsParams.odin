@@ -34,6 +34,18 @@ text_bounds_params_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) 
 	free(params)
 }
 
+text_bounds_params_clone :: proc(source, destination: ^Object) {
+	src := cast(^GetTextBoundsParams)source
+	dst := cast(^GetTextBoundsParams)destination
+	delete(dst.text)
+	dst.text = strings.clone(src.text)
+	datatypes.Font_Destroy(&dst.font)
+	dst.font = datatypes.Font_Clone(src.font)
+	dst.size = src.size
+	dst.width = src.width
+	dst.rich_text = src.rich_text
+}
+
 text_bounds_params_get :: proc(
 	L: ^vm.State,
 	object: ^Object,
@@ -97,6 +109,7 @@ Register_GetTextBoundsParams :: proc(registry: ^Registry) {
 		text_bounds_params_destroy,
 		get = text_bounds_params_get,
 		set = text_bounds_params_set,
+		clone = text_bounds_params_clone,
 		properties = []string{"Text", "Font", "Size", "Width", "RichText"},
 	)
 }

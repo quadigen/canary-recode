@@ -646,6 +646,60 @@ read_f32 :: proc(r: ^Reader) -> (f32, bool) {
 PATH2D_POINT_BYTES :: 3 * 4 * 4
 
 
+read_ray_value :: proc(r: ^Reader, object: ^classes.Object) -> bool {
+	tag, tag_ok := read_u8(r)
+	length, length_ok := read_var_u32(r)
+	if !tag_ok || !length_ok || tag != u8(Value_Tag.String) || length != 48 {return false}
+	values: [6]f64
+	for &value in values {
+		ok: bool
+		value, ok = read_f64(r)
+		if !ok {return false}
+	}
+	(cast(^classes.RayValue)object).value = datatypes.Ray {
+		Origin = {values[0], values[1], values[2]},
+		Direction = {values[3], values[4], values[5]},
+	}
+	return true
+}
+
+read_syntax_rules :: proc(r: ^Reader, object: ^classes.Object) -> bool {
+	tag, tag_ok := read_u8(r)
+	length, length_ok := read_var_u32(r)
+	if !tag_ok ||
+	   !length_ok ||
+	   tag != u8(Value_Tag.String) ||
+	   int(length) > len(r.data) - r.pos {return false}
+	finish := r.pos + int(length)
+	for r.pos < finish {
+		kind, kind_ok := read_u8(r)
+		red, red_ok := read_f32(r)
+		green, green_ok := read_f32(r)
+		blue, blue_ok := read_f32(r)
+		head_length, head_length_ok := read_u32(r)
+		tail_length, tail_length_ok := read_u32(r)
+		if !kind_ok ||
+		   !red_ok ||
+		   !green_ok ||
+		   !blue_ok ||
+		   !head_length_ok ||
+		   !tail_length_ok ||
+		   kind > u8(max(classes.Syntax_Rule_Kind)) ||
+		   u64(head_length) + u64(tail_length) > u64(max(finish - r.pos, 0)) {return false}
+		head, head_ok := read_bytes(r, int(head_length))
+		tail, tail_ok := read_bytes(r, int(tail_length))
+		if !head_ok || !tail_ok {return false}
+		classes.SyntaxHighlighter_Restore_Rule(
+			object,
+			classes.Syntax_Rule_Kind(kind),
+			{R = red, G = green, B = blue},
+			string(head),
+			string(tail),
+		)
+	}
+	return r.pos == finish
+}
+
 read_path2d_control_points :: proc(r: ^Reader, object: ^classes.Object) -> bool {
 	tag, tag_ok := read_u8(r)
 	length, length_ok := read_var_u32(r)
@@ -2863,6 +2917,30 @@ write_instance_record :: proc(
 		}
 		// Color is the nearest BrickColor to Color3, so loading it would replace the real color.
 		if object.class == &classes.SelectionBox_Class && property == "Color" {continue}
+		if (object.class == &classes.Handles_Class || object.class == &classes.ArcHandles_Class) &&
+		   (property == "MouseButton1Down" ||
+				   property == "MouseButton1Up" ||
+				   property == "MouseDrag" ||
+				   property == "Hovered" ||
+				   property == "Dragging") {continue}
+		if object.class == &classes.SyntaxHighlighter_Class &&
+		   (property == "Rules" || property == "RuleCount") {continue}
+		if object.class == &classes.RayValue_Class && property == "Value" {
+			ray := (cast(^classes.RayValue)object).value
+			write_symbol(w, property)
+			write_u8(w, u8(Value_Tag.String))
+			write_var_u32(w, 48)
+			for value in ([6]f64 {
+					ray.Origin.x,
+					ray.Origin.y,
+					ray.Origin.z,
+					ray.Direction.x,
+					ray.Direction.y,
+					ray.Direction.z,
+				}) {write_f64(w, value)}
+			property_count += 1
+			continue
+		}
 
 
 		if object.class == &classes.CharacterAnimator_Class &&
@@ -2981,6 +3059,27 @@ write_instance_record :: proc(
 		}
 		writer_skip_context(w, "%s", instance_label(object))
 		report_skip(w, object, "property")
+	}
+	if object.class == &classes.SyntaxHighlighter_Class {
+		rules := (cast(^classes.SyntaxHighlighter)object).rules[:]
+		if len(rules) > 0 {
+			size := 0
+			for rule in rules {size += 21 + len(rule.head) + len(rule.tail)}
+			write_symbol(w, "Rules")
+			write_u8(w, u8(Value_Tag.String))
+			write_var_u32(w, u32(size))
+			for rule in rules {
+				write_u8(w, u8(rule.kind))
+				write_f32(w, rule.color3.R)
+				write_f32(w, rule.color3.G)
+				write_f32(w, rule.color3.B)
+				write_u32(w, u32(len(rule.head)))
+				write_u32(w, u32(len(rule.tail)))
+				append(&w.data, rule.head)
+				append(&w.data, rule.tail)
+			}
+			property_count += 1
+		}
 	}
 	if object.class == &classes.Path2D_Class {
 		points := classes.Path2D_Control_Points(object)
@@ -3537,6 +3636,27 @@ read_instance :: proc(
 				&r.instance_references,
 				Pending_Instance_Reference{object, descriptor, strings.clone(key), index},
 			)
+			continue
+		}
+		if (key == "Value" && object.class == &classes.RayValue_Class) ||
+		   (key == "Rules" && object.class == &classes.SyntaxHighlighter_Class) {
+			read_ok := false
+			if key == "Value" {
+				read_ok = read_ray_value(r, object)
+			} else {
+				read_ok = read_syntax_rules(r, object)
+			}
+			if !read_ok {
+				classes.Destroy_Hierarchy(object)
+				return nil, reader_fail(
+					r,
+					.Malformed_Record,
+					"invalid %s in %s %q",
+					key,
+					class_name,
+					object.name,
+				)
+			}
 			continue
 		}
 		if key == "ControlPoints" && (object.class == &classes.Path2D_Class) {

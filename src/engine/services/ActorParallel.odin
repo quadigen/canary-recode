@@ -6,7 +6,6 @@ import tracy "../util/odin-tracy"
 import vm "../vm"
 import luauh "../vm/luauh"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -210,7 +209,7 @@ parallel_worker :: proc(data: rawptr) {
 
 parallel_pool_ensure :: proc(pool: ^Parallel_Pool, wanted: int) -> int {
 	if !thread.IS_SUPPORTED {return 0}
-	limit := clamp(os.get_processor_core_count() - 1, 1, PARALLEL_WORKER_LIMIT)
+	limit := clamp(parallel_core_count() - 1, 1, PARALLEL_WORKER_LIMIT)
 	wanted := min(wanted, limit)
 	for len(pool.workers) < wanted {
 		worker := thread.create_and_start_with_data(pool, parallel_worker)

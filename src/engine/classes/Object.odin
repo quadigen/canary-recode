@@ -1165,18 +1165,14 @@ Object_Get_Property :: proc(L: ^vm.State, value, ctx: rawptr, key: string) -> bo
 	case "Destroying":
 		signals.Push(L, Object_Get_Named_Signal(object, .Destroying))
 	case:
-		child := Find_First_Child(object, key)
-		if child != nil {
-			Push_Object(L, child)
+		if is_object_method(key) {
+			vm.PushString(L, key)
+			vm.PushFunction(L, key, object_method, 1)
 			return true
 		}
-
-		if !is_object_method(key) {
-			return false
-		}
-
-		vm.PushString(L, key)
-		vm.PushFunction(L, key, object_method, 1)
+		child := Find_First_Child(object, key)
+		if child == nil {return false}
+		Push_Object(L, child)
 	}
 	return true
 }
@@ -1746,6 +1742,28 @@ remap_cloned_instance_refs :: proc(
 			if endpoint := clones[g.player_to_hide_from];
 			   endpoint != nil {g.player_to_hide_from = endpoint}
 		}
+		adornee: ^^Object
+		switch original.class {
+		case &SurfaceGui_Class:
+			adornee = &(cast(^SurfaceGui)copy).adornee
+		case &Highlight_Class, &SelectionBox_Class:
+			adornee = &(cast(^Highlight)copy).adornee
+		case &BoxHandleAdornment_Class:
+			adornee = &(cast(^BoxHandleAdornment)copy).adornee
+		case &ConeHandleAdornment_Class:
+			adornee = &(cast(^ConeHandleAdornment)copy).adornee
+		case &CylinderHandleAdornment_Class:
+			adornee = &(cast(^CylinderHandleAdornment)copy).adornee
+		case &LineHandleAdornment_Class:
+			adornee = &(cast(^LineHandleAdornment)copy).adornee
+		case &SphereHandleAdornment_Class:
+			adornee = &(cast(^SphereHandleAdornment)copy).adornee
+		case &ObjectValue_Class:
+			adornee = &(cast(^ObjectValue)copy).value
+		}
+		if adornee != nil {
+			if endpoint := clones[adornee^]; endpoint != nil {adornee^ = endpoint}
+		}
 		if original.class == &NoCollisionConstraint_Class {
 			c := cast(^NoCollisionConstraint)copy
 			if endpoint := clones[c.part0]; endpoint != nil {c.part0 = endpoint}
@@ -2142,7 +2160,16 @@ Object_Namecall :: proc(L: ^vm.State, value, ctx: rawptr, method: string) -> (i3
 		Object_Push_Tags(L, object)
 		return 1, true
 	case "GetPropertyChangedSignal":
-		signal := Object_Get_Or_Create_Property_Signal(object, vm.ArgString(L, 2))
+		property := vm.ArgString(L, 2)
+		if !vm.ThreadHasSecurityCapability(L, datatypes.SECURITY_CAPABILITY_INTERNAL_STUDIO_ACCESS) &&
+		   !descriptor_has_property(L, object, ctx, property) {
+			return vm.RaiseError(
+					L,
+					fmt.tprintf("%s is not a valid property name of %s", property, Get_Class_Name(object)),
+				),
+				true
+		}
+		signal := Object_Get_Or_Create_Property_Signal(object, property)
 		if signal == nil {
 			vm.PushNil(L)
 			return 1, true

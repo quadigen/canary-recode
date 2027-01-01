@@ -295,7 +295,10 @@ remote_call_dispatch :: proc(
 				) {
 					return vm.RaiseError(
 							L,
-							"FireServer arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+							fmt.tprintf(
+								"FireServer cannot send its arguments: %s",
+								remote_encode_problem(L, 2, top),
+							),
 						),
 						true
 				}
@@ -361,7 +364,10 @@ remote_call_dispatch :: proc(
 				) {
 					return vm.RaiseError(
 							L,
-							"RemoteEvent arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+							fmt.tprintf(
+								"RemoteEvent cannot send its arguments: %s",
+								remote_encode_problem(L, first_arg, top),
+							),
 						),
 						true
 				}
@@ -433,7 +439,17 @@ remote_call_dispatch :: proc(
 				) {
 					return vm.RaiseError(
 							L,
-							"InvokeServer arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+							fmt.tprintf(
+								"InvokeServer cannot send its arguments: %s",
+								remote_encode_problem(L, 2, top),
+							),
+						),
+						true
+				}
+				if !vm.IsYieldable(L) {
+					return vm.RaiseError(
+							L,
+							fmt.tprintf("%s waits for an answer, but it was called by code that cannot wait", method),
 						),
 						true
 				}
@@ -482,7 +498,17 @@ remote_call_dispatch :: proc(
 				) {
 					return vm.RaiseError(
 							L,
-							"RemoteFunction arguments cannot be serialized (maximum nesting depth 8, 256 arguments, 1 MiB serialized payload)",
+							fmt.tprintf(
+								"RemoteFunction cannot send its arguments: %s",
+								remote_encode_problem(L, first_arg, top),
+							),
+						),
+						true
+				}
+				if !vm.IsYieldable(L) {
+					return vm.RaiseError(
+							L,
+							fmt.tprintf("%s waits for an answer, but it was called by code that cannot wait", method),
 						),
 						true
 				}
@@ -574,37 +600,89 @@ remote_invoke_loopback :: proc(
 		return 2
 	}
 
-	top := vm.StackTop(L)
-	base := top
-
-	vm.PushRegistryReference(L, handler)
+	first := first_arg_index
+	count := arg_count
+	capabilities := classes.RemoteFunction_Client_Capabilities(remote_function)
 	if server_side {
+		capabilities = classes.RemoteFunction_Server_Capabilities(remote_function)
+		first = vm.StackTop(L) + 1
+		count += 1
 		if player := remote_loopback_player(service); player != nil {
 			classes.Push_Object(L, player)
 		} else {
 			vm.PushNil(L)
 		}
+		for offset in 0 ..< arg_count {vm.PushValue(L, first_arg_index + offset)}
 	}
-	for offset := 0; offset < arg_count; offset += 1 {
-		vm.PushValue(L, first_arg_index + offset)
+	return signals.Invoke_And_Wait(
+		service.signal_registry.signal_registry,
+		L,
+		handler,
+		capabilities,
+		first,
+		count,
+		false,
+	)
+}
+
+Remote_Invoke_Call :: struct {
+	service:   ^ReplicatorService,
+	peer:      ^Replication_Transport_Peer,
+	user_id:   u32,
+	entity_id: u32,
+	invoke_id: u32,
+}
+
+remote_invoke_done :: proc(ctx: rawptr, L: ^vm.State, first, count: int, err: string) {
+	call := cast(^Remote_Invoke_Call)ctx
+	defer free(call)
+	service := call.service
+	if service.destroyed || service.mode == .Stopped {return}
+	if service.mode == .Server {
+		connection := replication_peer_of(service, call.peer)
+		if connection == nil ||
+		   connection.player == nil ||
+		   connection.player.user_id != call.user_id {return}
+	} else if service.remote != call.peer {
+		return
 	}
-	actual_args := arg_count + (server_side ? 1 : 0)
-	previous_capabilities := vm.GetThreadSecurityCapabilities(L)
-	callback_capabilities := classes.RemoteFunction_Client_Capabilities(remote_function)
-	if server_side {
-		callback_capabilities = classes.RemoteFunction_Server_Capabilities(remote_function)
+	if err != "" {
+		_ = remote_send_invoke_error(service, call.peer, call.entity_id, call.invoke_id, err)
+		return
 	}
-	vm.SetThreadSecurityCapabilities(L, callback_capabilities)
-	ok, err := vm.ProtectedCall(L, actual_args, -1)
-	vm.SetThreadSecurityCapabilities(L, previous_capabilities)
-	if !ok {
-		vm.SetStackTop(L, base)
-		vm.PushNil(L)
-		vm.PushString(L, err)
-		delete(err)
-		return 2
+	results: [dynamic]u8
+	defer delete(results)
+	if count > 0 {
+		capabilities := remote_common_capabilities(service, call.peer)
+		if !remote_encode_args(L, first, first + count - 1, &results, capabilities) {
+			_ = remote_send_invoke_error(
+				service,
+				call.peer,
+				call.entity_id,
+				call.invoke_id,
+				fmt.tprintf(
+					"RemoteFunction result cannot be sent: %s",
+					remote_encode_problem(L, first, first + count - 1),
+				),
+			)
+			return
+		}
 	}
-	return i32(max(vm.StackTop(L) - base, 0))
+	if !remote_send_invoke_result(
+		service,
+		call.peer,
+		call.entity_id,
+		call.invoke_id,
+		results[:],
+	) {
+		_ = remote_send_invoke_error(
+			service,
+			call.peer,
+			call.entity_id,
+			call.invoke_id,
+			"RemoteFunction result could not be sent or exceeded the transport limit",
+		)
+	}
 }
 
 
@@ -745,6 +823,7 @@ remote_run_invoke :: proc(
 	top := vm.StackTop(L)
 	defer vm.SetStackTop(L, top)
 
+	if player_object != nil {classes.Push_Object(L, player_object)}
 	arg_count := 0
 	for reader.valid && reader.offset < len(reader.data) {
 		if arg_count >= REMOTE_MAX_ARGS || !vm.CheckStack(L, 16) {reader.valid = false; return}
@@ -755,63 +834,34 @@ remote_run_invoke :: proc(
 		}
 		arg_count += 1
 	}
-	if !vm.CheckStack(L, arg_count + 2) {reader.valid = false; return}
-	arg_base := top + 1
-
-	base := vm.StackTop(L)
-	vm.PushRegistryReference(L, handler)
-	if player_object != nil {
-		classes.Push_Object(L, player_object)
+	call := new(Remote_Invoke_Call)
+	call^ = {
+		service   = service,
+		peer      = request_peer,
+		entity_id = entity_id,
+		invoke_id = invoke_id,
 	}
-	for offset := 0; offset < arg_count; offset += 1 {
-		vm.PushValue(L, arg_base + offset)
-	}
-	actual_args := arg_count + (player_object == nil ? 0 : 1)
-
-	previous_capabilities := vm.GetThreadSecurityCapabilities(L)
 	callback_capabilities := classes.RemoteFunction_Client_Capabilities(remote_function)
 	if service.mode == .Server {
 		callback_capabilities = classes.RemoteFunction_Server_Capabilities(remote_function)
+		if player_object != nil {call.user_id = (cast(^Player)player_object).user_id}
 	}
-	vm.SetThreadSecurityCapabilities(L, callback_capabilities)
-	ok, err := vm.ProtectedCall(L, actual_args, -1)
-	vm.SetThreadSecurityCapabilities(L, previous_capabilities)
-	if !ok {
-		_ = remote_send_invoke_error(service, request_peer, entity_id, invoke_id, err)
-		delete(err)
-		return
-	}
-
-	result_count := vm.StackTop(L) - base
-	if result_count <= 0 {
-		_ = remote_send_invoke_result(service, request_peer, entity_id, invoke_id, nil)
-		return
-	}
-	results: [dynamic]u8
-	defer delete(results)
-	if !remote_encode_args(
+	if !signals.Invoke_Handler(
 		L,
-		base + 1,
-		vm.StackTop(L),
-		&results,
-		remote_common_capabilities(service, request_peer),
+		handler,
+		callback_capabilities,
+		top + 1,
+		vm.StackTop(L) - top,
+		remote_invoke_done,
+		call,
 	) {
+		free(call)
 		_ = remote_send_invoke_error(
 			service,
 			request_peer,
 			entity_id,
 			invoke_id,
-			"RemoteFunction result cannot be serialized",
-		)
-		return
-	}
-	if !remote_send_invoke_result(service, request_peer, entity_id, invoke_id, results[:]) {
-		_ = remote_send_invoke_error(
-			service,
-			request_peer,
-			entity_id,
-			invoke_id,
-			"RemoteFunction result could not be sent or exceeded the transport limit",
+			"RemoteFunction handler could not be started",
 		)
 	}
 }

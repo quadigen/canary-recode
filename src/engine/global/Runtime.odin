@@ -3,6 +3,7 @@ package globals
 import classes "../classes"
 import tracy "../util/odin-tracy"
 import vm "../vm"
+import luauh "../vm/luauh"
 import "core:time"
 
 RUNTIME_NAME :: "kinemium"
@@ -168,71 +169,6 @@ runtime_global_time :: proc "c" (L: ^vm.State) -> i32 {
 	return 1
 }
 
-runtime_civil_from_days :: proc(days: i64) -> (year, month, day: i64) {
-	z := days + 719468
-	if z < 0 {
-		z = z - 146096
-	}
-	era := z / 146097
-	doe := z - era * 146097
-	yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-	y := yoe + era * 400
-	doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
-	mp := (5 * doy + 2) / 153
-	d := doy - (153 * mp + 2) / 5 + 1
-	m := mp + 3
-	if mp >= 10 {
-		m = mp - 9
-	}
-	if m <= 2 {
-		y += 1
-	}
-	return y, m, d
-}
-
-runtime_global_date :: proc "c" (L: ^vm.State) -> i32 {
-	context = tracy.DefaultContext()
-	seconds := i64(time.to_unix_seconds(time.now()))
-	days := seconds / 86400
-	remainder := seconds % 86400
-	if remainder < 0 {
-		remainder += 86400
-		days -= 1
-	}
-	hour := remainder / 3600
-	minute := (remainder % 3600) / 60
-	second := remainder % 60
-	year, month, day := runtime_civil_from_days(days)
-
-	month_starts := [12]i64{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334}
-	yday := month_starts[month - 1] + day
-	if month > 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) {
-		yday += 1
-	}
-	wday := ((days + 4) % 7 + 7) % 7 + 1
-
-	vm.NewTable(L, 0, 9)
-	vm.PushNumber(L, f64(year))
-	vm.SetField(L, -2, "year")
-	vm.PushNumber(L, f64(month))
-	vm.SetField(L, -2, "month")
-	vm.PushNumber(L, f64(day))
-	vm.SetField(L, -2, "day")
-	vm.PushNumber(L, f64(hour))
-	vm.SetField(L, -2, "hour")
-	vm.PushNumber(L, f64(minute))
-	vm.SetField(L, -2, "min")
-	vm.PushNumber(L, f64(second))
-	vm.SetField(L, -2, "sec")
-	vm.PushNumber(L, f64(wday))
-	vm.SetField(L, -2, "wday")
-	vm.PushNumber(L, f64(yday))
-	vm.SetField(L, -2, "yday")
-	vm.PushBoolean(L, false)
-	vm.SetField(L, -2, "isdst")
-	return 1
-}
-
 runtime_global_collectgarbage :: proc "c" (L: ^vm.State) -> i32 {
 	context = tracy.DefaultContext()
 	option := "collect"
@@ -307,13 +243,12 @@ runtime_install_time_global :: proc(vm_state: ^vm.VM) {
 	vm.PushFunction(L, "time", runtime_global_time, 0)
 	vm.SetGlobalFromStack(vm_state, "time")
 
-	vm.NewTable(L, 0, 3)
+	top := vm.StackTop(L)
+	_ = luauh.luaopen_os(L)
+	vm.SetStackTop(L, top)
+	_ = vm.GetGlobal(L, "os")
 	vm.PushFunction(L, "clock", runtime_global_tick, 0)
 	vm.SetField(L, -2, "clock")
-	vm.PushFunction(L, "time", runtime_global_time, 0)
-	vm.SetField(L, -2, "time")
-	vm.PushFunction(L, "date", runtime_global_date, 0)
-	vm.SetField(L, -2, "date")
 	vm.SetReadOnly(L, -1)
 	vm.SetGlobalFromStack(vm_state, "os")
 

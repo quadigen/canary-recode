@@ -880,7 +880,7 @@ physics_create_body :: proc(
 		properties.restitution_weight,
 	)
 	kineffi.JPH_BodyCreationSettings_SetIsSensor(settings, part.can_collide ? 0 : 1)
-	gravity := physics_part_gravity(part)
+	gravity := physics_part_gravity(service, part)
 	gravity_factor := physics_part_gravity_factor(service, gravity)
 	speed_limit := physics_body_speed_limit(&part.object)
 	if !static {
@@ -1254,7 +1254,63 @@ physics_refresh_part :: proc(service: ^Physics, part: ^classes.Part) {
 }
 
 
+PHYSICS_WAKE_REGION_LIMIT :: 256
+
+Physics_Region :: struct {
+	low, high: [3]f64,
+}
+
+physics_region_of :: proc(frame: datatypes.CFrame, size: datatypes.Vector3, margin: f64) -> Physics_Region {
+	half := [3]f64 {
+		(abs(frame.r00) * size.x + abs(frame.r01) * size.y + abs(frame.r02) * size.z) / 2 + margin,
+		(abs(frame.r10) * size.x + abs(frame.r11) * size.y + abs(frame.r12) * size.z) / 2 + margin,
+		(abs(frame.r20) * size.x + abs(frame.r21) * size.y + abs(frame.r22) * size.z) / 2 + margin,
+	}
+	center := [3]f64{frame.x, frame.y, frame.z}
+	return {low = center - half, high = center + half}
+}
+
+physics_wake_later :: proc(service: ^Physics, body: ^Physics_Body) {
+	region := physics_region_of(body.last_cframe, body.size, 0.2)
+	if len(service.wake_regions) >= PHYSICS_WAKE_REGION_LIMIT {
+		last := &service.wake_regions[PHYSICS_WAKE_REGION_LIMIT - 1]
+		for axis in 0 ..< 3 {
+			last.low[axis] = min(last.low[axis], region.low[axis])
+			last.high[axis] = max(last.high[axis], region.high[axis])
+		}
+		return
+	}
+	append(&service.wake_regions, region)
+}
+
+physics_wake_regions :: proc(service: ^Physics) {
+	if len(service.wake_regions) == 0 {return}
+	defer clear(&service.wake_regions)
+	bi := service.system.body_interface
+	for body in service.bodies {
+		if body.motion_properties == nil ||
+		   body.remote ||
+		   body.body_id == kineffi.JPH_BODY_ID_INVALID ||
+		   kineffi.JPH_BodyInterface_IsActive(bi, body.body_id) != 0 {continue}
+		own := physics_region_of(body.last_cframe, body.size, 0)
+		for region in service.wake_regions {
+			if own.low.x > region.high.x ||
+			   own.high.x < region.low.x ||
+			   own.low.y > region.high.y ||
+			   own.high.y < region.low.y ||
+			   own.low.z > region.high.z ||
+			   own.high.z < region.low.z {continue}
+			kineffi.JPH_BodyInterface_ActivateBody(bi, body.body_id)
+			break
+		}
+	}
+}
+
 physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_index := true) {
+	if body.body_id != kineffi.JPH_BODY_ID_INVALID {
+		body := body
+		physics_wake_later(service, &body)
+	}
 	if service.system.body_interface != nil && body.body_id != kineffi.JPH_BODY_ID_INVALID {
 		if descriptor := classes.Find_Class(service.signal_registry, "HingeConstraint");
 		   descriptor != nil {
@@ -1356,6 +1412,7 @@ physics_destroy_body :: proc(service: ^Physics, body: Physics_Body, clear_part_i
 
 physics_forget_part :: proc(service: ^Physics, part: ^classes.Part) {
 	defer physics_contacts_forget_part(service, part)
+	physics_forget_pending_part(service, part)
 	physics_scatter_forget_part(service, part)
 	index := part.part_index
 	if index < 0 || index >= len(service.bodies) || service.bodies[index].object != &part.object {
@@ -1565,6 +1622,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 			if ok {
 				part.part_index = len(service.bodies)
 				append(&service.bodies, body)
+				if part.pending_motion.waiting {append(&service.pending_parts, part)}
 				topology_changed = true
 			}
 
@@ -1603,7 +1661,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 
 			if ok {
 				body^ = new_body
-
+				if part.pending_motion.waiting {append(&service.pending_parts, part)}
 
 				part.part_index = body_index
 			} else {
@@ -1623,6 +1681,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 				layer,
 			)
 			body.layer = layer
+			physics_wake_later(service, body)
 		}
 		physics_update_body_material(service, body, part)
 		if body.can_collide != part.can_collide {
@@ -1632,6 +1691,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 				part.can_collide ? 0 : 1,
 			)
 			body.can_collide = part.can_collide
+			if !part.can_collide {physics_wake_later(service, body)}
 			if !part.anchored && !remote {
 				kineffi.JPH_BodyInterface_ActivateBody(service.system.body_interface, body.body_id)
 			}
@@ -1648,6 +1708,7 @@ Physics_Synchronize :: proc(service: ^Physics, workspace: ^classes.Object) {
 			activation: kineffi.JPH_ActivationMode =
 				(part.anchored || remote) ? .DontActivate : .Activate
 
+			physics_wake_later(service, body)
 			rotation_changed :=
 				body.last_cframe.r00 != frame.r00 ||
 				body.last_cframe.r01 != frame.r01 ||

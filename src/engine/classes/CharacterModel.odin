@@ -123,6 +123,18 @@ character_model_get :: proc(
 	return true
 }
 
+character_model_set :: proc(
+	L: ^vm.State,
+	object: ^Object,
+	datatype_registry: ^datatypes.Registry,
+	enum_registry: ^enums.Registry,
+	key: string,
+	value_index: int,
+) -> bool {
+	if key != "ModelStreamingMode" {return false}
+	return model_set(L, object, datatype_registry, enum_registry, key, value_index)
+}
+
 Register_CharacterModel :: proc(registry: ^Registry) {
 	Register_Class(
 		registry,
@@ -131,6 +143,7 @@ Register_CharacterModel :: proc(registry: ^Registry) {
 		character_model_destroy,
 		clone = character_model_clone,
 		get = character_model_get,
+		set = character_model_set,
 		namecall = model_namecall,
 		methods = []string{"PivotTo", "GetPivot"},
 	)

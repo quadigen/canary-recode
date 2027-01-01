@@ -2385,7 +2385,7 @@ project_has_unsaved_changes :: proc(service: ^ProjectService, L: ^vm.State) -> b
 		return true
 	}
 	defer delete(previous)
-	dirty := !bytes.equal(previous, data)
+	dirty := !serializer.File_Data_Equal(previous, data)
 	service.autosave_suspended = dirty
 	if dirty {service.autosave_elapsed = 0}
 	return dirty

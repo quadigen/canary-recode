@@ -144,6 +144,15 @@ udim2_subtract :: proc(L: ^vm.State, value, ctx: rawptr, self_index, other_index
 	return true
 }
 
+udim2_negate :: proc(L: ^vm.State, value, ctx: rawptr) -> bool {
+	push_udim2(
+		L,
+		cast(^vm.Userdata_Binding)ctx,
+		UDim2_Subtract(UDim2_Zero, (cast(^UDim2)value)^),
+	)
+	return true
+}
+
 udim2_equal :: proc(value, other, ctx: rawptr) -> bool {
 	return (cast(^UDim2)value)^ == (cast(^UDim2)other)^
 }
@@ -169,6 +178,7 @@ UDim2_Luau_Binding :: proc() -> vm.Userdata_Binding {
 		get = udim2_get,
 		namecall = udim2_namecall,
 		string = udim2_string,
+		negate = udim2_negate,
 		destroy = udim2_destroy,
 		add = udim2_add,
 		subtract = udim2_subtract,

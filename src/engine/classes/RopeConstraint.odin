@@ -82,6 +82,7 @@ RopeConstraint_release :: proc(object: ^RopeConstraint) {
 	object.active = false
 	if object.jolt_constraint != nil {
 		if object.jolt_system != nil {
+			Joint_Wake_Bodies(object.jolt_system, object.jolt_body0, object.jolt_body1)
 			kineffi.JPH_PhysicsSystem_RemoveConstraint(object.jolt_system, object.jolt_constraint)
 		}
 		kineffi.JPH_Constraint_Destroy(object.jolt_constraint)

@@ -855,7 +855,12 @@ replication_encode_value :: proc(
 			if item == nil || item.enum_type == nil || item.value < 0 {return false}
 			replication_put_string(bytes, item.enum_type.name)
 			replication_put_u32(bytes, u32(item.value))
-		} else {return false}
+		} else {
+			return(
+				replication_encode_datatype(L, index, binding, bytes, connection) &&
+				len(bytes^) <= 1048576 \
+			)
+		}
 	case:
 		return false
 	}
@@ -1170,6 +1175,8 @@ replication_decode_value :: proc(
 			}
 		}
 		datatypes.Push_InstanceHandle(L, datatype_registry, handle)
+	case REPLICATION_TAG_DATATYPE:
+		replication_decode_datatype(L, reader, datatype_registry, service)
 	case:
 		reader.valid = false; vm.PushNil(L)
 	}

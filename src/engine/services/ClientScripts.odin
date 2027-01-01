@@ -195,7 +195,7 @@ ClientScripts_Is_Template :: proc(object: ^classes.Object) -> bool {
 	switch classes.Get_Class_Name(object) {
 	case "StarterGui":
 		return object.name == "StarterGui"
-	case "StarterCharacterScripts":
+	case "StarterCharacterScripts", "StarterPack", "StarterGear":
 		return true
 	case "PlayerScripts":
 		return object.parent != nil && classes.Is_A(object.parent, "StarterPlayer")
@@ -357,17 +357,14 @@ StarterGear_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {
 	)
 }
 
-backpack_copy_tools :: proc(
+backpack_copy_contents :: proc(
 	L: ^vm.State,
 	registry: ^classes.Registry,
 	source, destination: ^classes.Object,
 ) {
 	if source == nil || destination == nil || source.destroyed || destination.destroyed {return}
 	for child in source.children {
-		if child == nil ||
-		   child.destroyed ||
-		   !child.archivable ||
-		   !classes.Is_A_Class(child, &classes.Tool_Class) {continue}
+		if child == nil || child.destroyed || !child.archivable {continue}
 		clone, ok := classes.Clone_Object(L, registry, child)
 		if !ok || clone == nil {continue}
 		classes.Set_Parent(clone, destination)
@@ -404,8 +401,8 @@ Backpack_Fill_On_Spawn :: proc(player: ^Player, L: ^vm.State) {
 		}
 	}
 	starter_pack := DataModel_Get_Service(model, "StarterPack")
-	backpack_copy_tools(L, player.signal_registry, starter_pack, object)
-	backpack_copy_tools(L, player.signal_registry, gear, object)
+	backpack_copy_contents(L, player.signal_registry, starter_pack, object)
+	backpack_copy_contents(L, player.signal_registry, gear, object)
 }
 
 PlayerGui_Prepare :: proc(player: ^Player, L: ^vm.State) -> ^classes.Object {

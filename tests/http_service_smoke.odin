@@ -326,7 +326,7 @@ assert(not pcall(function() http:RequestAsync({ Url = base .. "/hello", Method =
 		&script_vm,
 		`local h = game:GetService("HttpService")
 assert(h.HttpEnabled)
-local client = h:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "wss://127.0.0.1:1/socket" })
+local client = h:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = "wss://example.invalid:1/socket" })
 assert(client ~= nil)
 client:Close()`,
 		network_capabilities,

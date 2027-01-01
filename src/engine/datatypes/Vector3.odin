@@ -173,3 +173,10 @@ Vec3_From_Normal_Id_Name :: proc(name: string) -> (Vector3, bool) {
 	}
 	return Vector3_Zero, false
 }
+
+Vec3_Is_Finite :: proc(v: Vector3) -> bool {
+	for value in ([3]f64{v.x, v.y, v.z}) {
+		if math.is_nan(value) || math.is_inf(value) {return false}
+	}
+	return true
+}

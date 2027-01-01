@@ -181,20 +181,18 @@ bindable_function_namecall :: proc(
 		if function.on_invoke == BINDABLE_FUNCTION_NO_HANDLER {
 			return vm.RaiseError(L, "BindableFunction has no OnInvoke handler"), true
 		}
-		base := vm.StackTop(L)
-		vm.PushRegistryReference(L, function.on_invoke)
-		for index in 2 ..< base + 1 {
-			vm.PushValue(L, index)
-		}
-		previous_capabilities := vm.GetThreadSecurityCapabilities(L)
-		vm.SetThreadSecurityCapabilities(L, function.on_invoke_capabilities)
-		ok, err := vm.ProtectedCall(L, base - 1, -1)
-		vm.SetThreadSecurityCapabilities(L, previous_capabilities)
-		if !ok {
-			vm.SetStackTop(L, base)
-			return vm.RaiseError(L, err), true
-		}
-		return i32(vm.StackTop(L) - base), true
+		registry: ^signals.Registry
+		if object.signal_registry != nil {registry = object.signal_registry.signal_registry}
+		return signals.Invoke_And_Wait(
+				registry,
+				L,
+				function.on_invoke,
+				function.on_invoke_capabilities,
+				2,
+				vm.StackTop(L) - 1,
+				true,
+			),
+			true
 	}
 	return 0, false
 }

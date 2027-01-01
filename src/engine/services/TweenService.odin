@@ -22,13 +22,21 @@ Tween_Value_Kind :: enum {
 	Number,
 	UDim2,
 	Color3,
+	Vector3,
+	Vector2,
+	CFrame,
+	Boolean,
 }
 
 Tween_Value :: struct {
-	kind:   Tween_Value_Kind,
-	number: f64,
-	udim2:  datatypes.UDim2,
-	color3: datatypes.Color3,
+	kind:    Tween_Value_Kind,
+	number:  f64,
+	udim2:   datatypes.UDim2,
+	color3:  datatypes.Color3,
+	vector3: [3]f64,
+	vector2: datatypes.Vector2,
+	cframe:  datatypes.CFrame,
+	boolean: bool,
 }
 
 Tween_Property :: struct {
@@ -72,6 +80,14 @@ tween_read_value :: proc(L: ^vm.State, index: int) -> (Tween_Value, bool) {
 		return Tween_Value{kind = .Number, number = value}, true
 	}
 
+	#partial switch vm.TypeOf(L, index) {
+	case .Boolean:
+		return Tween_Value{kind = .Boolean, boolean = vm.ArgBoolean(L, index)}, true
+	case .Vector:
+		x, y, z := vm.ArgVector3(L, index)
+		return Tween_Value{kind = .Vector3, vector3 = {x, y, z}}, true
+	}
+
 	binding := vm.UserdataBindingOf(L, index)
 
 	if binding == nil {
@@ -96,6 +112,24 @@ tween_read_value :: proc(L: ^vm.State, index: int) -> (Tween_Value, bool) {
 		}
 
 		return Tween_Value{kind = .Color3, color3 = ptr^}, true
+
+	case "Vector2":
+		ptr := cast(^datatypes.Vector2)vm.UserdataValue(L, index)
+
+		if ptr == nil {
+			return Tween_Value{}, false
+		}
+
+		return Tween_Value{kind = .Vector2, vector2 = ptr^}, true
+
+	case "CFrame":
+		ptr := cast(^datatypes.CFrame)vm.UserdataValue(L, index)
+
+		if ptr == nil {
+			return Tween_Value{}, false
+		}
+
+		return Tween_Value{kind = .CFrame, cframe = ptr^}, true
 	}
 
 	return Tween_Value{}, false
@@ -135,6 +169,32 @@ tween_push_interpolated_value :: proc(
 		datatypes.Push_Color3(L, datatype_registry, value)
 
 		return true
+
+	case .Vector3:
+		value := start.vector3 + (goal.vector3 - start.vector3) * alpha
+		vm.PushVector3(L, value.x, value.y, value.z)
+		return true
+
+	case .Vector2:
+		datatypes.Push_Vector2(
+			L,
+			datatype_registry,
+			{
+				X = start.vector2.X + (goal.vector2.X - start.vector2.X) * f32(alpha),
+				Y = start.vector2.Y + (goal.vector2.Y - start.vector2.Y) * f32(alpha),
+			},
+		)
+		return true
+
+	case .CFrame:
+		value := goal.cframe
+		if alpha != 1 {value = datatypes.CFrame_Lerp(start.cframe, goal.cframe, alpha)}
+		datatypes.Push_CFrame(L, datatype_registry, value)
+		return true
+
+	case .Boolean:
+		vm.PushBoolean(L, goal.boolean if alpha >= 0.5 else start.boolean)
+		return true
 	}
 
 	return false
@@ -158,7 +218,9 @@ tween_loop_duration :: proc(info: datatypes.TweenInfo) -> (f64, i64) {
 	if info.RepeatCount >= 0 {
 		total_cycles += i64(info.RepeatCount)
 	}
-	return f64(info.Time) * f64(total_cycles), total_cycles
+	cycle_time := f64(info.Time)
+	if info.Reverses {cycle_time *= 2}
+	return cycle_time * f64(total_cycles), total_cycles
 }
 
 tween_play :: proc(tween: ^Tween) {
@@ -315,11 +377,17 @@ apply_goal :: proc(tween: ^Tween, L: ^vm.State, eased: f64) {
 		ok, err := vm.ProtectedCall(L, 3)
 		if !ok {
 			prop.failed = true
-			fmt.eprintf(
-				"[TweenService] disabled tween property %q on %s: %s\n",
-				prop.name,
-				target.class.name,
-				err,
+			log_service_report_runtime_error(
+				cast(^Service)DataModel_Get_Service(
+					cast(^DataModel)class_registry.data_model,
+					"TweenService",
+				),
+				fmt.tprintf(
+					"TweenService stopped tweening %s on %s: %s",
+					prop.name,
+					target.name,
+					err,
+				),
 			)
 			delete(err)
 		}
@@ -352,14 +420,14 @@ tween_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Context) {
 	time_len := f64(tween.info.Time)
 
 	if tween.info.RepeatCount >= 0 && t >= tween.duration {
-		apply_goal(tween, L, 1.0)
+		apply_goal(tween, L, 0.0 if tween.info.Reverses else 1.0)
 		tween.time_position = tween.duration
 		tween_finish_completed(tween, L)
 		return
 	}
 
 	if time_len <= 0 {
-		apply_goal(tween, L, 1.0)
+		apply_goal(tween, L, 0.0 if tween.info.Reverses else 1.0)
 		tween.time_position = tween.duration
 		tween_finish_completed(tween, L)
 		return

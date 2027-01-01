@@ -99,6 +99,7 @@ RodConstraint_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) 
 
 Attachment_Joint_release :: proc(joint: ^Attachment_Joint) {
 	if joint.joint != nil {
+		Joint_Wake_Bodies(joint.system, joint.frames[0].body, joint.frames[1].body)
 		kineffi.JPH_PhysicsSystem_RemoveConstraint(joint.system, joint.joint)
 		kineffi.JPH_Constraint_Destroy(joint.joint)
 		joint.joint = nil
