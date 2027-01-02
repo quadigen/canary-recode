@@ -907,7 +907,8 @@ KINE_API void Kine_Filament_SetAdvancedEffect(KineFilamentContext *ctx,int effec
     }
     case 10: {
         if (kine_skylight_multiplier(ctx) == previousSkylight) break;
-        kine_update_environment_irradiance(ctx, ctx->indirectLight, ctx->skyTexture, ctx->skyIrradiance);
+        kine_update_environment_irradiance(ctx, ctx->indirectLight,
+                ctx->skyReflections ? ctx->skyReflections : ctx->skyTexture, ctx->skyIrradiance);
         if (auto* probe = ctx->reflectionProbe) {
             const math::float3 irradiance = {ctx->skyColor.r, ctx->skyColor.g, ctx->skyColor.b};
             kine_update_environment_irradiance(ctx, probe->light, probe->filtered, irradiance);

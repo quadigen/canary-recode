@@ -1469,7 +1469,7 @@ web_export_content_service_filter :: proc(
 	if object == nil || object.class == nil {return true}
 	if parent == nil || !classes.Is_A(parent, "DataModel") {return false}
 	if !classes.Is_A(object, "Service") {return false}
-	return !Map_Content_Service(object.name)
+	return !Map_Content_Service(classes.Get_Class_Name(object))
 }
 
 web_datamodel_stream :: proc(

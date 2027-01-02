@@ -322,7 +322,7 @@ export_content_service_filter :: proc(parent: ^classes.Object, object: ^classes.
 	if !classes.Is_A(object, "Service") {
 		return false
 	}
-	return !Map_Content_Service(object.name)
+	return !Map_Content_Service(classes.Get_Class_Name(object))
 }
 
 export_object_to_file :: proc(
@@ -504,6 +504,7 @@ export_service_namecall :: proc(
 			return export_raise(L, method, &err)
 		}
 		serializer.Error_Delete(&err)
+		imported.archivable = true
 		classes.Push_Object(L, imported)
 		return 1, true
 	}

@@ -1218,6 +1218,8 @@ struct KineFilamentContext {
 
 	Skybox *skybox = nullptr;
 	Texture *skyTexture = nullptr;
+	Texture *skyReflections = nullptr;
+	bool skyReflectionsDirty = false;
 	IndirectLight *indirectLight = nullptr;
 	uint64_t skyboxRevision = 1;
 	double nearPlane = 0.1;
@@ -8035,6 +8037,11 @@ static void kine_destroy_sky_resources(KineFilamentContext *ctx) {
 		ctx->engine->destroy(ctx->indirectLight);
 		ctx->indirectLight = nullptr;
 	}
+	if (ctx->skyReflections) {
+		ctx->engine->destroy(ctx->skyReflections);
+		ctx->skyReflections = nullptr;
+	}
+	ctx->skyReflectionsDirty = false;
 	if (ctx->skyTexture) {
 		ctx->engine->destroy(ctx->skyTexture);
 		ctx->skyTexture = nullptr;
@@ -8196,14 +8203,16 @@ KINE_API void Kine_Filament_SetSkyAtmosphere(
 		ctx->skyTexture = Texture::Builder()
 							  .width(faceSize)
 							  .height(faceSize)
-							  .levels(1)
+							  .levels(0xff)
 							  .sampler(Texture::Sampler::SAMPLER_CUBEMAP)
 							  .format(Texture::InternalFormat::SRGB8_A8)
+							  .usage(Texture::Usage::DEFAULT | Texture::Usage::GEN_MIPMAPPABLE)
 							  .build(*ctx->engine);
 	}
 	std::copy(std::begin(inputs), std::end(inputs), ctx->skyInputs);
 	ctx->skyInputsValid = true;
 	ctx->reflectionDirty = true;
+	ctx->skyReflectionsDirty = true;
 
 	Texture::PixelBufferDescriptor pb(
 		pixels, totalBytes,
@@ -8229,7 +8238,8 @@ KINE_API void Kine_Filament_SetSkyAtmosphere(
 	}
 
 	ctx->skyIrradiance = {ctx->skyColor.r, ctx->skyColor.g, ctx->skyColor.b};
-	ctx->indirectLight = kine_build_environment_light(ctx, ctx->skyTexture, ctx->skyIrradiance, 15000.0f);
+	ctx->indirectLight = kine_build_environment_light(ctx,
+													  ctx->skyReflections ? ctx->skyReflections : ctx->skyTexture, ctx->skyIrradiance, 15000.0f);
 
 	if (ctx->view && !ctx->aerialFogAuthored) {
 		kine_update_aerial_perspective(ctx, sunDirX, sunDirY, sunDirZ, sunIntensity,
@@ -8250,7 +8260,7 @@ KINE_API int32_t Kine_Filament_CreateSkyboxPixels(KineFilamentContext *ctx, int3
 	if (!pixels)
 		return 0;
 	memcpy(pixels, rgba, bytes);
-	auto *texture = Texture::Builder().width(size).height(size).levels(1).sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::SRGB8_A8).build(*ctx->engine);
+	auto *texture = Texture::Builder().width(size).height(size).levels(0xff).sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::SRGB8_A8).usage(Texture::Usage::DEFAULT | Texture::Usage::GEN_MIPMAPPABLE).build(*ctx->engine);
 	if (!texture) {
 		free(pixels);
 		return 0;
@@ -8266,6 +8276,7 @@ KINE_API int32_t Kine_Filament_CreateSkyboxPixels(KineFilamentContext *ctx, int3
 	ctx->indirectLight = kine_build_environment_light(ctx, texture, ctx->skyIrradiance, 15000.0f);
 	ctx->scene->setIndirectLight(ctx->indirectLight);
 	ctx->reflectionDirty = true;
+	ctx->skyReflectionsDirty = true;
 	return 1;
 }
 
@@ -8504,6 +8515,10 @@ KINE_API void Kine_Filament_Destroy(KineFilamentContext *ctx) {
 			ctx->scene->setIndirectLight(nullptr);
 			ctx->engine->destroy(ctx->indirectLight);
 			ctx->indirectLight = nullptr;
+		}
+		if (ctx->skyReflections) {
+			ctx->engine->destroy(ctx->skyReflections);
+			ctx->skyReflections = nullptr;
 		}
 		if (ctx->skyTexture) {
 			ctx->engine->destroy(ctx->skyTexture);
@@ -8921,6 +8936,7 @@ static void kine_render_frame(KineFilamentContext *ctx, float deltaTime,
 	}
 	{
 		KineFrameProfileScope profile(ctx, "Filament Reflection Probe");
+		kine_update_sky_reflections(ctx);
 		if (!kine_update_local_probes(ctx))
 			kine_capture_reflection_probe(ctx);
 		kine_update_area_lights(ctx);

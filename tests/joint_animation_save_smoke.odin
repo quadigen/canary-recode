@@ -41,6 +41,10 @@ animation.Name, sequence.Name = "Wave", "Wave"
 for time, frame in { [0] = CFrame.new(), [1] = CFrame.Angles(0, 0, 1) } do
 	local key, pose = Instance.new("Keyframe"), Instance.new("Pose")
 	key.Time, pose.Name, pose.CFrame = time, "Arm", frame
+	pose.EasingStyle, pose.EasingDirection = Enum.PoseEasingStyle.Bounce, Enum.PoseEasingDirection.InOut
+	local marker = Instance.new("KeyframeMarker")
+	marker.Name, marker.Value = "Step", "left"
+	key:AddMarker(marker)
 	key:AddPose(pose)
 	sequence:AddKeyframe(key)
 end
@@ -102,6 +106,12 @@ assert(motor and motor.Part0 == model.Body and motor.Part1 == model.Arm, "the jo
 assert((motor.C1.Position - Vector3.new(-1, 1, 0)).Magnitude < 0.001, "C1 was lost")
 assert(model.Wave.Source == model.Wave.Wave, "the animation lost its keyframes: " .. tostring(model.Wave.Source))
 assert(#model.Wave.Source:GetKeyframes() == 2)
+for _, key in model.Wave.Source:GetKeyframes() do
+	local pose, marker = key:GetPoses()[1], key:GetMarkers()[1]
+	assert(pose.EasingStyle == Enum.PoseEasingStyle.Bounce, "the easing was lost")
+	assert(pose.EasingDirection == Enum.PoseEasingDirection.InOut, "the easing direction was lost")
+	assert(marker.Name == "Step" and marker.Value == "left", "the marker was lost")
+end
 -- Projects saved before Source was kept still have the keyframes inside the animation.
 model.Wave.Source = nil
 assert(model.Wave.Source == model.Wave.Wave, "an old project's animation is empty")

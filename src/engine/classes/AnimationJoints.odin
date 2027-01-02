@@ -2,6 +2,7 @@ package classes
 
 import kineffi "../bindings"
 import datatypes "../datatypes"
+import enums "../enum"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -11,10 +12,13 @@ import "core:strings"
 // animator in kine_animation_track_impl.inc, and this one also runs where nothing is rendered.
 
 JOINT_WEIGHT_EPSILON :: f32(0.000001)
+ANIMATION_MARKER_START :: f32(0.00001)
 
 Joint_Key :: struct {
-	time:   f32,
-	cframe: datatypes.CFrame,
+	time:      f32,
+	cframe:    datatypes.CFrame,
+	style:     enums.PoseEasingStyle,
+	direction: enums.PoseEasingDirection,
 }
 
 Joint_Channel :: struct {
@@ -196,7 +200,10 @@ joint_playback_add_pose :: proc(p: ^Joint_Playback, time: f32, object: ^Object) 
 		if weight < 1 {
 			frame = datatypes.CFrame_Lerp(datatypes.CFrame_Identity, frame, weight)
 		}
-		append(&channel.keys, Joint_Key{time, frame})
+		append(
+			&channel.keys,
+			Joint_Key{time, frame, pose.easing_style, pose.easing_direction},
+		)
 	}
 	for child in object.children {joint_playback_add_pose(p, time, child)}
 }
@@ -218,7 +225,7 @@ Joint_Playback_Compile :: proc(sequence: ^Object) -> ^Joint_Playback {
 				append(
 					&p.events,
 					Joint_Event {
-						key.time,
+						max(key.time, ANIMATION_MARKER_START),
 						strings.clone(item.name),
 						strings.clone((cast(^KeyframeMarker)item).value),
 						true,
@@ -260,6 +267,38 @@ Animation_Joints_Match :: proc(a: ^Animator, sequence: ^Object) -> bool {
 	return matches(&a.rig, sequence)
 }
 
+Animation_Pose_Ease :: proc(
+	alpha: f64,
+	style: enums.PoseEasingStyle,
+	direction: enums.PoseEasingDirection,
+) -> f64 {
+	curve: enums.EasingStyle
+	switch style {
+	case .Linear:
+		return alpha
+	case .Constant:
+		return alpha < 1 ? 0 : 1
+	case .Elastic:
+		curve = .Elastic
+	case .Cubic, .CubicV2:
+		curve = .Cubic
+	case .Bounce:
+		curve = .Bounce
+	}
+	return datatypes.Ease_Value(alpha, i64(curve), i64(direction))
+}
+
+joint_key_between :: proc(from, to: Joint_Key, time: f32) -> datatypes.CFrame {
+	span := f64(to.time) - f64(from.time)
+	if span <= 0 {return to.cframe}
+	alpha := (f64(time) - f64(from.time)) / span
+	return datatypes.CFrame_Lerp(
+		from.cframe,
+		to.cframe,
+		Animation_Pose_Ease(alpha, from.style, from.direction),
+	)
+}
+
 joint_channel_sample :: proc(channel: Joint_Channel, time: f32) -> datatypes.CFrame {
 	keys := channel.keys[:]
 	low, high := 0, len(keys)
@@ -269,10 +308,7 @@ joint_channel_sample :: proc(channel: Joint_Channel, time: f32) -> datatypes.CFr
 	}
 	if low == 0 {return keys[0].cframe}
 	if low == len(keys) {return keys[low - 1].cframe}
-	from, to := keys[low - 1], keys[low]
-	span := to.time - from.time
-	if span <= 0 {return to.cframe}
-	return datatypes.CFrame_Lerp(from.cframe, to.cframe, f64((time - from.time) / span))
+	return joint_key_between(keys[low - 1], keys[low], time)
 }
 
 Joint_Playback_Fade :: proc(p: ^Joint_Playback, weight, seconds: f32) {

@@ -77,6 +77,27 @@ static void kine_local_probe_filters(KineFilamentContext *ctx) {
             std::make_unique<IBLPrefilterContext::IrradianceFilter>(*ctx->localProbeFilterContext, irradiance);
 }
 
+static void kine_update_sky_reflections(KineFilamentContext *ctx) {
+    if (!ctx->skyReflectionsDirty || !ctx->skyTexture || !ctx->indirectLight)
+        return;
+    ctx->skyReflectionsDirty = false;
+    const size_t size = ctx->skyTexture->getWidth();
+    const size_t filterLevels = size_t(std::log2(float(size)) + 0.5f) + 1;
+    if (size < 16 || ctx->skyTexture->getLevels() != filterLevels)
+        return;
+    kine_local_probe_filters(ctx);
+    if (!ctx->skyReflections) {
+        const uint32_t resolution = size >= 256 ? 256u : size >= 128 ? 128u : size >= 64 ? 64u : size >= 32 ? 32u : 16u;
+        ctx->skyReflections = Texture::Builder().width(resolution).height(resolution).levels(5)
+            .sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::RGBA16F)
+            .usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE).build(*ctx->engine);
+        if (!ctx->skyReflections)
+            return;
+    }
+    (*ctx->localProbeSpecularFilter)(ctx->skyTexture, ctx->skyReflections);
+    kine_update_environment_irradiance(ctx, ctx->indirectLight, ctx->skyReflections, ctx->skyIrradiance);
+}
+
 static void kine_local_probe_allocate(KineFilamentContext *ctx, KineLocalProbe *probe) {
     const int resolution = kine_local_probe_resolution(probe->desc.resolution);
     if (probe->view && probe->resolution == resolution)

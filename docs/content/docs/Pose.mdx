@@ -1,6 +1,6 @@
 ---
 title: Pose
-description: A bone transform at a keyframe, with an optional weight.
+description: A bone transform at a keyframe, with an optional weight and easing.
 ---
 
 `Pose` describes where one bone should be at a keyframe. A keyframe can hold several poses, and a pose can hold sub-poses when a rig needs a hierarchy of transforms.
@@ -25,11 +25,20 @@ The pose's `Name` must match the target bone's name in the rig. On a model joine
 | --- | --- | --- | --- | --- |
 | `CFrame` | `CFrame` | Read/write | Identity | Bone transform for this pose. |
 | `Weight` | `number` | Read/write | `1` | Blend weight. |
+| `EasingStyle` | `Enum.PoseEasingStyle` | Read/write | `Linear` | How the bone moves from this pose to its next one. |
+| `EasingDirection` | `Enum.PoseEasingDirection` | Read/write | `Out` | Which end of that movement the easing applies to. |
 
 `Weight` is stored as the value you assign, including values outside `0`-`1`. When the pose is compiled, the weight is clamped to `0`-`1`. A weight of `0` contributes nothing; `1` applies the transform fully.
 
 ```lua
 pose.Weight = 0.5
+```
+
+The easing of a pose covers the time until the bone's next pose, so the last pose of a bone has no visible easing. `Linear` ignores the direction. `Constant` holds the pose and jumps to the next one. `Cubic`, `Elastic` and `Bounce` follow the same curves as `TweenService`, and `CubicV2` is the same as `Cubic`.
+
+```lua
+pose.EasingStyle = Enum.PoseEasingStyle.Cubic
+pose.EasingDirection = Enum.PoseEasingDirection.InOut
 ```
 
 ## Methods
@@ -68,13 +77,13 @@ Unparents a sub-pose that belongs to this pose. Other instances and poses from e
 
 Poses are collected recursively. A pose's `Name` selects the bone, `CFrame` supplies the transform, and `Weight` controls how much of the transform is applied. Sub-poses are compiled under their parent and can target deeper bones.
 
-A pose under a keyframe is sampled at that keyframe's `Time`. Between keyframes, the animator interpolates the bone transforms.
+A pose under a keyframe is sampled at that keyframe's `Time`. Between keyframes, the animator interpolates the bone transforms with the easing of the earlier pose.
 
 ## Notes
 
 - `CFrame` is relative to the bone, not to the world.
 - Poses are matched by name, so renaming a bone in the rig without renaming the pose breaks the link.
-- Cloning copies the pose's `CFrame`, `Weight`, and descendants.
+- Cloning copies the pose's `CFrame`, `Weight`, easing, and descendants.
 - Editing a pose after loading an animation track doesn't change the loaded clip.
 
 ## See also

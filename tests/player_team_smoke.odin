@@ -92,5 +92,35 @@ assert(player.Team == nil and player.Neutral, "destroying the assigned Team left
 `,
 	)
 
+	run_script(
+		&script_vm,
+		`
+local players = game:GetService("Players")
+local leaving = players.LocalPlayer
+leaving:LoadCharacterAsync()
+local character = assert(leaving.Character)
+order = {}
+leaving.CharacterRemoving:Connect(function(model)
+    assert(model == character)
+    table.insert(order, "CharacterRemoving")
+end)
+players.PlayerRemoving:Connect(function(player)
+    assert(player == leaving and player.Name == "TeamTester" and player.Parent == players)
+    assert(player.Character == character and character.Parent == workspace, "the character was destroyed before PlayerRemoving")
+    table.insert(order, "PlayerRemoving")
+end)
+local ok, message = pcall(function() leaving.CharacterAdded.Bogus = 1 end)
+assert(not ok and string.find(message, 'property "Bogus" cannot be assigned', 1, true), message)
+`,
+	)
+	services.Players_Remove(players, script_vm.L, players.local_player)
+	run_script(
+		&script_vm,
+		`
+assert(table.concat(order, ",") == "PlayerRemoving,CharacterRemoving", table.concat(order, ","))
+assert(#game:GetService("Players"):GetPlayers() == 0)
+`,
+	)
+
 	fmt.println("PLAYER_TEAM_SMOKE_PASSED")
 }

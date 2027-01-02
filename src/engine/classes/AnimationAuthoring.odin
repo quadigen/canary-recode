@@ -39,9 +39,11 @@ Keyframe :: struct {
 	time:         f32,
 }
 Pose :: struct {
-	using object: Object,
-	cframe:       datatypes.CFrame,
-	weight:       f32,
+	using object:     Object,
+	cframe:           datatypes.CFrame,
+	weight:           f32,
+	easing_style:     enums.PoseEasingStyle,
+	easing_direction: enums.PoseEasingDirection,
 }
 KeyframeMarker :: struct {
 	using object: Object,
@@ -251,6 +253,7 @@ animation_pose_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr)
 	value.object = Object_Init(&Pose_Class, "Pose")
 	value.cframe = datatypes.CFrame_Identity
 	value.weight = 1
+	value.easing_direction = .Out
 	return &value.object
 }
 animation_pose_destroy :: proc(object: ^Object, renderer: ^Renderer_Object) {
@@ -261,7 +264,7 @@ animation_pose_get :: proc(
 	L: ^vm.State,
 	object: ^Object,
 	types: ^datatypes.Registry,
-	enums: ^enums.Registry,
+	enum_registry: ^enums.Registry,
 	key: string,
 ) -> bool {
 	pose := cast(^Pose)object
@@ -270,6 +273,15 @@ animation_pose_get :: proc(
 		datatypes.Push_CFrame(L, types, pose.cframe)
 	case "Weight":
 		vm.PushNumber(L, f64(pose.weight))
+	case "EasingStyle":
+		_ = enums.Push_Item_By_Value(L, enum_registry, "PoseEasingStyle", i64(pose.easing_style))
+	case "EasingDirection":
+		_ = enums.Push_Item_By_Value(
+			L,
+			enum_registry,
+			"PoseEasingDirection",
+			i64(pose.easing_direction),
+		)
 	case:
 		return false
 	}
@@ -279,7 +291,7 @@ animation_pose_set :: proc(
 	L: ^vm.State,
 	object: ^Object,
 	types: ^datatypes.Registry,
-	enums: ^enums.Registry,
+	enum_registry: ^enums.Registry,
 	key: string,
 	index: int,
 ) -> bool {
@@ -289,6 +301,14 @@ animation_pose_set :: proc(
 		pose.cframe = datatypes.Arg_CFrame(L, index, types)
 	case "Weight":
 		pose.weight = f32(vm.ArgNumber(L, index))
+	case "EasingStyle":
+		item := enums.Arg_Item(L, index, enum_registry, "PoseEasingStyle")
+		if item == nil {return false}
+		pose.easing_style = enums.PoseEasingStyle(item.value)
+	case "EasingDirection":
+		item := enums.Arg_Item(L, index, enum_registry, "PoseEasingDirection")
+		if item == nil {return false}
+		pose.easing_direction = enums.PoseEasingDirection(item.value)
 	case:
 		return false
 	}
@@ -320,8 +340,12 @@ animation_pose_namecall :: proc(
 	return 0, false
 }
 animation_pose_clone :: proc(source, target: ^Object) {
-	(cast(^Pose)target).cframe = (cast(^Pose)source).cframe
-	(cast(^Pose)target).weight = (cast(^Pose)source).weight
+	from := cast(^Pose)source
+	to := cast(^Pose)target
+	to.cframe = from.cframe
+	to.weight = from.weight
+	to.easing_style = from.easing_style
+	to.easing_direction = from.easing_direction
 }
 
 animation_marker_construct :: proc(renderer: ^Renderer_Object, data_model: rawptr) -> ^Object {
@@ -425,7 +449,7 @@ Register_AnimationAuthoring :: proc(registry: ^Registry) {
 		set = animation_pose_set,
 		namecall = animation_pose_namecall,
 		clone = animation_pose_clone,
-		properties = []string{"CFrame", "Weight"},
+		properties = []string{"CFrame", "Weight", "EasingStyle", "EasingDirection"},
 		methods = []string{"GetSubPoses", "AddSubPose", "RemoveSubPose"},
 	)
 	Register_Class(

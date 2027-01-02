@@ -695,6 +695,11 @@ Players_Add :: proc(service: ^Players, L: ^vm.State, id: u32, name: string) -> ^
 
 Players_Remove :: proc(service: ^Players, L: ^vm.State, player: ^Player) {
 	if service == nil || player == nil || player.destroyed {return}
+	if service.player_removing != nil {
+		classes.Push_Object(L, &player.object)
+		signals.Fire(L, service.player_removing, 1)
+		vm.Pop(L)
+	}
 	when ODIN_OS != .JS {
 		character_service := cast(^CharacterService)DataModel_Get_Service(
 			service.data_model,
@@ -711,11 +716,6 @@ Players_Remove :: proc(service: ^Players, L: ^vm.State, player: ^Player) {
 			0,
 			.Left,
 		)
-	}
-	if service.player_removing != nil {
-		classes.Push_Object(L, &player.object)
-		signals.Fire(L, service.player_removing, 1)
-		vm.Pop(L)
 	}
 	if service.local_player == player {service.local_player = nil}
 	classes.Destroy_Hierarchy(&player.object)

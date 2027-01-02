@@ -198,6 +198,60 @@ controller:Destroy()
 	run(
 		`
 near(shoulder.Transform, CFrame.new(), "rest after the controller is destroyed")
+easedController = Instance.new("AnimationController")
+easedController.Parent = model
+function eased(style, direction)
+	local a, s = sequence(style, { { 0, { Arm = CFrame.new() } }, { 1, { Arm = CFrame.new(0, 4, 0) } } })
+	local pose = s:GetKeyframes()[1]:GetPoses()[1]
+	assert(pose.EasingStyle == Enum.PoseEasingStyle.Linear and pose.EasingDirection == Enum.PoseEasingDirection.Out)
+	pose.EasingStyle, pose.EasingDirection = Enum.PoseEasingStyle[style], Enum.PoseEasingDirection[direction]
+	local start = Instance.new("KeyframeMarker")
+	start.Name, start.Value = "Start", style
+	s:GetKeyframes()[1]:AddMarker(start)
+	a.Parent = model
+	local t = easedController:LoadAnimation(a)
+	t:GetMarkerReachedSignal("Start"):Connect(function(value) started = value end)
+	t:Play(0)
+	return t
+end
+E = eased("Cubic", "In")
+`,
+	)
+	frame(3)
+	run(
+		`
+assert(started == "Cubic", "a marker on the first frame is silent")
+E:AdjustSpeed(0)
+E.TimePosition = 0.5
+`,
+	)
+	frame(3)
+	run(
+		`
+near(shoulder.Transform, CFrame.new(0, 0.5, 0), "cubic in, half way")
+E:Stop(0)
+E = eased("Constant", "Out")
+E:AdjustSpeed(0)
+E.TimePosition = 0.9
+`,
+	)
+	frame(3)
+	run(
+		`
+near(shoulder.Transform, CFrame.new(), "constant holds its pose")
+E.TimePosition = 1
+`,
+	)
+	frame(3)
+	run(
+		`
+near(shoulder.Transform, CFrame.new(0, 4, 0), "constant jumps to the next pose")
+easedController:Destroy()
+`,
+	)
+	frame(3)
+	run(
+		`
 -- StepAnimations takes over the clock.
 animator = Instance.new("Animator")
 animator.Parent = model

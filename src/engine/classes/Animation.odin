@@ -123,18 +123,13 @@ animation_clone :: proc(source, destination: ^Object) {
 	dst.sequence = src.sequence
 }
 
-Animation_Compile_Pose :: proc(
+Animation_Compile_Key :: proc(
 	mesh: ^kineffi.KineFilamentMesh,
 	index: i32,
-	keytime: f32,
-	object: ^Object,
+	bone: cstring,
+	time: f32,
+	cf: datatypes.CFrame,
 ) {
-	if mesh == nil ||
-	   object == nil ||
-	   object.destroyed ||
-	   !Is_A_Class(object, &Pose_Class) {return}
-	pose := cast(^Pose)object
-	cf := pose.cframe
 	mat := [12]f32 {
 		f32(cf.x),
 		f32(cf.y),
@@ -149,18 +144,43 @@ Animation_Compile_Pose :: proc(
 		f32(cf.r21),
 		f32(cf.r22),
 	}
-	bone_name := strings.clone_to_cstring(object.name)
-	_ = kineffi.Kine_Filament_MeshAddAnimationPose(
-		mesh,
-		index,
-		bone_name,
-		keytime,
-		&mat[0],
-		clamp(pose.weight, f32(0), f32(1)),
-	)
-	delete(bone_name)
-	for child in object.children {
-		if Is_A_Class(child, &Pose_Class) {Animation_Compile_Pose(mesh, index, keytime, child)}
+	_ = kineffi.Kine_Filament_MeshAddAnimationPose(mesh, index, bone, time, &mat[0], 1)
+}
+
+Animation_Ease_Steps :: proc(from, to: Joint_Key) -> int {
+	steps: int
+	switch from.style {
+	case .Linear, .Constant:
+		return 1
+	case .Cubic, .CubicV2:
+		steps = 16
+	case .Elastic, .Bounce:
+		steps = 64
+	}
+	return clamp(int((to.time - from.time) * 120), 1, steps)
+}
+
+Animation_Compile_Channel :: proc(
+	mesh: ^kineffi.KineFilamentMesh,
+	index: i32,
+	channel: Joint_Channel,
+) {
+	bone := strings.clone_to_cstring(channel.name)
+	defer delete(bone)
+	for key, i in channel.keys {
+		Animation_Compile_Key(mesh, index, bone, key.time, key.cframe)
+		if i + 1 == len(channel.keys) {break}
+		next := channel.keys[i + 1]
+		if key.style == .Constant {
+			hold := next.time - max(0.0001, next.time * 0.000001)
+			if hold > key.time {Animation_Compile_Key(mesh, index, bone, hold, key.cframe)}
+			continue
+		}
+		steps := Animation_Ease_Steps(key, next)
+		for step in 1 ..< steps {
+			time := key.time + (next.time - key.time) * f32(step) / f32(steps)
+			Animation_Compile_Key(mesh, index, bone, time, joint_key_between(key, next, time))
+		}
 	}
 }
 Animation_Compile_Sequence :: proc(
@@ -183,6 +203,10 @@ Animation_Compile_Sequence :: proc(
 	index := kineffi.Kine_Filament_MeshCreateAnimation(mesh, clip_name, duration)
 	delete(clip_name)
 	if index < 0 {return -1}
+	if playback := Joint_Playback_Compile(sequence_object); playback != nil {
+		for channel in playback.channels {Animation_Compile_Channel(mesh, index, channel)}
+		joint_playback_destroy(playback)
+	}
 	for child in sequence_object.children {
 		if child == nil || child.destroyed || !Is_A_Class(child, &Keyframe_Class) {continue}
 		key := cast(^Keyframe)child
@@ -191,7 +215,6 @@ Animation_Compile_Sequence :: proc(
 		delete(key_name)
 		for item in child.children {
 			if item == nil || item.destroyed {continue}
-			if Is_A_Class(item, &Pose_Class) {Animation_Compile_Pose(mesh, index, key.time, item)}
 			if Is_A_Class(item, &KeyframeMarker_Class) {
 				marker := cast(^KeyframeMarker)item
 				marker_name := strings.clone_to_cstring(item.name)
@@ -199,7 +222,7 @@ Animation_Compile_Sequence :: proc(
 				_ = kineffi.Kine_Filament_MeshAddAnimationEvent(
 					mesh,
 					index,
-					key.time,
+					max(key.time, ANIMATION_MARKER_START),
 					marker_name,
 					parameter,
 					true,

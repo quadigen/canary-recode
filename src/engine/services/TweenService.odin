@@ -442,7 +442,7 @@ tween_step :: proc(object: ^classes.Object, ctx: ^classes.Class_Step_Context) {
 		alpha_cycle = 1.0 - alpha_cycle
 	}
 
-	eased := tween_get_value(
+	eased := datatypes.Ease_Value(
 		alpha_cycle,
 		i64(tween.info.EasingStyle),
 		i64(tween.info.EasingDirection),
@@ -567,100 +567,6 @@ tween_service_construct :: proc(
 	return &service.object
 }
 
-tween_bounce_out :: proc(t: f64) -> f64 {
-	n1: f64 = 7.5625
-	d1: f64 = 2.75
-
-	if t < 1 / d1 {
-		return n1 * t * t
-	}
-
-	if t < 2 / d1 {
-		x := t - 1.5 / d1
-		return n1 * x * x + 0.75
-	}
-
-	if t < 2.5 / d1 {
-		x := t - 2.25 / d1
-		return n1 * x * x + 0.9375
-	}
-
-	x := t - 2.625 / d1
-	return n1 * x * x + 0.984375
-}
-
-tween_ease_in :: proc(alpha: f64, style: i64) -> f64 {
-	t := clamp(alpha, 0.0, 1.0)
-
-	switch style {
-	case 0:
-		return t
-
-	case 1:
-		return 1 - math.cos((t * math.PI) / 2)
-
-	case 2:
-		c1: f64 = 1.70158
-		c3 := c1 + 1
-		return c3 * t * t * t - c1 * t * t
-
-	case 3:
-		return t * t
-
-	case 4:
-		t2 := t * t
-		return t2 * t2
-
-	case 5:
-		t2 := t * t
-		return t2 * t2 * t
-
-	case 6:
-		return 1 - tween_bounce_out(1 - t)
-
-	case 7:
-		if t == 0 || t == 1 {
-			return t
-		}
-		c4 := (2 * math.PI) / 3
-		return -math.pow(2.0, 10 * t - 10) * math.sin((t * 10 - 10.75) * c4)
-
-	case 8:
-		if t == 0 {
-			return 0
-		}
-		return math.pow(2.0, 10 * t - 10)
-
-	case 9:
-		return 1 - math.sqrt(max(0.0, 1 - t * t))
-
-	case 10:
-		return t * t * t
-	}
-
-	return t
-}
-
-tween_get_value :: proc(alpha: f64, style: i64, direction: i64) -> f64 {
-	t := clamp(alpha, 0.0, 1.0)
-
-	switch direction {
-	case 0:
-		return tween_ease_in(t, style)
-
-	case 1:
-		return 1 - tween_ease_in(1 - t, style)
-
-	case 2:
-		if t < 0.5 {
-			return tween_ease_in(t * 2, style) / 2
-		}
-		return 1 - tween_ease_in((1 - t) * 2, style) / 2
-	}
-
-	return tween_ease_in(t, style)
-}
-
 tween_smooth_damp :: proc(
 	current, target, velocity, smooth_time, max_speed, delta_time: f64,
 ) -> (
@@ -760,7 +666,7 @@ tween_service_namecall :: proc(
 
 		direction := enums.Arg_Item(L, 4, enum_registry, "EasingDirection")
 
-		vm.PushNumber(L, tween_get_value(alpha, style.value, direction.value))
+		vm.PushNumber(L, datatypes.Ease_Value(alpha, style.value, direction.value))
 
 		return 1, true
 	}

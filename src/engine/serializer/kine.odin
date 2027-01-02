@@ -3790,6 +3790,7 @@ read_instance :: proc(
 		delete(apply_err)
 	}
 
+	if depth > 1 {object.archivable = true}
 
 	attribute_count, attribute_count_ok := read_packed_u32(r)
 	if !attribute_count_ok {

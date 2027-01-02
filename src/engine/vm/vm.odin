@@ -1399,7 +1399,8 @@ userdata_newindex :: proc "c" (L: ^State) -> i32 {
 		return 0
 	}
 
-	return RaiseError(L, "property cannot be assigned")
+	message := strings.concatenate({"property \"", key, "\" cannot be assigned"}, context.temp_allocator)
+	return RaiseError(L, message)
 }
 
 userdata_len :: proc "c" (L: ^State) -> i32 {

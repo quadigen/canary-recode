@@ -272,6 +272,7 @@ tests_serializer := '''
     asset_portability_smoke
     part_operation_smoke
     kine_map_smoke
+    kine_import_save_smoke
     kine_terrain_smoke
     embedded_assets_smoke
     kine_export_smoke
